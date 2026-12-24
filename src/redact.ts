@@ -1,6 +1,6 @@
 const REDACTION_MASK = '[REDACTED]';
 const OMNARA_TOKEN_PATTERN = /omnara_(?:pat|org)_v1_[A-Za-z0-9._~+=\/%-]+/gi;
-const BEARER_PATTERN = /\bBearer\s+["']?[^\s"',;)\[\]\\}<>]+["']?/gi;
+const BEARER_PATTERN = /\bBearer\s+(?:"[^"]*"|'[^']*'|["']?[^\s"',;)\[\]\\}<>]+)/gi;
 
 const ephemeralSecrets = new Set<string>();
 

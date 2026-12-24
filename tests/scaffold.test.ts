@@ -57,12 +57,19 @@ function svgOpenTag(svg: string): string {
   return match?.[1] ?? '';
 }
 
+function lengthOf(raw: string | undefined, canvas: number): number {
+  if (raw === undefined) return 0;
+  const trimmed = raw.trim();
+  if (trimmed.endsWith('%')) return (Number(trimmed.slice(0, -1)) / 100) * canvas;
+  return Number(trimmed);
+}
+
 function hasFullCanvasBackground(svg: string, viewBoxSize: number): boolean {
   const threshold = viewBoxSize * 0.78;
   for (const match of svg.matchAll(/<rect\b([^>]*)>/gi)) {
     const rectAttrs = match[1] ?? '';
-    const width = Number(attributeOf(rectAttrs, 'width') ?? 0);
-    const height = Number(attributeOf(rectAttrs, 'height') ?? 0);
+    const width = lengthOf(attributeOf(rectAttrs, 'width'), viewBoxSize);
+    const height = lengthOf(attributeOf(rectAttrs, 'height'), viewBoxSize);
     if (width >= threshold && height >= threshold) return true;
   }
   for (const match of svg.matchAll(/<path\b([^>]*)>/gi)) {
@@ -70,13 +77,11 @@ function hasFullCanvasBackground(svg: string, viewBoxSize: number): boolean {
     const d = attributeOf(pathAttrs, 'd');
     if (d === undefined) continue;
     const normalized = d.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
-    const startsAtOrigin = /^[Mm]\s*0(?:\.0+)?\s+0(?:\.0+)?(?:\s|$|[a-z])/i.test(normalized);
-    if (!startsAtOrigin) continue;
     const numbers = normalized.match(/-?\d*\.?\d+/g)?.map(Number) ?? [];
     if (numbers.length < 4) continue;
     const min = Math.min(...numbers);
     const max = Math.max(...numbers);
-    if (max - min >= threshold) return true;
+    if (min <= viewBoxSize * 0.1 && max >= threshold) return true;
   }
   return false;
 }
@@ -179,10 +184,10 @@ describe('batch 0 bundle manifest', () => {
   });
 
   it('packs only runtime/metadata files and never tests, internal docs, or secrets', () => {
-    if (!existsSync(join(repoRoot, 'dist/index.js')) || !existsSync(join(repoRoot, 'dist/index.d.ts'))) {
-      execFileSync('npm', ['run', 'build'], { cwd: repoRoot, encoding: 'utf8' });
-    }
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    if (!existsSync(join(repoRoot, 'dist/index.js')) || !existsSync(join(repoRoot, 'dist/index.d.ts'))) {
+      execFileSync(npm, ['run', 'build'], { cwd: repoRoot, encoding: 'utf8' });
+    }
     const output = execFileSync(npm, ['pack', '--dry-run', '--json', '--ignore-scripts'], {
       cwd: repoRoot,
       encoding: 'utf8',
@@ -325,6 +330,15 @@ describe('batch 0 dsh-doc metadata and artwork', () => {
     ).toBe(true);
     expect(
       hasFullCanvasBackground('<svg><path d="M0,0 H36 V36 H0 Z" fill="#fff"/></svg>', 36),
+    ).toBe(true);
+    expect(
+      hasFullCanvasBackground('<svg><rect width="100%" height="100%" fill="#fff"/></svg>', 36),
+    ).toBe(true);
+    expect(
+      hasFullCanvasBackground('<svg><path d="M36 0H0v36h36z" fill="#fff"/></svg>', 36),
+    ).toBe(true);
+    expect(
+      hasFullCanvasBackground('<svg><path d="M0 36H36V0H0z" fill="#fff"/></svg>', 36),
     ).toBe(true);
     expect(
       hasFullCanvasBackground(

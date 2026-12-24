@@ -56,6 +56,28 @@ describe('redactSecrets', () => {
     );
   });
 
+  it('keeps JSON payloads parseable after masking a bearer header', () => {
+    const payload = JSON.stringify({ headers: { Authorization: 'Bearer abc123' } });
+    expect(redactSecrets(payload)).toBe(
+      JSON.stringify({ headers: { Authorization: 'Bearer [REDACTED]' } }),
+    );
+    expect(JSON.parse(redactSecrets(payload))).toEqual({
+      headers: { Authorization: 'Bearer [REDACTED]' },
+    });
+  });
+
+  it('masks quoted bearer values containing spaces', () => {
+    expect(redactSecrets('Bearer "multi word token"')).toBe('Bearer [REDACTED]');
+    expect(redactSecrets("Bearer 'multi word token'")).toBe('Bearer [REDACTED]');
+  });
+
+  it('keeps escaped-quote JSON parseable and masks token portions', () => {
+    const payload = JSON.stringify({ h: 'Bearer "omnara_pat_v1_abc"' });
+    const redacted = redactSecrets(payload);
+    expect(redacted).not.toContain('omnara_pat_v1_abc');
+    expect(JSON.parse(redacted)).toEqual({ h: 'Bearer "[REDACTED]"' });
+  });
+
   it('masks registered ephemeral device codes until unregistered', () => {
     const deviceCode = 'devcode_9f8e7d6c5b4a';
     registerEphemeralSecret(deviceCode);
