@@ -10,6 +10,8 @@ import {
   startLoginFlow,
 } from './auth.js';
 import { resolveScopedClient } from './client.js';
+import { StreamHub } from './stream-hub.js';
+import type { StreamHubDeps } from './stream-hub.js';
 import type {
   AuthContext,
   AuthFlowDeps,
@@ -19,7 +21,7 @@ import type {
   LogoutResult,
 } from './auth.js';
 
-export interface OmnaraServiceDeps extends AuthFlowDeps {
+export interface OmnaraServiceDeps extends AuthFlowDeps, StreamHubDeps {
   /** Override generated per-call idempotency keys in tests. */
   generateIdempotencyKey?: () => string;
 }
@@ -32,6 +34,7 @@ export interface OmnaraServiceDeps extends AuthFlowDeps {
 export class OmnaraService {
   readonly config: Config;
   readonly loginStore: DeviceLoginStore;
+  readonly streamHub: StreamHub;
   private readonly deps: OmnaraServiceDeps;
 
   constructor(config: Config, deps: OmnaraServiceDeps = {}) {
@@ -41,6 +44,14 @@ export class OmnaraService {
     this.loginStore = new DeviceLoginStore(config.maxPendingLogins, {
       now,
       ...(deps.generateId ? { generateId: deps.generateId } : {}),
+    });
+    this.streamHub = new StreamHub(config, {
+      now,
+      ...(deps.openAgentEventStream !== undefined
+        ? { openAgentEventStream: deps.openAgentEventStream }
+        : {}),
+      ...(deps.setTimeout !== undefined ? { setTimeout: deps.setTimeout } : {}),
+      ...(deps.clearTimeout !== undefined ? { clearTimeout: deps.clearTimeout } : {}),
     });
   }
 
@@ -78,6 +89,7 @@ export class OmnaraService {
   }
 
   dispose(): void {
+    this.streamHub.dispose();
     this.loginStore.clear();
   }
 }

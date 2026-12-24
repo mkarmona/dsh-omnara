@@ -22,6 +22,7 @@ export const AIN_A = 'ain_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 export const EVT_A = 'evt_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 export const PRC_A = 'prc_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 export const AGT_X = 'agt_xxxxxxxxxxxxxxxxxxxxxxxxxx';
+export const AGT_B = 'agt_bbbbbbbbbbbbbbbbbbbbbbbbbb';
 export const AGT_Y = 'agt_yyyyyyyyyyyyyyyyyyyyyyyyyy';
 export const MCH_1 = 'mch_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 export const MCH_2 = 'mch_bbbbbbbbbbbbbbbbbbbbbbbbbb';

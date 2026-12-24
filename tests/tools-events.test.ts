@@ -1,0 +1,1416 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AgentEventStreamError } from '@omnara/sdk';
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
+import { Config } from '../src/config.js';
+import { clearEphemeralSecrets } from '../src/redact.js';
+import { registerEventTools } from '../src/tools/events.js';
+import {
+  AGT_A,
+  AGT_B,
+  AGT_X,
+  AIN_A,
+  CREATED,
+  ORG_A,
+  PAT,
+  PAT2,
+  PROJ_A,
+  UPDATED,
+  createHarness,
+  createRecordingFetch,
+  execFor,
+  expectAborted,
+  jsonResponse,
+  pathAndQuery,
+  renderText,
+  validateOutput,
+} from './helpers/omnara-tools.js';
+import type { HarnessOptions, RegisterToolsFn } from './helpers/omnara-tools.js';
+import {
+  ART_A,
+  CCP_A,
+  INT_A,
+  MCC_A,
+  TCL_A,
+  TRN_A,
+  createFakeClock,
+  createFakeOpenStream,
+  deltaFrame,
+  flush,
+  inputEvent,
+  toolCallUpdate,
+} from './helpers/stream.js';
+import type { FakeClock, FakeStreamHandle } from './helpers/stream.js';
+
+const DEFAULT_CONFIG = Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A });
+const EVT_1 = 'evt_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const EVT_2 = 'evt_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const EVT_3 = 'evt_cccccccccccccccccccccccccc';
+const TRN_B = 'trn_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const TRN_C = 'trn_cccccccccccccccccccccccccc';
+const EVT_SEQ_1 = 'evt_dddddddddddddddddddddddddd';
+const EVT_SEQ_2 = 'evt_eeeeeeeeeeeeeeeeeeeeeeeeee';
+const EVT_SEQ_3 = 'evt_ffffffffffffffffffffffffff';
+
+function rawEvent(
+  sequence: number,
+  options: {
+    id?: string;
+    eventKind?: 'agent_input' | 'model_output' | 'tool_result' | 'context_checkpoint';
+    blocks?: unknown[];
+    text?: string;
+    agentId?: string;
+    createdAt?: string;
+  } = {},
+) {
+  const base = {
+    id: options.id ?? [EVT_1, EVT_2, EVT_3, EVT_SEQ_1, EVT_SEQ_2, EVT_SEQ_3][sequence % 6] ?? EVT_1,
+    org_id: ORG_A,
+    project_id: PROJ_A,
+    agent_id: options.agentId ?? AGT_A,
+    agent_profile_id: null,
+    parent_agent_id: null,
+    root_agent_id: options.agentId ?? AGT_A,
+    turn_id: TRN_A,
+    turn_sequence: 1,
+    sequence,
+    created_at: options.createdAt ?? CREATED,
+  };
+  const kind = options.eventKind ?? 'agent_input';
+  if (kind === 'agent_input') {
+    return {
+      ...base,
+      is_opening_event: true,
+      event_kind: 'agent_input',
+      agent_input_id: AIN_A,
+      input_kind: 'content',
+      content_blocks: options.blocks ?? [{ type: 'text', text: options.text ?? `message ${sequence}` }],
+    };
+  }
+  if (kind === 'model_output') {
+    return {
+      ...base,
+      is_opening_event: false,
+      event_kind: 'model_output',
+      model_call_context_id: MCC_A,
+      stop_reason: 'end_turn',
+      content_blocks: options.blocks ?? [{ type: 'text', text: options.text ?? `model ${sequence}` }],
+    };
+  }
+  if (kind === 'tool_result') {
+    return {
+      ...base,
+      is_opening_event: false,
+      event_kind: 'tool_result',
+      tool_call_id: TCL_A,
+      outcome: 'succeeded',
+      content_blocks: options.blocks ?? [{ type: 'text', text: options.text ?? `result ${sequence}` }],
+    };
+  }
+  return {
+    ...base,
+    is_opening_event: false,
+    event_kind: 'context_checkpoint',
+    context_checkpoint_id: CCP_A,
+    summarized_through_event_sequence: sequence - 1,
+    summary: options.text ?? `summary ${sequence}`,
+  };
+}
+
+function eventsBody(
+  events: unknown[],
+  options: { nextAfter?: number; nextBefore?: number | null; hasMore?: boolean } = {},
+) {
+  return {
+    data: events,
+    next_after_sequence: options.nextAfter ?? 0,
+    next_before_sequence: options.nextBefore ?? null,
+    has_more: options.hasMore ?? false,
+  };
+}
+
+function turnBody(turnId = TRN_A, turnSequence = 1) {
+  return {
+    id: turnId,
+    agent_id: AGT_A,
+    turn_sequence: turnSequence,
+    event_count: 2,
+    opening_events: [rawEvent(1)],
+    latest_event: rawEvent(2, {
+      id: EVT_2,
+      eventKind: 'model_output',
+      text: `latest for turn ${turnSequence}`,
+    }),
+    latest_semantic_event: rawEvent(2, {
+      id: EVT_3,
+      eventKind: 'model_output',
+      text: `semantic for turn ${turnSequence}`,
+    }),
+    started_at: CREATED,
+    updated_at: UPDATED,
+  };
+}
+
+function createEventHarness(
+  options: {
+    config?: typeof DEFAULT_CONFIG;
+    fetchHandler?: (request: Request) => Response | Promise<Response>;
+    stored?: { value: string; source: string };
+    stream?: ReturnType<typeof createFakeOpenStream>;
+    clock?: FakeClock;
+  } = {},
+) {
+  const config = options.config ?? DEFAULT_CONFIG;
+  const fakeStream = options.stream ?? createFakeOpenStream();
+  const clock = options.clock ?? createFakeClock();
+  const fetchRecorder = createRecordingFetch(
+    options.fetchHandler ?? (() => jsonResponse(eventsBody([]))),
+  );
+  const deps: NonNullable<HarnessOptions['deps']> = {
+    fetch: fetchRecorder.fetchImpl,
+    openAgentEventStream: fakeStream.open as never,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+  };
+  const harness = createHarness(registerEventTools as unknown as RegisterToolsFn, {
+    config,
+    stored: options.stored ?? { value: PAT, source: 'file' },
+    deps,
+  });
+  return { harness, fakeStream, clock, fetchRecorder, config };
+}
+
+function timelineEvents(harness: ReturnType<typeof createEventHarness>['harness']): ToolDefinition {
+  const tool = harness.byName.get('omnara_read_timeline');
+  if (!tool) throw new Error('missing omnara_read_timeline');
+  return tool;
+}
+
+function watchTool(harness: ReturnType<typeof createEventHarness>['harness']): ToolDefinition {
+  const tool = harness.byName.get('omnara_watch_agent');
+  if (!tool) throw new Error('missing omnara_watch_agent');
+  return tool;
+}
+
+function waitToolOf(harness: ReturnType<typeof createEventHarness>['harness']): ToolDefinition {
+  const tool = harness.byName.get('omnara_wait_for_update');
+  if (!tool) throw new Error('missing omnara_wait_for_update');
+  return tool;
+}
+
+async function expectInvalidInput(promise: Promise<unknown>, label: string): Promise<void> {
+  let caught: unknown;
+  try {
+    await promise;
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught, label).toBeInstanceOf(Error);
+  expect(['omnara_invalid_argument', 'INVALID_ARGS'], label).toContain(
+    (caught as { code?: string }).code,
+  );
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  clearEphemeralSecrets();
+});
+
+describe('registerEventTools metadata', () => {
+  it('registers timeline, watch, and wait tools with exact names, concurrency, timeouts, and parameter docs', () => {
+    const { harness } = createEventHarness();
+    expect(harness.register).toHaveBeenCalledTimes(3);
+    expect([...harness.byName.keys()].sort()).toEqual([
+      'omnara_read_timeline',
+      'omnara_wait_for_update',
+      'omnara_watch_agent',
+    ]);
+
+    const read = timelineEvents(harness);
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+
+    expect(read.isConcurrencySafe?.({ agentId: AGT_A })).toBe(true);
+    expect(read.isConcurrencySafe?.({})).toBe(false);
+    expect(wait.isConcurrencySafe?.({ agentId: AGT_A })).toBe(true);
+    expect(wait.isConcurrencySafe?.({})).toBe(false);
+    expect(watch.isConcurrencySafe?.({ action: 'status', agentId: AGT_A })).toBe(false);
+    expect(watch.isConcurrencySafe?.({ action: 'start', agentId: AGT_A })).toBe(false);
+    expect(watch.isConcurrencySafe?.({})).toBe(false);
+
+    for (const tool of harness.tools) {
+      expect(tool.timeoutMs).toBeGreaterThan(0);
+      expect(Number.isFinite(tool.timeoutMs)).toBe(true);
+      expect(tool.description.length).toBeGreaterThan(30);
+      for (const implementationWord of [
+        'ctx.',
+        'sdk.',
+        'openAgentEventStream',
+        'StreamHub',
+        'listEvents',
+        'listTurns',
+        'listTurnEvents',
+        'OpenAgentEventStream',
+        'Last-Event-ID',
+      ]) {
+        expect(tool.description, `${tool.name} description`).not.toContain(implementationWord);
+      }
+      const properties = (tool.parameters as { properties?: Record<string, { description?: string }> })
+        .properties ?? {};
+      for (const [name, schema] of Object.entries(properties)) {
+        expect(typeof schema.description, `${tool.name}.${name} description`).toBe('string');
+        expect(schema.description?.length ?? 0).toBeGreaterThan(10);
+      }
+    }
+    expect(read.timeoutMs).toBeLessThanOrEqual(15_000);
+    expect(watch.timeoutMs).toBeLessThanOrEqual(15_000);
+    expect(wait.timeoutMs).toBeGreaterThan(30_000);
+    expect(wait.timeoutMs).toBeLessThanOrEqual(125_000);
+
+    const readProps = (read.parameters as { properties?: Record<string, { description?: string }> })
+      .properties!;
+    expect(readProps.agentId?.description).toMatch(/agent/i);
+    expect(readProps.afterSequence?.description).toMatch(/sequence|cursor/i);
+    expect(readProps.limit?.description).toMatch(/1.*50|50/);
+    expect(readProps.view?.description).toMatch(/events|turns/i);
+    const waitProps = (wait.parameters as { properties?: Record<string, { description?: string }> })
+      .properties!;
+    expect(waitProps.timeoutMs?.description).toMatch(/30,?000|30000/);
+    expect(waitProps.timeoutMs?.description).toMatch(/1.*timeout|milliseconds/i);
+    const watchProps = (watch.parameters as { properties?: Record<string, { description?: string }> })
+      .properties!;
+    expect(watchProps.action?.description).toMatch(/start/i);
+    expect(watchProps.agentId?.description).toMatch(/agent/i);
+    expect(watchProps.afterSequence?.description).toMatch(/sequence|cursor/i);
+
+    harness.dispose();
+  });
+
+  it('declares strict output schemas that reject extra secret-like fields for every tool', () => {
+    const { harness } = createEventHarness();
+    const read = timelineEvents(harness);
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+
+    const validRead = {
+      view: 'events',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [],
+      nextAfterSequence: 0,
+      nextBeforeSequence: null,
+      hasMore: false,
+      truncated: false,
+    };
+    expect(validateJsonSchemaValue(read.output.schema, validRead)).toEqual([]);
+    expect(validateJsonSchemaValue(read.output.schema, { ...validRead, secret: PAT }).length).toBeGreaterThan(0);
+    expect(validateJsonSchemaValue(read.output.schema, { ...validRead, deviceCode: 'secret' }).length).toBeGreaterThan(0);
+
+    for (const action of ['start', 'status', 'stop'] as const) {
+      const validWatch = {
+        action,
+        agentId: AGT_A,
+        status: action === 'start' ? 'started' : action === 'status' ? 'watching' : 'stopped',
+        active: action !== 'stop',
+        connectionState: action === 'status' ? 'connected' : action === 'stop' ? 'stopped' : 'connecting',
+        lastSavedSequence: 0,
+        bufferedEvents: 0,
+        deltaPreviewCount: 0,
+        needsAuthoritativeRefresh: false,
+        pendingInteraction: false,
+        activeStreams: action === 'stop' ? 0 : 1,
+        maxActiveStreams: 8,
+        idleTtlMs: 900_000,
+      };
+      expect(validateJsonSchemaValue(watch.output.schema, validWatch)).toEqual([]);
+      expect(
+        validateJsonSchemaValue(watch.output.schema, { ...validWatch, secret: PAT }).length,
+      ).toBeGreaterThan(0);
+      expect(
+        validateJsonSchemaValue(watch.output.schema, { ...validWatch, token: PAT }).length,
+      ).toBeGreaterThan(0);
+    }
+
+    const validWait = {
+      agentId: AGT_A,
+      status: 'timeout',
+      reason: 'timeout',
+      events: [],
+      nextSequence: 0,
+      lastSavedSequence: 0,
+      truncated: false,
+      watchActive: false,
+      connectionState: 'not_started',
+      needsAuthoritativeRefresh: false,
+      pendingInteraction: false,
+      waitedMs: 0,
+    };
+    expect(validateJsonSchemaValue(wait.output.schema, validWait)).toEqual([]);
+    expect(validateJsonSchemaValue(wait.output.schema, { ...validWait, secret: PAT }).length).toBeGreaterThan(0);
+    expect(validateJsonSchemaValue(wait.output.schema, { ...validWait, token: PAT }).length).toBeGreaterThan(0);
+
+    harness.dispose();
+  });
+});
+
+describe('omnara_read_timeline', () => {
+  it('reads saved events with afterSequence/limit mapping, strict output, and bounded plain-URL render', async () => {
+    const { harness, fetchRecorder, config } = createEventHarness({
+      fetchHandler: () =>
+        jsonResponse(
+          eventsBody(
+            [
+              rawEvent(1, {
+                text: `See https://app.omnara.com/approve/abc and token ${PAT}`,
+              }),
+              rawEvent(2, {
+                id: EVT_2,
+                eventKind: 'model_output',
+                blocks: [
+                  { type: 'text', text: 'model answer' },
+                  { type: 'media_ref', artifact_id: ART_A },
+                ],
+              }),
+            ],
+            { nextAfter: 2, nextBefore: 1, hasMore: true },
+          ),
+        ),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute({ agentId: AGT_A, afterSequence: 3, limit: 10 }, execFor())) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      view: 'events',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      nextAfterSequence: 2,
+      nextBeforeSequence: 1,
+      hasMore: true,
+      truncated: false,
+    });
+    const events = result.events as Array<Record<string, unknown>>;
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({
+      sequence: 1,
+      eventKind: 'agent_input',
+      agentId: AGT_A,
+      truncated: false,
+      blockCount: 1,
+    });
+    expect(events[0]?.text).toContain('https://app.omnara.com/approve/abc');
+    expect(events[0]?.text).toContain('[REDACTED]');
+    expect(events[0]?.text).not.toContain(PAT);
+    expect(events[1]).toMatchObject({
+      sequence: 2,
+      eventKind: 'model_output',
+      artifactId: ART_A,
+      truncated: false,
+      blockCount: 2,
+    });
+
+    expect(fetchRecorder.requests).toHaveLength(1);
+    const request = fetchRecorder.requests[0]!;
+    const { pathname, query } = pathAndQuery(request);
+    expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/events`);
+    expect(query.get('after_sequence')).toBe('3');
+    expect(query.get('limit')).toBe('10');
+    expect(query.get('before_sequence')).toBeNull();
+    expect(request.headers.get('authorization')).toBe(`Bearer ${PAT}`);
+
+    const rendered = renderText(tool, { agentId: AGT_A }, result, config.maxRenderTextChars);
+    expect(rendered).toContain('https://app.omnara.com/approve/abc');
+    expect(rendered).not.toContain(PAT);
+    expect(rendered).toMatch(/afterSequence 2|afterSequence: 2/);
+    expect(rendered.split('\n').every((line) => !/^\s*\|.*\|/u.test(line))).toBe(true);
+    harness.dispose();
+  });
+
+  it('reads an empty timeline cleanly and omits undefined query params', async () => {
+    const { harness, fetchRecorder, config } = createEventHarness({
+      fetchHandler: () => jsonResponse(eventsBody([], { nextAfter: 0, nextBefore: null, hasMore: false })),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute({ agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      view: 'events',
+      events: [],
+      nextAfterSequence: 0,
+      nextBeforeSequence: null,
+      hasMore: false,
+      truncated: false,
+    });
+    const request = fetchRecorder.requests[0]!;
+    const { query } = pathAndQuery(request);
+    expect(query.get('after_sequence')).toBeNull();
+    expect(query.get('before_sequence')).toBeNull();
+    expect(query.get('limit')).toBe('50');
+    const rendered = renderText(tool, { agentId: AGT_A }, result, config.maxRenderTextChars);
+    expect(rendered).toMatch(/no saved events/i);
+    harness.dispose();
+  });
+
+  it('maps backward beforeSequence pagination and maps nextBeforeSequence', async () => {
+    const { harness, fetchRecorder, config } = createEventHarness({
+      fetchHandler: () =>
+        jsonResponse(
+          eventsBody([rawEvent(4)], { nextAfter: 4, nextBefore: 3, hasMore: false }),
+        ),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, beforeSequence: 5, limit: 1 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({ nextBeforeSequence: 3, hasMore: false });
+    const { query } = pathAndQuery(fetchRecorder.requests[0]!);
+    expect(query.get('before_sequence')).toBe('5');
+    expect(query.get('after_sequence')).toBeNull();
+    const rendered = renderText(tool, { agentId: AGT_A }, result, config.maxRenderTextChars);
+    expect(rendered).toMatch(/beforeSequence 3/);
+    harness.dispose();
+  });
+
+  it('reads turns via the turns view with beforeTurnSequence pagination', async () => {
+    const { harness, fetchRecorder, config } = createEventHarness({
+      fetchHandler: () =>
+        jsonResponse({
+          data: [turnBody(TRN_A, 2)],
+          next_before_turn_sequence: 1,
+        }),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, view: 'turns', beforeTurnSequence: 3, limit: 5 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      view: 'turns',
+      events: [],
+      nextBeforeTurnSequence: 1,
+      hasMore: true,
+      truncated: false,
+    });
+    const turns = result.turns as Array<Record<string, unknown>>;
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatchObject({
+      id: TRN_A,
+      turnSequence: 2,
+      eventCount: 2,
+      openingEventCount: 1,
+    });
+    expect((turns[0]?.latestEvent as Record<string, unknown>).text).toContain('latest for turn 2');
+    expect((turns[0]?.latestSemanticEvent as Record<string, unknown>).text).toContain(
+      'semantic for turn 2',
+    );
+    const { pathname, query } = pathAndQuery(fetchRecorder.requests[0]!);
+    expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/turns`);
+    expect(query.get('before_turn_sequence')).toBe('3');
+    expect(query.get('limit')).toBe('5');
+    const rendered = renderText(tool, { agentId: AGT_A }, result, config.maxRenderTextChars);
+    expect(rendered).toContain(TRN_A);
+    expect(rendered).toMatch(/beforeTurnSequence 1/);
+    harness.dispose();
+  });
+
+  it('reads events for one turn via turn_events and maps nextBeforeSequence', async () => {
+    const { harness, fetchRecorder, config } = createEventHarness({
+      fetchHandler: () =>
+        jsonResponse({ data: [rawEvent(9, { text: 'turn event 9' })], next_before_sequence: 8 }),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, view: 'turn_events', turnId: TRN_A, beforeSequence: 10, limit: 2 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      view: 'turn_events',
+      nextBeforeSequence: 8,
+      hasMore: true,
+      truncated: false,
+    });
+    expect((result.events as Array<Record<string, unknown>>)[0]?.text).toContain('turn event 9');
+    const { pathname, query } = pathAndQuery(fetchRecorder.requests[0]!);
+    expect(pathname).toBe(
+      `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/turns/${TRN_A}/events`,
+    );
+    expect(query.get('before_sequence')).toBe('10');
+    expect(query.get('limit')).toBe('2');
+    const rendered = renderText(tool, { agentId: AGT_A }, result, config.maxRenderTextChars);
+    expect(rendered).toMatch(/beforeSequence 8/);
+    harness.dispose();
+  });
+
+  it('rejects invalid input before any credential, stream, or network call', async () => {
+    const { harness, fetchRecorder, fakeStream } = createEventHarness();
+    const tool = timelineEvents(harness);
+    const cases: Array<Record<string, unknown>> = [
+      {},
+      { agentId: '   ' },
+      { agentId: AGT_A, orgId: '  ' },
+      { agentId: AGT_A, view: 'bogus' },
+      { agentId: AGT_A, view: 'turns', turnId: TRN_A },
+      { agentId: AGT_A, view: 'turns', beforeSequence: 1 },
+      { agentId: AGT_A, view: 'turn_events' },
+      { agentId: AGT_A, view: 'turn_events', turnId: '  ' },
+      { agentId: AGT_A, view: 'turn_events', turnId: TRN_A, afterSequence: 1 },
+      { agentId: AGT_A, view: 'events', turnId: TRN_A },
+      { agentId: AGT_A, view: 'events', beforeTurnSequence: 1 },
+      { agentId: AGT_A, afterSequence: -1 },
+      { agentId: AGT_A, afterSequence: 1.5 },
+      { agentId: AGT_A, beforeSequence: -2 },
+      { agentId: AGT_A, afterSequence: 1, beforeSequence: 2 },
+      { agentId: AGT_A, limit: 0 },
+      { agentId: AGT_A, limit: 51 },
+      { agentId: AGT_A, limit: 1.5 },
+    ];
+    for (const args of cases) {
+      await expectInvalidInput(tool.execute(args, execFor()), JSON.stringify(args));
+    }
+    expect(fetchRecorder.spy).not.toHaveBeenCalled();
+    expect(fakeStream.open).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    harness.dispose();
+  });
+
+  it('enforces maxEventsPerRead defensively and via limit validation', async () => {
+    const config = Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxEventsPerRead: 2 });
+    const { harness, fetchRecorder } = createEventHarness({
+      config,
+      fetchHandler: () =>
+        jsonResponse(
+          eventsBody(
+            [rawEvent(1), rawEvent(2), rawEvent(3), rawEvent(4)],
+            { nextAfter: 4, nextBefore: null, hasMore: true },
+          ),
+        ),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute({ agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result.events).toHaveLength(2);
+    expect(result.truncated).toBe(true);
+    expect(pathAndQuery(fetchRecorder.requests[0]!).query.get('limit')).toBe('2');
+    await expect(tool.execute({ agentId: AGT_A, limit: 3 }, execFor())).rejects.toMatchObject({
+      code: 'omnara_invalid_argument',
+    });
+    expect(fetchRecorder.requests).toHaveLength(1);
+    harness.dispose();
+  });
+
+  it('truncates oversized event text by UTF-8 bytes and preserves artifact_id pointers', async () => {
+    const config = Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxEventTextBytes: 32 });
+    const { harness } = createEventHarness({
+      config,
+      fetchHandler: () =>
+        jsonResponse(
+          eventsBody([
+            rawEvent(1, {
+              eventKind: 'model_output',
+              blocks: [
+                { type: 'text', text: `prefix-${'é'.repeat(200)}` },
+                { type: 'media_ref', artifact_id: ART_A },
+              ],
+            }),
+          ], { nextAfter: 1 }),
+        ),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute({ agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    validateOutput(tool, result);
+    const event = (result.events as Array<Record<string, unknown>>)[0]!;
+    expect(event.truncated).toBe(true);
+    expect(Buffer.byteLength(event.text as string, 'utf8')).toBeLessThanOrEqual(32);
+    expect(event.artifactId).toBe(ART_A);
+    expect(result.truncated).toBe(true);
+    const rendered = renderText(tool, { agentId: AGT_A }, result, config.maxRenderTextChars);
+    expect(rendered).toMatch(/truncated/i);
+    harness.dispose();
+  });
+
+  it('caps canonical JSON by maxResponseBytes with clean truncated flags and a non-skipping cursor', async () => {
+    const config = Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxResponseBytes: 900, maxEventsPerRead: 20 });
+    const rawEvents = Array.from({ length: 8 }, (_, index) =>
+      rawEvent(index + 1, { text: `event-${index + 1}-${'z'.repeat(140)}` }),
+    );
+    const { harness, config: harnessConfig } = createEventHarness({
+      config,
+      fetchHandler: () => jsonResponse(eventsBody(rawEvents, { nextAfter: 8, hasMore: true })),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute({ agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result.truncated).toBe(true);
+    const events = result.events as Array<Record<string, unknown>>;
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.length).toBeLessThan(8);
+    expect(result.nextAfterSequence).toBe(events.at(-1)?.sequence);
+    expect(result.hasMore).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(
+      harnessConfig.maxResponseBytes,
+    );
+    const rendered = renderText(tool, { agentId: AGT_A }, result, harnessConfig.maxRenderTextChars);
+    expect(rendered).toMatch(/truncated/i);
+    harness.dispose();
+  });
+
+  it('normalizes and redacts upstream errors and resolves credentials per call', async () => {
+    let call = 0;
+    const { harness, fetchRecorder } = createEventHarness({
+      fetchHandler: () => {
+        call += 1;
+        if (call === 1) {
+          return jsonResponse(
+            { error: `unauthorized for Bearer ${PAT}`, code: 'unauthorized' },
+            401,
+          );
+        }
+        return jsonResponse(eventsBody([], { nextAfter: 0 }));
+      },
+    });
+    const tool = timelineEvents(harness);
+    let caught: unknown;
+    try {
+      await tool.execute({ agentId: AGT_A }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    const message = (caught as Error).message;
+    expect(message).toContain('[REDACTED]');
+    expect(message).not.toContain(PAT);
+    expect((caught as Error & { status?: number }).status).toBe(401);
+
+    harness.fake.setStored({ value: PAT2, source: 'file' });
+    await tool.execute({ agentId: AGT_A }, execFor());
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(2);
+    expect(fetchRecorder.requests[0]!.headers.get('authorization')).toBe(`Bearer ${PAT}`);
+    expect(fetchRecorder.requests[1]!.headers.get('authorization')).toBe(`Bearer ${PAT2}`);
+    harness.dispose();
+  });
+
+  it('honors exec.signal for pre-aborted and in-flight reads', async () => {
+    const pre = createEventHarness();
+    const preTool = timelineEvents(pre.harness);
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      preTool.execute({ agentId: AGT_A }, execFor(preAborted.signal)),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(pre.fetchRecorder.spy).not.toHaveBeenCalled();
+    expect(pre.harness.fake.spies.resolve).not.toHaveBeenCalled();
+    pre.harness.dispose();
+
+    const pendingFetch = createRecordingFetch(
+      (request) =>
+        new Promise<Response>((_resolve, reject) => {
+          request.signal.addEventListener(
+            'abort',
+            () => {
+              const error = new Error('aborted');
+              error.name = 'AbortError';
+              reject(error);
+            },
+            { once: true },
+          );
+        }),
+    );
+    const clock = createFakeClock();
+    const harness = createHarness(registerEventTools as unknown as RegisterToolsFn, {
+      config: DEFAULT_CONFIG,
+      stored: { value: PAT, source: 'file' },
+      deps: { fetch: pendingFetch.fetchImpl, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout },
+    });
+    const tool = timelineEvents(harness);
+    const controller = new AbortController();
+    const promise = tool.execute({ agentId: AGT_A }, execFor(controller.signal));
+    await flush();
+    expect(pendingFetch.requests.length).toBe(1);
+    expect(pendingFetch.requests[0]!.signal.aborted).toBe(false);
+    controller.abort();
+    await expectAborted(promise, 'omnara_read_timeline');
+    expect(pendingFetch.requests[0]!.signal.aborted).toBe(true);
+    harness.dispose();
+  });
+
+  it('resolves the organization through configured defaults or the sole visible organization', async () => {
+    const { harness, fetchRecorder } = createEventHarness({
+      config: Config({ defaultProjectId: PROJ_A }),
+      fetchHandler: (request) => {
+        const { pathname } = pathAndQuery(request);
+        if (pathname.endsWith('/me')) {
+          return jsonResponse({
+            user: { id: 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa', email: 'a@example.test', display_name: 'A' },
+            orgs: [{ id: ORG_A, name: 'Org', role: 'owner', created_at: CREATED }],
+          });
+        }
+        return jsonResponse(eventsBody([], { nextAfter: 0 }));
+      },
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute({ agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    expect(result.orgId).toBe(ORG_A);
+    expect(fetchRecorder.requests.map((request) => pathAndQuery(request).pathname)).toEqual([
+      '/v1/me',
+      `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/events`,
+    ]);
+    harness.dispose();
+  });
+});
+
+describe('omnara_watch_agent', () => {
+  it('starts a watch with a fresh client credential, resume cursor, and bounded render', async () => {
+    const { harness, fakeStream, clock, config } = createEventHarness();
+    const tool = watchTool(harness);
+    const result = (await tool.execute(
+      { action: 'start', agentId: AGT_A, afterSequence: 7 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'start',
+      agentId: AGT_A,
+      status: 'started',
+      active: true,
+      connectionState: 'connecting',
+      lastSavedSequence: 7,
+      bufferedEvents: 0,
+      deltaPreviewCount: 0,
+      needsAuthoritativeRefresh: false,
+      pendingInteraction: false,
+      activeStreams: 1,
+      maxActiveStreams: config.maxActiveStreams,
+      idleTtlMs: config.streamIdleTtlMs,
+    });
+    expect(fakeStream.open).toHaveBeenCalledTimes(1);
+    expect(fakeStream.stream().options.path).toEqual({
+      orgID: ORG_A,
+      projectID: PROJ_A,
+      agentID: AGT_A,
+    });
+    expect(fakeStream.stream().options.query).toEqual({ stream_deltas: true, after_sequence: 7 });
+    expect(fakeStream.stream().options.headers).toEqual({ 'Last-Event-ID': 7 });
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+    expect(clock.pending()).toBe(1);
+    const rendered = renderText(tool, { action: 'start', agentId: AGT_A }, result, config.maxRenderTextChars);
+    expect(rendered).toMatch(/watch started/i);
+    expect(rendered).toContain(AGT_A);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('reports status and stop without network calls, and is idempotent on duplicate starts', async () => {
+    const { harness, fakeStream, fetchRecorder, clock } = createEventHarness();
+    const tool = watchTool(harness);
+
+    const idle = (await tool.execute({ action: 'status', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    validateOutput(tool, idle);
+    expect(idle).toMatchObject({
+      action: 'status',
+      status: 'not_watched',
+      active: false,
+      connectionState: 'not_started',
+      activeStreams: 0,
+    });
+
+    const started = (await tool.execute({ action: 'start', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    expect(started).toMatchObject({ status: 'started', activeStreams: 1 });
+    const again = (await tool.execute({ action: 'start', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    expect(again).toMatchObject({ status: 'already_active', active: true, activeStreams: 1 });
+    expect(fakeStream.open).toHaveBeenCalledTimes(1);
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+
+    fakeStream.stream().emitConnection({ state: 'connected', reconnected: false });
+    fakeStream.stream().push(inputEvent(1));
+    await flush();
+    const watching = (await tool.execute({ action: 'status', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    validateOutput(tool, watching);
+    expect(watching).toMatchObject({
+      action: 'status',
+      status: 'watching',
+      active: true,
+      connectionState: 'connected',
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+    });
+
+    const stopped = (await tool.execute({ action: 'stop', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    validateOutput(tool, stopped);
+    expect(stopped).toMatchObject({
+      action: 'stop',
+      status: 'stopped',
+      active: false,
+      activeStreams: 0,
+    });
+    expect(fakeStream.stream().aborted).toBe(true);
+    expect(clock.pending()).toBe(0);
+    const stoppedAgain = (await tool.execute({ action: 'stop', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    expect(stoppedAgain).toMatchObject({ status: 'not_active', active: false });
+    expect(fetchRecorder.spy).not.toHaveBeenCalled();
+    harness.dispose();
+  });
+
+  it('rejects invalid arguments before any credential, stream, or network call', async () => {
+    const { harness, fakeStream, fetchRecorder } = createEventHarness();
+    const tool = watchTool(harness);
+    const cases: Array<Record<string, unknown>> = [
+      {},
+      { action: 'start' },
+      { action: 'start', agentId: '   ' },
+      { action: 'start', agentId: AGT_A, orgId: '  ' },
+      { action: 'start', agentId: AGT_A, projectId: '  ' },
+      { action: 'bogus', agentId: AGT_A },
+      { action: 'status', agentId: '' },
+      { action: 'stop' },
+      { action: 'start', agentId: AGT_A, afterSequence: -1 },
+      { action: 'start', agentId: AGT_A, afterSequence: 1.5 },
+      { action: 'status', agentId: AGT_A, afterSequence: 2 },
+      { action: 'stop', agentId: AGT_A, afterSequence: 2 },
+    ];
+    for (const args of cases) {
+      await expectInvalidInput(tool.execute(args, execFor()), JSON.stringify(args));
+    }
+    expect(fetchRecorder.spy).not.toHaveBeenCalled();
+    expect(fakeStream.open).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    harness.dispose();
+  });
+
+  it('rejects a start over maxActiveStreams with an actionable stop hint and redacted message', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxActiveStreams: 1,
+    });
+    const { harness, fakeStream, fetchRecorder } = createEventHarness({ config });
+    const tool = watchTool(harness);
+    await tool.execute({ action: 'start', agentId: AGT_A }, execFor());
+    let caught: unknown;
+    try {
+      await tool.execute({ action: 'start', agentId: AGT_B }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    const message = (caught as Error).message;
+    expect(message).toMatch(/maximum of 1 active streams/i);
+    expect(message).toContain('omnara_watch_agent');
+    expect(message).toContain('stop');
+    expect(message).toContain(AGT_A);
+    expect(message).not.toContain(PAT);
+    expect((caught as Error & { code?: string }).code).toBe('omnara_stream_limit');
+    expect(fakeStream.open).toHaveBeenCalledTimes(1);
+    expect(fetchRecorder.spy).not.toHaveBeenCalled();
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('surfaces a redacted stream error in status and stops the watch cleanly', async () => {
+    const { harness, fakeStream, clock, config } = createEventHarness();
+    const tool = watchTool(harness);
+    await tool.execute({ action: 'start', agentId: AGT_A }, execFor());
+    fakeStream
+      .stream()
+      .fail(
+        new AgentEventStreamError({
+          kind: 'http',
+          message: `upstream said Bearer ${PAT}`,
+          status: 403,
+          code: 'forbidden',
+        }),
+      );
+    await flush();
+    const status = (await tool.execute({ action: 'status', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    validateOutput(tool, status);
+    expect(status).toMatchObject({
+      action: 'status',
+      status: 'not_watched',
+      active: false,
+      connectionState: 'error',
+      needsAuthoritativeRefresh: true,
+    });
+    expect(String(status.lastError)).toContain('[REDACTED]');
+    expect(String(status.lastError)).not.toContain(PAT);
+    expect(clock.pending()).toBe(0);
+    const rendered = renderText(tool, { action: 'status', agentId: AGT_A }, status, config.maxRenderTextChars);
+    expect(rendered).not.toContain(PAT);
+    harness.dispose();
+  });
+
+  it('starts watches with independent streams and aborts only on service dispose', async () => {
+    const config = Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxActiveStreams: 4 });
+    const { harness, fakeStream, clock, fetchRecorder } = createEventHarness({ config });
+    const tool = watchTool(harness);
+    await tool.execute({ action: 'start', agentId: AGT_A }, execFor());
+    await tool.execute({ action: 'start', agentId: AGT_B }, execFor());
+    expect(fakeStream.open).toHaveBeenCalledTimes(2);
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(2);
+    expect(clock.pending()).toBe(2);
+    const statusA = (await tool.execute({ action: 'status', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    expect(statusA.activeStreams).toBe(2);
+    harness.service.dispose();
+    expect(fakeStream.stream(0).aborted).toBe(true);
+    expect(fakeStream.stream(1).aborted).toBe(true);
+    expect(clock.pending()).toBe(0);
+    await flush();
+    const after = (await tool.execute({ action: 'status', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    expect(after).toMatchObject({ active: false, connectionState: 'not_started', activeStreams: 0 });
+    expect(fetchRecorder.spy).not.toHaveBeenCalled();
+    harness.dispose();
+  });
+
+  it('forwards exec.signal to the scope resolution request when no org default is configured', async () => {
+    const pendingFetch = createRecordingFetch(
+      (request) =>
+        new Promise<Response>((_resolve, reject) => {
+          request.signal.addEventListener(
+            'abort',
+            () => {
+              const error = new Error('aborted');
+              error.name = 'AbortError';
+              reject(error);
+            },
+            { once: true },
+          );
+        }),
+    );
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const harness = createHarness(registerEventTools as unknown as RegisterToolsFn, {
+      config: Config({ defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'file' },
+      deps: {
+        fetch: pendingFetch.fetchImpl,
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+      },
+    });
+    const tool = watchTool(harness);
+    const controller = new AbortController();
+    const promise = tool.execute({ action: 'start', agentId: AGT_A }, execFor(controller.signal));
+    await flush();
+    expect(pendingFetch.requests).toHaveLength(1);
+    expect(pathAndQuery(pendingFetch.requests[0]!).pathname).toBe('/v1/me');
+    controller.abort();
+    await expectAborted(promise, 'omnara_watch_agent');
+    expect(pendingFetch.requests[0]!.signal.aborted).toBe(true);
+    expect(fakeStream.open).not.toHaveBeenCalled();
+    harness.dispose();
+  });
+});
+
+describe('omnara_wait_for_update', () => {
+  it('wakes immediately on a new saved event and renders bounded output with a next cursor', async () => {
+    const { harness, fakeStream, config } = createEventHarness();
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    const waitPromise = wait.execute(
+      { agentId: AGT_A, afterSequence: 0, timeoutMs: 5_000 },
+      execFor(),
+    ) as Promise<Record<string, unknown>>;
+    await flush();
+    fakeStream.stream().push(inputEvent(1, 'hello from saved event'));
+    const result = await waitPromise;
+    validateOutput(wait, result);
+    expect(result).toMatchObject({
+      agentId: AGT_A,
+      status: 'update',
+      reason: 'saved_event',
+      nextSequence: 1,
+      lastSavedSequence: 1,
+      truncated: false,
+      watchActive: true,
+    });
+    const events = result.events as Array<Record<string, unknown>>;
+    expect(events.map((event) => event.sequence)).toEqual([1]);
+    expect(events[0]?.text).toContain('hello from saved event');
+    const rendered = renderText(wait, { agentId: AGT_A }, result, config.maxRenderTextChars);
+    expect(rendered).toContain('hello from saved event');
+    expect(rendered).toMatch(/nextSequence|next cursor/i);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('wakes on interaction_update and tool_call_update frames with actionable refresh flags', async () => {
+    const { harness, fakeStream, config } = createEventHarness();
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+
+    const first = wait.execute(
+      { agentId: AGT_A, timeoutMs: 5_000 },
+      execFor(),
+    ) as Promise<Record<string, unknown>>;
+    await flush();
+    fakeStream.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    const firstResult = await first;
+    validateOutput(wait, firstResult);
+    expect(firstResult).toMatchObject({
+      status: 'update',
+      reason: 'interaction_update',
+      events: [],
+      nextSequence: 0,
+      pendingInteraction: true,
+      needsAuthoritativeRefresh: true,
+      watchActive: true,
+    });
+    const firstRender = renderText(wait, { agentId: AGT_A }, firstResult, config.maxRenderTextChars);
+    expect(firstRender).toMatch(/interaction/i);
+    expect(firstRender).toMatch(/omnara_read_timeline|authoritative/i);
+
+    const second = wait.execute(
+      { agentId: AGT_A, timeoutMs: 5_000 },
+      execFor(),
+    ) as Promise<Record<string, unknown>>;
+    await flush();
+    fakeStream.stream().push(toolCallUpdate('running'));
+    const secondResult = await second;
+    expect(secondResult).toMatchObject({
+      status: 'update',
+      reason: 'tool_call_update',
+      pendingInteraction: true,
+      needsAuthoritativeRefresh: true,
+    });
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('settles on a bounded timeout without killing the watch and validates timeoutMs bounds', async () => {
+    const { harness, fakeStream, clock } = createEventHarness();
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+
+    const promise = wait.execute(
+      { agentId: AGT_A, afterSequence: 2, timeoutMs: 400 },
+      execFor(),
+    ) as Promise<Record<string, unknown>>;
+    await flush();
+    clock.advance(399);
+    await flush();
+    clock.advance(1);
+    const result = await promise;
+    validateOutput(wait, result);
+    expect(result).toMatchObject({
+      agentId: AGT_A,
+      status: 'timeout',
+      reason: 'timeout',
+      events: [],
+      nextSequence: 2,
+      watchActive: true,
+      waitedMs: 400,
+    });
+    expect(fakeStream.stream().aborted).toBe(false);
+    expect(clock.pending()).toBe(1);
+
+    for (const timeoutMs of [0, -1, 1.5, 30_001]) {
+      await expectInvalidInput(
+        wait.execute({ agentId: AGT_A, timeoutMs }, execFor()),
+        `timeoutMs ${timeoutMs}`,
+      );
+    }
+    await expectInvalidInput(
+      wait.execute({ agentId: AGT_A, afterSequence: -1 }, execFor()),
+      'afterSequence -1',
+    );
+    await expectInvalidInput(wait.execute({}, execFor()), 'missing agentId');
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('accepts the hard 120s cap when defaultWaitTimeoutMs is 120000 and rejects above it', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      defaultWaitTimeoutMs: 120_000,
+    });
+    const { harness, fakeStream, clock } = createEventHarness({ config });
+    const wait = waitToolOf(harness);
+    expect(wait.timeoutMs).toBe(125_000);
+    const watch = watchTool(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    await expect(
+      wait.execute({ agentId: AGT_A, timeoutMs: 120_001 }, execFor()),
+    ).rejects.toMatchObject({ code: 'omnara_invalid_argument' });
+    const promise = wait.execute(
+      { agentId: AGT_A, timeoutMs: 120_000 },
+      execFor(),
+    ) as Promise<Record<string, unknown>>;
+    await flush();
+    fakeStream.stream().push(inputEvent(1));
+    const result = await promise;
+    expect(result.status).toBe('update');
+    expect(clock.pending()).toBe(1);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('aborts a wait promptly without killing the shared watch, then recovers via read_timeline', async () => {
+    const { harness, fakeStream, clock, fetchRecorder } = createEventHarness({
+      fetchHandler: (request) => {
+        const { query } = pathAndQuery(request);
+        const after = Number(query.get('after_sequence') ?? '0');
+        const events = after < 2 ? [rawEvent(2, { text: 'durable event 2' })] : [];
+        return jsonResponse(eventsBody(events, { nextAfter: 2 }));
+      },
+    });
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    const timeline = timelineEvents(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+
+    const controller = new AbortController();
+    const promise = wait.execute(
+      { agentId: AGT_A, afterSequence: 1, timeoutMs: 30_000 },
+      execFor(controller.signal),
+    );
+    await flush();
+    expect(clock.pending()).toBe(2);
+    clock.advance(1_000);
+    controller.abort();
+    await expectAborted(promise, 'omnara_wait_for_update');
+    expect(clock.pending()).toBe(1);
+    expect(fakeStream.stream().aborted).toBe(false);
+    expect(fakeStream.stream().options.signal?.aborted).toBe(false);
+    const status = (await watch.execute({ action: 'status', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    expect(status).toMatchObject({ active: true });
+
+    const live = wait.execute(
+      { agentId: AGT_A, afterSequence: 1, timeoutMs: 30_000 },
+      execFor(),
+    ) as Promise<Record<string, unknown>>;
+    await flush();
+    fakeStream.stream().push(inputEvent(2, 'live event 2'));
+    const liveResult = await live;
+    expect(liveResult).toMatchObject({ status: 'update', nextSequence: 2 });
+
+    const recovered = (await timeline.execute(
+      { agentId: AGT_A, afterSequence: 1 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(timeline, recovered);
+    expect(recovered.events).toHaveLength(1);
+    expect((recovered.events as Array<Record<string, unknown>>)[0]).toMatchObject({
+      sequence: 2,
+      text: 'durable event 2',
+    });
+    expect(pathAndQuery(fetchRecorder.requests[0]!).query.get('after_sequence')).toBe('1');
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('returns promptly as not_watching when no watch is active, without credentials or network', async () => {
+    const { harness, fetchRecorder, clock } = createEventHarness();
+    const wait = waitToolOf(harness);
+    const result = (await wait.execute(
+      { agentId: AGT_X, timeoutMs: 10_000 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(wait, result);
+    expect(result).toMatchObject({
+      agentId: AGT_X,
+      status: 'timeout',
+      reason: 'not_watching',
+      events: [],
+      watchActive: false,
+      connectionState: 'not_started',
+      waitedMs: 0,
+    });
+    expect(clock.pending()).toBe(0);
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    expect(fetchRecorder.spy).not.toHaveBeenCalled();
+    const rendered = renderText(wait, { agentId: AGT_X }, result, DEFAULT_CONFIG.maxRenderTextChars);
+    expect(rendered).toMatch(/omnara_watch_agent|omnara_read_timeline/);
+    harness.dispose();
+  });
+
+  it('settles pending waits when the service is disposed', async () => {
+    const { harness, fakeStream, clock } = createEventHarness();
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    const promise = wait.execute(
+      { agentId: AGT_A, timeoutMs: 30_000 },
+      execFor(),
+    ) as Promise<Record<string, unknown>>;
+    await flush();
+    expect(clock.pending()).toBe(2);
+    harness.service.dispose();
+    const result = await promise;
+    expect(result).toMatchObject({
+      status: 'timeout',
+      reason: 'watch_stopped',
+      events: [],
+      watchActive: false,
+      waitedMs: 0,
+    });
+    expect(fakeStream.stream().aborted).toBe(true);
+    expect(clock.pending()).toBe(0);
+    harness.dispose();
+  });
+
+  it('caps wait results by maxEventTextBytes and maxResponseBytes with clean truncation flags', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxEventTextBytes: 48,
+      maxResponseBytes: 800,
+      maxEventsPerRead: 20,
+    });
+    const { harness, fakeStream, config: harnessConfig } = createEventHarness({ config });
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    for (let sequence = 1; sequence <= 6; sequence += 1) {
+      fakeStream.stream().push(
+        inputEvent(sequence, `${'q'.repeat(200)} token ${PAT}`),
+      );
+    }
+    await flush();
+    const result = (await wait.execute(
+      { agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(wait, result);
+    expect(result.status).toBe('update');
+    expect(result.truncated).toBe(true);
+    const events = result.events as Array<Record<string, unknown>>;
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.length).toBeLessThan(6);
+    for (const event of events) {
+      expect(event.truncated).toBe(true);
+      expect(Buffer.byteLength(event.text as string, 'utf8')).toBeLessThanOrEqual(48);
+      expect(String(event.text)).not.toContain(PAT);
+    }
+    expect(result.nextSequence).toBe(events.at(-1)?.sequence);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(
+      harnessConfig.maxResponseBytes,
+    );
+    const rendered = renderText(wait, { agentId: AGT_A }, result, harnessConfig.maxRenderTextChars);
+    expect(rendered).not.toContain(PAT);
+    expect(rendered).toMatch(/truncated/i);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('does not wake on delta previews and reports reconnect wakeups with authoritative refresh', async () => {
+    const { harness, fakeStream, clock } = createEventHarness();
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+
+    const pending = wait.execute(
+      { agentId: AGT_A, timeoutMs: 300 },
+      execFor(),
+    ) as Promise<Record<string, unknown>>;
+    await flush();
+    fakeStream.stream().push(deltaFrame(1, 'ephemeral preview'));
+    await flush();
+    clock.advance(300);
+    const timedOut = await pending;
+    expect(timedOut).toMatchObject({ status: 'timeout', reason: 'timeout' });
+
+    const reconnecting = wait.execute(
+      { agentId: AGT_A, timeoutMs: 5_000 },
+      execFor(),
+    ) as Promise<Record<string, unknown>>;
+    await flush();
+    fakeStream.stream().emitConnection({
+      state: 'reconnecting',
+      attempt: 1,
+      delayMs: 50,
+      error: new AgentEventStreamError({ kind: 'transport', message: 'lost' }),
+    });
+    fakeStream.stream().emitConnection({ state: 'connected', reconnected: true });
+    const result = await reconnecting;
+    validateOutput(wait, result);
+    expect(result).toMatchObject({
+      status: 'update',
+      reason: 'reconnected',
+      events: [],
+      needsAuthoritativeRefresh: true,
+      watchActive: true,
+      connectionState: 'connected',
+    });
+    const status = (await watch.execute({ action: 'status', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    expect(status).toMatchObject({
+      deltaPreviewCount: 0,
+      needsAuthoritativeRefresh: true,
+      connectionState: 'connected',
+    });
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('prefers saved events over an earlier tool update when resolving immediately', async () => {
+    const { harness, fakeStream } = createEventHarness();
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    fakeStream.stream().push(toolCallUpdate('running'));
+    fakeStream.stream().push(inputEvent(1, 'saved first'));
+    await flush();
+    const result = (await wait.execute(
+      { agentId: AGT_A, afterSequence: 0, timeoutMs: 5_000 },
+      execFor(),
+    )) as Record<string, unknown>;
+    expect(result.status).toBe('update');
+    expect(result.reason).toBe('saved_event');
+    expect((result.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([1]);
+    expect(result.needsAuthoritativeRefresh).toBe(true);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('rejects extra secret fields from contrived upstream event payloads', () => {
+    const { harness } = createEventHarness();
+    const wait = waitToolOf(harness);
+    const valid = {
+      agentId: AGT_A,
+      status: 'update',
+      reason: 'saved_event',
+      events: [
+        {
+          id: EVT_1,
+          sequence: 1,
+          eventKind: 'agent_input',
+          agentId: AGT_A,
+          createdAt: CREATED,
+          text: 'hello',
+          truncated: false,
+          blockCount: 1,
+        },
+      ],
+      nextSequence: 1,
+      lastSavedSequence: 1,
+      truncated: false,
+      watchActive: true,
+      connectionState: 'connected',
+      needsAuthoritativeRefresh: false,
+      pendingInteraction: false,
+      waitedMs: 12,
+    };
+    expect(validateJsonSchemaValue(wait.output.schema, valid)).toEqual([]);
+    const injected = {
+      ...valid,
+      events: [{ ...valid.events[0], secret: PAT }],
+    };
+    expect(validateJsonSchemaValue(wait.output.schema, injected).length).toBeGreaterThan(0);
+    harness.dispose();
+  });
+});
