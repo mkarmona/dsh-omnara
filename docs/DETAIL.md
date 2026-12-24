@@ -1,1 +1,1 @@
-![Illustration of an agent conversation](preview.svg)
+![Illustration of an agent conversation and live watch timeline](preview.svg)

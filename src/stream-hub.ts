@@ -1,0 +1,806 @@
+import { openAgentEventStream } from '@omnara/sdk';
+import type {
+  AgentEventStreamConnectionState,
+  AgentEventStreamFrame,
+  OmnaraClient,
+} from '@omnara/sdk';
+import type { Config } from './config.js';
+import {
+  MAX_DELTA_PREVIEW_BYTES,
+  appendDeltaPreview,
+  canonicalJson,
+  jsonByteLength,
+  projectAgentEvent,
+  projectBlocks,
+  truncateToBytes,
+  utf8ByteLength,
+} from './event-projection.js';
+import type {
+  DeltaPreviewBuffer,
+  EventKind,
+  TimelineEvent,
+} from './event-projection.js';
+import { redactSecrets } from './redact.js';
+import { shortenEventText, trimToBudget } from './response-budget.js';
+
+export {
+  EVENT_KINDS,
+  MAX_DELTA_PREVIEW_BYTES,
+  appendDeltaPreview,
+  canonicalJson,
+  jsonByteLength,
+  projectAgentEvent,
+  projectBlocks,
+  truncateToBytes,
+  utf8ByteLength,
+} from './event-projection.js';
+export type { DeltaPreviewBuffer, EventKind, TimelineEvent } from './event-projection.js';
+
+export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'stopped' | 'error';
+export type StatusConnectionState = ConnectionState | 'not_started';
+
+export const MAX_WAIT_TIMEOUT_MS = 120_000;
+
+/** Result of a bounded StreamHub wait. */
+export interface WaitResult {
+  agentId: string;
+  status: 'update' | 'timeout';
+  reason:
+    | 'saved_event'
+    | 'tool_call_update'
+    | 'interaction_update'
+    | 'reconnected'
+    | 'timeout'
+    | 'watch_stopped'
+    | 'stream_error'
+    | 'not_watching';
+  events: TimelineEvent[];
+  nextSequence: number;
+  lastSavedSequence: number;
+  truncated: boolean;
+  watchActive: boolean;
+  connectionState: StatusConnectionState;
+  needsAuthoritativeRefresh: boolean;
+  pendingInteraction: boolean;
+  waitedMs: number;
+}
+
+export interface AgentStreamStatus {
+  agentId: string;
+  orgId?: string;
+  projectId?: string;
+  active: boolean;
+  connectionState: StatusConnectionState;
+  lastSavedSequence: number;
+  bufferedEvents: number;
+  deltaPreviewCount: number;
+  needsAuthoritativeRefresh: boolean;
+  pendingInteraction: boolean;
+  lastActivityAt?: string;
+  lastError?: string;
+  activeStreams: number;
+  maxActiveStreams: number;
+  idleTtlMs: number;
+}
+
+export interface StartWatchResult {
+  alreadyActive: boolean;
+  status: AgentStreamStatus;
+}
+
+export interface StopWatchResult {
+  stopped: boolean;
+  status: AgentStreamStatus;
+}
+
+/** Typed refusal when maxActiveStreams would be exceeded. */
+export class OmnaraStreamLimitError extends Error {
+  readonly code = 'omnara_stream_limit';
+
+  constructor(message: string) {
+    super(redactSecrets(message));
+    this.name = 'OmnaraStreamLimitError';
+  }
+}
+
+export interface OpenEventStreamOptions {
+  client: OmnaraClient;
+  path: { orgID: string; projectID: string; agentID: string };
+  query?: { after_sequence?: number; stream_deltas?: boolean };
+  headers?: { 'Last-Event-ID'?: number };
+  signal?: AbortSignal;
+  onConnectionStateChange?: (state: AgentEventStreamConnectionState) => void;
+}
+
+export type OpenEventStreamFn = (
+  options: OpenEventStreamOptions,
+) => AsyncGenerator<AgentEventStreamFrame>;
+
+export interface StreamHubTimers {
+  setTimeout?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimeout?: (handle: ReturnType<typeof setTimeout>) => void;
+}
+
+export interface StreamHubDeps extends StreamHubTimers {
+  openAgentEventStream?: OpenEventStreamFn;
+  now?: () => number;
+}
+
+export type StreamHubConfig = Pick<
+  Config,
+  | 'maxEventsPerRead'
+  | 'maxEventTextBytes'
+  | 'maxResponseBytes'
+  | 'maxActiveStreams'
+  | 'streamIdleTtlMs'
+  | 'defaultWaitTimeoutMs'
+>;
+
+interface DeltaPreview extends DeltaPreviewBuffer {
+  seq: number;
+}
+
+interface Waiter {
+  cursor: number;
+  settled: boolean;
+  wake: (reason: WaitResult['reason']) => void;
+}
+
+interface RetainedState {
+  lastSavedSequence: number;
+  events: TimelineEvent[];
+  droppedBeforeSequence: number;
+  needsAuthoritativeRefresh: boolean;
+}
+
+interface StreamState {
+  agentId: string;
+  orgId: string;
+  projectId: string;
+  lastSavedSequence: number;
+  connectionState: ConnectionState;
+  deltaPreviews: Map<string, DeltaPreview>;
+  events: TimelineEvent[];
+  droppedBeforeSequence: number;
+  needsAuthoritativeRefresh: boolean;
+  pendingInteractionFlag: boolean;
+  openInteractionIds: Set<string>;
+  lastActivityAt: number;
+  lastError?: string;
+  abortController?: AbortController;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  subscribers: Set<Waiter>;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * In-process per-agent SSE hub. Constructing it opens no streams and no
+ * timers; a watch only starts on an explicit startWatch call and every timer,
+ * listener, and AbortController is cleared on stop, eviction, or dispose.
+ */
+export class StreamHub {
+  private readonly config: StreamHubConfig;
+  private readonly states = new Map<string, StreamState>();
+  /** Durable cursor/ring/refresh snapshots retained after a watch stops so a restart never gaps. */
+  private readonly retained = new Map<string, RetainedState>();
+  private readonly openStream: OpenEventStreamFn;
+  private readonly now: () => number;
+  private readonly scheduleTimeout: NonNullable<StreamHubTimers['setTimeout']>;
+  private readonly cancelTimeout: NonNullable<StreamHubTimers['clearTimeout']>;
+
+  constructor(config: StreamHubConfig, deps: StreamHubDeps = {}) {
+    this.config = config;
+    this.openStream = deps.openAgentEventStream ?? openAgentEventStream;
+    this.now = deps.now ?? Date.now;
+    this.scheduleTimeout =
+      deps.setTimeout ?? ((callback: () => void, ms: number) => setTimeout(callback, ms));
+    this.cancelTimeout =
+      deps.clearTimeout ?? ((handle: ReturnType<typeof setTimeout>) => clearTimeout(handle));
+  }
+
+  activeCount(): number {
+    let count = 0;
+    for (const state of this.states.values()) {
+      if (this.isActive(state)) count += 1;
+    }
+    return count;
+  }
+
+  status(agentId: string): AgentStreamStatus {
+    const state = this.states.get(agentId);
+    if (state === undefined) {
+      const snapshot = this.retained.get(agentId);
+      return {
+        agentId: redactSecrets(agentId),
+        active: false,
+        connectionState: 'not_started',
+        lastSavedSequence: snapshot?.lastSavedSequence ?? 0,
+        bufferedEvents: snapshot?.events.length ?? 0,
+        deltaPreviewCount: 0,
+        needsAuthoritativeRefresh: snapshot?.needsAuthoritativeRefresh ?? false,
+        pendingInteraction: false,
+        activeStreams: this.activeCount(),
+        maxActiveStreams: this.config.maxActiveStreams,
+        idleTtlMs: this.config.streamIdleTtlMs,
+      };
+    }
+    return this.statusFromState(state);
+  }
+
+  ensureCapacity(agentId: string): void {
+    const existing = this.states.get(agentId);
+    if (existing !== undefined && this.isActive(existing)) return;
+    if (this.activeCount() < this.config.maxActiveStreams) return;
+    const activeIds = [...this.states.values()]
+      .filter((state) => this.isActive(state))
+      .map((state) => redactSecrets(state.agentId));
+    const hintId = activeIds[0] ?? 'agt_...';
+    throw new OmnaraStreamLimitError(
+      `Maximum of ${this.config.maxActiveStreams} active streams reached. Stop an unused watch with omnara_watch_agent({ action: "stop", agentId: "${hintId}" }) before starting another watch. Active watches: ${activeIds.join(', ')}.`,
+    );
+  }
+
+  startWatch(params: {
+    client: OmnaraClient;
+    orgId: string;
+    projectId: string;
+    agentId: string;
+    afterSequence?: number;
+  }): StartWatchResult {
+    const existing = this.states.get(params.agentId);
+    if (existing !== undefined && this.isActive(existing)) {
+      return { alreadyActive: true, status: this.statusFromState(existing) };
+    }
+    this.ensureCapacity(params.agentId);
+    const existingSnapshot: RetainedState | undefined =
+      existing === undefined
+        ? undefined
+        : {
+            lastSavedSequence: existing.lastSavedSequence,
+            events: [...existing.events],
+            droppedBeforeSequence: existing.droppedBeforeSequence,
+            needsAuthoritativeRefresh: existing.needsAuthoritativeRefresh,
+          };
+    const prior = existingSnapshot ?? this.retained.get(params.agentId);
+    if (existing !== undefined) {
+      this.clearIdleTimer(existing);
+      existing.abortController?.abort();
+      existing.abortController = undefined;
+      this.states.delete(params.agentId);
+    }
+    const resumeFrom = params.afterSequence ?? prior?.lastSavedSequence;
+    const carryRefresh = prior?.needsAuthoritativeRefresh ?? false;
+    const carriedEvents =
+      prior === undefined || params.afterSequence !== undefined ? [] : [...prior.events];
+    const state: StreamState = {
+      agentId: params.agentId,
+      orgId: params.orgId,
+      projectId: params.projectId,
+      lastSavedSequence: resumeFrom ?? 0,
+      connectionState: 'connecting',
+      deltaPreviews: new Map(),
+      events: carriedEvents,
+      droppedBeforeSequence: prior?.droppedBeforeSequence ?? 0,
+      needsAuthoritativeRefresh: carryRefresh,
+      pendingInteractionFlag: false,
+      openInteractionIds: new Set(),
+      lastActivityAt: this.now(),
+      subscribers: new Set(),
+    };
+    const controller = new AbortController();
+    state.abortController = controller;
+    this.states.set(params.agentId, state);
+    const query: { after_sequence?: number; stream_deltas: boolean } = {
+      stream_deltas: true,
+      ...(resumeFrom !== undefined ? { after_sequence: resumeFrom } : {}),
+    };
+    let generator: AsyncGenerator<AgentEventStreamFrame>;
+    try {
+      generator = this.openStream({
+        client: params.client,
+        path: { orgID: params.orgId, projectID: params.projectId, agentID: params.agentId },
+        query,
+        ...(resumeFrom !== undefined ? { headers: { 'Last-Event-ID': resumeFrom } } : {}),
+        signal: controller.signal,
+        onConnectionStateChange: (next) => {
+          this.handleConnectionState(state, next);
+        },
+      });
+    } catch (error) {
+      state.abortController = undefined;
+      this.clearIdleTimer(state);
+      if (this.states.get(params.agentId) === state) this.states.delete(params.agentId);
+      if (prior !== undefined) this.storeRetained(params.agentId, prior);
+      controller.abort();
+      throw error;
+    }
+    this.retained.delete(params.agentId);
+    this.armIdleTimer(state);
+    void this.pump(state, generator, controller);
+    return { alreadyActive: false, status: this.statusFromState(state) };
+  }
+
+  stopWatch(agentId: string): StopWatchResult {
+    const state = this.states.get(agentId);
+    if (state === undefined) {
+      return { stopped: false, status: this.status(agentId) };
+    }
+    this.stopState(state);
+    const snapshot = this.statusFromState(state);
+    return {
+      stopped: true,
+      status: { ...snapshot, activeStreams: this.activeCount() },
+    };
+  }
+
+  waitForUpdate(params: {
+    agentId: string;
+    afterSequence?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): Promise<WaitResult> {
+    const started = this.now();
+    const cursor = params.afterSequence ?? 0;
+    const requested = params.timeoutMs ?? this.config.defaultWaitTimeoutMs;
+    const timeoutMs =
+      Number.isFinite(requested) && requested > 0
+        ? Math.min(Math.floor(requested), MAX_WAIT_TIMEOUT_MS)
+        : this.config.defaultWaitTimeoutMs;
+    if (params.signal?.aborted === true) {
+      return Promise.reject(abortError());
+    }
+    const state = this.states.get(params.agentId);
+    if (state === undefined) {
+      return Promise.resolve(
+        this.buildWaitResult({
+          agentId: params.agentId,
+          state: undefined,
+          cursor,
+          reason: 'not_watching',
+          waitedMs: 0,
+        }),
+      );
+    }
+    const buffered = state.events.some((event) => event.sequence > cursor);
+    if (buffered) {
+      return Promise.resolve(
+        this.buildWaitResult({
+          agentId: params.agentId,
+          state,
+          cursor,
+          reason: 'saved_event',
+          waitedMs: Math.max(0, Math.round(this.now() - started)),
+        }),
+      );
+    }
+    if (!this.isActive(state)) {
+      return Promise.resolve(
+        this.buildWaitResult({
+          agentId: params.agentId,
+          state,
+          cursor,
+          reason: state.connectionState === 'error' ? 'stream_error' : 'not_watching',
+          waitedMs: 0,
+        }),
+      );
+    }
+    return new Promise<WaitResult>((resolve, reject) => {
+      let finished = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let wakeScheduled = false;
+      let pendingReason: WaitResult['reason'] | undefined;
+      const cleanup = () => {
+        waiter.settled = true;
+        state.subscribers.delete(waiter);
+        if (timer !== undefined) {
+          this.cancelTimeout(timer);
+          timer = undefined;
+        }
+        params.signal?.removeEventListener('abort', onAbort);
+      };
+      const settle = (reason: WaitResult['reason']) => {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        resolve(
+          this.buildWaitResult({
+            agentId: params.agentId,
+            state,
+            cursor,
+            reason,
+            waitedMs: Math.max(0, Math.round(this.now() - started)),
+          }),
+        );
+      };
+      const onAbort = () => {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        reject(abortError());
+      };
+      const waiter: Waiter = {
+        cursor,
+        settled: false,
+        wake: (reason) => {
+          if (finished) return;
+          if (
+            reason === 'saved_event' ||
+            reason === 'watch_stopped' ||
+            reason === 'stream_error'
+          ) {
+            settle(reason);
+            return;
+          }
+          pendingReason = reason;
+          if (wakeScheduled) return;
+          wakeScheduled = true;
+          setImmediate(() => {
+            wakeScheduled = false;
+            if (finished) return;
+            settle(pendingReason ?? reason);
+          });
+        },
+      };
+      state.subscribers.add(waiter);
+      timer = this.scheduleTimeout(() => {
+        settle('timeout');
+      }, timeoutMs);
+      params.signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  dispose(): void {
+    for (const state of [...this.states.values()]) {
+      this.stopState(state);
+    }
+    this.states.clear();
+    this.retained.clear();
+  }
+
+  private storeRetained(agentId: string, snapshot: RetainedState): void {
+    this.retained.set(agentId, snapshot);
+    const limit = 2 * this.config.maxActiveStreams;
+    while (this.retained.size > limit) {
+      const oldest = this.retained.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this.retained.delete(oldest);
+    }
+  }
+
+  private stopState(state: StreamState): void {
+    const controller = state.abortController;
+    state.abortController = undefined;
+    this.clearIdleTimer(state);
+    state.connectionState = 'stopped';
+    this.storeRetained(state.agentId, {
+      lastSavedSequence: state.lastSavedSequence,
+      events: [...state.events],
+      droppedBeforeSequence: state.droppedBeforeSequence,
+      needsAuthoritativeRefresh: state.needsAuthoritativeRefresh,
+    });
+    this.notifyWaiters(state, 'watch_stopped');
+    if (this.states.get(state.agentId) === state) {
+      this.states.delete(state.agentId);
+    }
+    controller?.abort();
+  }
+
+  private statusFromState(state: StreamState): AgentStreamStatus {
+    return {
+      agentId: redactSecrets(state.agentId),
+      orgId: redactSecrets(state.orgId),
+      projectId: redactSecrets(state.projectId),
+      active: this.isActive(state),
+      connectionState: state.connectionState,
+      lastSavedSequence: state.lastSavedSequence,
+      bufferedEvents: state.events.length,
+      deltaPreviewCount: state.deltaPreviews.size,
+      needsAuthoritativeRefresh: state.needsAuthoritativeRefresh,
+      pendingInteraction: state.pendingInteractionFlag,
+      ...(state.lastActivityAt > 0
+        ? { lastActivityAt: new Date(state.lastActivityAt).toISOString() }
+        : {}),
+      ...(state.lastError !== undefined ? { lastError: state.lastError } : {}),
+      activeStreams: this.activeCount(),
+      maxActiveStreams: this.config.maxActiveStreams,
+      idleTtlMs: this.config.streamIdleTtlMs,
+    };
+  }
+
+  private isActive(state: StreamState): boolean {
+    return state.abortController !== undefined && !state.abortController.signal.aborted;
+  }
+
+  private async pump(
+    state: StreamState,
+    generator: AsyncGenerator<AgentEventStreamFrame>,
+    controller: AbortController,
+  ): Promise<void> {
+    try {
+      for await (const frame of generator) {
+        if (controller.signal.aborted) break;
+        this.applyFrame(state, frame);
+      }
+      if (!controller.signal.aborted) {
+        this.failState(state, new Error('Agent event stream ended unexpectedly'));
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        this.failState(state, error);
+      }
+    } finally {
+      if (state.abortController === controller) {
+        state.abortController = undefined;
+      }
+      this.clearIdleTimer(state);
+      if (
+        this.states.get(state.agentId) === state &&
+        !controller.signal.aborted &&
+        state.connectionState !== 'error'
+      ) {
+        state.connectionState = 'error';
+      }
+    }
+  }
+
+  private failState(state: StreamState, error: unknown): void {
+    if (this.states.get(state.agentId) !== state) return;
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    state.lastError = redactSecrets(rawMessage);
+    state.connectionState = 'error';
+    state.needsAuthoritativeRefresh = true;
+    state.abortController = undefined;
+    this.clearIdleTimer(state);
+    this.notifyWaiters(state, 'stream_error');
+  }
+
+  private handleConnectionState(
+    state: StreamState,
+    next: AgentEventStreamConnectionState,
+  ): void {
+    if (this.states.get(state.agentId) !== state) return;
+    if (state.abortController?.signal.aborted === true) return;
+    if (next.state === 'connected') {
+      state.connectionState = 'connected';
+      if (next.reconnected) {
+        state.deltaPreviews.clear();
+        state.needsAuthoritativeRefresh = true;
+        this.touch(state);
+        this.notifyWaiters(state, 'reconnected');
+        return;
+      }
+      this.touch(state);
+      return;
+    }
+    state.connectionState = 'reconnecting';
+    state.lastError = redactSecrets(next.error.message);
+    this.touch(state);
+  }
+
+  private applyFrame(state: StreamState, frame: AgentEventStreamFrame): void {
+    if (this.states.get(state.agentId) !== state) return;
+    if (state.abortController?.signal.aborted === true) return;
+    const record = asRecord(frame);
+    if (record === undefined) return;
+    if (typeof record.event_kind === 'string' && typeof record.sequence === 'number') {
+      this.applySavedEvent(state, record);
+      return;
+    }
+    if (typeof record.tool_call_id === 'string' && typeof record.state === 'string') {
+      this.applyToolCallUpdate(state, record);
+      return;
+    }
+    if (typeof record.seq === 'number' && asRecord(record.event) !== undefined) {
+      this.applyDelta(state, record);
+    }
+  }
+
+  private applySavedEvent(state: StreamState, record: Record<string, unknown>): void {
+    const sequence = asNumber(record.sequence);
+    if (sequence === undefined) return;
+    if (sequence <= state.lastSavedSequence) return;
+    const event = projectAgentEvent(record, this.config.maxEventTextBytes);
+    state.events.push(event);
+    while (state.events.length > this.config.maxEventsPerRead) {
+      const dropped = state.events.shift();
+      if (dropped !== undefined) {
+        state.droppedBeforeSequence = Math.max(state.droppedBeforeSequence, dropped.sequence);
+      }
+    }
+    state.lastSavedSequence = sequence;
+    const turnId = asString(record.turn_id);
+    const modelCallContextId = asString(record.model_call_context_id);
+    if (
+      record.event_kind === 'model_output' &&
+      turnId !== undefined &&
+      modelCallContextId !== undefined
+    ) {
+      state.deltaPreviews.delete(`${turnId}:${modelCallContextId}`);
+    }
+    this.touch(state);
+    this.notifyWaiters(state, 'saved_event', sequence);
+  }
+
+  private applyToolCallUpdate(state: StreamState, record: Record<string, unknown>): void {
+    state.needsAuthoritativeRefresh = true;
+    let reason: WaitResult['reason'] = 'tool_call_update';
+    const interaction = asRecord(record.interaction_update);
+    if (interaction !== undefined) {
+      reason = 'interaction_update';
+      const id = asString(interaction.id);
+      const interactionState = asString(interaction.state);
+      if (id !== undefined && id.length > 0) {
+        if (interactionState === 'open') state.openInteractionIds.add(id);
+        else state.openInteractionIds.delete(id);
+      }
+      state.pendingInteractionFlag = state.openInteractionIds.size > 0;
+    } else if (
+      record.state === 'awaiting_authorization' ||
+      record.state === 'awaiting_permission'
+    ) {
+      state.pendingInteractionFlag = true;
+    }
+    this.touch(state);
+    this.notifyWaiters(state, reason);
+  }
+
+  private applyDelta(state: StreamState, record: Record<string, unknown>): void {
+    const deltaEvent = asRecord(record.event);
+    if (deltaEvent === undefined) return;
+    const kind = asString(deltaEvent.kind);
+    if (
+      kind !== 'text_delta' &&
+      kind !== 'thinking_delta' &&
+      kind !== 'tool_arguments_delta' &&
+      kind !== 'block_start'
+    ) {
+      return;
+    }
+    const turnId = asString(record.turn_id) ?? '';
+    const modelCallContextId = asString(record.model_call_context_id) ?? '';
+    const key = `${turnId}:${modelCallContextId}`;
+    const delta = asString(deltaEvent.delta) ?? '';
+    const existing = state.deltaPreviews.get(key);
+    if (existing === undefined && delta.length === 0) return;
+    const maxPreviewBytes = Math.min(this.config.maxEventTextBytes, MAX_DELTA_PREVIEW_BYTES);
+    const preview = appendDeltaPreview(existing, delta, maxPreviewBytes);
+    state.deltaPreviews.set(key, {
+      seq: asNumber(record.seq) ?? 0,
+      ...preview,
+    });
+    while (state.deltaPreviews.size > this.config.maxEventsPerRead) {
+      const oldest = state.deltaPreviews.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      state.deltaPreviews.delete(oldest);
+    }
+    this.touch(state);
+  }
+
+  private touch(state: StreamState): void {
+    state.lastActivityAt = this.now();
+  }
+
+  private armIdleTimer(state: StreamState): void {
+    this.clearIdleTimer(state);
+    if (!this.isActive(state) || this.states.get(state.agentId) !== state) return;
+    const ttl = Math.max(1, Math.floor(this.config.streamIdleTtlMs));
+    const remaining = Math.max(1, ttl - (this.now() - state.lastActivityAt));
+    state.idleTimer = this.scheduleTimeout(() => {
+      state.idleTimer = undefined;
+      if (this.states.get(state.agentId) !== state || !this.isActive(state)) return;
+      if (this.now() - state.lastActivityAt < ttl) {
+        this.armIdleTimer(state);
+        return;
+      }
+      this.stopState(state);
+    }, remaining);
+  }
+
+  private clearIdleTimer(state: StreamState): void {
+    if (state.idleTimer === undefined) return;
+    this.cancelTimeout(state.idleTimer);
+    state.idleTimer = undefined;
+  }
+
+  private notifyWaiters(
+    state: StreamState,
+    reason: WaitResult['reason'],
+    savedSequence?: number,
+  ): void {
+    for (const waiter of [...state.subscribers]) {
+      if (waiter.settled) continue;
+      if (
+        reason === 'saved_event' &&
+        savedSequence !== undefined &&
+        waiter.cursor >= savedSequence
+      ) {
+        continue;
+      }
+      waiter.wake(reason);
+    }
+  }
+
+  private buildWaitResult(args: {
+    agentId: string;
+    state?: StreamState;
+    cursor: number;
+    reason: WaitResult['reason'];
+    waitedMs: number;
+  }): WaitResult {
+    const { agentId, state, cursor, reason, waitedMs } = args;
+    const eligible =
+      state === undefined ? [] : state.events.filter((event) => event.sequence > cursor);
+    const hasEvents = eligible.length > 0;
+    const status: WaitResult['status'] =
+      hasEvents ||
+      reason === 'tool_call_update' ||
+      reason === 'interaction_update' ||
+      reason === 'reconnected'
+        ? 'update'
+        : 'timeout';
+    const effectiveReason: WaitResult['reason'] = hasEvents ? 'saved_event' : reason;
+    const kept = eligible.slice(0, this.config.maxEventsPerRead);
+    const moreBuffered = eligible.length > kept.length;
+    const gap = state !== undefined && state.droppedBeforeSequence > cursor;
+    const truncated = moreBuffered || gap;
+    const nextSequence =
+      kept.length > 0 ? (kept[kept.length - 1]?.sequence ?? cursor) : cursor;
+    const base: WaitResult = {
+      agentId: redactSecrets(agentId),
+      status,
+      reason: effectiveReason,
+      events: kept,
+      nextSequence,
+      lastSavedSequence: state?.lastSavedSequence ?? 0,
+      truncated,
+      watchActive: state !== undefined && this.isActive(state),
+      connectionState: state?.connectionState ?? 'not_started',
+      needsAuthoritativeRefresh: state?.needsAuthoritativeRefresh ?? false,
+      pendingInteraction: state?.pendingInteractionFlag ?? false,
+      waitedMs,
+    };
+    return this.capWaitResult(base, cursor);
+  }
+
+  private capWaitResult(result: WaitResult, cursor: number): WaitResult {
+    const maxBytes = this.config.maxResponseBytes;
+    if (jsonByteLength(result) <= maxBytes) return result;
+    const events = trimToBudget(result.events, {
+      maxBytes,
+      popBack: true,
+      cursorOf: (items) => items.at(-1)?.sequence ?? cursor,
+      serialize: (items, nextSequence) => ({
+        ...result,
+        events: items,
+        truncated: true,
+        nextSequence: nextSequence ?? cursor,
+      }),
+      textOf: (event) => event.text,
+      shortenLast: (event, targetBytes) => shortenEventText(event, targetBytes),
+    });
+    return {
+      ...result,
+      events,
+      truncated: true,
+      nextSequence: events.at(-1)?.sequence ?? cursor,
+    };
+  }
+}
+
+function abortError(): Error {
+  const error = new Error('Operation aborted');
+  error.name = 'AbortError';
+  return error;
+}

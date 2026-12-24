@@ -1,15 +1,15 @@
 # dsh-omnara
 
-DeepSeek Harness (`dsh`) Cordis plugin bundle wrapping `@omnara/sdk` for authenticated, permission-gated management of Omnara agents.
+DeepSeek Harness (`dsh`) Cordis plugin bundle wrapping `@omnara/sdk` for authenticated, permission-gated management of Omnara agents, including durable timeline reads and host-side live event watches.
 
 The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a client of `dsh` (Safari/PWA or a companion app): no code from this plugin runs on iOS, and nothing here installs a daemon, listening socket, webhook ingress, or child process.
 
-**Status (live on `main`):** Batch 0 (bundle scaffold, metadata/assets) and Batch 1 (credentials, RFC 8628 device login, permission gate, 4 auth tools) are merged on `main`; Batch 2 (8 discovery/lifecycle tools: list projects/resources/agents, get/launch/send/cancel/archive) is implemented in this PR (#3). Later batches (Batch 3 SSE `StreamHub`/timeline/watch/wait; Batch 4 interactions/core artifact/UI; Batch 4b memory stores/files; Batch 5 E2E/secret-leak fuzz/docs) are **not implemented yet**.
+**Status (live on `main`):** Batch 0 (bundle scaffold, metadata/assets), Batch 1 (credentials, RFC 8628 device login, permission gate, 4 auth tools), and Batch 2 (8 discovery/lifecycle tools: list projects/resources/agents, get/launch/send/cancel/archive) are merged on `main`; Batch 3 (host-side SSE `StreamHub` plus timeline, watch, and wait tools) is implemented in this PR (#4). Later batches (Batch 4 interactions/core artifact/UI; Batch 4b memory stores/files; Batch 5 E2E/secret-leak fuzz/docs) are **not implemented yet**.
 
 - Design spec: [`docs/superpowers/specs/2026-12-24-dsh-omnara-design.md`](docs/superpowers/specs/2026-12-24-dsh-omnara-design.md)
 - Batched TDD plan: [`docs/superpowers/plans/2026-12-24-dsh-omnara.md`](docs/superpowers/plans/2026-12-24-dsh-omnara.md)
 
-## Shipped tools (12 of the planned 19)
+## Shipped tools (15 of the planned 19)
 
 | Tool | Concurrency safe | Permission (`ask-mutating`) | What it does |
 |---|---|---|---|
@@ -25,8 +25,11 @@ The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a
 | `omnara_send_message` | no | ask | Sends a text message (`queued` or `steering`) to an agent. Sends a per-call `Idempotency-Key` and returns stable `inputId`, `inputState`, `deliveryMode`, `queuedAt`, and `replayed`. |
 | `omnara_cancel_agent` | no | ask | Requests cancellation of an agent, or cancels one queued/scheduled backlog input when `inputId` is supplied. Returns the affected/runtime-cancel flags or `{ ok }`. |
 | `omnara_archive_agent` | no | ask | Archives an agent and returns its archived state and timestamp. |
+| `omnara_read_timeline` | yes | allow | Reads saved events (`events`), turn summaries (`turns`, via `beforeTurnSequence`), or one turn's events (`turn_events`, requires `turnId`) with sequence-based pagination. Truncates oversized event text by UTF-8 bytes (`truncated: true` + `artifactId` pointer for media references) and caps the canonical JSON by `maxResponseBytes`. Durable recovery path after aborts or disconnects. |
+| `omnara_watch_agent` | no | allow | Starts, inspects, or stops a host-side live event watch for one agent (`status` is allowed in `ask-mutating`; `start`/`stop` ask for approval). `start` resolves scope, opens one stream with an optional `afterSequence` resume cursor, and is rejected with an actionable stop hint when `maxActiveStreams` is reached. Idle watches are evicted after `streamIdleTtlMs`; `status`/`stop` never call the network. |
+| `omnara_wait_for_update` | yes | allow | Waits up to `timeoutMs` (default `defaultWaitTimeoutMs`, hard cap `120000` ms) for a new saved event, a tool-call/interaction update, or a reconnect that needs an authoritative refresh. Wakes immediately on buffered events, settles on timeout or `exec.signal` abort without stopping the shared watch, and returns bounded, redacted JSON plus the `nextSequence` cursor. |
 
-Not yet implemented (planned Batches 3–5): reading timelines, SSE watch/wait (`StreamHub`), interactions, core artifact tools, memory stores/files (Batch 4b), UI presenters, and the E2E/secret-leak fuzz suite.
+Not yet implemented (planned Batches 4–5): interactions, core artifact tools, memory stores/files (Batch 4b), UI presenters, and the E2E/secret-leak fuzz suite.
 
 ## Configuration
 
@@ -43,9 +46,9 @@ Cordis row `config` keys and defaults (validated on activation; invalid URLs fai
 | `maxEventsPerRead` | `50` | Hard max `200`. |
 | `maxEventTextBytes` | `65536` | Per-event text cap. |
 | `maxRenderTextChars` | `4096` | Per rendered tool block. |
-| `maxResponseBytes` | `131072` | Canonical JSON response cap for future timeline/artifact reads (Batch 3–4). |
-| `maxActiveStreams` | `8` | Future SSE hub cap (Batch 3). |
-| `streamIdleTtlMs` | `900000` | Future SSE idle eviction (Batch 3). |
+| `maxResponseBytes` | `131072` | Canonical JSON response cap for timeline reads, waits, and future artifact reads. |
+| `maxActiveStreams` | `8` | Maximum concurrent host-side SSE watches. Extra `start` calls fail with a hint to stop an unused watch. |
+| `streamIdleTtlMs` | `900000` | Idle watch eviction: a watch with no stream activity for this many milliseconds is stopped and its stream aborted. |
 | `defaultWaitTimeoutMs` | `30000` | Hard max `120000`. |
 | `maxPollWaitMs` | `30000` | Hard max `120000`; internal login poll window. |
 | `maxPendingLogins` | `5` | Hard max `20`; expired sessions evicted first, then oldest. |
@@ -56,7 +59,8 @@ Cordis row `config` keys and defaults (validated on activation; invalid URLs fai
 - **Credentials:** resolved on every operation via `ctx.credentials.resolve(credentialRef(config.credentialRefName))`; never cached across calls. Tokens are treated as opaque and never appear in tool results, rendered text, errors, or logs (`redactSecrets` masks `omnara_pat_v1_*`, `omnara_org_v1_*`, `Bearer …`, and pending device codes).
 - **Device login:** RFC 8628 with `OMNARA_CLI_OAUTH_CLIENT_ID = "omnara-cli"` and both `verificationUriComplete` and `verificationUri` returned for a phone browser; no loopback callback listener and no automatic browser launch. Pending sessions live in memory only (never on disk), are capped, and an aborted or timed-out poll keeps the session reusable until `expiresAt` or a terminal outcome. Concurrent polls for one `loginSessionId` are single-flight (the second rejects with `login_poll_in_flight`).
 - **Abort behavior:** polling wires `exec.signal` into an abort-aware `sleep` and per-attempt `fetch` (the SDK has no `AbortSignal` option), so cancellation stops polling immediately; a PAT returned in a 200 that races an abort is still persisted.
-- **Permission gate:** a `tools/pre-execute` waterfall listener allows read-only tools in `ask-mutating` and asks for auth/mutating tools; `ask-all` asks for every Omnara tool; `allow-all` allows them. Non-Omnara tools pass through. Missing approval support in `dsh` turns `ask` into denial (fail-closed).
+- **Permission gate:** a `tools/pre-execute` waterfall listener allows read-only tools in `ask-mutating` and asks for auth/mutating tools; `ask-all` asks for every Omnara tool; `allow-all` allows them. Non-Omnara tools pass through. Missing approval support in `dsh` turns `ask` into denial (fail-closed). `omnara_watch_agent` allows `status` in `ask-mutating` but asks for `start` and `stop`.
+- **Timeline, watch, and wait:** `omnara_watch_agent` `start` is the only action that opens a stream; applying the plugin still opens zero streams and zero timers. Watches resume with `Last-Event-ID`/`afterSequence`, clear ephemeral model-output deltas on `reconnecting` → `connected (reconnected: true)`, and mark `needsAuthoritativeRefresh` on reconnect or `tool_call_update` frames (including interaction updates) because those frames are best-effort. `omnara_wait_for_update` is bounded, honors `exec.signal` without aborting the shared watch, and returns the next saved-event sequence cursor for durable recovery through `omnara_read_timeline`.
 
 ## Install (use in dsh)
 
@@ -88,7 +92,7 @@ Configure a token or log in from a `dsh` session:
 
 ### Zero-code alternative
 
-If you do not need Cordis-native permission gating or the planned SSE hub, `dsh` ships `@deepseek-ai/dsh-mcp-client` and can attach Omnara's hosted MCP endpoint directly:
+If you do not need Cordis-native permission gating or the host-side SSE watch hub, `dsh` ships `@deepseek-ai/dsh-mcp-client` and can attach Omnara's hosted MCP endpoint directly:
 
 ```yaml
 - insert:
@@ -129,8 +133,9 @@ Note (per `dsh-doc`): `files` in `package.json` does not filter a linked local d
 - **No live dsh host install/activation** has been verified (no `dsh` CLI here).
 - **OAuth and API calls are tested with injected fakes**, not the real network; Batch 5 adds a mocked HTTP/SSE end-to-end lifecycle test and secret-leak fuzz suite.
 - **Rendered Plugin Manager icon, detail page, and tool cards are UNVERIFIED** (no browser control here); asset bytes, SVG structure, manifest exports/files, and packed file list are verified structurally only.
-- **Not yet implemented:** SSE `StreamHub`/timeline/wait tools (Batch 3), interactions/artifacts/UI presenters (Batch 4), E2E/fuzz/docs finalization (Batch 5).
+- **Not yet implemented:** interactions/core artifact tools/UI presenters (Batch 4), memory stores/files (Batch 4b), E2E/fuzz/docs finalization (Batch 5).
 - **Agent tools are tested with injected fakes** (mock fetch and fake credentials), not against a live Omnara API; Batch 2 covers default/override ID resolution, cursor/limit pagination, per-call `Idempotency-Key` replay, concurrency flags, strict output schemas, redaction, and normalized API errors.
+- **Timeline, watch, and wait tools are tested with injected fake stream generators, fake timers, and mock fetch**, not a live SSE endpoint. Covered: sequence buffering/cursors, reconnect delta clearing and authoritative-refresh flags, `maxActiveStreams`/`streamIdleTtlMs`, fiber/service disposal, bounded waits and abort recovery, byte/response caps, strict output schemas, permissions, and secret redaction.
 - **iOS constraints:** nothing runs on iPhone; the plugin creates no daemons/listeners/child processes, keeps secrets on the host, bounds outputs/waits, and does not rely on push notifications or background execution.
 
 ## License

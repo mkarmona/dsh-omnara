@@ -90,6 +90,19 @@ describe('classifyPermission', () => {
     expect(classifyPermission('omnara_artifact', { action: 'delete' }, 'ask-mutating')).toBe('ask');
     expect(classifyPermission('omnara_watch_agent', {}, 'ask-mutating')).toBe('ask');
     expect(classifyPermission('omnara_watch_agent', { action: 'bogus' }, 'ask-mutating')).toBe('ask');
+    expect(classifyPermission('omnara_watch_agent', { action: 42 }, 'ask-mutating')).toBe('ask');
+  });
+
+  it('classifies Batch 3 watch actions and read-only timeline/wait tools in ask-mutating mode', () => {
+    expect(classifyPermission('omnara_read_timeline', { agentId: 'agt_123' }, 'ask-mutating')).toBe(
+      'allow',
+    );
+    expect(classifyPermission('omnara_wait_for_update', { agentId: 'agt_123' }, 'ask-mutating')).toBe(
+      'allow',
+    );
+    expect(classifyPermission('omnara_watch_agent', { action: 'status' }, 'ask-mutating')).toBe('allow');
+    expect(classifyPermission('omnara_watch_agent', { action: 'start' }, 'ask-mutating')).toBe('ask');
+    expect(classifyPermission('omnara_watch_agent', { action: 'stop' }, 'ask-mutating')).toBe('ask');
   });
 
   it('does not classify non-omnara tools as Omnara mutations', () => {
