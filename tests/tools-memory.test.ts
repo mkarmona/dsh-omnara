@@ -169,10 +169,15 @@ describe('memory tools metadata', () => {
     expect(stores.description).toMatch(/destructive/i);
     expect(stores.description).toMatch(/permanently/i);
     expect(stores.description).toMatch(/approval/i);
+    expect(stores.description).toMatch(/paginated/i);
     expect(files.description).toMatch(/destructive/i);
     expect(files.description).toMatch(/permanently/i);
     expect(files.description).toMatch(/no local filesystem|in memory/i);
     expect(files.description).toMatch(/10,485,760|10 MiB/i);
+    expect(files.description).toMatch(/before any API call/i);
+    expect(files.description).toMatch(/preview/i);
+    expect(files.description).toMatch(/binary/i);
+    expect(files.description).toMatch(/digest/i);
     expect(files.description).toMatch(/approval/i);
 
     const storeProps =
@@ -180,25 +185,140 @@ describe('memory tools metadata', () => {
       {};
     expect(storeProps.action?.description).toMatch(/list_org/);
     expect(storeProps.action?.description).toMatch(/delete/i);
-    expect(storeProps.action?.description).toMatch(/destructive|permanently/i);
+    expect(storeProps.action?.description).toMatch(/requires memoryStoreId/);
+    expect(storeProps.action?.description).toMatch(/requires name/);
+    expect(storeProps.action?.description).not.toMatch(/destructive|permanently|approval/i);
     expect(storeProps.memoryStoreId?.description).toMatch(/mst_/);
-    expect(storeProps.name?.description).toMatch(/create/i);
+    expect(storeProps.memoryStoreId?.description).not.toMatch(/required/i);
+    expect(storeProps.name?.description).toMatch(/lowercase|hyphen/i);
     expect(storeProps.name?.description).toMatch(/glob|filter/i);
+    expect(storeProps.name?.description).not.toMatch(/required/i);
     expect(storeProps.agentAccess?.description).toMatch(/read_write/);
+    expect(storeProps.description?.description).not.toMatch(/create|update/i);
+    expect(storeProps.cursor?.description).not.toMatch(/list only|list\/list_org only/i);
+    expect(storeProps.limit?.description).not.toMatch(/list only|list\/list_org only/i);
 
     const fileProps =
       (files.parameters as { properties?: Record<string, { description?: string }> }).properties ??
       {};
+    expect(fileProps.action?.description).toMatch(/list/i);
     expect(fileProps.action?.description).toMatch(/read/i);
-    expect(fileProps.action?.description).toMatch(/write/i);
-    expect(fileProps.action?.description).toMatch(/delete/i);
-    expect(fileProps.action?.description).toMatch(/destructive|permanently/i);
-    expect(fileProps.content?.description).toMatch(/UTF-8/i);
-    expect(fileProps.content?.description).toMatch(/10,485,760|10 MiB/i);
-    expect(fileProps.content?.description).toMatch(/before any API call|rejected/i);
-    expect(fileProps.expectedDigest?.description).toMatch(/required for delete/i);
-    expect(fileProps.expectedDigest?.description).toMatch(/optional.*write|write.*optional/i);
+    expect(fileProps.action?.description).toMatch(/requires path/);
+    expect(fileProps.action?.description).toMatch(/requires path and content/i);
+    expect(fileProps.action?.description).toMatch(/optional expectedDigest/i);
+    expect(fileProps.action?.description).toMatch(/delete.*expectedDigest|expectedDigest.*delete/i);
+    expect(fileProps.action?.description).not.toMatch(
+      /destructive|permanently|approval|10,485,760|10 MiB|preview|binary|UTF-8/i,
+    );
+    expect(fileProps.memoryStoreId?.description).toMatch(/mst_/);
+    expect(fileProps.memoryStoreId?.description).not.toMatch(/required/i);
     expect(fileProps.path?.description).toMatch(/relative/i);
+    expect(fileProps.path?.description).toMatch(/directory path filter/i);
+    expect(fileProps.path?.description).not.toMatch(/required for/i);
+    expect(fileProps.content?.description).toBe('UTF-8 text to write (write only).');
+    expect(fileProps.content?.description).not.toMatch(/10,485,760|10 MiB|before any API call/i);
+    expect(fileProps.expectedDigest?.description).toMatch(/sha256|SHA-256/i);
+    expect(fileProps.expectedDigest?.description).not.toMatch(/required for delete|optional/i);
+  });
+});
+
+describe('memory request validation boundaries', () => {
+  it('enforces SDK request-side name, filter, digest, and path limits before credentials or network', async () => {
+    const name64 = 'a'.repeat(64);
+    const filter200 = 'a'.repeat(200);
+    const path1024 = 'a'.repeat(1024);
+    const { fetchImpl, spy } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      if (request.method === 'POST' && pathname.endsWith('/memory-stores')) {
+        return jsonResponse(storeFixture({ name: name64 }), 201);
+      }
+      if (request.method === 'GET' && pathname.endsWith('/memory-stores')) {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      if (request.method === 'GET' && pathname.endsWith('/files')) {
+        expect(query.get('path')).toBe(path1024);
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      if (request.method === 'GET' && pathname.endsWith('/file')) {
+        expect(query.get('path')).toBe(path1024);
+        return new Response('ok', {
+          status: 200,
+          headers: {
+            'content-type': 'text/plain',
+            'X-Omnara-File-Digest': DIGEST_A,
+          },
+        });
+      }
+      throw new Error(`unexpected request ${request.method} ${pathname}`);
+    });
+    const harness = createMemoryHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const stores = harness.byName.get('omnara_memory_stores')!;
+    const files = harness.byName.get('omnara_memory_files')!;
+
+    await stores.execute({ action: 'create', name: name64 }, execFor());
+    await stores.execute({ action: 'list', name: filter200 }, execFor());
+    await files.execute({ action: 'list', memoryStoreId: MST_A, path: path1024 }, execFor());
+    await files.execute({ action: 'read', memoryStoreId: MST_A, path: path1024 }, execFor());
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(4);
+    expect(spy).toHaveBeenCalledTimes(4);
+
+    const rejections: Array<[ToolDefinition, Record<string, unknown>, RegExp]> = [
+      [stores, { action: 'create', name: `${name64}a` }, /at most 64/i],
+      [stores, { action: 'list', name: `${filter200}a` }, /at most 200/i],
+      [
+        files,
+        {
+          action: 'write',
+          memoryStoreId: MST_A,
+          path: 'notes.txt',
+          content: 'x',
+          expectedDigest: 'sha256:abc',
+        },
+        /sha256|digest/i,
+      ],
+      [
+        files,
+        {
+          action: 'delete',
+          memoryStoreId: MST_A,
+          path: 'notes.txt',
+          expectedDigest: 'sha256:abc',
+        },
+        /sha256|digest/i,
+      ],
+      [
+        files,
+        {
+          action: 'write',
+          memoryStoreId: MST_A,
+          path: 'notes.txt',
+          content: 'x',
+          expectedDigest: `sha256:${'A'.repeat(64)}`,
+        },
+        /sha256|digest/i,
+      ],
+      [files, { action: 'read', memoryStoreId: MST_A, path: `${path1024}a` }, /1024/],
+      [files, { action: 'list', memoryStoreId: MST_A, path: `${path1024}a` }, /1024/],
+      [files, { action: 'write', memoryStoreId: MST_A, path: `${path1024}a`, content: 'x' }, /1024/],
+    ];
+    for (const [tool, args, pattern] of rejections) {
+      let caught: unknown;
+      try {
+        await tool.execute(args as never, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(args)).toMatchObject({
+        name: 'OmnaraInvalidArgumentError',
+        code: 'omnara_invalid_argument',
+      });
+      expect((caught as Error).message, JSON.stringify(args)).toMatch(pattern);
+    }
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(4);
+    expect(spy).toHaveBeenCalledTimes(4);
   });
 });
 

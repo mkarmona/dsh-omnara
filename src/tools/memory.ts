@@ -31,7 +31,9 @@ const MEMORY_FILE_ACTIONS = ['list', 'read', 'write', 'delete'] as const;
 const MEMORY_ACCESS_LEVELS = ['read', 'read_write'] as const;
 const METADATA_TEXT_MAX_BYTES = 1_024;
 const MAX_FILTER_TEXT_BYTES = 1_024;
-const MAX_DIGEST_LENGTH = 256;
+const MAX_STORE_NAME_CHARS = 64;
+const MAX_NAME_FILTER_CHARS = 200;
+const MAX_PATH_CHARS = 1_024;
 const FILE_SIZE_LIMIT_LABEL = '10,485,760 bytes (10 MiB)';
 
 type MemoryStoreAction = (typeof MEMORY_STORE_ACTIONS)[number];
@@ -232,10 +234,14 @@ function rejectUnsupported(
 }
 
 const MEMORY_STORE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const SHA256_DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/u;
 
 function parseStoreName(value: unknown): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw invalid('name is required for create and must be a non-empty memory store name.');
+  }
+  if (Array.from(value).length > MAX_STORE_NAME_CHARS) {
+    throw invalid(`name must be at most ${MAX_STORE_NAME_CHARS} characters.`);
   }
   if (!MEMORY_STORE_NAME_PATTERN.test(value)) {
     throw invalid(
@@ -249,6 +255,9 @@ function parseNameFilter(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw invalid('name filter must be a non-empty string when provided.');
+  }
+  if (Array.from(value).length > MAX_NAME_FILTER_CHARS) {
+    throw invalid(`name filter must be at most ${MAX_NAME_FILTER_CHARS} characters.`);
   }
   if (utf8ByteLength(value) > MAX_FILTER_TEXT_BYTES) {
     throw invalid(`name filter must be at most ${MAX_FILTER_TEXT_BYTES} UTF-8 bytes.`);
@@ -275,6 +284,9 @@ function parseRequiredPath(value: unknown, label = 'path'): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw invalid(`${label} is required and must be a non-empty path relative to the memory store root.`);
   }
+  if (Array.from(value).length > MAX_PATH_CHARS) {
+    throw invalid(`${label} must be at most ${MAX_PATH_CHARS} characters.`);
+  }
   if (value.startsWith('/')) {
     throw invalid(`${label} must be relative to the memory store root (no leading slash).`);
   }
@@ -296,10 +308,10 @@ function parseListPathFilter(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw invalid('path filter must be a non-empty string when provided.');
   }
-  if (value.includes('\0')) throw invalid('path filter must not contain NUL bytes.');
-  if (utf8ByteLength(value) > MAX_FILTER_TEXT_BYTES) {
-    throw invalid(`path filter must be at most ${MAX_FILTER_TEXT_BYTES} UTF-8 bytes.`);
+  if (Array.from(value).length > MAX_PATH_CHARS) {
+    throw invalid(`path filter must be at most ${MAX_PATH_CHARS} characters.`);
   }
+  if (value.includes('\0')) throw invalid('path filter must not contain NUL bytes.');
   return value;
 }
 
@@ -315,8 +327,10 @@ function parseExpectedDigest(value: unknown, required: boolean): string | undefi
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw invalid('expectedDigest must be a non-empty digest string from a previous read or write.');
   }
-  if (value.length > MAX_DIGEST_LENGTH) {
-    throw invalid(`expectedDigest must be at most ${MAX_DIGEST_LENGTH} characters.`);
+  if (!SHA256_DIGEST_PATTERN.test(value)) {
+    throw invalid(
+      'expectedDigest must be a sha256 digest: sha256: followed by 64 lowercase hex characters.',
+    );
   }
   return value;
 }
@@ -614,14 +628,14 @@ export function registerMemoryTools(
   const storesTool = defineTool({
     name: 'omnara_memory_stores',
     description:
-      'Lists, reads, creates, updates, or deletes Omnara memory stores for an organization or project. Deleting a store is destructive and permanently removes it; mutations ask for approval in ask-mutating mode.',
+      'Lists, reads, creates, updates, or deletes Omnara memory stores for an organization or project. Store lists are paginated with cursor and limit. Deleting a store is destructive and permanently removes it; mutations ask for approval in ask-mutating mode.',
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: [...MEMORY_STORE_ACTIONS],
         description:
-          'list lists project stores (cursor/limit/name glob); list_org lists stores across readable projects; get reads one store (requires memoryStoreId); create creates a store (requires name); update changes description or agentAccess (requires memoryStoreId); delete permanently removes the store and requires approval (destructive).',
+          'list lists project stores; list_org lists stores across readable projects (organization-only); get reads one store (requires memoryStoreId); create creates a store (requires name); update changes description or agentAccess (requires memoryStoreId); delete deletes the store.',
       },
       orgId: {
         type: 'string',
@@ -631,33 +645,33 @@ export function registerMemoryTools(
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; when omitted, defaultProjectId is used. Not used by list_org. Use omnara_list_projects to find one.',
+          'Project ID (proj_...). Overrides defaultProjectId; when omitted, defaultProjectId is used. Use omnara_list_projects to find one.',
       },
       memoryStoreId: {
         type: 'string',
-        description: 'Memory store ID (mst_...). Required for get, update, and delete.',
+        description: 'Memory store ID (mst_...).',
       },
       name: {
         type: 'string',
         description:
-          'Store name for create (required, lowercase hyphenated identifier), or an optional case-insensitive glob filter for list/list_org.',
+          'Store name (lowercase ASCII segments separated by single hyphens) or a case-insensitive glob filter with * and ?.',
       },
       description: {
         type: 'string',
-        description: 'Store description for create or update.',
+        description: 'Store description.',
       },
       agentAccess: {
         type: 'string',
         enum: [...MEMORY_ACCESS_LEVELS],
-        description: 'Agent access level (read or read_write) for create or update.',
+        description: 'Agent access level (read or read_write).',
       },
       cursor: {
         type: 'string',
-        description: "Opaque cursor from a previous response's nextCursor. list/list_org only.",
+        description: "Opaque cursor from a previous response's nextCursor.",
       },
       limit: {
         type: 'integer',
-        description: 'Page size from 1 to 100 (default 50). list/list_org only.',
+        description: 'Page size from 1 to 100 (default 50).',
       },
     },
     timeoutMs: MUTATION_TIMEOUT_MS,
@@ -963,14 +977,14 @@ export function registerMemoryTools(
   const filesTool = defineTool({
     name: 'omnara_memory_files',
     description:
-      'Lists, reads, writes, or deletes UTF-8 text files in an Omnara memory store entirely in memory with no local filesystem I/O. Writes above 10,485,760 bytes (10 MiB) are refused before any API call; deleting a file is destructive and permanently removes it, and mutations ask for approval in ask-mutating mode.',
+      'Lists, reads, writes, or deletes UTF-8 text files in an Omnara memory store entirely in memory with no local filesystem I/O. Reads return bounded UTF-8 text previews, or metadata and digest only for binary files; file lists are paginated with cursor and limit. Writes above 10,485,760 bytes (10 MiB) are refused before any API call; deleting a file is destructive and permanently removes it, and mutations ask for approval in ask-mutating mode.',
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: [...MEMORY_FILE_ACTIONS],
         description:
-          'list lists files/directories (cursor/limit/optional path filter); read returns a bounded UTF-8 text preview or metadata + digest for binary files (requires path); write stores UTF-8 text in memory (requires path and content); delete permanently removes a file and requires expectedDigest and approval (destructive).',
+          'All actions require memoryStoreId. list lists files and directories; read reads one file (requires path); write stores text (requires path and content; optional expectedDigest for optimistic concurrency); delete deletes one file (requires path and expectedDigest).',
       },
       orgId: {
         type: 'string',
@@ -984,30 +998,29 @@ export function registerMemoryTools(
       },
       memoryStoreId: {
         type: 'string',
-        description: 'Memory store ID (mst_...). Required for every memory file action.',
+        description: 'Memory store ID (mst_...).',
       },
       path: {
         type: 'string',
         description:
-          'Store-relative file path (no leading slash). Required for read/write/delete; optional directory path filter for list.',
+          'Store-relative file path (no leading slash); for list, an optional directory path filter.',
       },
       content: {
         type: 'string',
-        description:
-          'UTF-8 text to write (write only). Maximum 10,485,760 bytes (10 MiB); larger payloads are rejected before any API call.',
+        description: 'UTF-8 text to write (write only).',
       },
       expectedDigest: {
         type: 'string',
         description:
-          'Digest from a previous read or write (sha256:...): optional optimistic concurrency check for write; required for delete so a changed file is not removed by mistake.',
+          'SHA-256 digest from a previous read or write (sha256:<64 lowercase hex characters>).',
       },
       cursor: {
         type: 'string',
-        description: "Opaque cursor from a previous response's nextCursor. list only.",
+        description: "Opaque cursor from a previous response's nextCursor.",
       },
       limit: {
         type: 'integer',
-        description: 'Page size from 1 to 100 (default 50). list only.',
+        description: 'Page size from 1 to 100 (default 50).',
       },
     },
     timeoutMs: MUTATION_TIMEOUT_MS,
