@@ -1,1 +1,1 @@
-![Omnara agent timeline connected to a review and approval flow](preview.svg)
+![Illustration of an agent conversation](preview.svg)

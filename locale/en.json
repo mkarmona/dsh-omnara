@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Omnara agents",
-    "description": "Enable dsh-omnara in Plugin Manager to connect this dsh host to Omnara agents: use omnara_auth_status to check sign-in and omnara_login_start to begin device-code login, then list, launch, message, cancel, archive, and follow agents and resolve approval requests with the omnara_* tools. Approval prompts follow the configured permission mode; tokens stay in dsh credentials and are never shown. Live event watches run only while the host is running and waits are bounded. Requires an Omnara account and network access to api.omnara.com.",
+    "description": "Enable dsh-omnara in Plugin Manager to connect this dsh host to Omnara: omnara_auth_status checks credential configuration and sign-in, omnara_login_start and omnara_login_poll complete a device-code login in the browser, and omnara_logout removes the stored credential. Approval prompts follow the configured permission mode; tokens stay in dsh credentials and are never shown. Agent listing and lifecycle tools are not included in this release yet. Requires an Omnara account and network access to api.omnara.com.",
     "detail": "docs/DETAIL.md"
   }
 }
