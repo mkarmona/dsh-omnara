@@ -2,7 +2,7 @@
 
 > **For agentic workers:** Execute batch-by-batch using isolated worktrees, strict TDD (failing test → minimal code → green test → commit), fresh `atlas_assistant` exact-SHA review per PR, and verification before completion.
 
-**Goal:** Build and ship `dsh-omnara`, a TypeScript DeepSeek Harness (`dsh`) bundle plugin wrapping `@omnara/sdk@0.1.67` with RFC 8628 OAuth Device Login, `ctx.credentials` secret isolation, `tools/pre-execute` permission gating, 16 typed agent-management tools (+ optional read-only artifact tool), and a hybrid durable SSE `StreamHub`.
+**Goal:** Build and ship `dsh-omnara`, a TypeScript DeepSeek Harness (`dsh`) bundle plugin wrapping `@omnara/sdk@0.1.67` with RFC 8628 OAuth Device Login, `ctx.credentials` secret isolation, `tools/pre-execute` permission gating, 19 typed tools (16 agent-management + core read-only artifact tool + memory stores/files tools), and a hybrid durable SSE `StreamHub`.
 
 **Architecture:** One Cordis plugin bundle (`package.json` with `dsh.bundle.patch -> ./cordis.patch.yml`) providing `ctx.omnara` (`OmnaraService`) and registering typed tools via `ctx.tools.register(defineTool({...}))`. All credentials resolve per call from `ctx.credentials` (`credentialRef('OMNARA_TOKEN')`). Live events flow through `StreamHub` (`openAgentEventStream` with `Last-Event-ID` reconnect, cleared deltas, and bounded wait/pull).
 
@@ -19,7 +19,7 @@
 - **Idempotency:** pass `Idempotency-Key` per call on `createAgent` / `createAgentInput` (never in client-wide headers!).
 - **Cancellation & timeouts:** every async tool honors `exec.signal` and declares a finite `timeoutMs`.
 - **TDD & review:** failing test first for every behavior; fresh `atlas_assistant` review naming exact commit SHA + mutation probes before merging each PR.
-- **Docs & manifest parity on every PR (mandatory, `PR-1`…`PR-6`):** (1) `README.md` updated with live implementation status, exact shipped tool table/count, config keys, auth/permission behavior, and honest `UNVERIFIED`/known limits, and keeps two clearly separate sections — **`## Install (use in dsh)`** (end-user install via `dsh plugin add <package-or-git-or-path>`, note until published to npm use git/local-path spec, verify composition with `dsh --profile <name> --dump-config`, configure `OMNARA_TOKEN` or run device login, prerelease `engines.dsh` note, honest `UNVERIFIED` note if live dsh install wasn't run, plus the zero-code `@deepseek-ai/dsh-mcp-client` alternative) and **`## Development install`** (Node >=22, clone, install deps, typecheck/test/build/pack, linking a local checkout into a dev dsh profile with the `dsh-doc` note that `files` does not filter a linked directory); (2) `docs/DETAIL.md` stays strictly true to what is implemented and verified on that branch — never advertise unimplemented tools; (3) `locale/en.json` `meta.description` updated whenever user-visible capabilities change; (4) this plan has completed batch items checked off and records verified SDK/DSH type deltas and deferred findings per PR; (5) `package.json` `exports`/`files` updated whenever runtime modules, locales, or assets are added and verified with `npm pack --dry-run`; (6) every fresh `atlas_assistant` exact-SHA review explicitly checks `README.md`/`docs/DETAIL.md`/`locale/en.json`/plan/`package.json` `files` parity, not just tests.
+- **Docs & manifest parity on every PR (mandatory, `PR-1`…`PR-7`):** (1) `README.md` updated with live implementation status, exact shipped tool table/count, config keys, auth/permission behavior, and honest `UNVERIFIED`/known limits, and keeps two clearly separate sections — **`## Install (use in dsh)`** (end-user install via `dsh plugin add <package-or-git-or-path>`, note until published to npm use git/local-path spec, verify composition with `dsh --profile <name> --dump-config`, configure `OMNARA_TOKEN` or run device login, prerelease `engines.dsh` note, honest `UNVERIFIED` note if live dsh install wasn't run, plus the zero-code `@deepseek-ai/dsh-mcp-client` alternative) and **`## Development install`** (Node >=22, clone, install deps, typecheck/test/build/pack, linking a local checkout into a dev dsh profile with the `dsh-doc` note that `files` does not filter a linked directory); (2) `docs/DETAIL.md` stays strictly true to what is implemented and verified on that branch — never advertise unimplemented tools; (3) `locale/en.json` `meta.description` updated whenever user-visible capabilities change; (4) this plan has completed batch items checked off and records verified SDK/DSH type deltas and deferred findings per PR; (5) `package.json` `exports`/`files` updated whenever runtime modules, locales, or assets are added and verified with `npm pack --dry-run`; (6) every fresh `atlas_assistant` exact-SHA review explicitly checks `README.md`/`docs/DETAIL.md`/`locale/en.json`/plan/`package.json` `files` parity, not just tests.
 - **dsh-doc bundle & metadata compliance (spec §5.4):** mandatory `locale/en.json` (sentence-case `meta.title`, `meta.description`, `meta.detail: "docs/DETAIL.md"`), `docs/DETAIL.md` (exactly one image line) + self-contained text-free `docs/preview.svg` (640×300), original `icon.svg` (36×36, ≤256 KiB), `exports` keeping `"."` plus `"./locale/*.json"` and `"./icon"`, `files` including `dist`/`cordis.patch.yml`/`locale/*.json`/`docs`/`icon.svg`; `engines.dsh` `^0.3.0-rc.4` (present → alone decides compatibility); entry point `apply`+`inject`+`Config` form only (no default-export service class); tool definitions follow `tool-design.md` (behavior not implementation, parameter rules on the parameter, each fact once, bounded outputs with truncation markers, measure first-turn prompt tokens); no fake browser verification and one subagent UI/UX review in Batch 5.
 - **iOS/iPhone compatibility (spec §7 R1–R7):** pure in-process Cordis plugin — no `http`/`https`/`http2`/`net`/`tls`/`dgram`/`fs`/`child_process`/`worker_threads`/`cluster`/`dns` imports or servers, no webhooks, no scheduler/cron, no OS daemon, no dynamic `import()`/`createRequire`/`eval`/`Function` in `src/`; `apply()` opens zero streams and zero timers; login via RFC 8628 device grant + user-opened `verificationUriComplete`/`verificationUri` (no loopback callback, no auto-open browser), single-flight polling with abort-aware `sleep`+`fetch` and `maxPollWaitMs`, aborted poll preserves the pending host-side session until `expiresAt`/terminal outcome, 200-race PAT still stored, `maxPendingLogins` cap, no disk persistence of `deviceCode`; `https:` enforced unless `allowInsecureHttp` (loopback test mocks only); bounded waits/render (`maxRenderTextChars`, `maxResponseBytes`); secrets only on host (`describe()` metadata only, never `masked`/substrings); caller-supplied `idempotencyKey` on launch/send.
 
@@ -34,12 +34,15 @@
 8. **Device-auth polling races (iPhone backgrounding):** `pollDeviceAuthToken` has no `AbortSignal` option — `exec.signal` must be wired into an abort-aware `sleep` and per-attempt `fetch` so an abort stops polling immediately with no background leak; concurrent polls for one `loginSessionId` must be single-flight; a PAT returned in HTTP 200 that races an abort must still be persisted; a poll timing out/aborting before approval returns `pending` with a reusable session and `maxPollWaitMs`-bounded window.
 9. **Opaque token handling & https:** `describe()` exposes only `configured`/`source`/`writable` — never `masked` or any token slice/preview; `apiBaseUrl`/`issuerUrl` reject non-`https:` unless `allowInsecureHttp` is explicitly set for loopback test mocks.
 10. **Bundle metadata & display assets (dsh-doc):** `locale/en.json` has sentence-case `meta.title`, behavior/usage `meta.description`, and `meta.detail: "docs/DETAIL.md"`; `docs/DETAIL.md` exists, is exactly one image line, < 1 MiB; `docs/preview.svg` is self-contained 640×300 with no `<text>`/scripts/foreignObject; `icon.svg` is valid 36×36, self-contained, ≤ 256 KiB; every `exports` target and `files` entry exists and `npm pack --dry-run` includes `dist/`, `cordis.patch.yml`, `locale/*.json`, `docs/`, `icon.svg`, README/LICENSE and no test/secret files. A malformed or missing detail must fail the test rather than silently fall back to README.
+11. **Entry export form & tool-definition discipline:** `src/index.ts` exports only the `apply` form (+ optional `inject`, `Config`, `name`) and no default-export service class; tool definitions describe behavior not implementation, carry parameter rules on the parameter, state each fact once, and return bounded outputs with explicit truncation markers + locators (`tool-design.md`). Batch 5 records first-turn prompt token count for the 19-tool surface.
 12. **Docs/manifest parity:** every PR updates `README.md` with two separate sections — `## Install (use in dsh)` (install spec, dump-config check, token/device-login setup, `engines.dsh` note, honest `UNVERIFIED`, zero-code MCP alternative) and `## Development install` (Node >=22, clone/install/typecheck/test/build/pack, local-link note) — plus live status, exact shipped tool table/count, config keys, auth/permissions, honest limits, keeps `docs/DETAIL.md` true to implemented+verified behavior (never advertises unimplemented tools), updates `locale/en.json` `meta.description` when user-visible capabilities change, checks off completed plan items and records verified deltas/deferred findings, updates `package.json` `exports`/`files` for new runtime modules/assets, and passes `npm pack --dry-run`; the fresh reviewer explicitly checks this parity.
-11. **Entry export form & tool-definition discipline:** `src/index.ts` exports only the `apply` form (+ optional `inject`, `Config`, `name`) and no default-export service class; tool definitions describe behavior not implementation, carry parameter rules on the parameter, state each fact once, and return bounded outputs with explicit truncation markers + locators (`tool-design.md`). Batch 5 records first-turn prompt token count for the 16-tool surface.
+13. **Memory file size fail-closed:** `omnara_memory_files` `write` above `MAX_MEMORY_FILE_BYTES` must be refused before any SDK/network call with an actionable redacted error; `read` must return a byte-bounded UTF-8 preview (`truncated: true`) with the `FILE_DIGEST_HEADER` digest, and binary files return metadata + digest only; zero `fs` I/O in `src/`.
+14. **Artifact limits & no fabricated global list:** `omnara_artifact` exposes `get`/`read`/`list_from_timeline` only (`list_from_timeline` explicitly labeled timeline-derived and bounded; no claim of a global list); `read` is byte-bounded with `truncated: true`, binary metadata + digest only, no local file writes.
+15. **Memory action permissions & destructive delete:** `omnara_memory_stores` (`list`/`list_org`/`get` allow, `create`/`update`/`delete` ask) and `omnara_memory_files` (`list`/`read` allow, `write`/`delete` ask) are classified per action with explicit destructive warnings on delete, concurrency-safe true for reads/false for mutations, and covered by the permission matrix tests across all modes.
 
 ---
 
-## Batch Map (5 PR-Sized Batches + Optional Artifact Add-On)
+## Batch Map (7 PR-Sized Batches: PR-1…PR-7)
 
 | Batch | PR | Scope | Depends On | Exit Gate |
 |---|---|---|---|---|
@@ -47,8 +50,9 @@
 | **Batch 1** | `PR-2` | `ctx.credentials` auth, RFC 8628 Device Login, client factory, `tools/pre-execute` gate, 4 auth tools | Batch 0 | All auth/permission/redaction tests green + mutation review |
 | **Batch 2** | `PR-3` | Discovery & agent lifecycle tools (`projects`, `resources`, `list/get/launch/send/cancel/archive`) | Batch 1 | All 8 tool tests + idempotency + concurrency flags green |
 | **Batch 3** | `PR-4` | `StreamHub` (`openAgentEventStream`) + timeline/watch/wait tools | Batch 1–2 | Reconnect/abort/backpressure/eviction tests green |
-| **Batch 4** | `PR-5` | Interactions (`list`/`resolve`) + optional read-only `omnara_artifact` + `presentCall`/`presentResult` UI views | Batch 2–3 | Interaction/artifact/UI-projection tests green |
-| **Batch 5** | `PR-6` | E2E mocked-HTTP/SSE lifecycle test, secret-leak fuzz suite, `npm pack` dry-run, complete `README.md` | Batch 0–4 | Full suite + `tsc` + `build` + pack check + exact-SHA review |
+| **Batch 4** | `PR-5` | Interactions (`list`/`resolve`) + core read-only `omnara_artifact` (`get`/`read`/`list_from_timeline`) + `presentCall`/`presentResult` UI views | Batch 2–3 | Interaction/artifact/UI-projection tests green |
+| **Batch 4b** | `PR-6` | Memory stores & files tools (`omnara_memory_stores`, `omnara_memory_files`) + permission matrix + presenters | Batch 4 | Memory CRUD/file tests, `MAX_MEMORY_FILE_BYTES` fail-closed, digest, zero-fs and permission tests green |
+| **Batch 5** | `PR-7` | E2E mocked-HTTP/SSE lifecycle test (incl. artifacts + memory), secret-leak fuzz suite, `npm pack` dry-run, complete `README.md` | Batch 0–4b | Full suite + `tsc` + `build` + pack check + 19-tool token count + exact-SHA review |
 
 ---
 
@@ -99,7 +103,7 @@
 
 **Steps:**
 - [ ] **Step 1:** Inspect exact `@omnara/sdk@0.1.67` `.d.ts` request/response types for every `sdk.*` call used in this batch (never guess field names!).
-- [ ] **Step 2:** Write failing tests using mocked SDK client verifying: default `orgID`/`projectID` fallback vs. explicit override, pagination cursor passthrough, `Idempotency-Key` passed per call on `launch`/`send` (never globally) with optional caller-supplied `idempotencyKey`, stable `agent_id`/`input_id`/`sequence` in results for mobile-resume retry safety, `isConcurrencySafe` flags (`true` on reads, `false` on mutations), `ApiError` normalized + secret-redacted, and canonical output schema validation.
+- [ ] **Step 2:** Write failing tests using mocked SDK client verifying: default `orgID`/`projectID` fallback vs. explicit override, pagination cursor passthrough, `Idempotency-Key` passed per call on `launch`/`send` (never globally) with optional caller-supplied `idempotencyKey`, stable `agent_id`/`input_id` in results for mobile-resume retry safety (note verified API delta: the input response has **no `sequence`** — see Batch 2 log), `isConcurrencySafe` flags (`true` on reads, `false` on mutations), `ApiError` normalized + secret-redacted, and canonical output schema validation.
 - [ ] **Step 3:** Implement `src/tool-helpers.ts`, `src/tools/projects.ts`, `src/tools/agents.ts`, register in `src/index.ts`.
 - [ ] **Step 4:** Verify `npm test`, `npm run typecheck`, `npm run build` pass. Commit.
 
@@ -121,33 +125,53 @@
 
 ---
 
-### Batch 4 — Interactions, Optional Artifact Reader & UI Presentation (`PR-5`)
+### Batch 4 — Interactions, Core Artifact Reader & UI Presentation (`PR-5`)
 
 **Files:**
 - Create: `src/tools/interactions.ts`, `src/tools/artifacts.ts`, `src/presentation.ts`
-- Modify: `src/index.ts`, `src/tools/auth.ts`, `src/tools/agents.ts`, `src/tools/events.ts`
-- Test: `tests/tools-interactions.test.ts`, `tests/tools-artifacts.test.ts`, `tests/presentation.test.ts`
+- Modify: `src/index.ts`, `src/permissions.ts`, `src/tools/auth.ts`, `src/tools/agents.ts`, `src/tools/events.ts`
+- Test: `tests/tools-interactions.test.ts`, `tests/tools-artifacts.test.ts`, `tests/presentation.test.ts`, `tests/permissions.test.ts` (artifact row)
 
-**Tools:** `omnara_interactions` (`list` | `resolve`), `omnara_artifact` (`get` | `read`, bounded text preview).
+**Tools:** `omnara_interactions` (`list` | `resolve`), `omnara_artifact` (**core**, `isConcurrencySafe: true`, `allow` in `ask-mutating`; actions `get` | `read` | `list_from_timeline`).
 
 **Steps:**
-- [ ] **Step 1:** Write failing tests covering: `list` including subagents (`include_subagents: true`), `resolve` permission (`ask`), conflict handling (`409` already resolved), `omnara_artifact` byte-bounded text preview & binary metadata-only fallback, and pure `presentCall`/`presentResult` projections with secret redaction.
-- [ ] **Step 2:** Implement interactions, artifact reader, and pure UI presenters.
-- [ ] **Step 3:** Verify `npm test`, `npm run typecheck`, `npm run build` pass. Commit.
+- [ ] **Step 1:** Inspect exact installed `@omnara/sdk@0.1.67` types for `sdk.getArtifact`, `sdk.getArtifactContent`, `sdk.listEvents` (and confirm only `getArtifact`/`getArtifactContent` exist — there is no `listArtifacts`, `uploadArtifact`, or `deleteArtifact`). Write failing tests covering: `list` including subagents (`include_subagents: true`), `resolve` permission (`ask`), conflict handling (`409` already resolved), `omnara_artifact` actions — `get` returns metadata + digest; `read` returns a UTF-8 text preview capped by `maxEventTextBytes`/`maxRenderTextChars` with `truncated: true` and digest, while binary content returns metadata + digest only (no local `fs` writes); `list_from_timeline` performs a bounded `sdk.listEvents` scan, labels results timeline-derived (never a global list), and handles missing/oversized content cleanly; strict output schemas with negative extra-secret-field tests; pure `presentCall`/`presentResult` projections with secret redaction; permissions classification for artifact actions.
+- [ ] **Step 2:** Implement interactions, core artifact reader, and pure UI presenters; update `src/permissions.ts` and `src/index.ts` (16 tools registered after this batch). Keep zero `fs` imports and zero timers/streams at `apply`.
+- [ ] **Step 3:** Review new tool definitions against `tool-design.md` (behavior not implementation; parameter rules on parameters; each fact once; bounded outputs with truncation markers + locators) and keep `presentCall`/`presentResult` compact on mobile cards. Verify `npm run verify` passes and docs parity rule satisfied (README tool table/count 16, locale description, plan log, pack). Commit.
 
 ---
 
-### Batch 5 — Integration Suite, Secret-Leak Fuzzing, Bundle Check & Docs (`PR-6`)
+### Batch 4b — Memory Stores & Files (`PR-6`)
+
+**Files:**
+- Create: `src/tools/memory.ts`
+- Modify: `src/index.ts`, `src/permissions.ts`, `src/presentation.ts`
+- Test: `tests/tools-memory.test.ts`, `tests/permissions.test.ts` (memory rows), `tests/presentation.test.ts` (memory views)
+
+**Tools:** `omnara_memory_stores` (`action: "list" | "list_org" | "get" | "create" | "update" | "delete"`), `omnara_memory_files` (`action: "list" | "read" | "write" | "delete"`).
+
+**Interfaces:**
+- `src/tools/memory.ts`: `registerMemoryTools(ctx, config, service)` (or equivalent following Batch 2/4 patterns), with action-discriminated argument/output schemas and typed error mapping.
+- `src/permissions.ts`: add `omnara_memory_stores` (`list`/`list_org`/`get` → allow; `create`/`update`/`delete` → ask) and `omnara_memory_files` (`list`/`read` → allow; `write`/`delete` → ask) to `classifyPermission`; delete actions carry an explicit destructive warning.
+
+**Steps:**
+- [ ] **Step 1:** Inspect the exact installed `@omnara/sdk@0.1.67` types/signatures for all 10 memory functions (`listMemoryStores`, `listOrgMemoryStores`, `getMemoryStore`, `createMemoryStore`, `updateMemoryStore`, `deleteMemoryStore`, `listMemoryFiles`, `downloadMemoryFile`, `writeMemoryFile`, `deleteMemoryFile`) plus `MAX_MEMORY_FILE_BYTES` and `FILE_DIGEST_HEADER` (`"X-Omnara-File-Digest"`); record route/param/body deltas (including whether `writeMemoryFile` accepts `expected_digest`, digest headers, and how binary vs text content is returned). Do not guess field names.
+- [ ] **Step 2:** Write failing tests with mocked SDK/fetch covering: `omnara_memory_stores` all actions (org/project/store ID resolution consistent with Batch 2; pagination cursors for list/list_org; `create`/`update`/`delete` permission `ask` and destructive warning on delete); `omnara_memory_files` all actions; `write` UTF-8 text in memory only (no `fs` I/O), **fail-closed refusal before any SDK call when the payload exceeds `MAX_MEMORY_FILE_BYTES`** (and boundary at exactly the cap), optimistic `expected_digest` passthrough when supported; `read` bounded UTF-8 text preview capped at `maxEventTextBytes`/`maxRenderTextChars` with `truncated: true` + `FILE_DIGEST_HEADER` digest, and binary content metadata + digest only; `delete` file/store confirmation/permission; strict output schemas with negative extra-secret-field tests; `isConcurrencySafe` true for reads, false for mutations; error normalization + redaction (no PAT/memory payload leakage); render bounded/redacted/mobile-friendly; permission matrix across all 3 modes for both tools; no `fs` imports and zero timers/streams at `apply`; 18 tools registered after this batch.
+- [ ] **Step 3:** Implement `src/tools/memory.ts`, wire into `src/index.ts` and `src/permissions.ts`, add pure `presentCall`/`presentResult` views. Follow `tool-design.md`; verify `npm run verify` passes; update docs parity (README 18-tool table, locale description for memory, plan Batch 4b checked + delta log, pack) and commit.
+
+---
+
+### Batch 5 — Integration Suite, Secret-Leak Fuzzing, Bundle Check & Docs (`PR-7`)
 
 **Files:**
 - Create: `tests/e2e-mock-server.test.ts`, `tests/secret-leak-fuzz.test.ts`
 - Modify: `README.md`
 
 **Steps:**
-- [ ] **Step 1:** Write an end-to-end test booting a local `node:http` mock Omnara API + OAuth device + SSE server, mounting the plugin on a minimal Cordis `Context` with an in-memory `Credentials` provider, and running the full cycle: `auth_status` (unauthenticated) → `login_start` → `login_poll` → `launch_agent` → `watch_agent(start)` → `send_message` → `wait_for_update` (saved event + `tool_call_update` + reconnect) → `interactions(resolve)` → `read_timeline` → `archive_agent` → `logout` → fiber dispose (zero dangling timers/sockets/open handles, and no listening server was ever opened).
-- [ ] **Step 2:** Write `tests/secret-leak-fuzz.test.ts` injecting sentinel PAT, org key, and `deviceCode` strings across headers, JSON bodies, SSE errors, and HTTP 401/403/500 responses and asserting zero occurrences in any tool result, rendered text, or UI view.
-- [ ] **Step 3:** Run `npm pack --dry-run` (verifying `dist/`, `cordis.patch.yml`, `locale/en.json`, `docs/DETAIL.md`, `docs/preview.svg`, `icon.svg`, `README.md`, `LICENSE` included and zero test/secret files packaged). Complete `README.md` (install via `dsh plugin add`, auth/OAuth + org-key + self-hosted config, permission modes, zero-code alternative using the built-in `@deepseek-ai/dsh-mcp-client` with `{ serverName, transport: 'streamable-http', url, failOnStartupError: true }`, and the honest unverified `dsh` CLI live-install check). **Measure first-turn prompt token count for the 16-tool surface** and record it in the PR (tool-definition discipline, `tool-design.md`). **Run one UI/UX expert review via a subagent** covering discoverability, main flow, feedback, and mobile/card consistency; fix substantiated issues in scope. Verification honesty: do not launch a browser from shell, alter `HOME`, inspect personal browser profiles, or extract SVGs to fake screenshots; with no live browser attached, report rendered icon/detail/UI as **UNVERIFIED** and verify only manifest/resources/asset bytes. (Note: the E2E test's local `node:http` mock server is test-only and allowed; the R1 static scan covers `src/**` only.)
-- [ ] **Step 4:** Full `npm test`, `npm run typecheck`, `npm run build`, exact-SHA review, merge.
+- [ ] **Step 1:** Write an end-to-end test booting a local `node:http` mock Omnara API + OAuth device + SSE server, mounting the plugin on a minimal Cordis `Context` with an in-memory `Credentials` provider, and running the full cycle: `auth_status` (unauthenticated) → `login_start` → `login_poll` → `launch_agent` → `watch_agent(start)` → `send_message` → `wait_for_update` (saved event + `tool_call_update` + reconnect) → `interactions(resolve)` → `read_timeline` → `artifact(get/read/list_from_timeline)` → `memory_stores(list/get/create/update/delete)` → `memory_files(write/list/read/delete)` + `MAX_MEMORY_FILE_BYTES` refusal → `archive_agent` → `logout` → fiber dispose (zero dangling timers/sockets/open handles, and no listening server was ever opened).
+- [ ] **Step 2:** Write `tests/secret-leak-fuzz.test.ts` injecting sentinel PAT, org key, `deviceCode`, artifact payloads, and memory file payloads across headers, JSON bodies, SSE errors, and HTTP 401/403/500 responses and asserting zero occurrences in any tool result, rendered text, or UI view.
+- [ ] **Step 3:** Run `npm pack --dry-run` (verifying `dist/`, `cordis.patch.yml`, `locale/en.json`, `docs/DETAIL.md`, `docs/preview.svg`, `icon.svg`, `README.md`, `LICENSE` included and zero test/secret files packaged). Complete `README.md` (install via `dsh plugin add`, auth/OAuth + org-key + self-hosted config, permission modes, zero-code alternative using the built-in `@deepseek-ai/dsh-mcp-client` with `{ serverName, transport: 'streamable-http', url, failOnStartupError: true }`, and the honest unverified `dsh` CLI live-install check). **Measure first-turn prompt token count for the 19-tool surface** and record it in the PR (tool-definition discipline, `tool-design.md`). **Run one UI/UX expert review via a subagent** covering discoverability, main flow, feedback, and mobile/card consistency; fix substantiated issues in scope. Verification honesty: do not launch a browser from shell, alter `HOME`, inspect personal browser profiles, or extract SVGs to fake screenshots; with no live browser attached, report rendered icon/detail/UI as **UNVERIFIED** and verify only manifest/resources/asset bytes. (Note: the E2E test's local `node:http` mock server is test-only and allowed; the R1 static scan covers `src/**` only.)
+- [ ] **Step 4:** Full `npm run verify`, exact-SHA review (spec + code quality), merge.
 
 ---
 
@@ -168,3 +192,15 @@
 
 ### Batch 2 — in progress (`batch-2/agents`)
 - (To be filled at PR #3 review/merge.)
+
+### Batch 3 — pending (`PR-4`)
+- (To be filled at PR #4 review/merge.)
+
+### Batch 4 — pending (`PR-5`)
+- (To be filled at PR #5 review/merge; core artifact actions get/read/list_from_timeline, no global list.)
+
+### Batch 4b — pending (`PR-6`)
+- (To be filled at PR #6 review/merge; memory stores/files, MAX_MEMORY_FILE_BYTES fail-closed, digest, zero fs.)
+
+### Batch 5 — pending (`PR-7`)
+- (To be filled at PR #7 review/merge; 19-tool token count, E2E incl. artifacts+memory, fuzz, pack, UI/UX review.)

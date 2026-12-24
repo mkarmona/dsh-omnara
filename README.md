@@ -9,7 +9,7 @@ The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a
 - Design spec: [`docs/superpowers/specs/2026-12-24-dsh-omnara-design.md`](docs/superpowers/specs/2026-12-24-dsh-omnara-design.md)
 - Batched TDD plan: [`docs/superpowers/plans/2026-12-24-dsh-omnara.md`](docs/superpowers/plans/2026-12-24-dsh-omnara.md)
 
-## Shipped tools (4 of the planned 16 + 1)
+## Shipped tools (4 of the planned 19)
 
 | Tool | Concurrency safe | Permission (`ask-mutating`) | What it does |
 |---|---|---|---|
