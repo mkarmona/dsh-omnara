@@ -26,7 +26,7 @@ describe('docs parity', () => {
 
   it('states the live implementation status and shipped tool table in the README', () => {
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
-    expect(readme).toMatch(/## Shipped tools \(\d+ of the planned 16 \+ 1\)/);
+    expect(readme).toMatch(/## Shipped tools \(\d+ of the planned 19\)/);
     expect(readme).toContain('omnara_auth_status');
     expect(readme).toContain('omnara_login_start');
     expect(readme).toContain('omnara_login_poll');

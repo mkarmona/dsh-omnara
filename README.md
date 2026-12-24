@@ -4,12 +4,12 @@ DeepSeek Harness (`dsh`) Cordis plugin bundle wrapping `@omnara/sdk` for authent
 
 The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a client of `dsh` (Safari/PWA or a companion app): no code from this plugin runs on iOS, and nothing here installs a daemon, listening socket, webhook ingress, or child process.
 
-**Status (live on `main`):** Batch 0 (bundle scaffold, metadata/assets), Batch 1 (credentials, RFC 8628 device login, permission gate, 4 auth tools), and Batch 2 (8 discovery/lifecycle tools: list projects/resources/agents, get/launch/send/cancel/archive) are implemented. Batch 2 ships in PR #3. Later batches (SSE `StreamHub` + timeline/watch/wait, interactions/artifacts/UI, E2E/secret-leak fuzz/docs) are **not implemented yet**.
+**Status (live on `main`):** Batch 0 (bundle scaffold, metadata/assets) and Batch 1 (credentials, RFC 8628 device login, permission gate, 4 auth tools) are merged on `main`; Batch 2 (8 discovery/lifecycle tools: list projects/resources/agents, get/launch/send/cancel/archive) is implemented in this PR (#3). Later batches (Batch 3 SSE `StreamHub`/timeline/watch/wait; Batch 4 interactions/core artifact/UI; Batch 4b memory stores/files; Batch 5 E2E/secret-leak fuzz/docs) are **not implemented yet**.
 
 - Design spec: [`docs/superpowers/specs/2026-12-24-dsh-omnara-design.md`](docs/superpowers/specs/2026-12-24-dsh-omnara-design.md)
 - Batched TDD plan: [`docs/superpowers/plans/2026-12-24-dsh-omnara.md`](docs/superpowers/plans/2026-12-24-dsh-omnara.md)
 
-## Shipped tools (12 of the planned 16 + 1)
+## Shipped tools (12 of the planned 19)
 
 | Tool | Concurrency safe | Permission (`ask-mutating`) | What it does |
 |---|---|---|---|
@@ -26,7 +26,7 @@ The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a
 | `omnara_cancel_agent` | no | ask | Requests cancellation of an agent, or cancels one queued/scheduled backlog input when `inputId` is supplied. Returns the affected/runtime-cancel flags or `{ ok }`. |
 | `omnara_archive_agent` | no | ask | Archives an agent and returns its archived state and timestamp. |
 
-Not yet implemented (planned Batches 3–5): reading timelines, SSE watch/wait (`StreamHub`), interactions, artifacts, UI presenters, and the E2E/secret-leak fuzz suite.
+Not yet implemented (planned Batches 3–5): reading timelines, SSE watch/wait (`StreamHub`), interactions, core artifact tools, memory stores/files (Batch 4b), UI presenters, and the E2E/secret-leak fuzz suite.
 
 ## Configuration
 
