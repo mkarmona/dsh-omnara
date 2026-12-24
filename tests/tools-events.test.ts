@@ -628,9 +628,12 @@ describe('omnara_read_timeline', () => {
     expect(event.truncated).toBe(true);
     expect(Buffer.byteLength(event.text as string, 'utf8')).toBeLessThanOrEqual(32);
     expect(event.artifactId).toBe(ART_A);
-    expect(result.truncated).toBe(true);
+    expect(result.truncated).toBe(false);
     const rendered = renderText(tool, { agentId: AGT_A }, result, config.maxRenderTextChars);
     expect(rendered).toMatch(/truncated/i);
+    expect(rendered).toContain('Event text truncated');
+    expect(rendered).toContain('[truncated]');
+    expect(rendered).not.toContain('Output truncated');
     harness.dispose();
   });
 
@@ -655,8 +658,11 @@ describe('omnara_read_timeline', () => {
     expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(
       harnessConfig.maxResponseBytes,
     );
+    expect(events.every((event) => event.truncated === false)).toBe(true);
     const rendered = renderText(tool, { agentId: AGT_A }, result, harnessConfig.maxRenderTextChars);
     expect(rendered).toMatch(/truncated/i);
+    expect(rendered).toContain('Output truncated');
+    expect(rendered).not.toContain('Event text truncated');
     harness.dispose();
   });
 
@@ -1411,6 +1417,243 @@ describe('omnara_wait_for_update', () => {
       events: [{ ...valid.events[0], secret: PAT }],
     };
     expect(validateJsonSchemaValue(wait.output.schema, injected).length).toBeGreaterThan(0);
+    harness.dispose();
+  });
+});
+
+describe('omnara_read_timeline budget and nested schema edges', () => {
+  it('keeps the newest turn_events when maxResponseBytes trims and advances nextBeforeSequence without skipping', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 1_200,
+      maxEventsPerRead: 20,
+    });
+    const rawEvents = Array.from({ length: 6 }, (_, index) =>
+      rawEvent(11 + index, { text: `turn-event-${11 + index}-${'t'.repeat(120)}` }),
+    );
+    const { harness, config: harnessConfig } = createEventHarness({
+      config,
+      fetchHandler: () =>
+        jsonResponse({ data: rawEvents, next_before_sequence: 10 }),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, view: 'turn_events', turnId: TRN_A, beforeSequence: 17, limit: 20 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result.truncated).toBe(true);
+    expect(result.hasMore).toBe(true);
+    const events = result.events as Array<Record<string, unknown>>;
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.length).toBeLessThan(6);
+    const sequences = events.map((event) => event.sequence as number);
+    expect(sequences.at(-1)).toBe(16);
+    expect(sequences).toEqual(
+      Array.from({ length: sequences.length }, (_, index) => 17 - sequences.length + index),
+    );
+    expect(result.nextBeforeSequence).toBe(sequences[0]);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(
+      harnessConfig.maxResponseBytes,
+    );
+    const nextBefore = result.nextBeforeSequence as number;
+    const returned = new Set(sequences);
+    const older = [11, 12, 13, 14, 15, 16].filter((sequence) => sequence < nextBefore);
+    expect(older.every((sequence) => !returned.has(sequence))).toBe(true);
+    expect([...older, ...sequences]).toEqual([11, 12, 13, 14, 15, 16]);
+    const rendered = renderText(tool, { agentId: AGT_A }, result, harnessConfig.maxRenderTextChars);
+    expect(rendered).toMatch(/beforeSequence/);
+    harness.dispose();
+  });
+
+  it('caps turns by maxResponseBytes keeping the newest contiguous turns and a non-skipping cursor', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 1_500,
+      maxEventsPerRead: 20,
+    });
+    const turns = [6, 5, 4, 3, 2, 1].map((turnSequence) => ({
+      ...turnBody(`trn_${'a'.repeat(25)}${'abcdef'[turnSequence - 1] ?? 'a'}`, turnSequence),
+      latest_event: rawEvent(2, {
+        id: EVT_2,
+        eventKind: 'model_output',
+        text: `latest-${turnSequence}-${'L'.repeat(700)}`,
+      }),
+      latest_semantic_event: rawEvent(2, {
+        id: EVT_3,
+        eventKind: 'model_output',
+        text: `semantic-${turnSequence}-${'S'.repeat(700)}`,
+      }),
+    }));
+    const { harness, config: harnessConfig } = createEventHarness({
+      config,
+      fetchHandler: () => jsonResponse({ data: turns, next_before_turn_sequence: null }),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, view: 'turns', limit: 20 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result.truncated).toBe(true);
+    expect(result.hasMore).toBe(true);
+    const kept = result.turns as Array<Record<string, unknown>>;
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(6);
+    const keptSequences = kept.map((turn) => turn.turnSequence as number);
+    expect(keptSequences).toEqual(
+      Array.from({ length: keptSequences.length }, (_, index) => 6 - index),
+    );
+    expect(result.nextBeforeTurnSequence).toBe(keptSequences.at(-1));
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(
+      harnessConfig.maxResponseBytes,
+    );
+    const cursor = result.nextBeforeTurnSequence as number;
+    const remaining = [6, 5, 4, 3, 2, 1].filter((sequence) => sequence < cursor);
+    expect([...remaining, ...keptSequences].sort((a, b) => b - a)).toEqual([6, 5, 4, 3, 2, 1]);
+    harness.dispose();
+  });
+
+  it('rejects extra secret fields nested inside turns and their latest event projections', () => {
+    const { harness } = createEventHarness();
+    const read = timelineEvents(harness);
+    const validEvent = {
+      id: EVT_1,
+      sequence: 1,
+      eventKind: 'agent_input',
+      agentId: AGT_A,
+      createdAt: CREATED,
+      text: 'hello',
+      truncated: false,
+      blockCount: 1,
+    };
+    const validTurn = {
+      id: TRN_A,
+      turnSequence: 1,
+      eventCount: 2,
+      startedAt: CREATED,
+      updatedAt: UPDATED,
+      openingEventCount: 1,
+      latestEvent: validEvent,
+      latestSemanticEvent: validEvent,
+    };
+    const valid = {
+      view: 'turns',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [],
+      turns: [validTurn],
+      nextBeforeTurnSequence: null,
+      hasMore: false,
+      truncated: false,
+    };
+    expect(validateJsonSchemaValue(read.output.schema, valid)).toEqual([]);
+    expect(
+      validateJsonSchemaValue(read.output.schema, {
+        ...valid,
+        turns: [{ ...validTurn, secret: PAT }],
+      }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(read.output.schema, {
+        ...valid,
+        turns: [{ ...validTurn, latestEvent: { ...validEvent, secret: PAT } }],
+      }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(read.output.schema, {
+        ...valid,
+        turns: [{ ...validTurn, latestSemanticEvent: { ...validEvent, token: PAT } }],
+      }).length,
+    ).toBeGreaterThan(0);
+    harness.dispose();
+  });
+});
+
+describe('restart continuity and truncated semantics through tools', () => {
+  it('resumes durable cursor and refresh after a stream error and reports an old-cursor gap as truncated', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxEventsPerRead: 2,
+    });
+    const { harness, fakeStream } = createEventHarness({ config });
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    for (const sequence of [1, 2, 3]) fakeStream.stream().push(inputEvent(sequence));
+    await flush();
+    fakeStream
+      .stream()
+      .fail(new AgentEventStreamError({ kind: 'transport', message: 'connection lost' }));
+    await flush();
+
+    const restarted = (await watch.execute(
+      { action: 'start', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(watch, restarted);
+    expect(restarted).toMatchObject({
+      status: 'started',
+      active: true,
+      lastSavedSequence: 3,
+      needsAuthoritativeRefresh: true,
+      bufferedEvents: 2,
+    });
+    expect(fakeStream.stream(1).options.query).toEqual({
+      stream_deltas: true,
+      after_sequence: 3,
+    });
+    expect(fakeStream.stream(1).options.headers).toEqual({ 'Last-Event-ID': 3 });
+
+    fakeStream.stream(1).push(inputEvent(4));
+    await flush();
+    const waited = (await wait.execute(
+      { agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(wait, waited);
+    expect(waited).toMatchObject({
+      status: 'update',
+      reason: 'saved_event',
+      truncated: true,
+      needsAuthoritativeRefresh: true,
+    });
+    expect((waited.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      3, 4,
+    ]);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('reports per-event text clipping separately from page truncation in wait render', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxEventTextBytes: 32,
+    });
+    const { harness, fakeStream, config: harnessConfig } = createEventHarness({ config });
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    fakeStream.stream().push(inputEvent(1, 'x'.repeat(200)));
+    await flush();
+    const result = (await wait.execute(
+      { agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(wait, result);
+    expect(result.truncated).toBe(false);
+    const events = result.events as Array<Record<string, unknown>>;
+    expect(events[0]?.truncated).toBe(true);
+    expect(Buffer.byteLength(String(events[0]?.text ?? ''), 'utf8')).toBeLessThanOrEqual(32);
+    const rendered = renderText(wait, { agentId: AGT_A }, result, harnessConfig.maxRenderTextChars);
+    expect(rendered).toContain('Event text truncated');
+    expect(rendered).not.toContain('Output truncated');
+    harness.service.dispose();
     harness.dispose();
   });
 });

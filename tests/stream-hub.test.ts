@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { AgentEventStreamError } from '@omnara/sdk';
 import { Config } from '../src/config.js';
@@ -538,7 +539,7 @@ describe('StreamHub wait semantics', () => {
     expect(event?.truncated).toBe(true);
     expect(Buffer.byteLength(event?.text ?? '', 'utf8')).toBeLessThanOrEqual(64);
     expect(event?.artifactId).toBe(ART_A);
-    expect(result.truncated).toBe(true);
+    expect(result.truncated).toBe(false);
     hub.dispose();
   });
 
@@ -582,5 +583,411 @@ describe('StreamHub wait semantics', () => {
     expect(hub.status(AGT_A).maxActiveStreams).toBe(3);
     hub.dispose();
     expect(hub.activeCount()).toBe(0);
+  });
+});
+
+describe('StreamHub restart continuity', () => {
+  it('carries durable cursor, ring, gap, and refresh state across a restart after terminal error', async () => {
+    const { hub, fake } = createHub({ maxEventsPerRead: 2 });
+    startAgent(hub);
+    for (const sequence of [1, 2, 3]) fake.stream().push(inputEvent(sequence));
+    await flush();
+    expect(hub.status(AGT_A)).toMatchObject({
+      lastSavedSequence: 3,
+      bufferedEvents: 2,
+      needsAuthoritativeRefresh: false,
+    });
+    fake
+      .stream()
+      .fail(new AgentEventStreamError({ kind: 'transport', message: 'connection lost' }));
+    await flush();
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'error',
+      lastSavedSequence: 3,
+      needsAuthoritativeRefresh: true,
+    });
+
+    const restarted = startAgent(hub);
+    expect(restarted.alreadyActive).toBe(false);
+    expect(fake.open).toHaveBeenCalledTimes(2);
+    expect(fake.stream(1).options.query).toEqual({ stream_deltas: true, after_sequence: 3 });
+    expect(fake.stream(1).options.headers).toEqual({ 'Last-Event-ID': 3 });
+    expect(restarted.status).toMatchObject({
+      active: true,
+      connectionState: 'connecting',
+      lastSavedSequence: 3,
+      needsAuthoritativeRefresh: true,
+      bufferedEvents: 2,
+    });
+
+    const beforeNewEvent = await hub.waitForUpdate({
+      agentId: AGT_A,
+      afterSequence: 0,
+      timeoutMs: 1_000,
+    });
+    expect(beforeNewEvent.events.map((event) => event.sequence)).toEqual([2, 3]);
+    expect(beforeNewEvent.truncated).toBe(true);
+
+    fake.stream(1).push(inputEvent(4));
+    await flush();
+    const waited = await hub.waitForUpdate({ agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 });
+    expect(waited.events.map((event) => event.sequence)).toEqual([3, 4]);
+    expect(waited.truncated).toBe(true);
+    expect(waited.needsAuthoritativeRefresh).toBe(true);
+    hub.dispose();
+  });
+
+  it('honors an explicit afterSequence on restart while preserving the refresh flag', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    for (const sequence of [1, 2, 3]) fake.stream().push(inputEvent(sequence));
+    await flush();
+    fake.stream().fail(new AgentEventStreamError({ kind: 'transport', message: 'lost' }));
+    await flush();
+
+    const restarted = startAgent(hub, AGT_A, 2);
+    expect(fake.stream(1).options.query).toEqual({ stream_deltas: true, after_sequence: 2 });
+    expect(fake.stream(1).options.headers).toEqual({ 'Last-Event-ID': 2 });
+    expect(restarted.status).toMatchObject({
+      lastSavedSequence: 2,
+      needsAuthoritativeRefresh: true,
+      bufferedEvents: 0,
+    });
+    hub.dispose();
+  });
+
+  it('retains durable cursor and refresh state across idle eviction for a later restart', async () => {
+    const { hub, fake, clock } = createHub({ streamIdleTtlMs: 1_000 });
+    startAgent(hub);
+    fake.stream().push(inputEvent(5));
+    fake.stream().push(toolCallUpdate('running'));
+    await flush();
+    expect(hub.status(AGT_A)).toMatchObject({
+      lastSavedSequence: 5,
+      needsAuthoritativeRefresh: true,
+    });
+    clock.advance(1_000);
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'not_started',
+    });
+    const restarted = startAgent(hub);
+    expect(fake.open).toHaveBeenCalledTimes(2);
+    expect(fake.stream(1).options.query).toEqual({ stream_deltas: true, after_sequence: 5 });
+    expect(fake.stream(1).options.headers).toEqual({ 'Last-Event-ID': 5 });
+    expect(restarted.status).toMatchObject({
+      lastSavedSequence: 5,
+      needsAuthoritativeRefresh: true,
+      bufferedEvents: 1,
+    });
+    hub.dispose();
+  });
+});
+
+describe('StreamHub state machine edge cases', () => {
+  it('sets pendingInteraction for awaiting states without interaction_update and clears it on resolution', async () => {
+    for (const awaiting of ['awaiting_permission', 'awaiting_authorization'] as const) {
+      const { hub, fake } = createHub();
+      startAgent(hub);
+      const opened = hub.waitForUpdate({ agentId: AGT_A, afterSequence: 0, timeoutMs: 5_000 });
+      await flush();
+      fake.stream().push(toolCallUpdate(awaiting));
+      await flush();
+      const openResult = await opened;
+      expect(openResult).toMatchObject({
+        reason: 'tool_call_update',
+        pendingInteraction: true,
+        needsAuthoritativeRefresh: true,
+      });
+      expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+      const resolved = hub.waitForUpdate({ agentId: AGT_A, afterSequence: 0, timeoutMs: 5_000 });
+      await flush();
+      fake.stream().push(
+        toolCallUpdate('running', {
+          id: INT_A,
+          interaction_kind: 'permission',
+          state: 'resolved',
+        }),
+      );
+      await flush();
+      const resolvedResult = await resolved;
+      expect(resolvedResult).toMatchObject({
+        reason: 'interaction_update',
+        pendingInteraction: false,
+      });
+      expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+      hub.dispose();
+    }
+  });
+
+  it('wakes only waiters whose cursor is below the saved event sequence', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    const low = hub.waitForUpdate({ agentId: AGT_A, afterSequence: 0, timeoutMs: 5_000 });
+    const high = hub.waitForUpdate({ agentId: AGT_A, afterSequence: 5, timeoutMs: 5_000 });
+    await flush();
+    fake.stream().push(inputEvent(3));
+    await flush();
+    let lowSettled = false;
+    let highSettled = false;
+    void low.then(() => {
+      lowSettled = true;
+    });
+    void high.then(() => {
+      highSettled = true;
+    });
+    await flush();
+    const lowResult = await low;
+    expect(lowResult.events.map((event) => event.sequence)).toEqual([3]);
+    expect(lowSettled).toBe(true);
+    expect(highSettled).toBe(false);
+
+    fake.stream().push(inputEvent(6));
+    const highResult = await high;
+    expect(highResult.events.map((event) => event.sequence)).toEqual([6]);
+    expect(highResult.nextSequence).toBe(6);
+    hub.dispose();
+  });
+
+  it('ignores a duplicate saved sequence for a registered waiter and buffers later events', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    const wait = hub.waitForUpdate({ agentId: AGT_A, afterSequence: 2, timeoutMs: 5_000 });
+    await flush();
+    fake.stream().push(inputEvent(2));
+    await flush();
+    fake.stream().push(inputEvent(2));
+    await flush();
+    let settled = false;
+    void wait.then(() => {
+      settled = true;
+    });
+    await flush();
+    expect(settled).toBe(false);
+    expect(hub.status(AGT_A)).toMatchObject({ lastSavedSequence: 2, bufferedEvents: 1 });
+
+    fake.stream().push(inputEvent(3));
+    const result = await wait;
+    expect(result.status).toBe('update');
+    expect(result.events.map((event) => event.sequence)).toEqual([3]);
+    hub.dispose();
+  });
+
+  it('ignores malformed frames without stopping the stream or advancing the cursor', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push({ foo: 'bar' } as never);
+    fake.stream().push(null as never);
+    fake.stream().push({ ...inputEvent(1), sequence: Number.NaN } as never);
+    fake.stream().push({ ...inputEvent(1), sequence: 0 } as never);
+    await flush();
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: true,
+      connectionState: 'connecting',
+      lastSavedSequence: 0,
+      bufferedEvents: 0,
+    });
+
+    fake.stream().push(inputEvent(1));
+    await flush();
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: true,
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+    });
+    hub.dispose();
+  });
+
+  it('redacts bearer tokens in reconnecting error messages', () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().emitConnection({
+      state: 'reconnecting',
+      attempt: 1,
+      delayMs: 100,
+      error: new AgentEventStreamError({ kind: 'transport', message: `Bearer ${PAT}` }),
+    });
+    const status = hub.status(AGT_A);
+    expect(status.connectionState).toBe('reconnecting');
+    expect(status.lastError).toContain('[REDACTED]');
+    expect(status.lastError).not.toContain(PAT);
+    hub.dispose();
+  });
+
+  it('removes abort listeners after a wait times out or wakes', async () => {
+    const { hub, fake, clock } = createHub();
+    startAgent(hub);
+    const timeoutController = new AbortController();
+    const timedOut = hub.waitForUpdate({
+      agentId: AGT_A,
+      afterSequence: 0,
+      timeoutMs: 100,
+      signal: timeoutController.signal,
+    });
+    expect(getEventListeners(timeoutController.signal, 'abort')).toHaveLength(1);
+    await flush();
+    clock.advance(100);
+    await timedOut;
+    expect(getEventListeners(timeoutController.signal, 'abort')).toHaveLength(0);
+
+    const wakeController = new AbortController();
+    const woke = hub.waitForUpdate({
+      agentId: AGT_A,
+      afterSequence: 0,
+      timeoutMs: 5_000,
+      signal: wakeController.signal,
+    });
+    expect(getEventListeners(wakeController.signal, 'abort')).toHaveLength(1);
+    await flush();
+    fake.stream().push(inputEvent(1));
+    await woke;
+    expect(getEventListeners(wakeController.signal, 'abort')).toHaveLength(0);
+    hub.dispose();
+  });
+
+  it('ignores empty interaction ids when tracking pendingInteraction', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    const wait = hub.waitForUpdate({ agentId: AGT_A, afterSequence: 0, timeoutMs: 5_000 });
+    await flush();
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: '',
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    const result = await wait;
+    expect(result).toMatchObject({
+      reason: 'interaction_update',
+      pendingInteraction: false,
+    });
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+
+  it('projects saved events with unknown event_kind as context_checkpoint', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push({
+      ...inputEvent(1),
+      event_kind: 'mystery_kind',
+      summary: 'opaque checkpoint',
+    } as never);
+    await flush();
+    const result = await hub.waitForUpdate({ agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 });
+    expect(result.events[0]).toMatchObject({ eventKind: 'context_checkpoint', sequence: 1 });
+    expect(result.events[0]?.text).toContain('opaque checkpoint');
+    hub.dispose();
+  });
+
+  it('clears delta previews on durable model output and bounds preview keys by maxEventsPerRead', async () => {
+    const { hub, fake } = createHub({ maxEventsPerRead: 3 });
+    startAgent(hub);
+    fake.stream().push(deltaFrame(1, 'a'));
+    await flush();
+    expect(hub.status(AGT_A).deltaPreviewCount).toBe(1);
+
+    fake.stream().push(modelOutputEvent(2, [{ type: 'text', text: 'final answer' }]));
+    await flush();
+    expect(hub.status(AGT_A).deltaPreviewCount).toBe(0);
+    expect(hub.status(AGT_A).lastSavedSequence).toBe(2);
+
+    for (let index = 1; index <= 4; index += 1) {
+      fake.stream().push(
+        deltaFrame(index, `d${index}`, {
+          turnId: `trn_${'a'.repeat(index)}`,
+          modelCallContextId: `mcc_${index}`,
+        }),
+      );
+    }
+    await flush();
+    expect(hub.status(AGT_A).deltaPreviewCount).toBe(3);
+    expect(hub.status(AGT_A).lastSavedSequence).toBe(2);
+    hub.dispose();
+  });
+
+  it('prefers a saved event buffered in the same wake batch over the earlier tool update reason', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    const wait = hub.waitForUpdate({ agentId: AGT_A, afterSequence: 0, timeoutMs: 5_000 });
+    await flush();
+    fake.stream().push(toolCallUpdate('running'));
+    fake.stream().push(inputEvent(1, 'same batch saved event'));
+    const result = await wait;
+    expect(result.status).toBe('update');
+    expect(result.reason).toBe('saved_event');
+    expect(result.events.map((event) => event.sequence)).toEqual([1]);
+    expect(result.needsAuthoritativeRefresh).toBe(true);
+    hub.dispose();
+  });
+});
+
+describe('StreamHub robustness', () => {
+  it('cleans up state and timers when opening a stream throws synchronously', () => {
+    const config = hubConfig();
+    const fake = createFakeOpenStream();
+    const clock = createFakeClock();
+    let shouldThrow = true;
+    const open = (options: Parameters<typeof fake.open>[0]) => {
+      if (shouldThrow) throw new Error('boom');
+      return fake.open(options);
+    };
+    const hub = new StreamHub(config, {
+      openAgentEventStream: open,
+      now: clock.now,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+    });
+    expect(() => startAgent(hub)).toThrow('boom');
+    expect(hub.activeCount()).toBe(0);
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'not_started',
+      lastSavedSequence: 0,
+      bufferedEvents: 0,
+    });
+    expect(clock.pending()).toBe(0);
+
+    shouldThrow = false;
+    const started = startAgent(hub);
+    expect(started.status.active).toBe(true);
+    expect(fake.open).toHaveBeenCalledTimes(1);
+    expect(clock.pending()).toBe(1);
+    hub.dispose();
+  });
+
+  it('does not recreate the idle timer on every delta frame', async () => {
+    const config = hubConfig({ maxEventsPerRead: 20, streamIdleTtlMs: 10_000 });
+    const fake = createFakeOpenStream();
+    const clock = createFakeClock();
+    let scheduled = 0;
+    const hub = new StreamHub(config, {
+      openAgentEventStream: fake.open,
+      now: clock.now,
+      setTimeout: (callback, ms) => {
+        scheduled += 1;
+        return clock.setTimeout!(callback, ms);
+      },
+      clearTimeout: clock.clearTimeout,
+    });
+    startAgent(hub);
+    expect(scheduled).toBe(1);
+    for (let index = 1; index <= 25; index += 1) {
+      fake.stream().push(
+        deltaFrame(index, `chunk-${index}`, {
+          turnId: 'trn_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+          modelCallContextId: `mcc_${index}`,
+        }),
+      );
+    }
+    await flush();
+    expect(hub.status(AGT_A).deltaPreviewCount).toBe(20);
+    expect(scheduled).toBe(1);
+    expect(clock.pending()).toBe(1);
+    hub.dispose();
   });
 });

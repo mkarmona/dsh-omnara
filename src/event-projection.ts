@@ -1,0 +1,232 @@
+import { redactSecrets } from './redact.js';
+
+export const EVENT_KINDS = [
+  'agent_input',
+  'model_output',
+  'tool_result',
+  'context_checkpoint',
+] as const;
+
+export type EventKind = (typeof EVENT_KINDS)[number];
+
+/** Previews are internal-only and never durable; keep per-delta work bounded. */
+export const MAX_DELTA_PREVIEW_BYTES = 4_096;
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+/** Strict, bounded projection of one durable saved agent event. */
+export interface TimelineEvent {
+  id: string;
+  sequence: number;
+  eventKind: EventKind;
+  agentId: string;
+  turnId?: string;
+  turnSequence?: number;
+  createdAt: string;
+  text: string;
+  truncated: boolean;
+  artifactId?: string;
+  blockCount: number;
+  toolCallId?: string;
+  toolOutcome?: string;
+  inputKind?: string;
+}
+
+/** Incrementally accumulated, byte-bounded ephemeral delta preview state. */
+export interface DeltaPreviewBuffer {
+  text: string;
+  bytes: number;
+  truncated: boolean;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function normalizeForJson(value: unknown): unknown {
+  if (value === null) return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : String(value);
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'string' || typeof value === 'boolean') return value;
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') return null;
+  if (Array.isArray(value)) return value.map((item) => normalizeForJson(item));
+  const source = value as Record<string, unknown>;
+  const output: Record<string, unknown> = {};
+  for (const key of Object.keys(source).sort()) {
+    const item = source[key];
+    if (item === undefined || typeof item === 'function' || typeof item === 'symbol') continue;
+    output[key] = normalizeForJson(item);
+  }
+  return output;
+}
+
+/** Deterministic JSON serialization with sorted object keys. */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(normalizeForJson(value)) ?? 'null';
+}
+
+/** UTF-8 byte length of a string without allocating a Node Buffer. */
+export function utf8ByteLength(text: string): number {
+  return textEncoder.encode(text).length;
+}
+
+/** UTF-8 byte length of the canonical JSON encoding of a value. */
+export function jsonByteLength(value: unknown): number {
+  return utf8ByteLength(canonicalJson(value));
+}
+
+/** Truncate text to at most maxBytes UTF-8 bytes without splitting a code point. */
+export function truncateToBytes(
+  text: string,
+  maxBytes: number,
+): { text: string; truncated: boolean } {
+  const encoded = textEncoder.encode(text);
+  if (encoded.length <= maxBytes) return { text, truncated: false };
+  if (maxBytes <= 0) return { text: '', truncated: true };
+  let end = Math.min(maxBytes, encoded.length);
+  while (end > 0) {
+    const byte = encoded[end] ?? 0;
+    if (byte < 0x80 || byte >= 0xc0) break;
+    end -= 1;
+  }
+  return { text: textDecoder.decode(encoded.subarray(0, end)), truncated: true };
+}
+
+/**
+ * Incrementally append one ephemeral delta to a bounded preview buffer. Work
+ * is proportional to the incoming delta (never to the accumulated preview),
+ * and redaction/projection is deferred to any future surfacing path because
+ * previews are never emitted or persisted.
+ */
+export function appendDeltaPreview(
+  existing: DeltaPreviewBuffer | undefined,
+  delta: string,
+  maxBytes: number,
+): DeltaPreviewBuffer {
+  const base = existing ?? { text: '', bytes: 0, truncated: false };
+  if (delta.length === 0 || base.truncated) return base;
+  const remaining = Math.max(0, Math.floor(maxBytes) - base.bytes);
+  if (remaining <= 0) return { ...base, truncated: true };
+  const limited = truncateToBytes(delta, remaining);
+  if (limited.text.length === 0) return { ...base, truncated: true };
+  return {
+    text: base.text + limited.text,
+    bytes: base.bytes + utf8ByteLength(limited.text),
+    truncated: limited.truncated,
+  };
+}
+
+/** Project raw content blocks into bounded, redacted event text. */
+export function projectBlocks(
+  blocks: unknown,
+  maxEventTextBytes: number,
+): { text: string; truncated: boolean; artifactId?: string; blockCount: number } {
+  const list = Array.isArray(blocks) ? blocks : [];
+  const parts: string[] = [];
+  let artifactId: string | undefined;
+  for (const item of list) {
+    const block = asRecord(item);
+    if (block === undefined) continue;
+    const type = asString(block.type);
+    if (type === 'text' || type === 'reasoning' || type === 'error') {
+      const text = asString(block.text);
+      if (text !== undefined) parts.push(redactSecrets(text));
+      continue;
+    }
+    if (type === 'media_ref') {
+      const id = asString(block.artifact_id);
+      if (id !== undefined) {
+        const safeId = redactSecrets(id);
+        artifactId ??= safeId;
+        parts.push(`[artifact ${safeId}]`);
+      }
+      continue;
+    }
+    if (type === 'tool_call') {
+      const name = redactSecrets(asString(block.name) ?? 'tool');
+      const id = asString(block.tool_call_id);
+      let inputText = '';
+      try {
+        inputText = block.input === undefined ? '' : canonicalJson(block.input);
+      } catch {
+        inputText = '';
+      }
+      const call = `[tool call ${name}${id !== undefined ? ` (${redactSecrets(id)})` : ''}]`;
+      const safeInput = redactSecrets(inputText);
+      parts.push(safeInput.length > 0 ? `${call} ${safeInput}` : call);
+      continue;
+    }
+    if (type === 'structured_data') {
+      let valueText = '';
+      try {
+        valueText = canonicalJson(block.value);
+      } catch {
+        valueText = '[structured data]';
+      }
+      parts.push(redactSecrets(valueText));
+      continue;
+    }
+    parts.push('[unsupported content block]');
+  }
+  const limited = truncateToBytes(parts.join('\n'), maxEventTextBytes);
+  return {
+    text: limited.text,
+    truncated: limited.truncated,
+    ...(artifactId !== undefined ? { artifactId } : {}),
+    blockCount: list.length,
+  };
+}
+
+/** Project one durable saved event into a bounded, redacted timeline entry. */
+export function projectAgentEvent(raw: unknown, maxEventTextBytes: number): TimelineEvent {
+  const event = asRecord(raw) ?? {};
+  const rawKind = asString(event.event_kind) ?? 'context_checkpoint';
+  const eventKind: EventKind = (EVENT_KINDS as readonly string[]).includes(rawKind)
+    ? (rawKind as EventKind)
+    : 'context_checkpoint';
+  let blocks: unknown = event.content_blocks;
+  if (eventKind === 'context_checkpoint') {
+    const summary = asString(event.summary);
+    blocks = summary !== undefined ? [{ type: 'text', text: summary }] : [];
+  }
+  const projected = projectBlocks(blocks, maxEventTextBytes);
+  const sequence = asNumber(event.sequence) ?? 0;
+  const rawId = asString(event.id);
+  const rawTurnId = asString(event.turn_id);
+  const turnSequence = asNumber(event.turn_sequence);
+  const rawToolCallId = asString(event.tool_call_id);
+  const rawOutcome = asString(event.outcome);
+  const rawInputKind = asString(event.input_kind);
+  return {
+    id: redactSecrets(rawId ?? `seq_${sequence}`),
+    sequence,
+    eventKind,
+    agentId: redactSecrets(asString(event.agent_id) ?? ''),
+    createdAt: redactSecrets(asString(event.created_at) ?? ''),
+    text: projected.text,
+    truncated: projected.truncated,
+    blockCount: projected.blockCount,
+    ...(rawTurnId !== undefined ? { turnId: redactSecrets(rawTurnId) } : {}),
+    ...(turnSequence !== undefined ? { turnSequence } : {}),
+    ...(projected.artifactId !== undefined ? { artifactId: projected.artifactId } : {}),
+    ...(eventKind === 'tool_result' && rawToolCallId !== undefined
+      ? { toolCallId: redactSecrets(rawToolCallId) }
+      : {}),
+    ...(eventKind === 'tool_result' && rawOutcome !== undefined
+      ? { toolOutcome: redactSecrets(rawOutcome) }
+      : {}),
+    ...(eventKind === 'agent_input' && rawInputKind !== undefined
+      ? { inputKind: redactSecrets(rawInputKind) }
+      : {}),
+  };
+}

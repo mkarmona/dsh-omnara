@@ -199,10 +199,14 @@ export function modelOutputEvent(sequence: number, blocks: unknown[]) {
   } as unknown as AgentEventStreamFrame;
 }
 
-export function deltaFrame(seq: number, delta: string) {
+export function deltaFrame(
+  seq: number,
+  delta: string,
+  options: { turnId?: string; modelCallContextId?: string } = {},
+) {
   return {
-    turn_id: TRN_A,
-    model_call_context_id: MCC_A,
+    turn_id: options.turnId ?? TRN_A,
+    model_call_context_id: options.modelCallContextId ?? MCC_A,
     seq,
     source_seq_start: seq,
     source_seq_end: seq,
