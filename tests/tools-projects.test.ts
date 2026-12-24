@@ -1,149 +1,38 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
-import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials';
 import { Config } from '../src/config.js';
-import type { Config as ConfigType } from '../src/config.js';
 import { clearEphemeralSecrets } from '../src/redact.js';
-import { OmnaraService } from '../src/service.js';
 import { registerProjectTools } from '../src/tools/projects.js';
+import {
+  ACFG_A,
+  CREATED,
+  MACHINE_A,
+  MDL_A,
+  MREV_A,
+  ORG_A,
+  ORG_B,
+  ORG_DEFAULT,
+  PAT,
+  PAT2,
+  POOL_A,
+  PROFILE_A,
+  PROJ_A,
+  PROJ_DEFAULT,
+  UPDATED,
+  createHarness,
+  createRecordingFetch,
+  execFor,
+  expectAborted,
+  jsonResponse,
+  pathAndQuery,
+  renderText,
+  validateOutput,
+} from './helpers/omnara-tools.js';
+import type { FetchInit, FetchInput, HarnessOptions } from './helpers/omnara-tools.js';
 
-const PAT = 'omnara_pat_v1_AbCdEf1234567890_-~+=';
-const PAT2 = 'omnara_pat_v1_SecondTokenValue987654321';
-const ORG_A = 'org_aaaaaaaaaaaaaaaaaaaaaaaaaa';
-const ORG_B = 'org_bbbbbbbbbbbbbbbbbbbbbbbbbb';
-const ORG_DEFAULT = 'org_dddddddddddddddddddddddddd';
-const PROJ_A = 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa';
-const PROJ_DEFAULT = 'proj_pppppppppppppppppppppppppp';
-const PROFILE_A = 'aprf_aaaaaaaaaaaaaaaaaaaaaaaaaa';
-const ACFG_A = 'acfg_aaaaaaaaaaaaaaaaaaaaaaaaaa';
-const MDL_A = 'mdl_aaaaaaaaaaaaaaaaaaaaaaaaaa';
-const MREV_A = 'mrev_aaaaaaaaaaaaaaaaaaaaaaaaaa';
-const POOL_A = 'mpo_aaaaaaaaaaaaaaaaaaaaaaaaaa';
-const MACHINE_A = 'mch_aaaaaaaaaaaaaaaaaaaaaaaaaa';
-const CREATED = '2026-01-01T00:00:00.000Z';
-const UPDATED = '2026-01-02T00:00:00.000Z';
-
-type FetchInput = Parameters<typeof fetch>[0];
-type FetchInit = Parameters<typeof fetch>[1];
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
+function createProjectHarness(options: HarnessOptions = {}) {
+  return createHarness(registerProjectTools, options);
 }
-
-function createFakeCredentials(
-  options: { stored?: { value: string; source: string } } = {},
-) {
-  let stored = options.stored;
-  const describe = vi.fn(async (_ref: CredentialRef): Promise<CredentialInfo> => ({
-    configured: stored !== undefined,
-    ...(stored ? { source: stored.source } : {}),
-    writable: true,
-    masked: 'omnara_pat_v1_masked_preview_sentinel',
-  }));
-  const resolve = vi.fn(
-    async (_ref: CredentialRef): Promise<ResolvedCredential | undefined> =>
-      stored ? { ...stored } : undefined,
-  );
-  const set = vi.fn(async (_ref: CredentialRef, value: string): Promise<void> => {
-    stored = { value, source: 'file' };
-  });
-  const unset = vi.fn(async (_ref: CredentialRef): Promise<void> => {
-    stored = undefined;
-  });
-  return {
-    ctx: { credentials: { resolve, describe, set, unset } },
-    spies: { resolve, describe, set, unset },
-    setStored: (next: { value: string; source: string } | undefined) => {
-      stored = next;
-    },
-  };
-}
-
-function createRecordingFetch(handler: (request: Request) => Response | Promise<Response>) {
-  const requests: Request[] = [];
-  const spy = vi.fn(async (input: FetchInput, init?: FetchInit) => {
-    const request = input instanceof Request ? input.clone() : new Request(input, init);
-    requests.push(request);
-    return handler(request);
-  });
-  return { fetchImpl: spy as unknown as typeof fetch, spy, requests };
-}
-
-function createHarness(
-  options: {
-    config?: ConfigType;
-    stored?: { value: string; source: string };
-    deps?: NonNullable<ConstructorParameters<typeof OmnaraService>[1]>;
-  } = {},
-) {
-  const config = options.config ?? Config({});
-  const fake = createFakeCredentials({ stored: options.stored });
-  const tools: ToolDefinition[] = [];
-  const disposers: Array<ReturnType<typeof vi.fn>> = [];
-  const register = vi.fn((tool: ToolDefinition) => {
-    const dispose = vi.fn();
-    tools.push(tool);
-    disposers.push(dispose);
-    return dispose;
-  });
-  const ctx = { credentials: fake.ctx.credentials, tools: { register } };
-  const service = new OmnaraService(config, options.deps);
-  const dispose = registerProjectTools(ctx as never, config, service);
-  const byName = new Map(tools.map((tool) => [tool.name, tool]));
-  return { config, fake, tools, byName, register, disposers, ctx, service, dispose };
-}
-
-function execFor(signal = new AbortController().signal): never {
-  return { signal } as never;
-}
-
-function validateOutput(tool: ToolDefinition, value: unknown): void {
-  expect(validateJsonSchemaValue(tool.output.schema, value)).toEqual([]);
-}
-
-function renderText(tool: ToolDefinition, args: unknown, value: unknown, maxChars: number): string {
-  const blocks = tool.output.render(args, value as never);
-  expect(Array.isArray(blocks)).toBe(true);
-  expect(blocks.length).toBeGreaterThan(0);
-  let text = '';
-  for (const block of blocks) {
-    expect(block.type).toBe('text');
-    if (block.type === 'text') {
-      expect(block.text.length).toBeLessThanOrEqual(maxChars);
-      text += block.text;
-    }
-  }
-  return text;
-}
-
-async function expectAborted(promise: Promise<unknown>, label: string): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${label}: timed out without abort rejection`)), 250);
-  });
-  let caught: unknown;
-  try {
-    try {
-      await Promise.race([promise, timeout]);
-    } catch (error) {
-      caught = error;
-    }
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-  expect(caught, label).toBeInstanceOf(Error);
-  expect((caught as Error).name, label).toBe('AbortError');
-}
-
-function pathAndQuery(request: Request): { pathname: string; query: URLSearchParams } {
-  const url = new URL(request.url);
-  return { pathname: url.pathname, query: url.searchParams };
-}
-
 
 const USAGE_TOTALS = {
   model_calls: 1,
@@ -257,7 +146,7 @@ afterEach(() => {
 
 describe('registerProjectTools metadata', () => {
   it('registers the two discovery tools with read-only concurrency and bounded timeouts', () => {
-    const harness = createHarness();
+    const harness = createProjectHarness();
 
     expect(harness.register).toHaveBeenCalledTimes(2);
     expect([...harness.byName.keys()].sort()).toEqual([
@@ -320,7 +209,7 @@ describe('omnara_list_projects tool', () => {
       expect(query.get('cursor')).toBe('cursor_in');
       return jsonResponse(projectPage({ next_cursor: 'cursor_next' }));
     });
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config,
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -359,7 +248,7 @@ describe('omnara_list_projects tool', () => {
       expect(query.get('cursor')).toBeNull();
       return jsonResponse(projectPage());
     });
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config,
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -381,7 +270,7 @@ describe('omnara_list_projects tool', () => {
       expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects`);
       return jsonResponse(projectPage());
     });
-    const harness = createHarness({
+    const harness = createProjectHarness({
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
     });
@@ -409,7 +298,7 @@ describe('omnara_list_projects tool', () => {
       }
       throw new Error(`unexpected request ${pathname}`);
     });
-    const harness = createHarness({
+    const harness = createProjectHarness({
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
     });
@@ -432,7 +321,7 @@ describe('omnara_list_projects tool', () => {
 
   it('rejects page limits outside 1..100 with a typed invalid-argument error before any request', async () => {
     const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse(projectPage()));
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A }),
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -451,7 +340,7 @@ describe('omnara_list_projects tool', () => {
 
   it('fails with a typed not-authenticated error when no credential is stored', async () => {
     const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse(projectPage()));
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A }),
       deps: { fetch: fetchImpl },
     });
@@ -481,7 +370,7 @@ describe('omnara_list_projects tool', () => {
 
   it('re-resolves credentials on every call without caching a client token', async () => {
     const { fetchImpl, requests } = createRecordingFetch(() => jsonResponse(projectPage()));
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A }),
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -510,7 +399,7 @@ describe('omnara_list_projects tool', () => {
           status,
         ),
       );
-      const harness = createHarness({
+      const harness = createProjectHarness({
         config: Config({ defaultOrgId: ORG_A }),
         stored: { value: PAT, source: 'env' },
         deps: { fetch: fetchImpl },
@@ -550,7 +439,7 @@ describe('omnara_list_projects tool', () => {
         }),
       ),
     );
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A }),
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -584,7 +473,7 @@ describe('omnara_list_projects tool', () => {
       jsonResponse(projectPage({ next_cursor: 'cursor_follow_up' })),
     );
     const stored = { value: PAT, source: 'env' };
-    const tight = createHarness({
+    const tight = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A, maxRenderTextChars: 48 }),
       stored,
       deps: { fetch: fetchImpl },
@@ -596,7 +485,7 @@ describe('omnara_list_projects tool', () => {
     expect(text.length).toBeLessThanOrEqual(48);
     expect(text).toContain('[truncated]');
 
-    const fullTool = createHarness({
+    const fullTool = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A }),
       stored,
       deps: { fetch: fetchImpl },
@@ -609,7 +498,7 @@ describe('omnara_list_projects tool', () => {
   });
 
   it('keeps the output schema strict and rejects secret-like extra fields', () => {
-    const harness = createHarness();
+    const harness = createProjectHarness();
     const tool = harness.byName.get('omnara_list_projects')!;
     const valid = {
       orgId: ORG_A,
@@ -666,7 +555,7 @@ describe('omnara_list_resources tool', () => {
         next_cursor: 'profiles_next',
       });
     });
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config,
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -719,7 +608,7 @@ describe('omnara_list_resources tool', () => {
         next_cursor: null,
       });
     });
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config,
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -780,7 +669,7 @@ describe('omnara_list_resources tool', () => {
         next_cursor: 'machines_next',
       });
     });
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config,
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -825,7 +714,7 @@ describe('omnara_list_resources tool', () => {
   it('requires a project ID for profiles and machines and reports a typed actionable error', async () => {
     const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({ data: [], next_cursor: null }));
     for (const resource of ['agent_profiles', 'machines'] as const) {
-      const harness = createHarness({
+      const harness = createProjectHarness({
         config: Config({ defaultOrgId: ORG_A }),
         stored: { value: PAT, source: 'env' },
         deps: { fetch: fetchImpl },
@@ -852,7 +741,7 @@ describe('omnara_list_resources tool', () => {
 
   it('rejects unknown resource kinds and out-of-range limits before calling the API', async () => {
     const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({ data: [], next_cursor: null }));
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -877,7 +766,7 @@ describe('omnara_list_resources tool', () => {
       }),
     );
     const config = Config({ defaultOrgId: ORG_A, maxRenderTextChars: 64 });
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config,
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -900,7 +789,7 @@ describe('omnara_list_resources tool', () => {
       items: [{ id: POOL_A, name: `Pool ${PAT}`, provider: 'modal', description: 'desc' }],
       nextCursor: null,
     };
-    const fullTool = createHarness({
+    const fullTool = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A }),
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -911,7 +800,7 @@ describe('omnara_list_resources tool', () => {
   });
 
   it('rejects extra secret-like fields on every resource output branch', () => {
-    const harness = createHarness();
+    const harness = createProjectHarness();
     const tool = harness.byName.get('omnara_list_resources')!;
     const profiles = {
       resource: 'agent_profiles',
@@ -970,7 +859,7 @@ describe('project discovery credential and abort behavior', () => {
     const { fetchImpl, requests } = createRecordingFetch(() =>
       jsonResponse({ data: [machinePoolBody()], next_cursor: null }),
     );
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A }),
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -992,7 +881,7 @@ describe('project discovery credential and abort behavior', () => {
     const { fetchImpl, spy } = createRecordingFetch(() =>
       jsonResponse({ data: [], next_cursor: null }),
     );
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -1032,7 +921,7 @@ describe('project discovery in-flight abort and cursor boundaries', () => {
         markStarted();
         return await new Promise<Response>(() => {});
       }) as unknown as typeof fetch;
-      const harness = createHarness({
+      const harness = createProjectHarness({
         config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
         stored: { value: PAT, source: 'env' },
         deps: { fetch: fetchImpl },
@@ -1053,7 +942,7 @@ describe('project discovery in-flight abort and cursor boundaries', () => {
       expect(query.get('cursor')).toBe(maxCursor);
       return jsonResponse(projectPage());
     });
-    const harness = createHarness({
+    const harness = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A }),
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -1077,5 +966,109 @@ describe('project discovery in-flight abort and cursor boundaries', () => {
     validateOutput(tool, result);
     expect(requests).toHaveLength(1);
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('project discovery input validation and error-code hygiene', () => {
+  it('rejects explicit blank IDs and whitespace cursors before any request and normalizes blank upstream cursors', async () => {
+    const { fetchImpl, spy, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectPage({ next_cursor: '   ' }));
+      }
+      return jsonResponse({ data: [machinePoolBody()], next_cursor: '' });
+    });
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const projects = harness.byName.get('omnara_list_projects')!;
+    const resources = harness.byName.get('omnara_list_resources')!;
+
+    for (const orgId of ['', '   ']) {
+      let caught: unknown;
+      try {
+        await projects.execute({ orgId }, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, `orgId=${JSON.stringify(orgId)}`).toMatchObject({
+        name: 'OmnaraInvalidArgumentError',
+        code: 'omnara_invalid_argument',
+      });
+      expect((caught as Error).message).toMatch(/orgId must not be empty or whitespace/);
+    }
+    for (const projectId of ['', '  ']) {
+      let caught: unknown;
+      try {
+        await resources.execute({ resource: 'agent_profiles', projectId }, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, `projectId=${JSON.stringify(projectId)}`).toMatchObject({
+        name: 'OmnaraInvalidArgumentError',
+        code: 'omnara_invalid_argument',
+      });
+      expect((caught as Error).message).toMatch(/projectId must not be empty or whitespace/);
+    }
+    await expect(
+      resources.execute({ resource: 'machine_pools', projectId: '' }, execFor()),
+    ).rejects.toMatchObject({ name: 'OmnaraInvalidArgumentError', code: 'omnara_invalid_argument' });
+    await expect(projects.execute({ cursor: '   ' }, execFor())).rejects.toMatchObject({
+      name: 'OmnaraInvalidArgumentError',
+      code: 'omnara_invalid_argument',
+    });
+    expect(spy).not.toHaveBeenCalled();
+
+    const blankDefault = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: '  ' }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    await expect(
+      blankDefault.byName
+        .get('omnara_list_resources')!
+        .execute({ resource: 'agent_profiles' }, execFor()),
+    ).rejects.toMatchObject({ name: 'OmnaraInvalidArgumentError', code: 'omnara_invalid_argument' });
+    expect(spy).not.toHaveBeenCalled();
+
+    const projectResult = await projects.execute({ cursor: 'valid_cursor' }, execFor());
+    expect(projectResult).toMatchObject({ nextCursor: null });
+    const resourceResult = await resources.execute({ resource: 'machine_pools' }, execFor());
+    expect(resourceResult).toMatchObject({ nextCursor: null });
+    expect(requests.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('sanitizes unsafe upstream error codes while preserving standard codes', async () => {
+    const cases: Array<[string, string]> = [
+      [`secret-${PAT}`, '[REDACTED]'],
+      ['forbidden', 'forbidden'],
+      ['rate_limited', 'rate_limited'],
+      ['idempotency_key_conflict', 'idempotency_key_conflict'],
+    ];
+    for (const [code, expected] of cases) {
+      const { fetchImpl } = createRecordingFetch(() =>
+        jsonResponse({ error: 'upstream failure', code }, 401),
+      );
+      const harness = createProjectHarness({
+        config: Config({ defaultOrgId: ORG_A }),
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      let caught: unknown;
+      try {
+        await harness.byName.get('omnara_list_projects')!.execute({}, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, code).toMatchObject({
+        name: 'OmnaraApiError',
+        status: 401,
+        code: expected,
+      });
+      expect((caught as Error).message, code).not.toContain(PAT);
+    }
   });
 });

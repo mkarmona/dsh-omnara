@@ -1,7 +1,7 @@
 import { sdk as omnaraSdk } from '@omnara/sdk';
 import type { OmnaraClient } from '@omnara/sdk';
 import type { Config } from './config.js';
-import { normalizeOmnaraError, OmnaraApiError } from './client.js';
+import { normalizeOmnaraError, OmnaraApiError, sanitizeErrorCode } from './client.js';
 import { redactSecrets } from './redact.js';
 
 export const READ_TIMEOUT_MS = 15_000;
@@ -10,6 +10,14 @@ export const PAGE_LIMIT_MIN = 1;
 export const PAGE_LIMIT_MAX = 100;
 export const MAX_CURSOR_LENGTH = 1_024;
 export const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
+export const RESOURCE_SORTS = [
+  'name',
+  '-name',
+  '-updated_at',
+  'updated_at',
+  '-created_at',
+  'created_at',
+] as const;
 
 export type RenderBlock = { type: 'text'; text: string };
 
@@ -82,7 +90,7 @@ export function normalizeToolError(error: unknown): Error {
     return new OmnaraApiError(
       normalized.status,
       redactSecrets(`${normalized.message} ${hint}`),
-      normalized.code,
+      sanitizeErrorCode(normalized.code),
       normalized.retryAfterMs,
     );
   }
@@ -97,9 +105,31 @@ export function assertNotAborted(signal: AbortSignal | undefined): void {
   throw error;
 }
 
-function nonEmpty(value: string | undefined): string | undefined {
-  if (value === undefined || value.trim().length === 0) return undefined;
+/** Reject an explicitly provided blank ID instead of falling back to defaults. */
+export function explicitId(value: string | undefined, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (value.trim().length === 0) {
+    throw new OmnaraInvalidArgumentError(
+      `${label} must not be empty or whitespace; omit it to use the configured default.`,
+    );
+  }
   return value;
+}
+
+export interface ScopeArgs {
+  orgId?: string;
+  projectId?: string;
+}
+
+export interface ResolvedScope {
+  orgId: string;
+  projectId: string;
+}
+
+/** Validate explicitly provided organization and project ID arguments. */
+export function validateScopeArgs(args: ScopeArgs): void {
+  explicitId(args.orgId, 'orgId');
+  explicitId(args.projectId, 'projectId');
 }
 
 /**
@@ -113,9 +143,9 @@ export async function resolveOrgId(params: {
   orgId?: string;
   signal?: AbortSignal;
 }): Promise<string> {
-  const explicit = nonEmpty(params.orgId);
+  const explicit = explicitId(params.orgId, 'orgId');
   if (explicit !== undefined) return explicit;
-  const configured = nonEmpty(params.config.defaultOrgId);
+  const configured = explicitId(params.config.defaultOrgId, 'defaultOrgId');
   if (configured !== undefined) return configured;
 
   const response = await omnaraSdk.getCurrentUser({
@@ -143,14 +173,54 @@ export function resolveProjectId(
   config: Pick<Config, 'defaultProjectId'>,
   projectId?: string,
 ): string {
-  const explicit = nonEmpty(projectId);
+  const explicit = explicitId(projectId, 'projectId');
   if (explicit !== undefined) return explicit;
-  const configured = nonEmpty(config.defaultProjectId);
+  const configured = explicitId(config.defaultProjectId, 'defaultProjectId');
   if (configured !== undefined) return configured;
   throw new OmnaraMissingIdError(
     'project',
     'No Omnara project ID was provided. Pass projectId or set defaultProjectId in the plugin configuration. Use omnara_list_projects to find a project ID.',
   );
+}
+
+/**
+ * Resolve both organization and project IDs for tools that require a scope.
+ * Explicit args override configured defaults; blank IDs are rejected earlier.
+ */
+export async function resolveScope(
+  client: OmnaraClient,
+  config: Pick<Config, 'defaultOrgId' | 'defaultProjectId'>,
+  args: ScopeArgs,
+  signal?: AbortSignal,
+): Promise<ResolvedScope> {
+  const orgId = await resolveOrgId({
+    client,
+    config,
+    ...(args.orgId !== undefined ? { orgId: args.orgId } : {}),
+    ...(signal !== undefined ? { signal } : {}),
+  });
+  const projectId = resolveProjectId(config, args.projectId);
+  return { orgId, projectId };
+}
+
+export function paginationQuery(
+  cursor: string | undefined,
+  limit: number | undefined,
+): { cursor?: string; limit?: number } {
+  return {
+    ...(cursor !== undefined ? { cursor } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  };
+}
+
+/** Map an upstream next_cursor to a stable non-blank cursor or null. */
+export function nextCursorOf(value: string | null | undefined): string | null {
+  if (value === null || value === undefined || value.trim().length === 0) return null;
+  return redactSecrets(value);
+}
+
+export function moreResultsLine(toolName: string, nextCursor: string): string {
+  return `More results: call ${toolName} with cursor ${nextCursor} (nextCursor).`;
 }
 
 export function parsePageLimit(limit: number | undefined): number | undefined {
@@ -165,7 +235,7 @@ export function parsePageLimit(limit: number | undefined): number | undefined {
 
 export function parseCursor(cursor: string | undefined): string | undefined {
   if (cursor === undefined) return undefined;
-  if (cursor.length === 0 || cursor.length > MAX_CURSOR_LENGTH) {
+  if (cursor.trim().length === 0 || cursor.length > MAX_CURSOR_LENGTH) {
     throw new OmnaraInvalidArgumentError(
       `cursor must be 1 to ${MAX_CURSOR_LENGTH} characters from a previous nextCursor.`,
     );

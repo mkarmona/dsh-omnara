@@ -6,15 +6,21 @@ import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
 import {
   READ_TIMEOUT_MS,
+  explicitId,
   assertNotAborted,
   nullableStringSchema,
   normalizeToolError,
+  moreResultsLine,
+  nextCursorOf,
+  paginationQuery,
   parseCursor,
   parsePageLimit,
   redactDeep,
   renderTextBlock,
   resolveOrgId,
-  resolveProjectId,
+  resolveScope,
+  validateScopeArgs,
+  RESOURCE_SORTS,
 } from '../tool-helpers.js';
 import type { RenderBlock } from '../tool-helpers.js';
 
@@ -85,11 +91,6 @@ type ResourceListResult =
       items: MachineItem[];
       nextCursor: string | null;
     };
-
-function nextCursorOf(value: string | null | undefined): string | null {
-  if (value === null || value === undefined) return null;
-  return redactSecrets(value);
-}
 
 function mapProject(project: {
   id: string;
@@ -179,10 +180,6 @@ function mapMachine(machine: {
   };
 }
 
-function moreResultsLine(toolName: string, nextCursor: string): string {
-  return `More results: call ${toolName} with cursor ${nextCursor} (nextCursor).`;
-}
-
 function renderProjects(value: ProjectListResult, maxChars: number): RenderBlock[] {
   const lines = [`Omnara projects in ${value.orgId} (${value.projects.length}):`];
   if (value.projects.length === 0) lines.push('No projects found.');
@@ -240,15 +237,6 @@ function renderResources(value: ResourceListResult, maxChars: number): RenderBlo
 }
 
 const RESOURCE_KINDS = ['agent_profiles', 'machine_pools', 'machines'] as const;
-const RESOURCE_SORTS = [
-  'name',
-  '-name',
-  '-updated_at',
-  'updated_at',
-  '-created_at',
-  'created_at',
-] as const;
-
 /**
  * Register the Batch 2 discovery tools and return a disposer that unregisters
  * exactly those registrations.
@@ -310,6 +298,7 @@ export function registerProjectTools(
     async execute(args, exec) {
       try {
         assertNotAborted(exec.signal);
+        explicitId(args.orgId, 'orgId');
         const cursor = parseCursor(args.cursor);
         const limit = parsePageLimit(args.limit);
         const client = await service.resolveClient(ctx);
@@ -490,24 +479,24 @@ export function registerProjectTools(
     async execute(args, exec) {
       try {
         assertNotAborted(exec.signal);
+        validateScopeArgs({ orgId: args.orgId, projectId: args.projectId });
         const cursor = parseCursor(args.cursor);
         const limit = parsePageLimit(args.limit);
         const client = await service.resolveClient(ctx);
-        const orgId = await resolveOrgId({
-          client,
-          config,
-          ...(args.orgId !== undefined ? { orgId: args.orgId } : {}),
-          ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
-        });
         const signal = exec.signal !== undefined ? { signal: exec.signal } : {};
         const baseQuery = {
-          ...(cursor !== undefined ? { cursor } : {}),
-          ...(limit !== undefined ? { limit } : {}),
+          ...paginationQuery(cursor, limit),
           ...(args.name !== undefined ? { name: args.name } : {}),
           ...(args.sort !== undefined ? { sort: args.sort } : {}),
         };
 
         if (args.resource === 'machine_pools') {
+          const orgId = await resolveOrgId({
+            client,
+            config,
+            ...(args.orgId !== undefined ? { orgId: args.orgId } : {}),
+            ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
+          });
           const response = await omnaraSdk.listMachinePools({
             client,
             path: { orgID: orgId },
@@ -523,7 +512,7 @@ export function registerProjectTools(
           return redactDeep(result);
         }
 
-        const projectId = resolveProjectId(config, args.projectId);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
         if (args.resource === 'agent_profiles') {
           const response = await omnaraSdk.listAgentProfiles({
             client,

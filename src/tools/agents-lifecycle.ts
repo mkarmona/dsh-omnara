@@ -1,0 +1,455 @@
+import type { Context } from '@deepseek-ai/cordis';
+import { defineTool } from '@deepseek-ai/dsh-tools';
+import { sdk as omnaraSdk } from '@omnara/sdk';
+import type { Config } from '../config.js';
+import type { OmnaraService } from '../service.js';
+import { redactSecrets } from '../redact.js';
+import {
+  MUTATION_TIMEOUT_MS,
+  assertNotAborted,
+  explicitId,
+  normalizeToolError,
+  redactDeep,
+  resolveIdempotencyKey,
+  resolveScope,
+  validateScopeArgs,
+} from '../tool-helpers.js';
+import {
+  renderArchiveAgent,
+  renderCancelAgent,
+  renderLaunchAgent,
+  renderSendMessage,
+} from './agent-mappers.js';
+import type {
+  AgentState,
+  ArchiveAgentResult,
+  CancelAgentResult,
+  DeliveryMode,
+  InputState,
+  LaunchAgentResult,
+  SendMessageResult,
+} from './agent-mappers.js';
+
+const DELIVERY_MODES = ['queued', 'steering'] as const;
+
+/** Register the Batch 2 agent lifecycle tools and return their combined disposer. */
+export function registerAgentLifecycleTools(
+  ctx: Context,
+  config: Config,
+  service: OmnaraService,
+): () => void {
+  const launchAgentTool = defineTool({
+    name: 'omnara_launch_agent',
+    description:
+      'Launch a new Omnara agent from an agent profile, optionally with a name and initial message. Returns the stable agent ID and whether an earlier request was replayed.',
+    parameters: {
+      orgId: {
+        type: 'string',
+        description:
+          'Organization ID (org_...). Overrides defaultOrgId; when omitted, the configured defaultOrgId is used, or the only organization visible to the credential.',
+      },
+      projectId: {
+        type: 'string',
+        description:
+          'Project ID (proj_...). Overrides defaultProjectId; when omitted, defaultProjectId is used. Use omnara_list_projects to find one.',
+      },
+      profile: {
+        type: 'string',
+        required: true,
+        description: 'Agent profile ID (aprf_...) to launch.',
+      },
+      name: {
+        type: 'string',
+        description: 'Optional agent name; omit to inherit the profile name.',
+      },
+      message: {
+        type: 'string',
+        description: 'Optional initial text message sent to the new agent.',
+      },
+      idempotencyKey: {
+        type: 'string',
+        description:
+          'Optional 1-255 character caller key. Reuse the same key when retrying after a disconnect so the same agent is returned instead of launching another.',
+      },
+    },
+    timeoutMs: MUTATION_TIMEOUT_MS,
+    isConcurrencySafe: () => false,
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          orgId: { type: 'string', required: true },
+          projectId: { type: 'string', required: true },
+          agentId: { type: 'string', required: true },
+          agentName: { type: 'string', required: true },
+          agentState: { type: 'string', enum: ['active', 'archived'], required: true },
+          agentProfileId: { type: 'string' },
+          createdAt: { type: 'string', required: true },
+          updatedAt: { type: 'string', required: true },
+          inputId: { type: 'string' },
+          idempotencyKey: { type: 'string', required: true },
+          replayed: { type: 'boolean', required: true },
+        },
+      },
+      render(_args, value) {
+        return renderLaunchAgent(value as LaunchAgentResult, config.maxRenderTextChars);
+      },
+    },
+    async execute(args, exec) {
+      try {
+        assertNotAborted(exec.signal);
+        validateScopeArgs(args);
+        const profile = explicitId(args.profile, 'profile') ?? args.profile;
+        const client = await service.resolveClient(ctx);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const idempotencyKey = resolveIdempotencyKey(args.idempotencyKey, () =>
+          service.nextIdempotencyKey(),
+        );
+        const response = await omnaraSdk.createAgent({
+          client,
+          path: { orgID: orgId, projectID: projectId },
+          body: {
+            profile,
+            ...(args.name !== undefined ? { name: args.name } : {}),
+            ...(args.message !== undefined ? { message: args.message } : {}),
+          },
+          headers: { 'Idempotency-Key': idempotencyKey },
+          ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
+        });
+        const data = response.data;
+        const agent = data.agent;
+        const agentInput = 'agent_input' in data ? data.agent_input : undefined;
+        const status = response.response !== undefined ? response.response.status : 0;
+        const result: LaunchAgentResult = {
+          orgId: redactSecrets(orgId),
+          projectId: redactSecrets(projectId),
+          agentId: redactSecrets(agent.id),
+          agentName: redactSecrets(agent.name),
+          agentState: redactSecrets(agent.state) as AgentState,
+          ...(agent.agent_profile_id !== undefined
+            ? { agentProfileId: redactSecrets(agent.agent_profile_id) }
+            : {}),
+          createdAt: redactSecrets(agent.created_at),
+          updatedAt: redactSecrets(agent.updated_at),
+          ...(agentInput !== undefined && agentInput !== null
+            ? { inputId: redactSecrets(agentInput.id) }
+            : {}),
+          idempotencyKey: redactSecrets(idempotencyKey),
+          replayed: status === 200,
+        };
+        return redactDeep(result);
+      } catch (error) {
+        throw normalizeToolError(error);
+      }
+    },
+  });
+
+  const sendMessageTool = defineTool({
+    name: 'omnara_send_message',
+    description:
+      'Send a text message to an Omnara agent and return the stable input ID, delivery state, and whether the request was replayed.',
+    parameters: {
+      orgId: {
+        type: 'string',
+        description:
+          'Organization ID (org_...). Overrides defaultOrgId; when omitted, the configured defaultOrgId is used, or the only organization visible to the credential.',
+      },
+      projectId: {
+        type: 'string',
+        description:
+          'Project ID (proj_...). Overrides defaultProjectId; when omitted, defaultProjectId is used. Use omnara_list_projects to find one.',
+      },
+      agentId: {
+        type: 'string',
+        required: true,
+        description: 'Agent ID (agt_...) that receives the message.',
+      },
+      message: {
+        type: 'string',
+        required: true,
+        description: 'Plain-text message content to send.',
+      },
+      deliveryMode: {
+        type: 'string',
+        enum: DELIVERY_MODES,
+        description: 'queued waits for the agent to be free; steering reaches it at its next model call. Defaults to queued.',
+      },
+      idempotencyKey: {
+        type: 'string',
+        description:
+          'Optional 1-255 character caller key. Reuse the same key when retrying after a disconnect so the message is not sent twice.',
+      },
+    },
+    timeoutMs: MUTATION_TIMEOUT_MS,
+    isConcurrencySafe: () => false,
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          orgId: { type: 'string', required: true },
+          projectId: { type: 'string', required: true },
+          agentId: { type: 'string', required: true },
+          inputId: { type: 'string', required: true },
+          inputState: {
+            type: 'string',
+            enum: ['scheduled', 'received', 'resolved', 'canceled'],
+            required: true,
+          },
+          deliveryMode: {
+            type: 'string',
+            enum: ['queued', 'steering', 'immediate'],
+            required: true,
+          },
+          queuedAt: { type: 'string', required: true },
+          idempotencyKey: { type: 'string', required: true },
+          replayed: { type: 'boolean', required: true },
+        },
+      },
+      render(_args, value) {
+        return renderSendMessage(value as SendMessageResult, config.maxRenderTextChars);
+      },
+    },
+    async execute(args, exec) {
+      try {
+        assertNotAborted(exec.signal);
+        validateScopeArgs(args);
+        const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
+        const client = await service.resolveClient(ctx);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const idempotencyKey = resolveIdempotencyKey(args.idempotencyKey, () =>
+          service.nextIdempotencyKey(),
+        );
+        const response = await omnaraSdk.createAgentInput({
+          client,
+          path: { orgID: orgId, projectID: projectId, agentID: agentId },
+          body: {
+            content_blocks: [{ type: 'text', text: args.message }],
+            ...(args.deliveryMode !== undefined ? { delivery_mode: args.deliveryMode } : {}),
+          },
+          headers: { 'Idempotency-Key': idempotencyKey },
+          ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
+        });
+        const input = response.data.agent_input;
+        const status = response.response !== undefined ? response.response.status : 0;
+        const result: SendMessageResult = {
+          orgId: redactSecrets(orgId),
+          projectId: redactSecrets(projectId),
+          agentId: redactSecrets(input.agent_id ?? agentId),
+          inputId: redactSecrets(input.id),
+          inputState: redactSecrets(input.state) as InputState,
+          deliveryMode: redactSecrets(input.delivery_mode) as DeliveryMode,
+          queuedAt: redactSecrets(input.queued_at),
+          idempotencyKey: redactSecrets(idempotencyKey),
+          replayed: status === 200,
+        };
+        return redactDeep(result);
+      } catch (error) {
+        throw normalizeToolError(error);
+      }
+    },
+  });
+
+  const cancelAgentTool = defineTool({
+    name: 'omnara_cancel_agent',
+    description:
+      'Request cancellation of an Omnara agent, or cancel one queued backlog input when an input ID is supplied. Returns what the server reported as affected.',
+    parameters: {
+      orgId: {
+        type: 'string',
+        description:
+          'Organization ID (org_...). Overrides defaultOrgId; when omitted, the configured defaultOrgId is used, or the only organization visible to the credential.',
+      },
+      projectId: {
+        type: 'string',
+        description:
+          'Project ID (proj_...). Overrides defaultProjectId; when omitted, defaultProjectId is used. Use omnara_list_projects to find one.',
+      },
+      agentId: {
+        type: 'string',
+        required: true,
+        description: 'Agent ID (agt_...) whose work should be canceled.',
+      },
+      inputId: {
+        type: 'string',
+        description:
+          'Queued or scheduled input ID (ain_...). When set, cancels only that input instead of the agent.',
+      },
+    },
+    timeoutMs: MUTATION_TIMEOUT_MS,
+    isConcurrencySafe: () => false,
+    output: {
+      schema: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              orgId: { type: 'string', required: true },
+              projectId: { type: 'string', required: true },
+              agentId: { type: 'string', required: true },
+              target: { type: 'string', const: 'agent', required: true },
+              runtimeCancelRequested: { type: 'boolean', required: true },
+              affected: { type: 'boolean', required: true },
+              eventId: { type: 'string' },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              orgId: { type: 'string', required: true },
+              projectId: { type: 'string', required: true },
+              agentId: { type: 'string', required: true },
+              target: { type: 'string', const: 'backlog_input', required: true },
+              inputId: { type: 'string', required: true },
+              ok: { type: 'boolean', required: true },
+            },
+          },
+        ],
+      },
+      render(_args, value) {
+        return renderCancelAgent(value as CancelAgentResult, config.maxRenderTextChars);
+      },
+    },
+    async execute(args, exec) {
+      try {
+        assertNotAborted(exec.signal);
+        validateScopeArgs(args);
+        const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
+        const inputId = explicitId(args.inputId, 'inputId');
+        const client = await service.resolveClient(ctx);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const signal = exec.signal !== undefined ? { signal: exec.signal } : {};
+
+        if (inputId !== undefined) {
+          const response = await omnaraSdk.cancelQueuedBacklogInput({
+            client,
+            path: {
+              orgID: orgId,
+              projectID: projectId,
+              agentID: agentId,
+              inputID: inputId,
+            },
+            ...signal,
+          });
+          const result: CancelAgentResult = {
+            orgId: redactSecrets(orgId),
+            projectId: redactSecrets(projectId),
+            agentId: redactSecrets(agentId),
+            target: 'backlog_input',
+            inputId: redactSecrets(inputId),
+            ok: response.data.ok === true,
+          };
+          return redactDeep(result);
+        }
+
+        const response = await omnaraSdk.cancelAgent({
+          client,
+          path: { orgID: orgId, projectID: projectId, agentID: agentId },
+          ...signal,
+        });
+        const data = response.data;
+        const eventId =
+          data.event !== null &&
+          data.event !== undefined &&
+          typeof data.event.id === 'string'
+            ? redactSecrets(data.event.id)
+            : undefined;
+        const result: CancelAgentResult = {
+          orgId: redactSecrets(orgId),
+          projectId: redactSecrets(projectId),
+          agentId: redactSecrets(agentId),
+          target: 'agent',
+          runtimeCancelRequested: data.runtime_cancel_requested === true,
+          affected: data.affected === true,
+          ...(eventId !== undefined ? { eventId } : {}),
+        };
+        return redactDeep(result);
+      } catch (error) {
+        throw normalizeToolError(error);
+      }
+    },
+  });
+
+  const archiveAgentTool = defineTool({
+    name: 'omnara_archive_agent',
+    description:
+      'Archive an Omnara agent so it no longer appears in default listings. Returns the archived agent state.',
+    parameters: {
+      orgId: {
+        type: 'string',
+        description:
+          'Organization ID (org_...). Overrides defaultOrgId; when omitted, the configured defaultOrgId is used, or the only organization visible to the credential.',
+      },
+      projectId: {
+        type: 'string',
+        description:
+          'Project ID (proj_...). Overrides defaultProjectId; when omitted, defaultProjectId is used. Use omnara_list_projects to find one.',
+      },
+      agentId: {
+        type: 'string',
+        required: true,
+        description: 'Agent ID (agt_...) to archive.',
+      },
+    },
+    timeoutMs: MUTATION_TIMEOUT_MS,
+    isConcurrencySafe: () => false,
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          orgId: { type: 'string', required: true },
+          projectId: { type: 'string', required: true },
+          agentId: { type: 'string', required: true },
+          agentName: { type: 'string', required: true },
+          agentState: { type: 'string', enum: ['active', 'archived'], required: true },
+          archivedAt: { type: 'string' },
+        },
+      },
+      render(_args, value) {
+        return renderArchiveAgent(value as ArchiveAgentResult, config.maxRenderTextChars);
+      },
+    },
+    async execute(args, exec) {
+      try {
+        assertNotAborted(exec.signal);
+        validateScopeArgs(args);
+        const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
+        const client = await service.resolveClient(ctx);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const response = await omnaraSdk.archiveAgent({
+          client,
+          path: { orgID: orgId, projectID: projectId, agentID: agentId },
+          ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
+        });
+        const agent = response.data.agent;
+        const result: ArchiveAgentResult = {
+          orgId: redactSecrets(orgId),
+          projectId: redactSecrets(projectId),
+          agentId: redactSecrets(agent.id),
+          agentName: redactSecrets(agent.name),
+          agentState: redactSecrets(agent.state) as AgentState,
+          ...(agent.archived_at !== undefined
+            ? { archivedAt: redactSecrets(agent.archived_at) }
+            : {}),
+        };
+        return redactDeep(result);
+      } catch (error) {
+        throw normalizeToolError(error);
+      }
+    },
+  });
+
+  const disposers = [
+    ctx.tools.register(launchAgentTool),
+    ctx.tools.register(sendMessageTool),
+    ctx.tools.register(cancelAgentTool),
+    ctx.tools.register(archiveAgentTool),
+  ];
+  return () => {
+    for (const dispose of disposers.reverse()) dispose();
+  };
+}
