@@ -77,7 +77,7 @@ export class OmnaraInvalidArgumentError extends Error {
  * Conflict responses get an actionable suffix while keeping status, code, and
  * redacted server detail.
  */
-export function normalizeToolError(error: unknown): Error {
+export function normalizeToolError(error: unknown, conflictHint?: string): Error {
   if (error instanceof OmnaraMissingIdError || error instanceof OmnaraInvalidArgumentError) {
     return error;
   }
@@ -86,7 +86,8 @@ export function normalizeToolError(error: unknown): Error {
     const hint =
       normalized.code === 'idempotency_key_conflict'
         ? 'The idempotencyKey was already used for a different request; retry with the original request arguments or a new idempotencyKey.'
-        : 'The resource may already be in a terminal state; refresh it with omnara_get_agent before retrying.';
+        : (conflictHint ??
+          'The resource may already be in a terminal state; refresh it with omnara_get_agent before retrying.');
     return new OmnaraApiError(
       normalized.status,
       redactSecrets(`${normalized.message} ${hint}`),

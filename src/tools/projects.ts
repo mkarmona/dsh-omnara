@@ -23,6 +23,7 @@ import {
   RESOURCE_SORTS,
 } from '../tool-helpers.js';
 import type { RenderBlock } from '../tool-helpers.js';
+import { presentersFor } from '../presentation.js';
 
 interface ProjectSummary {
   id: string;
@@ -248,6 +249,7 @@ export function registerProjectTools(
 ): () => void {
   const listProjectsTool = defineTool({
     name: 'omnara_list_projects',
+    ...presentersFor('omnara_list_projects', config.maxRenderTextChars),
     description:
       'List the Omnara projects visible to the configured credential in one organization, with access flags. Returns a page of projects and the cursor for the following page.',
     parameters: {
@@ -331,6 +333,7 @@ export function registerProjectTools(
 
   const listResourcesTool = defineTool({
     name: 'omnara_list_resources',
+    ...presentersFor('omnara_list_resources', config.maxRenderTextChars),
     description:
       'List Omnara agent profiles, machine pools, or project machines for one organization or project. Returns a page of resource summaries and the cursor for the following page.',
     parameters: {

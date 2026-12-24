@@ -19,6 +19,7 @@ import type { RenderBlock } from '../tool-helpers.js';
 import { EVENT_KINDS, jsonByteLength, projectAgentEvent, utf8ByteLength } from '../event-projection.js';
 import type { TimelineEvent } from '../event-projection.js';
 import { shortenEventText, trimToBudget } from '../response-budget.js';
+import { presentersFor } from '../presentation.js';
 
 const TIMELINE_VIEWS = ['events', 'turns', 'turn_events'] as const;
 const MAX_EVENTS_HARD_MAX = 200;
@@ -312,6 +313,7 @@ export function registerTimelineTool(
 
   const readTimelineTool = defineTool({
     name: 'omnara_read_timeline',
+    ...presentersFor('omnara_read_timeline', config.maxRenderTextChars),
     description:
       'Read the saved Omnara timeline for one agent: durable events, turn summaries, or events inside one turn, with sequence-based pagination and bounded text. Use this for durable recovery after a disconnect or an aborted wait.',
     parameters: {

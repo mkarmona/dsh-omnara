@@ -1,0 +1,1002 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import { Config } from '../src/config.js';
+import { clearEphemeralSecrets } from '../src/redact.js';
+import { mapInteraction, registerInteractionTools } from '../src/tools/interactions.js';
+import {
+  CREATED,
+  ORG_A,
+  ORG_DEFAULT,
+  PAT,
+  PROJ_A,
+  PROJ_DEFAULT,
+  UPDATED,
+  createHarness,
+  createRecordingFetch,
+  execFor,
+  expectAborted,
+  jsonResponse,
+  pathAndQuery,
+  renderText,
+  validateOutput,
+} from './helpers/omnara-tools.js';
+import type { HarnessOptions } from './helpers/omnara-tools.js';
+
+const AGT_A = 'agt_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const INT_A = 'int_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const INT_B = 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const TC_A = 'tcl_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+const DEFAULT_CONFIG = Config({
+  defaultOrgId: ORG_DEFAULT,
+  defaultProjectId: PROJ_DEFAULT,
+});
+
+function createInteractionHarness(options: HarnessOptions = {}) {
+  return createHarness(registerInteractionTools, {
+    config: DEFAULT_CONFIG,
+    ...options,
+  });
+}
+
+function interactionFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    id: INT_A,
+    org_id: ORG_A,
+    project_id: PROJ_A,
+    agent_id: AGT_A,
+    tool_call_id: TC_A,
+    tool_name: 'bash',
+    agent_name: 'Builder',
+    subagent_key: 'sub-1',
+    interaction_kind: 'permission',
+    state: 'open',
+    request: {
+      title: 'Allow command?',
+      context: [{ label: 'cwd', value: '/workspace' }],
+      questions: [
+        {
+          prompt: 'Approve the command?',
+          multiple: false,
+          options: [
+            { label: 'Allow', allows_text: false },
+            { label: 'Deny', allows_text: true },
+          ],
+        },
+      ],
+    },
+    created_at: CREATED,
+    ...overrides,
+  };
+}
+
+function expectedInteraction(overrides: Record<string, unknown> = {}) {
+  return {
+    id: INT_A,
+    orgId: ORG_A,
+    projectId: PROJ_A,
+    agentId: AGT_A,
+    toolCallId: TC_A,
+    toolName: 'bash',
+    agentName: 'Builder',
+    subagentKey: 'sub-1',
+    interactionKind: 'permission',
+    state: 'open',
+    request: {
+      title: 'Allow command?',
+      context: [{ label: 'cwd', value: '/workspace' }],
+      questions: [
+        {
+          prompt: 'Approve the command?',
+          multiple: false,
+          options: [
+            { label: 'Allow', allowsText: false },
+            { label: 'Deny', allowsText: true },
+          ],
+        },
+      ],
+    },
+    createdAt: CREATED,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  clearEphemeralSecrets();
+});
+
+describe('omnara_interactions metadata', () => {
+  it('registers one tool with list-only concurrency safety, finite timeout, and pure presenters', () => {
+    const harness = createInteractionHarness();
+    expect(harness.register).toHaveBeenCalledTimes(1);
+    const tool = harness.byName.get('omnara_interactions')!;
+    expect(tool).toBeDefined();
+    expect(tool.isConcurrencySafe?.({ action: 'list' })).toBe(true);
+    expect(tool.isConcurrencySafe?.({ action: 'resolve' })).toBe(false);
+    expect(tool.isConcurrencySafe?.({ action: 42 })).toBe(false);
+    expect(tool.isConcurrencySafe?.({})).toBe(false);
+    expect(tool.timeoutMs).toBeGreaterThan(0);
+    expect(Number.isFinite(tool.timeoutMs)).toBe(true);
+    expect(typeof tool.presentCall).toBe('function');
+    expect(typeof tool.presentResult).toBe('function');
+    expect(tool.description.length).toBeGreaterThan(20);
+    for (const word of ['sdk.', 'listAgentInteractions', 'listProjectInteractions', 'resolveAgentInteraction']) {
+      expect(tool.description).not.toContain(word);
+    }
+    expect(tool.description).toMatch(/subagents/i);
+    expect(tool.description).toMatch(/gated mutation/i);
+    const props = (tool.parameters as { properties?: Record<string, { description?: string }> })
+      .properties ?? {};
+    expect(props.action?.description).toMatch(/list|resolve/i);
+    expect(props.action?.description).toMatch(/subagent/i);
+    expect(props.action?.description).toMatch(/requires agentId and interactionId/i);
+    expect(props.answers?.description).toMatch(/resolve/i);
+    expect(props.answers?.description).toMatch(/option/i);
+  });
+});
+
+describe('omnara_interactions list', () => {
+  it('lists agent interactions with include_subagents, filters, and pagination', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(request.method).toBe('GET');
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/interactions`);
+      expect(query.get('include_subagents')).toBe('true');
+      expect(query.get('state')).toBe('open');
+      expect(query.get('cursor')).toBe('cur_in');
+      expect(query.get('limit')).toBe('25');
+      return jsonResponse({ data: [interactionFixture()], next_cursor: 'next_in' });
+    });
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    const result = (await tool.execute(
+      {
+        action: 'list',
+        orgId: ORG_A,
+        projectId: PROJ_A,
+        agentId: AGT_A,
+        state: 'open',
+        cursor: 'cur_in',
+        limit: 25,
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(result).toEqual({
+      action: 'list',
+      source: 'agent',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      includeSubagents: true,
+      interactions: [expectedInteraction()],
+      nextCursor: 'next_in',
+      truncated: false,
+    });
+  });
+
+  it('lists project interactions with project-only filters and no include_subagents', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(request.method).toBe('GET');
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/interactions`);
+      expect(query.get('interaction_kind')).toBe('question');
+      expect(query.get('agent_profile_id')).toBe('aprf_aaaaaaaaaaaaaaaaaaaaaaaaaa');
+      expect(query.get('cursor')).toBe('cur_proj');
+      expect(query.get('limit')).toBe('10');
+      expect(query.get('include_subagents')).toBeNull();
+      expect(query.get('state')).toBeNull();
+      return jsonResponse({ data: [interactionFixture({ interaction_kind: 'question' })], next_cursor: null });
+    });
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    const result = (await tool.execute(
+      {
+        action: 'list',
+        orgId: ORG_A,
+        projectId: PROJ_A,
+        interactionKind: 'question',
+        agentProfileId: 'aprf_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        cursor: 'cur_proj',
+        limit: 10,
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(result).toEqual({
+      action: 'list',
+      source: 'project',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      interactions: [
+        expectedInteraction({
+          interactionKind: 'question',
+        }),
+      ],
+      nextCursor: null,
+      truncated: false,
+    });
+  });
+
+  it('bounds form context, questions, options, and resolution answers at 20 each', async () => {
+    const context = Array.from({ length: 21 }, (_, index) => ({
+      label: `ctx-${index}`,
+      value: `value-${index}`,
+    }));
+    const questions = Array.from({ length: 21 }, (_, questionIndex) => ({
+      prompt: `Question ${questionIndex}?`,
+      multiple: questionIndex % 2 === 0,
+      options: Array.from({ length: 21 }, (_, optionIndex) => ({
+        label: `Option ${questionIndex}-${optionIndex}`,
+        allows_text: optionIndex % 2 === 0,
+      })),
+    }));
+    const answers = Array.from({ length: 25 }, (_, index) => ({
+      option_indices: [index % 3],
+      text: `answer-${index}`,
+    }));
+    const raw = interactionFixture({
+      state: 'resolved',
+      request: { title: 'Huge form', context, questions },
+      resolution: { answers },
+    });
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ data: [raw], next_cursor: null }),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    for (const args of [
+      { action: 'list', agentId: AGT_A },
+      { action: 'list', projectId: PROJ_A },
+    ]) {
+      const result = (await tool.execute(args as never, execFor())) as Record<string, unknown>;
+      validateOutput(tool, result);
+      const interactions = result.interactions as Array<{
+        request: {
+          context?: unknown[];
+          questions: Array<{ options: unknown[] }>;
+        };
+        resolution?: { answers: unknown[] };
+      }>;
+      expect(interactions).toHaveLength(1);
+      expect(interactions[0]!.request.context).toHaveLength(20);
+      expect(interactions[0]!.request.questions).toHaveLength(20);
+      for (const question of interactions[0]!.request.questions) {
+        expect(question.options).toHaveLength(20);
+      }
+      expect(interactions[0]!.resolution?.answers).toHaveLength(20);
+      expect(result.truncated, String(args.agentId ?? 'project')).toBe(true);
+    }
+  });
+
+  it('pins each form cap independently on agent/project lists and resolve', async () => {
+    const normalQuestion = {
+      prompt: 'Normal?',
+      multiple: false,
+      options: [{ label: 'Ok', allows_text: false }],
+    };
+    const contextOnly = interactionFixture({
+      request: {
+        title: 'Context only',
+        context: Array.from({ length: 21 }, (_, index) => ({
+          label: `ctx-${index}`,
+          value: `value-${index}`,
+        })),
+        questions: [normalQuestion],
+      },
+    });
+    const questionsOnly = interactionFixture({
+      request: {
+        title: 'Questions only',
+        questions: Array.from({ length: 21 }, (_, index) => ({
+          prompt: `Question ${index}?`,
+          multiple: false,
+          options: [{ label: 'A', allows_text: false }],
+        })),
+      },
+    });
+    const optionsOnly = interactionFixture({
+      request: {
+        title: 'Options only',
+        questions: [
+          normalQuestion,
+          {
+            prompt: 'Many options?',
+            multiple: false,
+            options: Array.from({ length: 21 }, (_, index) => ({
+              label: `Option ${index}`,
+              allows_text: false,
+            })),
+          },
+        ],
+      },
+    });
+    const cases = [
+      { raw: contextOnly, context: 20, questions: 1, optionCounts: [1] },
+      { raw: questionsOnly, context: undefined, questions: 20, optionCounts: Array(20).fill(1) },
+      { raw: optionsOnly, context: undefined, questions: 2, optionCounts: [1, 20] },
+    ] as const;
+
+    for (const testCase of cases) {
+      const { fetchImpl } = createRecordingFetch(() =>
+        jsonResponse({ data: [testCase.raw], next_cursor: null }),
+      );
+      const harness = createInteractionHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_interactions')!;
+      for (const args of [
+        { action: 'list', agentId: AGT_A },
+        { action: 'list', projectId: PROJ_A },
+      ]) {
+        const result = (await tool.execute(args as never, execFor())) as Record<string, unknown>;
+        validateOutput(tool, result);
+        const mapped = (
+          result.interactions as Array<{
+            request: { context?: unknown[]; questions: Array<{ options: unknown[] }> };
+          }>
+        )[0]!;
+        if (testCase.context === undefined) {
+          expect(mapped.request.context, testCase.raw.request.title).toBeUndefined();
+        } else {
+          expect(mapped.request.context, testCase.raw.request.title).toHaveLength(
+            testCase.context,
+          );
+        }
+        expect(mapped.request.questions).toHaveLength(testCase.questions);
+        expect(mapped.request.questions.map((question) => question.options.length)).toEqual(
+          testCase.optionCounts,
+        );
+        expect(result.truncated, `${testCase.raw.request.title} ${String(args.agentId)}`).toBe(true);
+      }
+    }
+
+    const resolvedContext = {
+      ...contextOnly,
+      state: 'resolved',
+    };
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(resolvedContext));
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    const resolved = (await tool.execute(
+      {
+        action: 'resolve',
+        agentId: AGT_A,
+        interactionId: INT_A,
+        answers: [{ optionIndices: [0] }],
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, resolved);
+    const interaction = resolved.interaction as {
+      request: { context?: unknown[]; questions: unknown[] };
+    };
+    expect(interaction.request.context).toHaveLength(20);
+    expect(interaction.request.questions).toHaveLength(1);
+    expect(resolved.truncated).toBe(true);
+  });
+
+  it('flags truncated on agent and project lists when resolution answers exceed 20', async () => {
+    const raw = interactionFixture({
+      state: 'resolved',
+      resolution: {
+        answers: Array.from({ length: 25 }, (_, index) => ({
+          option_indices: [index % 2],
+          text: `answer-${index}`,
+        })),
+      },
+    });
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ data: [raw], next_cursor: null }),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    for (const args of [
+      { action: 'list', agentId: AGT_A },
+      { action: 'list', projectId: PROJ_A },
+    ]) {
+      const result = (await tool.execute(args as never, execFor())) as Record<string, unknown>;
+      validateOutput(tool, result);
+      const interactions = result.interactions as Array<{
+        resolution?: { answers: unknown[] };
+      }>;
+      expect(interactions[0]!.resolution?.answers).toHaveLength(20);
+      expect(result.truncated).toBe(true);
+    }
+  });
+
+  it('pins malformed interaction mapping defaults and skips invalid form entries', () => {
+    const mapped = mapInteraction(
+      {
+        id: 42,
+        org_id: null,
+        project_id: undefined,
+        agent_id: [],
+        tool_call_id: {},
+        interaction_kind: 'unknown-kind',
+        state: 'unknown-state',
+        request: {
+          title: 123,
+          context: [null, { label: 'ok', value: 'yes' }, { label: 9, value: 'bad' }],
+          questions: [
+            null,
+            { prompt: 7, options: [null, { label: 'Keep' }, { label: 5 }] },
+          ],
+        },
+        created_at: 99,
+        tool_name: 5,
+        agent_name: null,
+        subagent_key: [],
+        resolution: { answers: 'not-an-array' },
+        resolved_by_input_id: 1,
+        resolved_by_actor_id: 2,
+        resolved_at: 3,
+      },
+      128,
+    );
+    expect(mapped).toEqual({
+      id: '',
+      orgId: '',
+      projectId: '',
+      agentId: '',
+      toolCallId: '',
+      interactionKind: 'permission',
+      state: 'open',
+      request: {
+        title: '',
+        context: [{ label: 'ok', value: 'yes' }],
+        questions: [{ prompt: '', options: [{ label: 'Keep' }] }],
+      },
+      createdAt: '',
+    });
+    expect('toolName' in mapped).toBe(false);
+    expect('agentName' in mapped).toBe(false);
+    expect('subagentKey' in mapped).toBe(false);
+    expect('resolution' in mapped).toBe(false);
+    expect('resolvedByInputId' in mapped).toBe(false);
+    expect('resolvedByActorId' in mapped).toBe(false);
+    expect('resolvedAt' in mapped).toBe(false);
+  });
+
+  it('rejects answers on list before credentials or network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    for (const args of [
+      { action: 'list', agentId: AGT_A, answers: [{ optionIndices: [0] }] },
+      { action: 'list', projectId: PROJ_A, answers: [] },
+    ]) {
+      await expect(tool.execute(args as never, execFor())).rejects.toMatchObject({
+        name: 'OmnaraInvalidArgumentError',
+        code: 'omnara_invalid_argument',
+      });
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('rejects project-only and agent-only filters before credentials or network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    await expect(
+      tool.execute({ action: 'list', state: 'open', projectId: PROJ_A }, execFor()),
+    ).rejects.toMatchObject({ name: 'OmnaraInvalidArgumentError', code: 'omnara_invalid_argument' });
+    await expect(
+      tool.execute({ action: 'list', agentId: AGT_A, interactionKind: 'permission' }, execFor()),
+    ).rejects.toMatchObject({ name: 'OmnaraInvalidArgumentError', code: 'omnara_invalid_argument' });
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('rejects out-of-range limits and bad cursors before credentials or network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    for (const limit of [0, 101]) {
+      await expect(
+        tool.execute({ action: 'list', limit: limit as never }, execFor()),
+      ).rejects.toMatchObject({ code: 'omnara_invalid_argument' });
+    }
+    for (const limit of [1.5, '10']) {
+      await expect(
+        tool.execute({ action: 'list', limit: limit as never }, execFor()),
+      ).rejects.toThrow();
+    }
+    for (const cursor of ['', '   ', 'x'.repeat(1_025)]) {
+      await expect(
+        tool.execute({ action: 'list', cursor }, execFor()),
+      ).rejects.toMatchObject({ code: 'omnara_invalid_argument' });
+    }
+    await expect(tool.execute({ action: 'bogus' }, execFor())).rejects.toThrow();
+    await expect(tool.execute({ action: 7 }, execFor())).rejects.toThrow();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('redacts echoed secrets and bounds interaction output by maxResponseBytes', async () => {
+    const secretTitle = `Allow ${PAT} with Bearer ${PAT}`;
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({
+        data: [
+          interactionFixture({
+            id: INT_A,
+            request: {
+              title: secretTitle,
+              questions: [{ prompt: `Question ${PAT}`, options: [{ label: 'Yes' }] }],
+            },
+          }),
+          interactionFixture({
+            id: INT_B,
+            request: {
+              title: 'Second',
+              questions: [{ prompt: 'Second question?', options: [{ label: 'Ok' }] }],
+            },
+          }),
+        ],
+        next_cursor: 'next_secret',
+      }),
+    );
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 800,
+    });
+    const harness = createInteractionHarness({
+      config,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    const result = (await tool.execute({ action: 'list', agentId: AGT_A }, execFor())) as Record<string, unknown>;
+    validateOutput(tool, result);
+    const json = JSON.stringify(result);
+    expect(Buffer.byteLength(json, 'utf8')).toBeLessThanOrEqual(800);
+    expect(json).not.toContain(PAT);
+    expect(json).toContain('[REDACTED]');
+    expect(result.truncated).toBe(true);
+    expect(result.nextCursor).toBeNull();
+    expect((result.interactions as unknown[]).length).toBeLessThan(2);
+
+    const tight = createInteractionHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxRenderTextChars: 90,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    }).byName.get('omnara_interactions')!;
+    const rendered = renderText(tight, { action: 'list' }, result, 90);
+    expect(rendered.length).toBeLessThanOrEqual(90);
+  });
+
+  it('uses strict schemas that reject extra secret fields at every level', async () => {
+    const harness = createInteractionHarness();
+    const tool = harness.byName.get('omnara_interactions')!;
+    const validList = {
+      action: 'list',
+      source: 'project',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      interactions: [expectedInteraction()],
+      nextCursor: null,
+      truncated: false,
+    };
+    expect(validateJsonSchemaValue(tool.output.schema, validList)).toEqual([]);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, { ...validList, secret: PAT }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, {
+        ...validList,
+        interactions: [{ ...expectedInteraction(), secret: PAT }],
+      }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, {
+        ...validList,
+        interactions: [
+          {
+            ...expectedInteraction(),
+            request: { ...expectedInteraction().request, secret: PAT },
+          },
+        ],
+      }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, {
+        ...validList,
+        interactions: [
+          {
+            ...expectedInteraction(),
+            request: {
+              ...expectedInteraction().request,
+              questions: [
+                {
+                  ...expectedInteraction().request.questions[0],
+                  options: [{ label: 'Allow', secret: PAT }],
+                },
+              ],
+            },
+          },
+        ],
+      }).length,
+    ).toBeGreaterThan(0);
+  });
+});
+
+describe('omnara_interactions resolve', () => {
+  it('sends the real resolve request shape and returns the resolved interaction', async () => {
+    const resolved = interactionFixture({
+      state: 'resolved',
+      resolution: { answers: [{ option_indices: [0], text: 'ship it' }] },
+      resolved_by_input_id: 'ain_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+      resolved_by_actor_id: 'actr_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+      resolved_at: UPDATED,
+    });
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(request.method).toBe('POST');
+      expect(pathname).toBe(
+        `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/interactions/${INT_A}/resolve`,
+      );
+      return jsonResponse(resolved);
+    });
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    const result = (await tool.execute(
+      {
+        action: 'resolve',
+        orgId: ORG_A,
+        projectId: PROJ_A,
+        agentId: AGT_A,
+        interactionId: INT_A,
+        answers: [{ optionIndices: [0], text: 'ship it' }],
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(await requests[0]!.json()).toEqual({
+      answers: [{ option_indices: [0], text: 'ship it' }],
+    });
+    expect(result).toEqual({
+      action: 'resolve',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      interactionId: INT_A,
+      interaction: expectedInteraction({
+        state: 'resolved',
+        resolution: { answers: [{ optionIndices: [0], text: 'ship it' }] },
+        resolvedByInputId: 'ain_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        resolvedByActorId: 'actr_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        resolvedAt: UPDATED,
+      }),
+      truncated: false,
+    });
+  });
+
+  it('normalizes 409 conflicts with an actionable redacted interaction hint', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse(
+        { error: `Interaction already resolved by Bearer ${PAT}`, code: 'state_transition_conflict' },
+        409,
+      ),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    let caught: unknown;
+    try {
+      await tool.execute(
+        {
+          action: 'resolve',
+          agentId: AGT_A,
+          interactionId: INT_A,
+          answers: [{ optionIndices: [0] }],
+        },
+        execFor(),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ name: 'OmnaraApiError', status: 409, code: 'state_transition_conflict' });
+    const message = (caught as Error).message;
+    expect(message).toMatch(/already resolved|canceled/i);
+    expect(message).toContain('omnara_interactions');
+    expect(message).not.toContain(PAT);
+    expect(message).toContain('[REDACTED]');
+  });
+
+  it('validates resolve arguments before credentials or network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse(interactionFixture()));
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    const base = {
+      action: 'resolve',
+      agentId: AGT_A,
+      interactionId: INT_A,
+      answers: [{ optionIndices: [0] }],
+    };
+    const invalidArgs: unknown[] = [
+      { action: 'resolve', interactionId: INT_A, answers: [{ optionIndices: [0] }] },
+      { ...base, agentId: '   ' },
+      { action: 'resolve', agentId: AGT_A, answers: [{ optionIndices: [0] }] },
+      { ...base, interactionId: '' },
+      { action: 'resolve', agentId: AGT_A, interactionId: INT_A },
+      { ...base, answers: [{ optionIndices: [-1] }] },
+      { ...base, answers: [{ optionIndices: [0], text: '' }] },
+    ];
+    for (const args of invalidArgs) {
+      await expect(tool.execute(args as never, execFor())).rejects.toMatchObject({
+        code: 'omnara_invalid_argument',
+      });
+    }
+    for (const args of [
+      { ...base, agentId: undefined },
+      { ...base, interactionId: undefined },
+      { ...base, answers: undefined },
+      { ...base, answers: 'yes' },
+      { ...base, answers: [{ optionIndices: '0' }] },
+      { ...base, answers: [{ optionIndices: [1.5] }] },
+      { ...base, answers: [{ optionIndices: [0], text: 5 }] },
+    ]) {
+      await expect(tool.execute(args as never, execFor())).rejects.toThrow();
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('caps resolve output by maxResponseBytes even with long resolution answers', async () => {
+    const longAnswers = Array.from({ length: 30 }, () => ({
+      option_indices: [0],
+      text: 'a'.repeat(500),
+    }));
+    const resolved = interactionFixture({
+      state: 'resolved',
+      resolution: { answers: longAnswers },
+    });
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(resolved));
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 800,
+    });
+    const harness = createInteractionHarness({
+      config,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    const result = (await tool.execute(
+      {
+        action: 'resolve',
+        agentId: AGT_A,
+        interactionId: INT_A,
+        answers: [{ optionIndices: [0] }],
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(800);
+    expect(result.truncated).toBe(true);
+    const interaction = result.interaction as {
+      resolution?: { answers?: unknown[] };
+      request: { questions: unknown[] };
+    };
+    expect(interaction.request.questions).toBeDefined();
+    expect((interaction.resolution?.answers ?? []).length).toBeLessThanOrEqual(20);
+  });
+
+  it('caps mapped resolution answers at 20 and flags truncation', async () => {
+    const answers = Array.from({ length: 25 }, (_, index) => ({
+      option_indices: [index % 2],
+      text: `answer-${index}`,
+    }));
+    const resolved = interactionFixture({
+      state: 'resolved',
+      resolution: { answers },
+    });
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(resolved));
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    const result = (await tool.execute(
+      {
+        action: 'resolve',
+        agentId: AGT_A,
+        interactionId: INT_A,
+        answers: [{ optionIndices: [0] }],
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    const interaction = result.interaction as {
+      resolution?: { answers: unknown[] };
+    };
+    expect(interaction.resolution?.answers).toHaveLength(20);
+    expect(result.truncated).toBe(true);
+  });
+
+  it('resolves credentials per call, forwards exec.signal, and normalizes redacted failures', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      if (request.url.includes('boom')) {
+        return jsonResponse({ error: `no such interaction ${PAT}`, code: 'not_found' }, 404);
+      }
+      return jsonResponse(interactionFixture());
+    });
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    const okArgs = {
+      action: 'resolve',
+      agentId: AGT_A,
+      interactionId: INT_A,
+      answers: [{ optionIndices: [0] }],
+    };
+    await tool.execute(okArgs, execFor());
+    await tool.execute(okArgs, execFor());
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(2);
+
+    await expect(
+      tool.execute({ ...okArgs, interactionId: 'boom' }, execFor()),
+    ).rejects.toMatchObject({ name: 'OmnaraApiError', status: 404, code: 'not_found' });
+
+    const { fetchImpl: abortFetch, spy: abortSpy } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const abortHarness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: abortFetch },
+    });
+    const abortTool = abortHarness.byName.get('omnara_interactions')!;
+    const pre = new AbortController();
+    pre.abort();
+    await expectAborted(
+      abortTool.execute({ action: 'list', agentId: AGT_A }, execFor(pre.signal)),
+      'interactions list pre-abort',
+    );
+    expect(abortSpy).not.toHaveBeenCalled();
+    expect(abortHarness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('rejects an already-aborted signal with AbortError before argument validation', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse(interactionFixture()));
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    const borrow = new AbortController();
+    borrow.abort();
+    for (const args of [
+      { action: 'list', limit: 0 },
+      { action: 'resolve', agentId: AGT_A, interactionId: INT_A },
+    ]) {
+      await expectAborted(
+        tool.execute(args as never, execFor(borrow.signal)),
+        'interactions invalid args + abort',
+      );
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('forwards an in-flight abort signal for list requests', async () => {
+    const controller = new AbortController();
+    const { fetchImpl, requests } = createRecordingFetch(
+      () =>
+        new Promise<Response>((_resolve, reject) => {
+          setTimeout(() => controller.abort(), 1);
+          const check = () => {
+            if (controller.signal.aborted) reject(new DOMException('Aborted', 'AbortError'));
+            else setTimeout(check, 1);
+          };
+          check();
+        }),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    await expectAborted(
+      tool.execute({ action: 'list', agentId: AGT_A }, execFor(controller.signal)),
+      'interactions list in-flight abort',
+    );
+    expect(requests[0]?.signal.aborted).toBe(true);
+  });
+
+  it('forwards an in-flight abort signal to the HTTP request', async () => {
+    const controller = new AbortController();
+    const { fetchImpl, requests } = createRecordingFetch(
+      () =>
+        new Promise<Response>((_resolve, reject) => {
+          setTimeout(() => controller.abort(), 1);
+          const check = () => {
+            if (controller.signal.aborted) reject(new DOMException('Aborted', 'AbortError'));
+            else setTimeout(check, 1);
+          };
+          check();
+        }),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    await expectAborted(
+      tool.execute(
+        {
+          action: 'resolve',
+          agentId: AGT_A,
+          interactionId: INT_A,
+          answers: [{ optionIndices: [0] }],
+        },
+        execFor(controller.signal),
+      ),
+      'interactions resolve in-flight abort',
+    );
+    expect(requests[0]?.signal.aborted).toBe(true);
+  });
+});

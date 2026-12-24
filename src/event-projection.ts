@@ -230,3 +230,50 @@ export function projectAgentEvent(raw: unknown, maxEventTextBytes: number): Time
       : {}),
   };
 }
+
+/** One media_ref artifact reference found in a durable timeline event. */
+export interface ArtifactReference {
+  artifactId: string;
+  sequence: number;
+  eventId: string;
+  eventKind: EventKind;
+  blockIndex: number;
+  createdAt: string;
+  excludeFromModelContext?: boolean;
+}
+
+/**
+ * Collect every media_ref artifact reference from one raw durable event in
+ * block order. Values are redacted and bounded to the same projection rules as
+ * timeline events; malformed or non-string artifact IDs are skipped.
+ */
+export function artifactReferencesOfEvent(raw: unknown): ArtifactReference[] {
+  const event = asRecord(raw) ?? {};
+  const rawKind = asString(event.event_kind) ?? 'context_checkpoint';
+  const eventKind: EventKind = (EVENT_KINDS as readonly string[]).includes(rawKind)
+    ? (rawKind as EventKind)
+    : 'context_checkpoint';
+  const blocks = Array.isArray(event.content_blocks) ? event.content_blocks : [];
+  const sequence = asNumber(event.sequence) ?? 0;
+  const eventId = redactSecrets(asString(event.id) ?? `seq_${sequence}`);
+  const createdAt = redactSecrets(asString(event.created_at) ?? '');
+  const references: ArtifactReference[] = [];
+  for (const [blockIndex, item] of blocks.entries()) {
+    const block = asRecord(item);
+    if (block === undefined || asString(block.type) !== 'media_ref') continue;
+    const artifactId = asString(block.artifact_id);
+    if (artifactId === undefined || artifactId.trim().length === 0) continue;
+    references.push({
+      artifactId: redactSecrets(artifactId),
+      sequence,
+      eventId,
+      eventKind,
+      blockIndex,
+      createdAt,
+      ...(typeof block.exclude_from_model_context === 'boolean'
+        ? { excludeFromModelContext: block.exclude_from_model_context }
+        : {}),
+    });
+  }
+  return references;
+}

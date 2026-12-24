@@ -208,6 +208,9 @@ describe('batch 0 bundle manifest', () => {
       'LICENSE',
       'dist/index.js',
       'dist/index.d.ts',
+      'dist/presentation.js',
+      'dist/tools/interactions.js',
+      'dist/tools/artifacts.js',
     ]) {
       expect(packedPaths, `packed file list must include ${required}`).toContain(required);
     }
@@ -506,7 +509,7 @@ describe('batch 0 config schema', () => {
     expect(local.issuerUrl).toBe('http://localhost:4011');
     const fake = createApplyFakeContext();
     expect(apply(fake.ctx as never, local)).toBeUndefined();
-    expect(fake.register).toHaveBeenCalledTimes(15);
+    expect(fake.register).toHaveBeenCalledTimes(17);
   });
 });
 
@@ -571,7 +574,7 @@ describe('batch 0 iOS R1 constraints', () => {
     expect(Object.keys(mod).sort()).toEqual(['Config', 'apply', 'inject', 'name']);
   });
 
-  it('applies cleanly with Batch 1, Batch 2, and Batch 3 registrations and zero listeners, timers, or streams', async () => {
+  it('applies cleanly with Batch 1, Batch 2, Batch 3, and Batch 4 registrations and zero listeners, timers, or streams', async () => {
     const { apply, name, inject, Config } = await import('../src/index.js');
     expect(name).toBe('dsh-omnara');
     expect(inject).toEqual(['tools', 'credentials']);
@@ -597,12 +600,14 @@ describe('batch 0 iOS R1 constraints', () => {
       expect(result).toBeUndefined();
       for (const spy of timerAndNetworkSpies) expect(spy).not.toHaveBeenCalled();
 
-      expect(fake.register).toHaveBeenCalledTimes(15);
+      expect(fake.register).toHaveBeenCalledTimes(17);
       expect(fake.registeredTools.map((tool) => tool.name).sort()).toEqual([
         'omnara_archive_agent',
+        'omnara_artifact',
         'omnara_auth_status',
         'omnara_cancel_agent',
         'omnara_get_agent',
+        'omnara_interactions',
         'omnara_launch_agent',
         'omnara_list_agents',
         'omnara_list_projects',

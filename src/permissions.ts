@@ -38,7 +38,9 @@ export function classifyPermission(
   }
   if (toolName === 'omnara_artifact') {
     const action = actionOf(args);
-    return action === 'get' || action === 'read' ? 'allow' : 'ask';
+    return action === 'get' || action === 'read' || action === 'list_from_timeline'
+      ? 'allow'
+      : 'ask';
   }
   if (toolName === 'omnara_watch_agent') {
     return actionOf(args) === 'status' ? 'allow' : 'ask';

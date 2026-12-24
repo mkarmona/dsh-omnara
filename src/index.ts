@@ -8,6 +8,8 @@ import { registerAuthTools } from './tools/auth.js';
 import { registerProjectTools } from './tools/projects.js';
 import { registerAgentTools } from './tools/agents.js';
 import { registerEventTools } from './tools/events.js';
+import { registerInteractionTools } from './tools/interactions.js';
+import { registerArtifactTools } from './tools/artifacts.js';
 
 export { Config };
 
@@ -16,9 +18,9 @@ export const inject: Inject = ['tools', 'credentials'];
 
 /**
  * Mount the Omnara service, permission gate, auth tools, Batch 2
- * discovery/lifecycle tools, and Batch 3 timeline/watch/wait tools. Applying
- * opens zero timers, streams, or network listeners; every registration is
- * disposed with the owning Cordis fiber.
+ * discovery/lifecycle tools, Batch 3 timeline/watch/wait tools, and Batch 4
+ * interactions/artifact tools. Applying opens zero timers, streams, or network
+ * listeners; every registration is disposed with the owning Cordis fiber.
  */
 export function apply(ctx: Context, config: ConfigType): void {
   assertSecureUrls(config);
@@ -30,8 +32,12 @@ export function apply(ctx: Context, config: ConfigType): void {
     const disposeProjects = registerProjectTools(ctx, config, service);
     const disposeAgents = registerAgentTools(ctx, config, service);
     const disposeEvents = registerEventTools(ctx, config, service);
+    const disposeInteractions = registerInteractionTools(ctx, config, service);
+    const disposeArtifacts = registerArtifactTools(ctx, config, service);
     const disposeAuth = registerAuthTools(ctx, config, service);
     return () => {
+      disposeArtifacts();
+      disposeInteractions();
       disposeAuth();
       disposeEvents();
       disposeAgents();

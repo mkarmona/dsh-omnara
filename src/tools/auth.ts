@@ -13,6 +13,7 @@ import type {
 } from '../auth.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
+import { presentersFor } from '../presentation.js';
 
 const AUTH_STATUS_TIMEOUT_MS = 15_000;
 const LOGIN_START_TIMEOUT_MS = 20_000;
@@ -155,6 +156,7 @@ export function registerAuthTools(
 ): () => void {
   const statusTool = defineTool({
     name: 'omnara_auth_status',
+    ...presentersFor('omnara_auth_status', config.maxRenderTextChars),
     description:
       'Report whether this host is authenticated to Omnara, which account and organizations the configured credential belongs to, and whether the credential is writable. Does not start a login or reveal the credential.',
     parameters: {},
@@ -191,6 +193,7 @@ export function registerAuthTools(
 
   const startTool = defineTool({
     name: 'omnara_login_start',
+    ...presentersFor('omnara_login_start', config.maxRenderTextChars),
     description:
       'Begin a device-code sign-in for Omnara. Returns a code and browser links for the user to approve; does not open a browser.',
     parameters: {},
@@ -223,6 +226,7 @@ export function registerAuthTools(
 
   const pollTool = defineTool({
     name: 'omnara_login_poll',
+    ...presentersFor('omnara_login_poll', config.maxRenderTextChars),
     description:
       'Check whether a device-code sign-in started by omnara_login_start has completed, waiting briefly for approval.',
     parameters: {
@@ -289,6 +293,7 @@ export function registerAuthTools(
 
   const logoutTool = defineTool({
     name: 'omnara_logout',
+    ...presentersFor('omnara_logout', config.maxRenderTextChars),
     description:
       'Remove the Omnara credential stored on this host and discard pending sign-ins. Does not revoke tokens already minted.',
     parameters: {},
