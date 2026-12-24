@@ -440,14 +440,14 @@ export function registerInteractionTools(
   const interactionsTool = defineTool({
     name: 'omnara_interactions',
     description:
-      'List Omnara interactions for a project or for one agent including its subagents, or resolve an open interaction with answers matched to its form. Listing is read-only; resolving changes agent state and asks for approval in ask-mutating mode.',
+      'Lists Omnara interactions for a project or for one agent including its subagents, or resolves an open interaction. Resolving is a gated mutation.',
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: INTERACTION_ACTIONS,
         description:
-          'list reads interactions without changing them; resolve answers an open interaction. list may target one agent (including its subagents) or the project; resolve needs agentId and interactionId.',
+          'list changes nothing and may target one agent (including its subagents) or the project; resolve requires agentId and interactionId and needs answers matched to the form.',
       },
       orgId: {
         type: 'string',

@@ -124,10 +124,13 @@ describe('omnara_interactions metadata', () => {
     for (const word of ['sdk.', 'listAgentInteractions', 'listProjectInteractions', 'resolveAgentInteraction']) {
       expect(tool.description).not.toContain(word);
     }
+    expect(tool.description).toMatch(/subagents/i);
+    expect(tool.description).toMatch(/gated mutation/i);
     const props = (tool.parameters as { properties?: Record<string, { description?: string }> })
       .properties ?? {};
     expect(props.action?.description).toMatch(/list|resolve/i);
     expect(props.action?.description).toMatch(/subagent/i);
+    expect(props.action?.description).toMatch(/requires agentId and interactionId/i);
     expect(props.answers?.description).toMatch(/resolve/i);
     expect(props.answers?.description).toMatch(/option/i);
   });

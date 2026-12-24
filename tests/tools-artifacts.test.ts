@@ -131,7 +131,7 @@ describe('omnara_artifact metadata', () => {
     expect(typeof tool.presentCall).toBe('function');
     expect(typeof tool.presentResult).toBe('function');
     expect(tool.description).toMatch(/timeline-derived/i);
-    expect(tool.description).toMatch(/not a global/i);
+    expect(tool.description).toMatch(/nothing is written to local files/i);
     for (const word of ['sdk.', 'getArtifact', 'getArtifactContent', 'listEvents', 'listArtifacts']) {
       expect(tool.description).not.toContain(word);
     }
@@ -140,6 +140,7 @@ describe('omnara_artifact metadata', () => {
     expect(props.action?.description).toMatch(/get/i);
     expect(props.action?.description).toMatch(/read/i);
     expect(props.action?.description).toMatch(/list_from_timeline/i);
+    expect(props.action?.description).toMatch(/never a global listing|no global artifact list/i);
     expect(props.artifactId?.description).toMatch(/art_/);
   });
 });

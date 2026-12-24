@@ -345,14 +345,14 @@ export function registerArtifactTools(
   const artifactTool = defineTool({
     name: 'omnara_artifact',
     description:
-      'Read Omnara artifact metadata or a bounded UTF-8 content preview, or list timeline-derived artifact references from one agent\'s event timeline (not a global list; no global artifact list exists). Binary content returns metadata and digest only; nothing is written to local files.',
+      'Reads Omnara artifact metadata/digest, a bounded UTF-8 text preview, or timeline-derived artifact references from one bounded agent timeline scan. Nothing is written to local files.',
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: [...ARTIFACT_ACTIONS],
         description:
-          'get returns metadata and digest; read returns a bounded UTF-8 text preview (binary content returns metadata and digest only); list_from_timeline scans one bounded page of the agent timeline for media artifact references (timeline-derived, not a global list).',
+          'get returns metadata and digest; read returns bounded text (binary or unknown types return metadata only); list_from_timeline scans one bounded page of the agent timeline (never a global listing; no global artifact list exists).',
       },
       orgId: {
         type: 'string',
