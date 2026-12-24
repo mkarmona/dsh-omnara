@@ -1,5 +1,4 @@
 import z from '@deepseek-ai/schemastery';
-import { credentialRef } from '@deepseek-ai/dsh-credentials';
 
 export type PermissionMode = 'ask-mutating' | 'ask-all' | 'allow-all';
 
@@ -42,7 +41,15 @@ function assertSecureUrl(raw: string, name: string, allowInsecureHttp: boolean):
   );
 }
 
-const baseConfig = z.object({
+/** Enforce HTTPS unless the loopback-only test opt-in is explicitly enabled. */
+export function assertSecureUrls(
+  config: Pick<Config, 'apiBaseUrl' | 'issuerUrl' | 'allowInsecureHttp'>,
+): void {
+  assertSecureUrl(config.apiBaseUrl, 'apiBaseUrl', config.allowInsecureHttp);
+  assertSecureUrl(config.issuerUrl, 'issuerUrl', config.allowInsecureHttp);
+}
+
+export const Config = z.object({
   apiBaseUrl: z.string().default('https://api.omnara.com/v1'),
   issuerUrl: z.string().default('https://app.omnara.com'),
   credentialRefName: z
@@ -66,17 +73,3 @@ const baseConfig = z.object({
   maxPendingLogins: z.number().min(1).max(20).step(1).default(5),
   allowInsecureHttp: z.boolean().default(false),
 });
-
-export const Config = z
-  .transform(
-    baseConfig,
-    (raw) => {
-      const config = raw as Config;
-      credentialRef(config.credentialRefName);
-      assertSecureUrl(config.apiBaseUrl, 'apiBaseUrl', config.allowInsecureHttp);
-      assertSecureUrl(config.issuerUrl, 'issuerUrl', config.allowInsecureHttp);
-      return config;
-    },
-    true,
-  )
-  .default({});

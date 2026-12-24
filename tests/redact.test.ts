@@ -24,11 +24,34 @@ describe('redactSecrets', () => {
     expect(redactSecrets(`key: ${orgKey}`)).not.toContain('omnara_org_v1_');
   });
 
+  it('masks uppercase token prefixes and URL-encoded token values', () => {
+    expect(redactSecrets('token=OMNARA_PAT_V1_SecretValue123')).toBe('token=[REDACTED]');
+    expect(redactSecrets('key=OMNARA_ORG_V1_OrgSecret123')).toBe('key=[REDACTED]');
+    expect(redactSecrets('https://x.test/?t=omnara_pat_v1_ab%2Fcd%2Bef')).toBe(
+      'https://x.test/?t=[REDACTED]',
+    );
+  });
+
   it('masks Bearer credentials while preserving the scheme', () => {
     expect(redactSecrets('Authorization: Bearer opaque-secret-value')).toBe(
       'Authorization: Bearer [REDACTED]',
     );
     expect(redactSecrets(`Authorization: Bearer ${PAT}`)).toBe(
+      'Authorization: Bearer [REDACTED]',
+    );
+  });
+
+  it('masks quoted Bearer credentials', () => {
+    expect(redactSecrets('Authorization: Bearer "abc123"')).toBe(
+      'Authorization: Bearer [REDACTED]',
+    );
+    expect(redactSecrets("Authorization: Bearer 'abc123'")).toBe(
+      'Authorization: Bearer [REDACTED]',
+    );
+    expect(redactSecrets(`Authorization: Bearer "${PAT}"`)).toBe(
+      'Authorization: Bearer [REDACTED]',
+    );
+    expect(redactSecrets("Authorization: Bearer 'opaque-secret-value'")).toBe(
       'Authorization: Bearer [REDACTED]',
     );
   });
@@ -61,6 +84,12 @@ describe('redactSecrets', () => {
     expect(redactSecrets('plain text stays intact')).toBe('plain text stays intact');
   });
 
+  it('handles non-string input without throwing', () => {
+    expect(redactSecrets(undefined)).toBe('');
+    expect(redactSecrets(null)).toBe('');
+    expect(redactSecrets(42)).toBe('42');
+  });
+
   it('leaves non-secret text intact', () => {
     const text = [
       'Omnara API: https://api.omnara.com/v1',
@@ -81,5 +110,8 @@ describe('redactSecrets', () => {
       'Authorization: Bearer [REDACTED] and device_code=[REDACTED] and key=[REDACTED]',
     );
     expect(redactSecrets(once)).toBe(once);
+    expect(redactSecrets(redactSecrets('Authorization: Bearer "abc123"'))).toBe(
+      'Authorization: Bearer [REDACTED]',
+    );
   });
 });

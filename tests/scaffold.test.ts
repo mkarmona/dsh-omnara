@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +55,30 @@ function svgOpenTag(svg: string): string {
   const match = /^<svg\b([^>]*)>/i.exec(svg.trim());
   expect(match, 'svg opening tag').not.toBeNull();
   return match?.[1] ?? '';
+}
+
+function hasFullCanvasBackground(svg: string, viewBoxSize: number): boolean {
+  const threshold = viewBoxSize * 0.78;
+  for (const match of svg.matchAll(/<rect\b([^>]*)>/gi)) {
+    const rectAttrs = match[1] ?? '';
+    const width = Number(attributeOf(rectAttrs, 'width') ?? 0);
+    const height = Number(attributeOf(rectAttrs, 'height') ?? 0);
+    if (width >= threshold && height >= threshold) return true;
+  }
+  for (const match of svg.matchAll(/<path\b([^>]*)>/gi)) {
+    const pathAttrs = match[1] ?? '';
+    const d = attributeOf(pathAttrs, 'd');
+    if (d === undefined) continue;
+    const normalized = d.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+    const startsAtOrigin = /^[Mm]\s*0(?:\.0+)?\s+0(?:\.0+)?(?:\s|$|[a-z])/i.test(normalized);
+    if (!startsAtOrigin) continue;
+    const numbers = normalized.match(/-?\d*\.?\d+/g)?.map(Number) ?? [];
+    if (numbers.length < 4) continue;
+    const min = Math.min(...numbers);
+    const max = Math.max(...numbers);
+    if (max - min >= threshold) return true;
+  }
+  return false;
 }
 
 describe('batch 0 bundle manifest', () => {
@@ -148,8 +173,47 @@ describe('batch 0 bundle manifest', () => {
     for (const entry of requiredFiles) {
       expect(pkg.files, `files includes ${entry}`).toContain(entry);
     }
+    expect(pkg.files, 'files excludes internal docs/superpowers').toContain('!docs/superpowers');
     expect(pkg.license).toBe('MIT');
     expect(existsSync(join(repoRoot, 'LICENSE'))).toBe(true);
+  });
+
+  it('packs only runtime/metadata files and never tests, internal docs, or secrets', () => {
+    if (!existsSync(join(repoRoot, 'dist/index.js')) || !existsSync(join(repoRoot, 'dist/index.d.ts'))) {
+      execFileSync('npm', ['run', 'build'], { cwd: repoRoot, encoding: 'utf8' });
+    }
+    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const output = execFileSync(npm, ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
+    const parsed = JSON.parse(output) as Array<{ files?: Array<{ path: string }> }>;
+    const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
+    expect(packedPaths.length).toBeGreaterThan(0);
+
+    for (const required of [
+      'cordis.patch.yml',
+      'locale/en.json',
+      'docs/DETAIL.md',
+      'docs/preview.svg',
+      'icon.svg',
+      'README.md',
+      'LICENSE',
+      'dist/index.js',
+      'dist/index.d.ts',
+    ]) {
+      expect(packedPaths, `packed file list must include ${required}`).toContain(required);
+    }
+
+    for (const packedPath of packedPaths) {
+      expect(packedPath, `tests must not be packed: ${packedPath}`).not.toMatch(/^(tests?|coverage)\//);
+      expect(packedPath, `internal docs must not be packed: ${packedPath}`).not.toMatch(
+        /^docs\/superpowers\//,
+      );
+      expect(packedPath, `secrets must not be packed: ${packedPath}`).not.toMatch(
+        /\.env|\.pem$|\.key$|\.tgz$/,
+      );
+    }
   });
 
   it('inserts a dsh-omnara row from cordis.patch.yml', () => {
@@ -196,6 +260,11 @@ describe('batch 0 dsh-doc metadata and artwork', () => {
     const description = locale.meta?.description as string;
     expect(description.length).toBeGreaterThan(40);
     expect(description).toContain('Omnara');
+    expect(description).toContain('Plugin Manager');
+    expect(description).toContain('omnara_auth_status');
+    expect(description).toContain('omnara_login_start');
+    expect(description.toLowerCase()).toMatch(/never shown|redacted/);
+    expect(description).toContain('api.omnara.com');
     expect(locale.meta?.detail).toBe('docs/DETAIL.md');
     expect(existsSync(join(repoRoot, locale.meta?.detail as string))).toBe(true);
   });
@@ -244,12 +313,25 @@ describe('batch 0 dsh-doc metadata and artwork', () => {
     expect(attributeOf(attrs, 'height')).toBe('36');
     expect(attributeOf(attrs, 'viewBox')).toBe('0 0 36 36');
 
-    for (const match of svg.matchAll(/<rect\b([^>]*)>/gi)) {
-      const rectAttrs = match[1] ?? '';
-      const width = Number(attributeOf(rectAttrs, 'width') ?? 0);
-      const height = Number(attributeOf(rectAttrs, 'height') ?? 0);
-      expect(width >= 28 && height >= 28, 'icon.svg must not draw a tile/background').toBe(false);
-    }
+    expect(hasFullCanvasBackground(svg, 36), 'icon.svg must not draw a tile/background').toBe(false);
+  });
+
+  it('detects full-bleed rect and path backgrounds', () => {
+    expect(hasFullCanvasBackground('<svg><rect width="36" height="36" fill="#fff"/></svg>', 36)).toBe(
+      true,
+    );
+    expect(
+      hasFullCanvasBackground('<svg><path d="M0 0h36v36H0z" fill="#fff"/></svg>', 36),
+    ).toBe(true);
+    expect(
+      hasFullCanvasBackground('<svg><path d="M0,0 H36 V36 H0 Z" fill="#fff"/></svg>', 36),
+    ).toBe(true);
+    expect(
+      hasFullCanvasBackground(
+        '<svg><path d="M11 9h14a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5H15.2L10 28v-3.2A5 5 0 0 1 6 20v-6a5 5 0 0 1 5-5Z" fill="#2f6fed"/></svg>',
+        36,
+      ),
+    ).toBe(false);
   });
 });
 
@@ -290,7 +372,7 @@ describe('batch 0 config schema', () => {
     expect(config.tokenName).toBe('dsh-omnara (laptop)');
   });
 
-  it('rejects invalid values and enforces https unless explicitly allowed for loopback', async () => {
+  it('rejects invalid field values through the schema', async () => {
     const { Config } = await import('../src/config.js');
 
     expect(() => Config({ permissionMode: 'bogus' } as never)).toThrow();
@@ -300,9 +382,48 @@ describe('batch 0 config schema', () => {
     expect(() => Config({ defaultWaitTimeoutMs: 120_001 })).toThrow();
     expect(() => Config({ maxPollWaitMs: 120_001 })).toThrow();
     expect(() => Config({ maxPendingLogins: 21 })).toThrow();
+  });
 
-    expect(() => Config({ apiBaseUrl: 'http://api.omnara.test/v1' })).toThrow(/https/i);
-    expect(() => Config({ issuerUrl: 'http://app.omnara.test' })).toThrow(/https/i);
+  it('returns structured issues for field errors from Standard Schema validation', async () => {
+    const { Config } = await import('../src/config.js');
+    const validate = (value: unknown) =>
+      Config['~standard'].validate(value) as {
+        issues?: ReadonlyArray<{ message?: string }>;
+        value?: Record<string, unknown>;
+      };
+
+    const invalidMode = validate({ permissionMode: 'bogus' });
+    expect(invalidMode.issues?.length ?? 0).toBeGreaterThan(0);
+
+    const invalidRef = validate({ credentialRefName: 'not-a-valid-ref' });
+    expect(invalidRef.issues?.length ?? 0).toBeGreaterThan(0);
+
+    const validDefaults = validate({});
+    expect(validDefaults.issues).toBeUndefined();
+    expect(validDefaults.value?.apiBaseUrl).toBe('https://api.omnara.com/v1');
+
+    const httpField = validate({ apiBaseUrl: 'http://api.omnara.test/v1' });
+    expect(httpField.issues).toBeUndefined();
+    expect(httpField.value?.apiBaseUrl).toBe('http://api.omnara.test/v1');
+  });
+
+  it('enforces https from apply() with the loopback opt-in allowance', async () => {
+    const { Config, assertSecureUrls } = await import('../src/config.js');
+    const { apply } = await import('../src/index.js');
+    expect(typeof assertSecureUrls).toBe('function');
+
+    const badApi = Config({ apiBaseUrl: 'http://api.omnara.test/v1' });
+    expect(() => assertSecureUrls(badApi)).toThrow(/https/i);
+    expect(() => apply({} as never, badApi)).toThrow(/https/i);
+
+    const badIssuer = Config({ issuerUrl: 'http://app.omnara.test' });
+    expect(() => apply({} as never, badIssuer)).toThrow(/https/i);
+
+    const nonLoopbackAllowed = Config({
+      apiBaseUrl: 'http://api.omnara.test/v1',
+      allowInsecureHttp: true,
+    });
+    expect(() => apply({} as never, nonLoopbackAllowed)).toThrow(/loopback|https/i);
 
     const local = Config({
       apiBaseUrl: 'http://127.0.0.1:4010/v1',
@@ -311,13 +432,7 @@ describe('batch 0 config schema', () => {
     });
     expect(local.apiBaseUrl).toBe('http://127.0.0.1:4010/v1');
     expect(local.issuerUrl).toBe('http://localhost:4011');
-
-    expect(() =>
-      Config({
-        apiBaseUrl: 'http://api.omnara.test/v1',
-        allowInsecureHttp: true,
-      }),
-    ).toThrow(/loopback|https/i);
+    expect(apply({} as never, local)).toBeUndefined();
   });
 });
 

@@ -1,6 +1,6 @@
 const REDACTION_MASK = '[REDACTED]';
-const OMNARA_TOKEN_PATTERN = /omnara_(?:pat|org)_v1_[A-Za-z0-9._~+=\/-]+/g;
-const BEARER_PATTERN = /\bBearer\s+[^\s"',;)\[\]\\}<>]+/gi;
+const OMNARA_TOKEN_PATTERN = /omnara_(?:pat|org)_v1_[A-Za-z0-9._~+=\/%-]+/gi;
+const BEARER_PATTERN = /\bBearer\s+["']?[^\s"',;)\[\]\\}<>]+["']?/gi;
 
 const ephemeralSecrets = new Set<string>();
 
@@ -37,10 +37,12 @@ export function clearEphemeralSecrets(): void {
 
 /**
  * Mask bearer tokens, Omnara API keys, and registered ephemeral secrets in
- * text that may reach a model, UI, log, or error message.
+ * text that may reach a model, UI, log, or error message. Non-string input is
+ * coerced safely so redaction never throws.
  */
-export function redactSecrets(text: string): string {
-  let result = text;
+export function redactSecrets(text: unknown): string {
+  let result = typeof text === 'string' ? text : String(text ?? '');
+  result = result.replace(BEARER_PATTERN, `Bearer ${REDACTION_MASK}`);
   if (ephemeralSecrets.size > 0) {
     const ordered = [...ephemeralSecrets].sort((a, b) => b.length - a.length);
     for (const secret of ordered) {
@@ -49,6 +51,5 @@ export function redactSecrets(text: string): string {
     }
   }
   result = result.replace(OMNARA_TOKEN_PATTERN, REDACTION_MASK);
-  result = result.replace(BEARER_PATTERN, `Bearer ${REDACTION_MASK}`);
   return result;
 }
