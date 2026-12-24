@@ -36,6 +36,17 @@ const MAX_NAME_FILTER_CHARS = 200;
 const MAX_PATH_CHARS = 1_024;
 const FILE_SIZE_LIMIT_LABEL = '10,485,760 bytes (10 MiB)';
 
+/**
+ * Mirrors the SDK request-side Zod `.max()` length checks (UTF-16 code units)
+ * while retaining the stricter Unicode code-point limit. A string can satisfy
+ * the code-point limit and still exceed the SDK's UTF-16 limit when it contains
+ * astral characters (emoji count as two UTF-16 code units each), so both bounds
+ * are enforced before any credential resolution or network call.
+ */
+function exceedsCharLimit(value: string, limit: number): boolean {
+  return value.length > limit || Array.from(value).length > limit;
+}
+
 type MemoryStoreAction = (typeof MEMORY_STORE_ACTIONS)[number];
 type MemoryFileAction = (typeof MEMORY_FILE_ACTIONS)[number];
 type MemoryStoreAccess = (typeof MEMORY_ACCESS_LEVELS)[number];
@@ -240,7 +251,7 @@ function parseStoreName(value: unknown): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw invalid('name is required for create and must be a non-empty memory store name.');
   }
-  if (Array.from(value).length > MAX_STORE_NAME_CHARS) {
+  if (exceedsCharLimit(value, MAX_STORE_NAME_CHARS)) {
     throw invalid(`name must be at most ${MAX_STORE_NAME_CHARS} characters.`);
   }
   if (!MEMORY_STORE_NAME_PATTERN.test(value)) {
@@ -256,7 +267,7 @@ function parseNameFilter(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw invalid('name filter must be a non-empty string when provided.');
   }
-  if (Array.from(value).length > MAX_NAME_FILTER_CHARS) {
+  if (exceedsCharLimit(value, MAX_NAME_FILTER_CHARS)) {
     throw invalid(`name filter must be at most ${MAX_NAME_FILTER_CHARS} characters.`);
   }
   if (utf8ByteLength(value) > MAX_FILTER_TEXT_BYTES) {
@@ -268,6 +279,9 @@ function parseNameFilter(value: unknown): string | undefined {
 function parseDescription(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'string') throw invalid('description must be a string when provided.');
+  // The SDK bounds descriptions by Unicode code points (an explicit
+  // `Array.from(...).length <= 1024` refine, not Zod `.max()`), so only the
+  // code-point bound applies here.
   if (Array.from(value).length > 1_024) {
     throw invalid('description must be at most 1024 characters.');
   }
@@ -284,7 +298,7 @@ function parseRequiredPath(value: unknown, label = 'path'): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw invalid(`${label} is required and must be a non-empty path relative to the memory store root.`);
   }
-  if (Array.from(value).length > MAX_PATH_CHARS) {
+  if (exceedsCharLimit(value, MAX_PATH_CHARS)) {
     throw invalid(`${label} must be at most ${MAX_PATH_CHARS} characters.`);
   }
   if (value.startsWith('/')) {
@@ -308,7 +322,7 @@ function parseListPathFilter(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw invalid('path filter must be a non-empty string when provided.');
   }
-  if (Array.from(value).length > MAX_PATH_CHARS) {
+  if (exceedsCharLimit(value, MAX_PATH_CHARS)) {
     throw invalid(`path filter must be at most ${MAX_PATH_CHARS} characters.`);
   }
   if (value.includes('\0')) throw invalid('path filter must not contain NUL bytes.');
@@ -635,7 +649,7 @@ export function registerMemoryTools(
         required: true,
         enum: [...MEMORY_STORE_ACTIONS],
         description:
-          'list lists project stores; list_org lists stores across readable projects (organization-only); get reads one store (requires memoryStoreId); create creates a store (requires name); update changes description or agentAccess (requires memoryStoreId); delete deletes the store.',
+          'list lists project stores; list_org lists stores across readable projects (organization-only); get reads one store (requires memoryStoreId); create creates a store (requires name); update changes description or agentAccess (requires memoryStoreId); delete deletes the store (requires memoryStoreId).',
       },
       orgId: {
         type: 'string',

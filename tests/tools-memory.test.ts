@@ -186,6 +186,7 @@ describe('memory tools metadata', () => {
     expect(storeProps.action?.description).toMatch(/list_org/);
     expect(storeProps.action?.description).toMatch(/delete/i);
     expect(storeProps.action?.description).toMatch(/requires memoryStoreId/);
+    expect(storeProps.action?.description).toMatch(/delete[^;]*requires memoryStoreId/i);
     expect(storeProps.action?.description).toMatch(/requires name/);
     expect(storeProps.action?.description).not.toMatch(/destructive|permanently|approval/i);
     expect(storeProps.memoryStoreId?.description).toMatch(/mst_/);
@@ -303,6 +304,16 @@ describe('memory request validation boundaries', () => {
       [files, { action: 'read', memoryStoreId: MST_A, path: `${path1024}a` }, /1024/],
       [files, { action: 'list', memoryStoreId: MST_A, path: `${path1024}a` }, /1024/],
       [files, { action: 'write', memoryStoreId: MST_A, path: `${path1024}a`, content: 'x' }, /1024/],
+      [
+        files,
+        {
+          action: 'delete',
+          memoryStoreId: MST_A,
+          path: `${path1024}a`,
+          expectedDigest: DIGEST_A,
+        },
+        /1024/,
+      ],
     ];
     for (const [tool, args, pattern] of rejections) {
       let caught: unknown;
@@ -319,6 +330,62 @@ describe('memory request validation boundaries', () => {
     }
     expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(4);
     expect(spy).toHaveBeenCalledTimes(4);
+  });
+
+  it('enforces UTF-16 request-side limits for astral names, filters, and paths before credentials or network', async () => {
+    const emojiFilter100 = '\u{1F600}'.repeat(100);
+    const emojiFilter101 = '\u{1F600}'.repeat(101);
+    const emojiPath513 = '\u{1F600}'.repeat(513);
+    const { fetchImpl, spy } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (request.method === 'GET' && pathname.endsWith('/memory-stores')) {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      throw new Error(`unexpected request ${request.method} ${pathname}`);
+    });
+    const harness = createMemoryHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const stores = harness.byName.get('omnara_memory_stores')!;
+    const files = harness.byName.get('omnara_memory_files')!;
+
+    // 100 astral code points are exactly 200 UTF-16 code units, matching SDK `.max(200)`.
+    await stores.execute({ action: 'list', name: emojiFilter100 }, execFor());
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    const rejections: Array<[ToolDefinition, Record<string, unknown>, RegExp]> = [
+      [stores, { action: 'list', name: emojiFilter101 }, /at most 200/i],
+      [files, { action: 'read', memoryStoreId: MST_A, path: emojiPath513 }, /1024/],
+      [files, { action: 'list', memoryStoreId: MST_A, path: emojiPath513 }, /1024/],
+      [files, { action: 'write', memoryStoreId: MST_A, path: emojiPath513, content: 'x' }, /1024/],
+      [
+        files,
+        {
+          action: 'delete',
+          memoryStoreId: MST_A,
+          path: emojiPath513,
+          expectedDigest: DIGEST_A,
+        },
+        /1024/,
+      ],
+    ];
+    for (const [tool, args, pattern] of rejections) {
+      let caught: unknown;
+      try {
+        await tool.execute(args as never, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(args)).toMatchObject({
+        name: 'OmnaraInvalidArgumentError',
+        code: 'omnara_invalid_argument',
+      });
+      expect((caught as Error).message, JSON.stringify(args)).toMatch(pattern);
+    }
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
 
