@@ -1471,6 +1471,36 @@ describe('omnara_memory_files reads', () => {
     }
   });
 
+  it('rejects text-like reads whose content cannot be decoded instead of returning binary metadata', async () => {
+    vi.spyOn(Blob.prototype, 'text').mockRejectedValueOnce(new Error('boom'));
+    const { fetchImpl, spy } = createRecordingFetch(
+      () =>
+        new Response('hello', {
+          status: 200,
+          headers: { 'content-type': 'text/plain' },
+        }),
+    );
+    const harness = createMemoryHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_memory_files')!;
+
+    let caught: unknown;
+    try {
+      await tool.execute(
+        { action: 'read', memoryStoreId: MST_A, path: 'notes.txt' },
+        execFor(),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toMatch(/could not be decoded as UTF-8 text/i);
+    expect((caught as Error).message).not.toContain('boom');
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects invalid file read arguments before credentials or network', async () => {
     const { fetchImpl, spy } = createRecordingFetch(() => new Response('ok'));
     const harness = createMemoryHarness({
@@ -1662,6 +1692,38 @@ describe('omnara_memory_files mutations', () => {
     expect(encodeSpy).not.toHaveBeenCalled();
     expect(spy).not.toHaveBeenCalled();
     expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('accepts an ASCII payload exactly at MAX_MEMORY_FILE_BYTES through the early pre-check', async () => {
+    const encodeSpy = vi.spyOn(TextEncoder.prototype, 'encode');
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ path: 'exact.txt', digest: DIGEST_A }),
+    );
+    const harness = createMemoryHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_memory_files')!;
+    const exact = 'a'.repeat(MAX_FILE_BYTES);
+    expect(exact.length).toBe(MAX_FILE_BYTES);
+
+    const result = (await tool.execute(
+      { action: 'write', memoryStoreId: MST_A, path: 'exact.txt', content: exact },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'write',
+      orgId: ORG_DEFAULT,
+      projectId: PROJ_DEFAULT,
+      memoryStoreId: MST_A,
+      path: 'exact.txt',
+      digest: DIGEST_A,
+      bytesWritten: MAX_FILE_BYTES,
+    });
+    expect(encodeSpy.mock.calls.filter(([value]) => value === exact)).toHaveLength(1);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
   });
 
   it('rejects invalid write arguments before credentials or network', async () => {
