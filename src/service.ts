@@ -52,8 +52,8 @@ export class OmnaraService {
     return checkAuthStatus(ctx, this.config, { ...this.deps, signal });
   }
 
-  logout(ctx: AuthContext): Promise<LogoutResult> {
-    return logoutFlow(ctx, this.config, this.loginStore, this.deps);
+  logout(ctx: AuthContext, signal?: AbortSignal): Promise<LogoutResult> {
+    return logoutFlow(ctx, this.config, this.loginStore, this.deps, signal);
   }
 
   dispose(): void {

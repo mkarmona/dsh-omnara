@@ -817,6 +817,50 @@ describe('pollLoginFlow', () => {
     expect(JSON.stringify(flowError.message)).not.toContain(PAT);
   });
 
+  it('retains the pending session and releases the poll lock on non-terminal poll errors', async () => {
+    vi.useFakeTimers();
+    const now = 1_700_000_000_000;
+    const fake = createFakeCredentials();
+    const config = Config({});
+    const { store, loginSessionId } = createStoreWithSession(now);
+    const pollDeviceAuthToken = vi.fn(async () => {
+      throw new ApiError(
+        500,
+        `upstream exploded for Bearer ${PAT} with device code device_code_poll_secret`,
+      );
+    });
+
+    let caught: unknown;
+    try {
+      await pollLoginFlow(
+        fake.ctx,
+        config,
+        store,
+        loginSessionId,
+        {},
+        {
+          now: () => now,
+          pollDeviceAuthToken:
+            pollDeviceAuthToken as unknown as AuthFlowDeps['pollDeviceAuthToken'],
+        },
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(OmnaraApiError);
+    expect((caught as OmnaraApiError).status).toBe(500);
+    expect((caught as Error).message).not.toContain(PAT);
+    expect((caught as Error).message).not.toContain('device_code_poll_secret');
+    expect((caught as Error).message).toContain('[REDACTED]');
+    expect(store.get(loginSessionId)?.deviceCode).toBe('device_code_poll_secret');
+    expect(redactSecrets('device_code=device_code_poll_secret')).toBe('device_code=[REDACTED]');
+    const probeController = new AbortController();
+    expect(store.tryLockPoll(loginSessionId, probeController)).toBe(true);
+    store.releasePoll(loginSessionId);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('rejects unknown or expired login session ids', async () => {
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
@@ -952,6 +996,76 @@ describe('checkAuthStatus', () => {
   });
 });
 
+describe('custom credentialRefName', () => {
+  it('uses the configured reference for login start, poll persist, status, and logout', async () => {
+    const now = 1_700_000_000_000;
+    const customRef = credentialRef('OMNARA_TOKEN_WORK');
+    const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
+    const config = Config({ credentialRefName: 'OMNARA_TOKEN_WORK' });
+    const store = new DeviceLoginStore(config.maxPendingLogins, {
+      now: () => now,
+      generateId: () => 'login_custom_ref',
+    });
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(USER_BODY));
+    const startDeviceAuth = vi.fn(async (options: { clientId: string }) => ({
+      deviceCode: 'device_code_custom_ref_secret',
+      userCode: 'WORK-CODE',
+      verificationUri: 'https://app.omnara.com/device',
+      verificationUriComplete: 'https://app.omnara.com/device?user_code=WORK-CODE',
+      expiresInSeconds: 600,
+      intervalSeconds: 5,
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: options.clientId,
+    }));
+
+    const started = await startLoginFlow(
+      fake.ctx,
+      config,
+      store,
+      {},
+      {
+        now: () => now,
+        hostname: () => 'work',
+        startDeviceAuth: startDeviceAuth as unknown as AuthFlowDeps['startDeviceAuth'],
+      },
+    );
+    expect(started.loginSessionId).toBeTruthy();
+    expect(fake.spies.describe).toHaveBeenCalledWith(customRef);
+    expect(fake.spies.describe).not.toHaveBeenCalledWith(credentialRef('OMNARA_TOKEN'));
+
+    const polled = await pollLoginFlow(
+      fake.ctx,
+      config,
+      store,
+      started.loginSessionId,
+      {},
+      {
+        now: () => now,
+        fetch: fetchImpl,
+        pollDeviceAuthToken: (async () => PAT) as unknown as AuthFlowDeps['pollDeviceAuthToken'],
+      },
+    );
+    expect(polled).toMatchObject({ status: 'authenticated', storedSource: 'file' });
+    expect(fake.spies.set).toHaveBeenCalledWith(customRef, PAT);
+    expect(fake.spies.set).not.toHaveBeenCalledWith(credentialRef('OMNARA_TOKEN'), PAT);
+
+    const status = await checkAuthStatus(fake.ctx, config, { fetch: fetchImpl });
+    expect(fake.spies.describe).toHaveBeenCalledWith(customRef);
+    expect(fake.spies.resolve).toHaveBeenCalledWith(customRef);
+    expect(fake.spies.resolve).not.toHaveBeenCalledWith(credentialRef('OMNARA_TOKEN'));
+    expect(status).toMatchObject({
+      configured: true,
+      authenticated: true,
+      credentialRefName: 'OMNARA_TOKEN_WORK',
+    });
+
+    const loggedOut = await logout(fake.ctx, config, store);
+    expect(fake.spies.unset).toHaveBeenCalledWith(customRef);
+    expect(fake.spies.unset).not.toHaveBeenCalledWith(credentialRef('OMNARA_TOKEN'));
+    expect(loggedOut.credentialRefName).toBe('OMNARA_TOKEN_WORK');
+  });
+});
+
 describe('logout', () => {
   it('unsets the credential, clears pending logins, and notes remote revocation', async () => {
     const now = 1_700_000_000_000;
@@ -983,5 +1097,90 @@ describe('logout', () => {
     expect(result.note).toContain('dashboard');
     expect(result.note).toContain('revokePersonalAccessToken');
     expect(TOKEN_REVOCATION_NOTE).toContain('dashboard');
+  });
+
+  it('rejects a pre-aborted logout without unsetting or clearing pending logins', async () => {
+    const now = 1_700_000_000_000;
+    const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
+    const config = Config({});
+    const store = new DeviceLoginStore(3, { now: () => now, generateId: () => 'login_abort_before' });
+    store.add({
+      deviceCode: 'device_code_logout_abort_before',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 60_000,
+    });
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      logout(fake.ctx, config, store, {}, controller.signal),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(
+      logout(fake.ctx, config, store, {}, controller.signal),
+    ).rejects.toThrow(/logout.*abort/i);
+    expect(fake.spies.unset).not.toHaveBeenCalled();
+    expect(store.size).toBe(1);
+    expect(redactSecrets('device_code=device_code_logout_abort_before')).toBe(
+      'device_code=[REDACTED]',
+    );
+  });
+
+  it('clears pending logins and rejects when aborted after unset commits', async () => {
+    const now = 1_700_000_000_000;
+    const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
+    const config = Config({});
+    const store = new DeviceLoginStore(3, { now: () => now, generateId: () => 'login_abort_after' });
+    store.add({
+      deviceCode: 'device_code_logout_abort_after',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 60_000,
+    });
+    const controller = new AbortController();
+    fake.spies.unset.mockImplementationOnce(async () => {
+      controller.abort();
+    });
+
+    await expect(
+      logout(fake.ctx, config, store, {}, controller.signal),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fake.spies.unset).toHaveBeenCalledTimes(1);
+    expect(store.size).toBe(0);
+    expect(redactSecrets('device_code=device_code_logout_abort_after')).toBe(
+      'device_code=device_code_logout_abort_after',
+    );
+  });
+
+  it('redacts unset failures and still clears pending logins', async () => {
+    const now = 1_700_000_000_000;
+    const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
+    const config = Config({});
+    const store = new DeviceLoginStore(3, { now: () => now, generateId: () => 'login_unset_fail' });
+    store.add({
+      deviceCode: 'device_code_unset_failure',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 60_000,
+    });
+    fake.spies.unset.mockRejectedValueOnce(new Error(`storage refused Bearer ${PAT}`));
+
+    let caught: unknown;
+    try {
+      await logout(fake.ctx, config, store);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).not.toContain(PAT);
+    expect((caught as Error).message).toContain('[REDACTED]');
+    expect(store.size).toBe(0);
+    expect(redactSecrets('device_code=device_code_unset_failure')).toBe(
+      'device_code=device_code_unset_failure',
+    );
   });
 });

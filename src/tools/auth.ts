@@ -192,7 +192,7 @@ export function registerAuthTools(
   const startTool = defineTool({
     name: 'omnara_login_start',
     description:
-      'Begin a device-code sign-in for Omnara. Returns a code and browser links for the user to approve; does not open a browser. After approval, check completion with omnara_login_poll using the returned loginSessionId.',
+      'Begin a device-code sign-in for Omnara. Returns a code and browser links for the user to approve; does not open a browser.',
     parameters: {},
     timeoutMs: LOGIN_START_TIMEOUT_MS,
     isConcurrencySafe: () => false,
@@ -224,7 +224,7 @@ export function registerAuthTools(
   const pollTool = defineTool({
     name: 'omnara_login_poll',
     description:
-      'Check whether a device-code sign-in started by omnara_login_start has completed, waiting briefly for approval. Leaves the login session reusable when pending so callers can retry later.',
+      'Check whether a device-code sign-in started by omnara_login_start has completed, waiting briefly for approval.',
     parameters: {
       loginSessionId: {
         type: 'string',
@@ -310,8 +310,8 @@ export function registerAuthTools(
         return renderLogout(value as LogoutResult, config.maxRenderTextChars);
       },
     },
-    async execute(_args) {
-      return safely(() => service.logout(ctx));
+    async execute(_args, exec) {
+      return safely(() => service.logout(ctx, exec.signal));
     },
   });
 

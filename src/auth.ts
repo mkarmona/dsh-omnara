@@ -313,11 +313,15 @@ function summarizeCurrentUser(payload: CurrentUserPayload): {
 } {
   return {
     user: {
-      id: payload.user.id,
-      email: payload.user.email,
-      displayName: payload.user.display_name,
+      id: redactSecrets(payload.user.id),
+      email: redactSecrets(payload.user.email),
+      displayName: redactSecrets(payload.user.display_name),
     },
-    orgs: payload.orgs.map((org) => ({ id: org.id, name: org.name, role: org.role })),
+    orgs: payload.orgs.map((org) => ({
+      id: redactSecrets(org.id),
+      name: redactSecrets(org.name),
+      role: redactSecrets(org.role),
+    })),
   };
 }
 
@@ -712,7 +716,9 @@ export async function logout(
   config: Config,
   store: DeviceLoginStore,
   _deps: AuthFlowDeps = {},
+  signal?: AbortSignal,
 ): Promise<LogoutResult> {
+  if (signal?.aborted) throw createAbortError('Omnara logout aborted');
   const ref = credentialRef(config.credentialRefName);
   let failure: unknown;
   try {
@@ -724,6 +730,7 @@ export async function logout(
   if (failure !== undefined) {
     throw normalizeOmnaraError(failure);
   }
+  if (signal?.aborted) throw createAbortError('Omnara logout aborted');
   return {
     status: 'logged_out',
     credentialRefName: config.credentialRefName,
