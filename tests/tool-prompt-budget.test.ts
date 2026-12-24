@@ -99,6 +99,19 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     expect(batch5Log).toContain(EXPECTED_TOTAL_SENTENCE);
     expect(batch5Log).toContain('`tests/tool-prompt-budget.test.ts`');
 
+    // Every total sentence in the README and the Batch 5 log must match the
+    // computed total; a stale duplicated sentence cannot hide behind toContain.
+    const totalSentencePattern =
+      /Total: [\d,]+ serialized chars → [\d,]+ estimated tokens/g;
+    const expectedPlainTotal = EXPECTED_TOTAL_SENTENCE.replace(/\*\*/g, '');
+    const readmeTotals = readme.match(totalSentencePattern) ?? [];
+    expect(readmeTotals).toEqual([expectedPlainTotal]);
+    const planTotals = batch5Log.match(totalSentencePattern) ?? [];
+    expect(planTotals.length).toBeGreaterThan(0);
+    for (const sentence of planTotals) {
+      expect(sentence).toBe(expectedPlainTotal);
+    }
+
     const tokenSection = readme.slice(
       readme.indexOf('## First-turn prompt token estimate (19 tools)'),
       readme.indexOf('## Configuration'),
