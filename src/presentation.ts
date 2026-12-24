@@ -25,6 +25,8 @@ const KNOWN_TOOLS = new Set([
   'omnara_login_poll',
   'omnara_login_start',
   'omnara_logout',
+  'omnara_memory_files',
+  'omnara_memory_stores',
   'omnara_read_timeline',
   'omnara_send_message',
   'omnara_wait_for_update',
@@ -147,6 +149,81 @@ function interactionTitle(args: UnknownRecord): { title: string; kind: ToolCallK
   };
 }
 
+function memoryStoresTitle(args: UnknownRecord): { title: string; kind: ToolCallKind } {
+  const action = textOf(args.action);
+  const storeId = textOf(args.memoryStoreId);
+  const name = textOf(args.name);
+  switch (action) {
+    case 'list':
+      return { title: 'List Omnara memory stores', kind: 'search' };
+    case 'list_org':
+      return { title: 'List organization Omnara memory stores', kind: 'search' };
+    case 'get':
+      return {
+        title: `Read Omnara memory store${storeId ? ` ${storeId}` : ''}`,
+        kind: 'read',
+      };
+    case 'create':
+      return {
+        title: `Create Omnara memory store${name ? ` ${name}` : ''}`,
+        kind: 'edit',
+      };
+    case 'update':
+      return {
+        title: `Update Omnara memory store${storeId ? ` ${storeId}` : ''}`,
+        kind: 'edit',
+      };
+    case 'delete':
+      return {
+        title: `Delete Omnara memory store${storeId ? ` ${storeId}` : ''} (destructive)`,
+        kind: 'delete',
+      };
+    default:
+      return { title: 'Inspect Omnara memory stores', kind: 'read' };
+  }
+}
+
+function memoryFilesTitle(args: UnknownRecord): { title: string; kind: ToolCallKind } {
+  const action = textOf(args.action);
+  const storeId = textOf(args.memoryStoreId);
+  const path = textOf(args.path);
+  switch (action) {
+    case 'list':
+      return {
+        title: `List Omnara memory files${storeId ? ` in store ${storeId}` : ''}`,
+        kind: 'search',
+      };
+    case 'read':
+      return {
+        title: `Read Omnara memory file${path ? ` ${path}` : ''}`,
+        kind: 'read',
+      };
+    case 'write':
+      return {
+        title: `Write Omnara memory file${path ? ` ${path}` : ''}`,
+        kind: 'edit',
+      };
+    case 'delete':
+      return {
+        title: `Delete Omnara memory file${path ? ` ${path}` : ''} (destructive)`,
+        kind: 'delete',
+      };
+    default:
+      return { title: 'Inspect Omnara memory files', kind: 'read' };
+  }
+}
+
+function destructiveWarning(toolName: string, args: UnknownRecord): string | undefined {
+  if (args.action !== 'delete') return undefined;
+  if (toolName === 'omnara_memory_stores') {
+    return 'Destructive action: permanently deletes this memory store.';
+  }
+  if (toolName === 'omnara_memory_files') {
+    return 'Destructive action: permanently deletes this memory file.';
+  }
+  return undefined;
+}
+
 function describeCall(
   toolName: string,
   args: UnknownRecord,
@@ -219,6 +296,10 @@ function describeCall(
       return interactionTitle(args);
     case 'omnara_artifact':
       return artifactTitle(args);
+    case 'omnara_memory_stores':
+      return memoryStoresTitle(args);
+    case 'omnara_memory_files':
+      return memoryFilesTitle(args);
     default:
       return { title: 'Omnara tool', kind: 'other' };
   }
@@ -341,6 +422,29 @@ function rawInputFor(toolName: string, args: UnknownRecord): UnknownRecord | und
         ['artifactId', textOf(args.artifactId)],
       ]);
     }
+    case 'omnara_memory_stores':
+      return compact([
+        ['action', textOf(args.action)],
+        ['orgId', textOf(args.orgId)],
+        ['projectId', textOf(args.projectId)],
+        ['memoryStoreId', textOf(args.memoryStoreId)],
+        ['name', textOf(args.name)],
+        ['description', textOf(args.description)],
+        ['agentAccess', textOf(args.agentAccess)],
+        ['cursor', textOf(args.cursor)],
+        ['limit', args.limit],
+      ]);
+    case 'omnara_memory_files':
+      return compact([
+        ['action', textOf(args.action)],
+        ['orgId', textOf(args.orgId)],
+        ['projectId', textOf(args.projectId)],
+        ['memoryStoreId', textOf(args.memoryStoreId)],
+        ['path', textOf(args.path)],
+        ['expectedDigest', textOf(args.expectedDigest)],
+        ['cursor', textOf(args.cursor)],
+        ['limit', args.limit],
+      ]);
     default:
       return undefined;
   }
@@ -352,11 +456,15 @@ export function presentCall(toolName: string, args: unknown): GenericCallView | 
   const parsed = isRecord(args) ? args : {};
   const { title, kind } = describeCall(toolName, parsed);
   const rawInput = rawInputFor(toolName, parsed);
+  const warning = destructiveWarning(toolName, parsed);
   return {
     card: 'generic',
     title: clipTitle(title),
     kind,
     ...(rawInput !== undefined ? { rawInput } : {}),
+    ...(warning !== undefined
+      ? { content: [{ type: 'text' as const, text: warning }] }
+      : {}),
   };
 }
 

@@ -4,15 +4,17 @@ import { FILE_DIGEST_HEADER, sdk as omnaraSdk } from '@omnara/sdk';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
-import {
-  EVENT_KINDS,
-  artifactReferencesOfEvent,
-  jsonByteLength,
-  truncateToBytes,
-  utf8ByteLength,
-} from '../event-projection.js';
+import { EVENT_KINDS, artifactReferencesOfEvent, jsonByteLength } from '../event-projection.js';
 import type { ArtifactReference } from '../event-projection.js';
 import { presentersFor } from '../presentation.js';
+import {
+  METADATA_TEXT_MAX_BYTES,
+  asNonNegativeInteger,
+  asString,
+  boundString,
+  isRecord,
+  readBlobPreview,
+} from './binary-preview.js';
 import {
   READ_TIMEOUT_MS,
   OmnaraInvalidArgumentError,
@@ -28,7 +30,6 @@ import type { RenderBlock } from '../tool-helpers.js';
 
 const ARTIFACT_ACTIONS = ['get', 'read', 'list_from_timeline'] as const;
 const MAX_EVENTS_HARD_MAX = 200;
-const METADATA_TEXT_MAX_BYTES = 1_024;
 
 type ArtifactAction = (typeof ARTIFACT_ACTIONS)[number];
 
@@ -81,24 +82,6 @@ function invalid(message: string): OmnaraInvalidArgumentError {
   return new OmnaraInvalidArgumentError(message);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
-}
-
-function asNonNegativeInteger(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return undefined;
-  if (!Number.isSafeInteger(value)) return undefined;
-  return value;
-}
-
-function boundText(value: string, maxBytes: number): string {
-  return truncateToBytes(redactSecrets(value), maxBytes).text;
-}
-
 function parseAction(args: { action?: unknown }): ArtifactAction {
   if (
     args.action === 'get' ||
@@ -135,33 +118,6 @@ function parseScanLimit(value: unknown, maxEventsPerRead: number): number {
   return value;
 }
 
-function baseContentType(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined;
-  const [first] = value.split(';');
-  const normalized = first?.trim().toLowerCase();
-  return normalized !== undefined && normalized.length > 0 ? normalized : undefined;
-}
-
-function isTextContentType(value: string | undefined): boolean {
-  const base = baseContentType(value);
-  if (base === undefined) return false;
-  return (
-    base.startsWith('text/') ||
-    base === 'application/json' ||
-    base.endsWith('+json') ||
-    base === 'application/xml' ||
-    base.endsWith('+xml') ||
-    base === 'application/yaml' ||
-    base.endsWith('+yaml')
-  );
-}
-
-function isJsonContentType(value: string | undefined): boolean {
-  const base = baseContentType(value);
-  if (base === undefined) return false;
-  return base === 'application/json' || base.endsWith('+json');
-}
-
 function mapArtifactMetadata(raw: unknown): Omit<ArtifactMetadataResult, 'action'> {
   const source = isRecord(raw) ? raw : {};
   const contentType = asString(source.content_type);
@@ -169,75 +125,22 @@ function mapArtifactMetadata(raw: unknown): Omit<ArtifactMetadataResult, 'action
   const digest = asString(source.digest);
   const sizeBytes = asNonNegativeInteger(source.size_bytes);
   return {
-    artifactId: boundText(asString(source.id) ?? '', METADATA_TEXT_MAX_BYTES),
-    orgId: boundText(asString(source.org_id) ?? '', METADATA_TEXT_MAX_BYTES),
-    projectId: boundText(asString(source.project_id) ?? '', METADATA_TEXT_MAX_BYTES),
-    agentId: boundText(asString(source.agent_id) ?? '', METADATA_TEXT_MAX_BYTES),
+    artifactId: boundString(asString(source.id) ?? '', METADATA_TEXT_MAX_BYTES),
+    orgId: boundString(asString(source.org_id) ?? '', METADATA_TEXT_MAX_BYTES),
+    projectId: boundString(asString(source.project_id) ?? '', METADATA_TEXT_MAX_BYTES),
+    agentId: boundString(asString(source.agent_id) ?? '', METADATA_TEXT_MAX_BYTES),
     ...(contentType !== undefined
-      ? { contentType: boundText(contentType, METADATA_TEXT_MAX_BYTES) }
+      ? { contentType: boundString(contentType, METADATA_TEXT_MAX_BYTES) }
       : {}),
     ...(filename !== undefined
-      ? { filename: boundText(filename, METADATA_TEXT_MAX_BYTES) }
+      ? { filename: boundString(filename, METADATA_TEXT_MAX_BYTES) }
       : {}),
     ...(digest !== undefined
-      ? { digest: boundText(digest, METADATA_TEXT_MAX_BYTES) }
+      ? { digest: boundString(digest, METADATA_TEXT_MAX_BYTES) }
       : {}),
     ...(sizeBytes !== undefined ? { sizeBytes } : {}),
-    createdAt: boundText(asString(source.created_at) ?? '', METADATA_TEXT_MAX_BYTES),
+    createdAt: boundString(asString(source.created_at) ?? '', METADATA_TEXT_MAX_BYTES),
   };
-}
-
-type TextConversion = { ok: true; text: string } | { ok: false };
-
-async function convertContentToText(data: unknown, textLike: boolean): Promise<TextConversion> {
-  if (!textLike) return { ok: false };
-  if (typeof data === 'string') return { ok: true, text: data };
-  if (typeof data === 'number' || typeof data === 'boolean') {
-    return { ok: true, text: JSON.stringify(data) };
-  }
-  if (data instanceof Blob) {
-    try {
-      return { ok: true, text: await data.text() };
-    } catch {
-      return { ok: false };
-    }
-  }
-  if (data instanceof ArrayBuffer) {
-    return { ok: true, text: new TextDecoder().decode(new Uint8Array(data)) };
-  }
-  if (ArrayBuffer.isView(data)) {
-    return {
-      ok: true,
-      text: new TextDecoder().decode(
-        new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength),
-      ),
-    };
-  }
-  if (isRecord(data) || Array.isArray(data)) {
-    try {
-      const text = JSON.stringify(data);
-      return typeof text === 'string' ? { ok: true, text } : { ok: false };
-    } catch {
-      return { ok: false };
-    }
-  }
-  return { ok: false };
-}
-
-function capReadResult(result: ArtifactReadResult, maxBytes: number): ArtifactReadResult {
-  if (jsonByteLength(result) <= maxBytes) return result;
-  if (typeof result.text !== 'string') return result;
-  let text = result.text;
-  let candidate: ArtifactReadResult = { ...result, text, truncated: true };
-  while (jsonByteLength(candidate) > maxBytes && text.length > 0) {
-    const overflow = jsonByteLength(candidate) - maxBytes;
-    const currentBytes = utf8ByteLength(text);
-    const targetBytes = Math.max(0, currentBytes - Math.max(overflow, 1));
-    const next = truncateToBytes(text, targetBytes);
-    text = next.text.length < text.length ? next.text : text.slice(0, text.length - 1);
-    candidate = { ...result, text, truncated: true };
-  }
-  return candidate;
 }
 
 function capTimelineResult(
@@ -532,64 +435,35 @@ export function registerArtifactTools(
           })) as unknown as { data?: unknown; response?: Response };
           const headerType = contentResponse.response?.headers.get('content-type') ?? undefined;
           const headerDigest = contentResponse.response?.headers.get(FILE_DIGEST_HEADER) ?? undefined;
-          const effectiveContentType = metadata.contentType ?? headerType;
-          const textLike =
-            isTextContentType(metadata.contentType) || isTextContentType(headerType);
-          const jsonLike =
-            isJsonContentType(metadata.contentType) ||
-            isJsonContentType(headerType) ||
-            isJsonContentType(effectiveContentType);
-          if (textLike && jsonLike) {
-            const normalizedType = baseContentType(effectiveContentType) ?? 'application/json';
-            throw new Error(
-              `Artifact content type ${normalizedType} is not previewed; use omnara_artifact action "get" for metadata and digest.`,
-            );
-          }
-          const conversion = await convertContentToText(contentResponse.data, textLike);
-          const digest =
-            metadata.digest ??
-            (headerDigest !== undefined
-              ? boundText(headerDigest, METADATA_TEXT_MAX_BYTES)
-              : undefined);
-          const common = {
-            action: 'read' as const,
-            artifactId: metadata.artifactId,
-            orgId: metadata.orgId,
-            projectId: metadata.projectId,
-            agentId: metadata.agentId,
-            ...(effectiveContentType !== undefined
-              ? {
-                  contentType:
-                    metadata.contentType ??
-                    boundText(effectiveContentType, METADATA_TEXT_MAX_BYTES),
-                }
+          return await readBlobPreview<ArtifactReadResult>({
+            data: contentResponse.data,
+            ...(headerType !== undefined ? { headerType } : {}),
+            ...(headerDigest !== undefined ? { headerDigest } : {}),
+            maxEventTextBytes: config.maxEventTextBytes,
+            maxResponseBytes: config.maxResponseBytes,
+            base: {
+              action: 'read',
+              artifactId: metadata.artifactId,
+              orgId: metadata.orgId,
+              projectId: metadata.projectId,
+              agentId: metadata.agentId,
+              ...(metadata.filename !== undefined ? { filename: metadata.filename } : {}),
+              createdAt: metadata.createdAt,
+            },
+            ...(metadata.contentType !== undefined
+              ? { preferredContentType: metadata.contentType }
               : {}),
-            ...(metadata.filename !== undefined ? { filename: metadata.filename } : {}),
-            ...(digest !== undefined ? { digest } : {}),
-            ...(metadata.sizeBytes !== undefined ? { sizeBytes: metadata.sizeBytes } : {}),
-            createdAt: metadata.createdAt,
-          };
-
-          if (conversion.ok) {
-            const limited = truncateToBytes(
-              redactSecrets(conversion.text),
-              config.maxEventTextBytes,
-            );
-            const result: ArtifactReadResult = {
-              ...common,
-              binary: false,
-              text: limited.text,
-              truncated: limited.truncated,
-            };
-            return redactDeep(capReadResult(result, config.maxResponseBytes));
-          }
-
-          const result: ArtifactReadResult = {
-            ...common,
-            binary: true,
-            truncated: false,
-          };
-          return redactDeep(result);
+            ...(metadata.digest !== undefined ? { preferredDigest: metadata.digest } : {}),
+            ...(metadata.sizeBytes !== undefined
+              ? { preferredSizeBytes: metadata.sizeBytes }
+              : {}),
+            fallbackToDataSize: false,
+            decodeStructured: true,
+            rejectJsonError: (normalizedType) =>
+              new Error(
+                `Artifact content type ${normalizedType} is not previewed; use omnara_artifact action "get" for metadata and digest.`,
+              ),
+          });
         }
 
         if (artifactId !== undefined) throw invalid('artifactId is only supported for get and read.');

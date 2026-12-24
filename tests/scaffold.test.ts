@@ -211,6 +211,7 @@ describe('batch 0 bundle manifest', () => {
       'dist/presentation.js',
       'dist/tools/interactions.js',
       'dist/tools/artifacts.js',
+      'dist/tools/memory.js',
     ]) {
       expect(packedPaths, `packed file list must include ${required}`).toContain(required);
     }
@@ -361,13 +362,19 @@ describe('batch 0 dsh-doc metadata and artwork', () => {
 function createApplyFakeContext() {
   const registeredTools: Array<{ name: string; description: string }> = [];
   const toolDisposers: Array<ReturnType<typeof vi.fn>> = [];
+  const disposeLog: string[] = [];
   const register = vi.fn((tool: { name: string; description: string }) => {
-    const dispose = vi.fn();
+    const dispose = vi.fn(() => {
+      disposeLog.push(tool.name);
+    });
     registeredTools.push(tool);
     toolDisposers.push(dispose);
     return dispose;
   });
-  const onDisposer = vi.fn(() => true);
+  const onDisposer = vi.fn(() => {
+    disposeLog.push('permission-gate');
+    return true;
+  });
   const on = vi.fn((_event: string, _listener: unknown) => onDisposer);
   let cleanup: (() => unknown) | undefined;
   const effect = vi.fn((fn: () => (() => unknown) | void) => {
@@ -406,6 +413,7 @@ function createApplyFakeContext() {
     provide,
     credentials,
     toolDisposers,
+    disposeLog,
     cleanup: () => cleanup?.(),
   };
 }
@@ -509,7 +517,7 @@ describe('batch 0 config schema', () => {
     expect(local.issuerUrl).toBe('http://localhost:4011');
     const fake = createApplyFakeContext();
     expect(apply(fake.ctx as never, local)).toBeUndefined();
-    expect(fake.register).toHaveBeenCalledTimes(17);
+    expect(fake.register).toHaveBeenCalledTimes(19);
   });
 });
 
@@ -574,7 +582,7 @@ describe('batch 0 iOS R1 constraints', () => {
     expect(Object.keys(mod).sort()).toEqual(['Config', 'apply', 'inject', 'name']);
   });
 
-  it('applies cleanly with Batch 1, Batch 2, Batch 3, and Batch 4 registrations and zero listeners, timers, or streams', async () => {
+  it('applies cleanly with Batch 1, Batch 2, Batch 3, Batch 4, and Batch 4b registrations and zero listeners, timers, or streams', async () => {
     const { apply, name, inject, Config } = await import('../src/index.js');
     expect(name).toBe('dsh-omnara');
     expect(inject).toEqual(['tools', 'credentials']);
@@ -600,7 +608,7 @@ describe('batch 0 iOS R1 constraints', () => {
       expect(result).toBeUndefined();
       for (const spy of timerAndNetworkSpies) expect(spy).not.toHaveBeenCalled();
 
-      expect(fake.register).toHaveBeenCalledTimes(17);
+      expect(fake.register).toHaveBeenCalledTimes(19);
       expect(fake.registeredTools.map((tool) => tool.name).sort()).toEqual([
         'omnara_archive_agent',
         'omnara_artifact',
@@ -615,6 +623,8 @@ describe('batch 0 iOS R1 constraints', () => {
         'omnara_login_poll',
         'omnara_login_start',
         'omnara_logout',
+        'omnara_memory_files',
+        'omnara_memory_stores',
         'omnara_read_timeline',
         'omnara_send_message',
         'omnara_wait_for_update',
@@ -670,5 +680,31 @@ describe('batch 0 iOS R1 constraints', () => {
     } finally {
       for (const spy of timerAndNetworkSpies) spy.mockRestore();
     }
+  });
+
+  it('disposes every tool in exact reverse registration order, then the gate, then the service', async () => {
+    const { apply, Config } = await import('../src/index.js');
+    const fake = createApplyFakeContext();
+    apply(fake.ctx as never, Config({}));
+
+    const service = fake.provide.mock.calls[0]?.[1] as { dispose: () => void };
+    const originalDispose = service.dispose.bind(service);
+    const serviceDispose = vi.spyOn(service, 'dispose').mockImplementation(() => {
+      fake.disposeLog.push('service.dispose');
+      originalDispose();
+    });
+
+    fake.cleanup();
+
+    const reverseRegistration = fake.registeredTools.map((tool) => tool.name).reverse();
+    expect(fake.disposeLog).toEqual([
+      ...reverseRegistration,
+      'permission-gate',
+      'service.dispose',
+    ]);
+    const artifactIndex = fake.disposeLog.indexOf('omnara_artifact');
+    expect(fake.disposeLog.indexOf('omnara_memory_stores')).toBeLessThan(artifactIndex);
+    expect(fake.disposeLog.indexOf('omnara_memory_files')).toBeLessThan(artifactIndex);
+    expect(serviceDispose).toHaveBeenCalledTimes(1);
   });
 });

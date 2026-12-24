@@ -693,6 +693,70 @@ describe('omnara_artifact read', () => {
     expect('text' in result).toBe(false);
   });
 
+  it('omits sizeBytes when artifact metadata omits it even though the content blob has bytes', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) return textResponse('hello');
+      return jsonResponse(artifactFixture({ size_bytes: undefined }));
+    });
+    const harness = createArtifactHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: false,
+      contentType: 'text/plain',
+      text: 'hello',
+      truncated: false,
+    });
+    expect('sizeBytes' in result).toBe(false);
+  });
+
+  it('previews text when artifact metadata is binary but the response header is text/plain', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) {
+        return textResponse('Header says text', { 'content-type': 'text/plain' });
+      }
+      return jsonResponse(
+        artifactFixture({
+          content_type: 'application/octet-stream',
+          filename: 'blob.bin',
+          digest: 'sha256:headertext',
+          size_bytes: 16,
+        }),
+      );
+    });
+    const harness = createArtifactHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: false,
+      contentType: 'application/octet-stream',
+      filename: 'blob.bin',
+      digest: 'sha256:headertext',
+      text: 'Header says text',
+      truncated: false,
+    });
+  });
+
   it('caps the canonical read result by maxResponseBytes', async () => {
     const body = 'a'.repeat(5_000);
     const { fetchImpl } = createRecordingFetch((request) => {
