@@ -262,6 +262,28 @@ describe('presentation presentCall', () => {
     expect(JSON.stringify([watchTitle, watchStopTitle, watchStatusTitle, watchMissingActionTitle])).not.toMatch(
       /inspect/i,
     );
+    const wakeWatchTitle = presentCall('omnara_watch_agent', {
+      action: 'start',
+      agentId: AGT_A,
+      notify: 'followup',
+      notifyEvents: ['model_output', 'interaction'],
+    })!;
+    expect(wakeWatchTitle.title).toBe(`Start Omnara watch for ${AGT_A} (wake: followup)`);
+    expect(wakeWatchTitle.kind).toBe('execute');
+    expect(wakeWatchTitle.rawInput).toMatchObject({
+      action: 'start',
+      agentId: AGT_A,
+      notify: 'followup',
+      notifyEvents: ['model_output', 'interaction'],
+    });
+    const leakedNotify = presentCall('omnara_watch_agent', {
+      action: 'start',
+      agentId: AGT_A,
+      notify: `Bearer ${PAT}`,
+      notifyEvents: [`Bearer ${PAT}`],
+    })!;
+    expect(JSON.stringify(leakedNotify)).toContain('[REDACTED]');
+    expect(JSON.stringify(leakedNotify)).not.toContain(PAT);
 
     const violations = presentCall('omnara_send_message', {
       agentId: AGT_A,

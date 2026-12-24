@@ -186,6 +186,49 @@ describe('classifyPermission', () => {
     }
   });
 
+  it('classifies Batch 6 watch notify options as ask for start across all modes and fails closed on invalid notify values', () => {
+    const notifyValues: unknown[] = [undefined, 'off', 'inject', 'followup', 'steer'];
+    for (const notify of notifyValues) {
+      const args = {
+        action: 'start',
+        agentId: 'agt_123',
+        ...(notify !== undefined ? { notify } : {}),
+      };
+      expect(classifyPermission('omnara_watch_agent', args, 'ask-mutating'), String(notify)).toBe(
+        'ask',
+      );
+      expect(classifyPermission('omnara_watch_agent', args, 'ask-all'), String(notify)).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', args, 'allow-all'), String(notify)).toBe(
+        'allow',
+      );
+      const statusArgs = {
+        action: 'status',
+        agentId: 'agt_123',
+        ...(notify !== undefined ? { notify } : {}),
+      };
+      expect(classifyPermission('omnara_watch_agent', statusArgs, 'ask-mutating')).toBe('allow');
+      expect(classifyPermission('omnara_watch_agent', statusArgs, 'ask-all')).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', statusArgs, 'allow-all')).toBe('allow');
+      const stopArgs = {
+        action: 'stop',
+        agentId: 'agt_123',
+        ...(notify !== undefined ? { notify } : {}),
+      };
+      expect(classifyPermission('omnara_watch_agent', stopArgs, 'ask-mutating')).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', stopArgs, 'ask-all')).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', stopArgs, 'allow-all')).toBe('allow');
+    }
+    for (const badNotify of [42, null, ['followup'], 'bogus']) {
+      expect(
+        classifyPermission(
+          'omnara_watch_agent',
+          { action: 'start', agentId: 'agt_123', notify: badNotify },
+          'ask-mutating',
+        ),
+      ).toBe('ask');
+    }
+  });
+
   it('does not classify non-omnara tools as Omnara mutations', () => {
     expect(classifyPermission('bash', { command: 'ls' }, 'ask-mutating')).toBe('allow');
     expect(classifyPermission('read_file', {}, 'ask-all')).toBe('allow');
@@ -274,6 +317,69 @@ describe('registerPermissionGate', () => {
         expect(result.reason).not.toContain('ShouldNotAppearInPrompt');
         expect(result.displayReason?.en).toMatch(/destructive|permanently delete/i);
         expect(result.displayReason?.en).not.toContain('ShouldNotAppearInPrompt');
+      }
+    }
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('explains followup/steer background turn wake-ups and inject silent-context semantics without leaking arguments', async () => {
+    const { listener, next, exec } = setupGate('ask-mutating');
+    for (const notify of ['followup', 'steer']) {
+      const result = await listener(
+        exec('omnara_watch_agent', {
+          action: 'start',
+          agentId: 'agt_123',
+          notify,
+          secretLookingArg: 'ShouldNotAppearInPrompt',
+        }),
+        next,
+      );
+      expect(result.kind).toBe('ask');
+      if (result.kind === 'ask') {
+        expect(result.reason).toMatch(/background/i);
+        expect(result.reason).toMatch(/wake/i);
+        expect(result.reason).toMatch(/token/i);
+        expect(result.reason).toContain(notify);
+        expect(result.reason).not.toContain('ShouldNotAppearInPrompt');
+        expect(result.displayReason?.en).toMatch(/background wake-ups|token spend/i);
+        expect(result.displayReason?.en).not.toContain('ShouldNotAppearInPrompt');
+      }
+    }
+    const injectResult = await listener(
+      exec('omnara_watch_agent', {
+        action: 'start',
+        agentId: 'agt_123',
+        notify: 'inject',
+        secretLookingArg: 'ShouldNotAppearInPrompt',
+      }),
+      next,
+    );
+    expect(injectResult.kind).toBe('ask');
+    if (injectResult.kind === 'ask') {
+      expect(injectResult.reason).toMatch(/inject/i);
+      expect(injectResult.reason).toMatch(/silent model-facing context/i);
+      expect(injectResult.reason).toMatch(/never wakes an idle driver/i);
+      expect(injectResult.reason).toMatch(/token/i);
+      expect(injectResult.reason).not.toMatch(/background turn wake-ups|background wake-ups/i);
+      expect(injectResult.reason).not.toContain('ShouldNotAppearInPrompt');
+      expect(injectResult.displayReason?.en).toMatch(/never wakes an idle driver/i);
+      expect(injectResult.displayReason?.en).not.toMatch(/background wake-ups/i);
+      expect(injectResult.displayReason?.en).not.toContain('ShouldNotAppearInPrompt');
+    }
+    for (const badNotify of [42, 'bogus', null]) {
+      const result = await listener(
+        exec('omnara_watch_agent', {
+          action: 'start',
+          agentId: 'agt_123',
+          notify: badNotify,
+        }),
+        next,
+      );
+      expect(result.kind).toBe('ask');
+      if (result.kind === 'ask') {
+        expect(result.reason).not.toContain('42');
+        expect(result.reason).not.toContain('bogus');
+        expect(result.reason).not.toContain('null');
       }
     }
     expect(next).not.toHaveBeenCalled();

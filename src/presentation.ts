@@ -283,8 +283,10 @@ function describeCall(
     case 'omnara_watch_agent': {
       const action = textOf(args.action);
       const verb = action === 'start' ? 'Start' : action === 'stop' ? 'Stop' : 'Check';
+      const notify = textOf(args.notify);
+      const wakeSuffix = action === 'start' && notify !== undefined && notify !== 'off' ? ` (wake: ${notify})` : '';
       return {
-        title: `${verb} Omnara watch${agentId ? ` for ${agentId}` : ''}`,
+        title: `${verb} Omnara watch${agentId ? ` for ${agentId}` : ''}${wakeSuffix}`,
         kind: action === 'start' || action === 'stop' ? 'execute' : 'read',
       };
     }
@@ -379,6 +381,8 @@ function rawInputFor(toolName: string, args: UnknownRecord): UnknownRecord | und
         ['action', textOf(args.action)],
         ['agentId', textOf(args.agentId)],
         ['afterSequence', args.afterSequence],
+        ['notify', textOf(args.notify)],
+        ['notifyEvents', args.notifyEvents],
       ]);
     case 'omnara_wait_for_update':
       return compact([

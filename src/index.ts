@@ -3,6 +3,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import { Config, assertSecureUrls } from './config.js';
 import type { Config as ConfigType } from './config.js';
 import { OmnaraService } from './service.js';
+import type { OmnaraServiceDeps } from './service.js';
 import { registerPermissionGate } from './permissions.js';
 import { registerAuthTools } from './tools/auth.js';
 import { registerProjectTools } from './tools/projects.js';
@@ -27,7 +28,17 @@ export const inject: Inject = ['tools', 'credentials'];
 export function apply(ctx: Context, config: ConfigType): void {
   assertSecureUrls(config);
   credentialRef(config.credentialRefName);
-  const service = new OmnaraService(config);
+  const serviceDeps: OmnaraServiceDeps = {
+    subscribeAgentDisposed: (listener) => {
+      const dispose = ctx.on('agent/disposed', ({ agent }) => {
+        listener(String(agent.id));
+      });
+      return () => {
+        dispose();
+      };
+    },
+  };
+  const service = new OmnaraService(config, serviceDeps);
   ctx.provide('omnara', service);
   ctx.effect(() => {
     const disposeGate = registerPermissionGate(ctx, config);

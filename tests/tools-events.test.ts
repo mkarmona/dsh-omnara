@@ -284,6 +284,11 @@ describe('registerEventTools metadata', () => {
     expect(watchProps.action?.description).toMatch(/start/i);
     expect(watchProps.agentId?.description).toMatch(/agent/i);
     expect(watchProps.afterSequence?.description).toMatch(/sequence|cursor/i);
+    expect(watchProps.notify?.description).toMatch(/default off/i);
+    expect(watchProps.notify?.description).toMatch(/inject.*followup.*steer/i);
+    expect(watchProps.notify?.description).toMatch(/agent/i);
+    expect(watchProps.notifyEvents?.description).toMatch(/default/i);
+    expect(watchProps.notifyEvents?.description).toMatch(/model_output.*interaction.*turn_error.*stream_error/i);
 
     harness.dispose();
   });
@@ -346,14 +351,53 @@ describe('registerEventTools metadata', () => {
         activeStreams: action === 'stop' ? 0 : 1,
         maxActiveStreams: 8,
         idleTtlMs: 900_000,
+        wake: {
+          mode: 'off',
+          paused: false,
+          pending: false,
+          wakesSent: 0,
+        },
       };
       expect(validateJsonSchemaValue(watch.output.schema, validWatch)).toEqual([]);
+      const watchWithoutWake = { ...validWatch } as Record<string, unknown>;
+      delete watchWithoutWake.wake;
+      expect(validateJsonSchemaValue(watch.output.schema, watchWithoutWake).length).toBeGreaterThan(0);
       expect(
         validateJsonSchemaValue(watch.output.schema, { ...validWatch, secret: PAT }).length,
       ).toBeGreaterThan(0);
       expect(
         validateJsonSchemaValue(watch.output.schema, { ...validWatch, token: PAT }).length,
       ).toBeGreaterThan(0);
+      expect(
+        validateJsonSchemaValue(watch.output.schema, {
+          ...validWatch,
+          wake: { ...validWatch.wake, secret: PAT },
+        }).length,
+      ).toBeGreaterThan(0);
+      expect(
+        validateJsonSchemaValue(watch.output.schema, {
+          ...validWatch,
+          wake: { ...validWatch.wake, mode: 'bogus' },
+        }).length,
+      ).toBeGreaterThan(0);
+      expect(
+        validateJsonSchemaValue(watch.output.schema, {
+          ...validWatch,
+          wake: { ...validWatch.wake, events: ['bogus'] },
+        }).length,
+      ).toBeGreaterThan(0);
+      expect(
+        validateJsonSchemaValue(watch.output.schema, {
+          ...validWatch,
+          wake: { mode: 'followup', paused: false, pending: false, wakesSent: 0 },
+        }).length,
+      ).toBe(0);
+      expect(
+        validateJsonSchemaValue(watch.output.schema, {
+          ...validWatch,
+          wake: { ...validWatch.wake, paused: true, pausedReason: 'rate limit', events: ['model_output'] },
+        }).length,
+      ).toBe(0);
     }
 
     const validWait = {
@@ -369,10 +413,20 @@ describe('registerEventTools metadata', () => {
       needsAuthoritativeRefresh: false,
       pendingInteraction: false,
       waitedMs: 0,
+      wake: { mode: 'off', paused: false, pending: false, wakesSent: 0 },
     };
     expect(validateJsonSchemaValue(wait.output.schema, validWait)).toEqual([]);
+    const waitWithoutWake = { ...validWait } as Record<string, unknown>;
+    delete waitWithoutWake.wake;
+    expect(validateJsonSchemaValue(wait.output.schema, waitWithoutWake).length).toBeGreaterThan(0);
     expect(validateJsonSchemaValue(wait.output.schema, { ...validWait, secret: PAT }).length).toBeGreaterThan(0);
     expect(validateJsonSchemaValue(wait.output.schema, { ...validWait, token: PAT }).length).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(wait.output.schema, {
+        ...validWait,
+        wake: { ...validWait.wake, extra: PAT },
+      }).length,
+    ).toBeGreaterThan(0);
 
     harness.dispose();
   });
@@ -904,6 +958,15 @@ describe('omnara_watch_agent', () => {
       { action: 'start', agentId: AGT_A, afterSequence: 1.5 },
       { action: 'status', agentId: AGT_A, afterSequence: 2 },
       { action: 'stop', agentId: AGT_A, afterSequence: 2 },
+      { action: 'status', agentId: AGT_A, notify: 'followup' },
+      { action: 'status', agentId: AGT_A, notifyEvents: ['model_output'] },
+      { action: 'stop', agentId: AGT_A, notify: 'followup' },
+      { action: 'stop', agentId: AGT_A, notifyEvents: ['model_output'] },
+      { action: 'start', agentId: AGT_A, notify: 'bogus' },
+      { action: 'start', agentId: AGT_A, notifyEvents: ['model_output'] },
+      { action: 'start', agentId: AGT_A, notify: 'off', notifyEvents: ['model_output'] },
+      { action: 'start', agentId: AGT_A, notify: 'followup', notifyEvents: [] },
+      { action: 'start', agentId: AGT_A, notify: 'followup', notifyEvents: ['model_output', 'model_output'] },
     ];
     for (const args of cases) {
       await expectInvalidInput(tool.execute(args, execFor()), JSON.stringify(args));
@@ -1436,6 +1499,7 @@ describe('omnara_wait_for_update', () => {
       needsAuthoritativeRefresh: false,
       pendingInteraction: false,
       waitedMs: 12,
+      wake: { mode: 'off', paused: false, pending: false, wakesSent: 0 },
     };
     expect(validateJsonSchemaValue(wait.output.schema, valid)).toEqual([]);
     const injected = {

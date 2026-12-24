@@ -19,6 +19,18 @@ function actionOf(args: unknown): string | undefined {
   return typeof action === 'string' ? action : undefined;
 }
 
+function wakeNotifyOf(args: unknown): string | undefined {
+  if (typeof args !== 'object' || args === null || !('notify' in args)) return undefined;
+  const notify = (args as { notify?: unknown }).notify;
+  if (notify === undefined) return 'off';
+  return typeof notify === 'string' ? notify : 'invalid';
+}
+
+function isWakeNotifyOptIn(args: unknown): boolean {
+  const notify = wakeNotifyOf(args);
+  return notify !== undefined && notify !== 'off';
+}
+
 /**
  * Classify one tool call for the configured permission mode. Only omnara
  * tools are policy subjects here; non-omnara tools always read as allowed and
@@ -51,7 +63,10 @@ export function classifyPermission(
     return action === 'list' || action === 'read' ? 'allow' : 'ask';
   }
   if (toolName === 'omnara_watch_agent') {
-    return actionOf(args) === 'status' ? 'allow' : 'ask';
+    const action = actionOf(args);
+    if (action === 'status') return 'allow';
+    if (action === 'start' && isWakeNotifyOptIn(args)) return 'ask';
+    return 'ask';
   }
   if (READ_ONLY_TOOLS.has(toolName)) return 'allow';
   return 'ask';
@@ -79,6 +94,29 @@ export function registerPermissionGate(
     const decision = classifyPermission(exec.name, exec.arguments, config.permissionMode);
     if (decision === 'allow') return next();
     const destructive = isDestructiveMemoryAction(exec.name, exec.arguments);
+    const wakeNotify =
+      exec.name === 'omnara_watch_agent' && actionOf(exec.arguments) === 'start'
+        ? wakeNotifyOf(exec.arguments)
+        : undefined;
+    const wakeOptIn = wakeNotify !== undefined && wakeNotify !== 'off';
+    if (wakeOptIn && wakeNotify === 'inject') {
+      return {
+        kind: 'ask',
+        reason: `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode. Enabling notify "inject" queues silent model-facing context for the calling dsh agent at its next step; it never wakes an idle driver and may spend model tokens only if the agent is already running.`,
+        displayReason: {
+          en: `Allow ${exec.name} to queue silent model-facing inject context for this agent? inject never wakes an idle driver and may spend model tokens only while the agent runs.`,
+        },
+      };
+    }
+    if (wakeOptIn && (wakeNotify === 'followup' || wakeNotify === 'steer')) {
+      return {
+        kind: 'ask',
+        reason: `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode. Enabling notify "${wakeNotify}" wakes the calling dsh agent in the background and authorizes background turn wake-ups that may spend model tokens.`,
+        displayReason: {
+          en: `Allow ${exec.name} to wake this agent in the background on Omnara events? Background wake-ups may spend model tokens.`,
+        },
+      };
+    }
     return {
       kind: 'ask',
       reason: destructive
