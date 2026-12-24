@@ -293,6 +293,88 @@ describe('wake bridge direct API surface', () => {
     expect(agent.followup).toHaveBeenCalledTimes(4);
     bridge.dispose();
   });
+
+  it('reports hidden ephemeral signals as not in the timeline when the line budget hides them', () => {
+    const { bridge, clock } = directBridge({ debounceMs: 500, maxRenderTextChars: 520 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.handleSignal(
+      signalOf({ kind: 'interaction', interactionId: INT_A, interactionState: 'open', afterSequence: 3 }),
+    );
+    bridge.handleSignal(signalOf({ kind: 'stream_error', afterSequence: 3, summary: 'stream failed' }));
+    clock.advance(500);
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text.length).toBeLessThanOrEqual(520);
+    const overflow = text.split('\n').find((line) => line.includes('hidden events not shown'));
+    expect(overflow).toBeDefined();
+    expect(overflow).toContain('- 2 hidden events not shown;');
+    expect(overflow).toContain(
+      '2 hidden interaction/stream_error events are not in the timeline (use omnara_interactions or omnara_watch_agent status)',
+    );
+    expect(overflow).not.toMatch(/read omnara_read_timeline afterSequence/);
+    expect(text).toMatch(/Events: 2 \(0 shown\)/);
+    bridge.dispose();
+  });
+
+  it('reports ephemeral signals dropped by the pending cap as not in the timeline while keeping durable newest', () => {
+    const { bridge, clock } = directBridge({ debounceMs: 500, maxRenderTextChars: 100_000 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.handleSignal(
+      signalOf({ kind: 'interaction', interactionId: INT_A, interactionState: 'open', afterSequence: 0 }),
+    );
+    bridge.handleSignal(
+      signalOf({ kind: 'interaction', interactionId: INT_A, interactionState: 'resolved', afterSequence: 0 }),
+    );
+    for (let sequence = 1; sequence <= 64; sequence += 1) {
+      bridge.handleSignal(
+        signalOf({ kind: 'model_output', sequence, afterSequence: sequence - 1, summary: `m${sequence}` }),
+      );
+    }
+    clock.advance(500);
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('Events: 66 (64 shown)');
+    const overflow = text.split('\n').find((line) => line.includes('hidden events not shown'));
+    expect(overflow).toBeDefined();
+    expect(overflow).toContain('- 2 hidden events not shown;');
+    expect(overflow).toContain(
+      '2 hidden interaction/stream_error events are not in the timeline (use omnara_interactions or omnara_watch_agent status)',
+    );
+    expect(overflow).not.toMatch(/read omnara_read_timeline afterSequence/);
+    expect(text).toContain('sequence 1');
+    expect(text).toContain('sequence 64');
+    bridge.dispose();
+  });
+
+  it('keeps the durable timeline cursor alongside the ephemeral-hidden notice for mixed hidden batches', () => {
+    const { bridge, clock } = directBridge({ debounceMs: 500, maxRenderTextChars: 800 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    for (let sequence = 1; sequence <= 10; sequence += 1) {
+      bridge.handleSignal(
+        signalOf({ kind: 'model_output', sequence, afterSequence: sequence - 1, summary: `m${sequence}` }),
+      );
+    }
+    bridge.handleSignal(
+      signalOf({ kind: 'interaction', interactionId: INT_A, interactionState: 'open', afterSequence: 10 }),
+    );
+    bridge.handleSignal(signalOf({ kind: 'stream_error', afterSequence: 10, summary: 'stream failed' }));
+    clock.advance(500);
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text.length).toBeLessThanOrEqual(800);
+    const overflow = text.split('\n').find((line) => line.includes('hidden events not shown'));
+    expect(overflow).toBeDefined();
+    expect(overflow).toMatch(/durable saved events/);
+    expect(overflow).toMatch(/ephemeral/);
+    expect(overflow).toMatch(/read omnara_read_timeline afterSequence \d+ for the durable ones/);
+    expect(overflow).toContain(
+      '2 hidden interaction/stream_error events are not in the timeline (use omnara_interactions or omnara_watch_agent status)',
+    );
+    bridge.dispose();
+  });
 });
 
 afterEach(() => {

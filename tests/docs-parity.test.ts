@@ -355,12 +355,32 @@ describe('docs parity', () => {
     expect(readme).toMatch(/\| `notifyDebounceMs` \| `1500` \|/);
     expect(readme).toMatch(/\| `maxAutoWakesPerHour` \| `30` \|/);
     expect(readme).toMatch(/followup.*steer.*authorize.*background turn wake-ups|background turn wake-ups.*followup.*steer/is);
-    expect(section).toContain('MAX_PENDING_SIGNALS');
-    expect(section).toMatch(/\b64\b/);
-    expect(section).toContain('hidden events not shown');
-    expect(section).toMatch(/Events: N \(M shown\)|Events: <total> \(<shown> shown\)/);
-    expect(section).toMatch(
-      /dropped by the pending cap remain in the dedupe map|remain in the dedupe map and are recovered/i,
+    const bullet = (start: string, end: string): string => {
+      const from = section.indexOf(start);
+      const to = section.indexOf(end, from);
+      expect(from, `missing ${start}`).toBeGreaterThan(-1);
+      expect(to, `missing ${end}`).toBeGreaterThan(from);
+      return section.slice(from, to);
+    };
+    const wakeMessage = bullet('- **Wake message:**', '- **Event filter');
+    const debounce = bullet('- **Debounce:**', '- **Rate cap');
+    const dedupe = bullet('- **Dedupe:**', '- **Lifecycle disarm:**');
+    expect(wakeMessage).toContain('MAX_PENDING_SIGNALS');
+    expect(wakeMessage).toMatch(/\b64\b/);
+    expect(wakeMessage).toContain('hidden events not shown');
+    expect(wakeMessage).toContain('Events: <total> (<shown> shown)');
+    expect(wakeMessage).toContain('MAX_WAKE_SNIPPET_CHARS');
+    expect(wakeMessage).toMatch(/clamped to `MAX_WAKE_SNIPPET_CHARS` \(200 characters\)/);
+    expect(wakeMessage).toMatch(/not in the timeline/i);
+    expect(wakeMessage).toContain('omnara_interactions');
+    expect(debounce).toContain('Events: N (M shown)');
+    expect(debounce).toMatch(/hidden-events cursor line/);
+    expect(dedupe).toMatch(/pending cap.*dedupe map/i);
+    expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 15)');
+    expect(readme).toContain(
+      '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 34)',
     );
+    expect(readme).toContain('`tests/wake-bridge-apply.test.ts` (apply `agent/disposed` adapter, 1)');
+    expect(readme).toContain('`tests/permissions.test.ts` (notify gating)');
   });
 });

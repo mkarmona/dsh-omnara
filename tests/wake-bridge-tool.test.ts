@@ -9,7 +9,8 @@ import {
   NOTIFY_EVENTS,
   WakeBridge,
 } from '../src/wake-bridge.js';
-import type { NotifyEventKind, WakeSignal } from '../src/wake-bridge.js';
+import type { NotifyEventKind, WakeSignal, WakeStatus } from '../src/wake-bridge.js';
+import { reconcileActiveWakeArm } from '../src/tools/watch.js';
 import {
   AGT_A,
   AGT_B,
@@ -1132,6 +1133,130 @@ describe('wake bridge lifecycle and independence', () => {
   });
 });
 
+
+describe('reconcileActiveWakeArm', () => {
+  it('reconciles active watch wake arms across disarm, unchanged, rearm, and reject branches', () => {
+    const current = (overrides: Partial<WakeStatus> = {}): WakeStatus => ({
+      mode: 'followup',
+      events: [...NOTIFY_EVENTS],
+      paused: false,
+      pending: false,
+      wakesSent: 0,
+      ...overrides,
+    });
+    const cases: Array<{
+      name: string;
+      params: Parameters<typeof reconcileActiveWakeArm>[0];
+      action: 'disarm' | 'rearm' | 'unchanged' | 'reject';
+      events?: NotifyEventKind[];
+      reason?: RegExp;
+    }> = [
+      {
+        name: 'disarms when notify off is explicitly provided',
+        params: {
+          agentId: AGT_A,
+          notify: 'off',
+          notifyProvided: true,
+          notifyEvents: undefined,
+          currentWake: current(),
+        },
+        action: 'disarm',
+      },
+      {
+        name: 'leaves the arm unchanged when notify is omitted',
+        params: {
+          agentId: AGT_A,
+          notify: 'off',
+          notifyProvided: false,
+          notifyEvents: undefined,
+          currentWake: current(),
+        },
+        action: 'unchanged',
+      },
+      {
+        name: 'leaves the arm unchanged for matching active notify settings',
+        params: {
+          agentId: AGT_A,
+          notify: 'followup',
+          notifyProvided: true,
+          notifyEvents: ['model_output', 'interaction', 'turn_error', 'stream_error'],
+          currentWake: current(),
+        },
+        action: 'unchanged',
+      },
+      {
+        name: 're-arms a paused watch with the requested notifyEvents',
+        params: {
+          agentId: AGT_A,
+          notify: 'inject',
+          notifyProvided: true,
+          notifyEvents: ['model_output'],
+          currentWake: current({ paused: true, events: ['model_output', 'interaction'] }),
+        },
+        action: 'rearm',
+        events: ['model_output'],
+      },
+      {
+        name: 're-arms a paused watch with all default events when notifyEvents is omitted',
+        params: {
+          agentId: AGT_A,
+          notify: 'followup',
+          notifyProvided: true,
+          notifyEvents: undefined,
+          currentWake: current({ paused: true }),
+        },
+        action: 'rearm',
+        events: [...NOTIFY_EVENTS],
+      },
+      {
+        name: 'rejects a different notify mode on an active unpaused arm',
+        params: {
+          agentId: AGT_A,
+          notify: 'steer',
+          notifyProvided: true,
+          notifyEvents: undefined,
+          currentWake: current(),
+        },
+        action: 'reject',
+        reason: /stop/i,
+      },
+      {
+        name: 'rejects a notifyEvents mismatch on an active unpaused arm',
+        params: {
+          agentId: AGT_A,
+          notify: 'followup',
+          notifyProvided: true,
+          notifyEvents: ['interaction'],
+          currentWake: current(),
+        },
+        action: 'reject',
+        reason: /stop/i,
+      },
+      {
+        name: 'rejects when the active arm has no recorded events and settings differ',
+        params: {
+          agentId: AGT_A,
+          notify: 'followup',
+          notifyProvided: true,
+          notifyEvents: undefined,
+          currentWake: current({ events: undefined }),
+        },
+        action: 'reject',
+        reason: /stop/i,
+      },
+    ];
+    for (const entry of cases) {
+      const result = reconcileActiveWakeArm(entry.params);
+      expect(result.action, entry.name).toBe(entry.action);
+      if (entry.events !== undefined) {
+        expect(result.events, entry.name).toEqual(entry.events);
+      }
+      if (entry.reason !== undefined) {
+        expect(result.reason ?? '', entry.name).toMatch(entry.reason);
+      }
+    }
+  });
+});
 
 afterEach(() => {
   clearEphemeralSecrets();

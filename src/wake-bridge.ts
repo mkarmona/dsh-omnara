@@ -101,7 +101,10 @@ interface WakeArm {
   pendingTimer?: ReturnType<typeof setTimeout>;
   pending: WakeSignal[];
   droppedPending: number;
+  droppedDurablePending: number;
+  droppedEphemeralPending: number;
   oldestDroppedAfterSequence?: number;
+  oldestDroppedDurableAfterSequence?: number;
   seen: Map<string, true>;
   wakesSent: number;
 }
@@ -159,6 +162,20 @@ function signalLine(signal: WakeSignal): string {
 export interface WakeBatchOverflow {
   dropped: number;
   oldestDroppedAfterSequence?: number;
+  /** Durable saved-event portion of `dropped` (`model_output`/`turn_error`). */
+  droppedDurable?: number;
+  /** Ephemeral portion of `dropped` (`interaction`/`stream_error`). */
+  droppedEphemeral?: number;
+  /** Oldest hidden durable saved-event cursor among dropped signals. */
+  oldestDroppedDurableAfterSequence?: number;
+}
+
+function isDurableSignalKind(kind: NotifyEventKind): boolean {
+  return kind === 'model_output' || kind === 'turn_error';
+}
+
+function isDurableSignal(signal: WakeSignal): boolean {
+  return isDurableSignalKind(signal.kind);
 }
 
 function rateLimitReason(cap: number): string {
@@ -180,19 +197,36 @@ export function buildWakeMessageText(
 ): string {
   const safeAgentId = redactSecrets(agentId);
   const dropped = Math.max(0, Math.floor(overflow?.dropped ?? 0));
+  const droppedEphemeral = Math.max(
+    0,
+    Math.floor(overflow?.droppedEphemeral ?? 0),
+  );
+  const droppedDurable = Math.max(
+    0,
+    Math.floor(overflow?.droppedDurable ?? Math.max(0, dropped - droppedEphemeral)),
+  );
   const totalCount = dropped + signals.length;
   const render = (shown: number): string => {
     const omitted = signals.slice(shown);
-    const hiddenCount = dropped + omitted.length;
-    const cursorCandidates: number[] = [];
-    if (dropped > 0) {
-      cursorCandidates.push(
-        overflow?.oldestDroppedAfterSequence ?? omitted[0]?.afterSequence ?? 0,
+    const omittedDurable = omitted.filter(isDurableSignal);
+    const omittedEphemeral = omitted.filter((signal) => !isDurableSignal(signal));
+    const durableHidden = droppedDurable + omittedDurable.length;
+    const ephemeralHidden = droppedEphemeral + omittedEphemeral.length;
+    const hiddenCount = durableHidden + ephemeralHidden;
+    const durableCandidates: number[] = [];
+    if (droppedDurable > 0) {
+      durableCandidates.push(
+        overflow?.oldestDroppedDurableAfterSequence ??
+          overflow?.oldestDroppedAfterSequence ??
+          omittedDurable[0]?.afterSequence ??
+          0,
       );
     }
-    if (omitted.length > 0) cursorCandidates.push(omitted[0]?.afterSequence ?? 0);
-    const oldestHidden =
-      cursorCandidates.length > 0 ? Math.min(...cursorCandidates) : undefined;
+    if (omittedDurable.length > 0) {
+      durableCandidates.push(omittedDurable[0]?.afterSequence ?? 0);
+    }
+    const oldestDurableHidden =
+      durableCandidates.length > 0 ? Math.min(...durableCandidates) : undefined;
     const lines = [
       WAKE_UNTRUSTED_TAG,
       `Agent: ${safeAgentId}`,
@@ -201,10 +235,19 @@ export function buildWakeMessageText(
       hiddenCount > 0 ? `Events: ${totalCount} (${shown} shown)` : `Events: ${signals.length}`,
       ...signals.slice(0, shown).map(signalLine),
     ];
-    if (hiddenCount > 0 && oldestHidden !== undefined) {
-      lines.push(
-        `- ${hiddenCount} hidden events not shown; read omnara_read_timeline afterSequence ${oldestHidden}`,
-      );
+    if (hiddenCount > 0) {
+      const ephemeralNotice = `${ephemeralHidden} hidden interaction/stream_error events are not in the timeline (use omnara_interactions or omnara_watch_agent status)`;
+      if (ephemeralHidden === 0) {
+        lines.push(
+          `- ${hiddenCount} hidden events not shown; read omnara_read_timeline afterSequence ${oldestDurableHidden ?? 0}`,
+        );
+      } else if (durableHidden === 0) {
+        lines.push(`- ${hiddenCount} hidden events not shown; ${ephemeralNotice}`);
+      } else {
+        lines.push(
+          `- ${hiddenCount} hidden events not shown (${durableHidden} durable saved events, ${ephemeralHidden} ephemeral); read omnara_read_timeline afterSequence ${oldestDurableHidden ?? 0} for the durable ones; ${ephemeralNotice}`,
+        );
+      }
     }
     return redactSecrets(lines.join('\n'));
   };
@@ -346,6 +389,8 @@ export class WakeBridge {
       timestamps: [],
       pending: [],
       droppedPending: 0,
+      droppedDurablePending: 0,
+      droppedEphemeralPending: 0,
       seen: new Map(),
       wakesSent: 0,
     };
@@ -375,7 +420,10 @@ export class WakeBridge {
     }
     arm.pending = [];
     arm.droppedPending = 0;
+    arm.droppedDurablePending = 0;
+    arm.droppedEphemeralPending = 0;
     arm.oldestDroppedAfterSequence = undefined;
+    arm.oldestDroppedDurableAfterSequence = undefined;
     arm.seen.clear();
     arm.timestamps = [];
     const disposeSubscription = arm.disposeSubscription;
@@ -424,6 +472,15 @@ export class WakeBridge {
         arm.oldestDroppedAfterSequence === undefined
           ? dropped.afterSequence
           : Math.min(arm.oldestDroppedAfterSequence, dropped.afterSequence);
+      if (isDurableSignal(dropped)) {
+        arm.droppedDurablePending += 1;
+        arm.oldestDroppedDurableAfterSequence =
+          arm.oldestDroppedDurableAfterSequence === undefined
+            ? dropped.afterSequence
+            : Math.min(arm.oldestDroppedDurableAfterSequence, dropped.afterSequence);
+      } else {
+        arm.droppedEphemeralPending += 1;
+      }
     }
     if (this.config.notifyDebounceMs <= 0) {
       this.flushArm(arm);
@@ -453,10 +510,16 @@ export class WakeBridge {
     }
     const signals = arm.pending;
     const dropped = arm.droppedPending;
+    const droppedDurable = arm.droppedDurablePending;
+    const droppedEphemeral = arm.droppedEphemeralPending;
     const oldestDropped = arm.oldestDroppedAfterSequence;
+    const oldestDroppedDurable = arm.oldestDroppedDurableAfterSequence;
     arm.pending = [];
     arm.droppedPending = 0;
+    arm.droppedDurablePending = 0;
+    arm.droppedEphemeralPending = 0;
     arm.oldestDroppedAfterSequence = undefined;
+    arm.oldestDroppedDurableAfterSequence = undefined;
     if (signals.length === 0) return;
     if (!this.ensureRateBudget(arm)) return;
     try {
@@ -467,8 +530,13 @@ export class WakeBridge {
         dropped > 0 || oldestDropped !== undefined
           ? {
               dropped,
+              droppedDurable,
+              droppedEphemeral,
               ...(oldestDropped !== undefined
                 ? { oldestDroppedAfterSequence: oldestDropped }
+                : {}),
+              ...(oldestDroppedDurable !== undefined
+                ? { oldestDroppedDurableAfterSequence: oldestDroppedDurable }
                 : {}),
             }
           : undefined,
@@ -495,7 +563,10 @@ export class WakeBridge {
     }
     arm.pending = [];
     arm.droppedPending = 0;
+    arm.droppedDurablePending = 0;
+    arm.droppedEphemeralPending = 0;
     arm.oldestDroppedAfterSequence = undefined;
+    arm.oldestDroppedDurableAfterSequence = undefined;
     arm.paused = true;
     arm.pausedReason = redactSecrets(reason);
   }
