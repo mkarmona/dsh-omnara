@@ -1,0 +1,327 @@
+import type { Context } from '@deepseek-ai/cordis';
+import { defineTool } from '@deepseek-ai/dsh-tools';
+import type { Config } from '../config.js';
+import { normalizeOmnaraError } from '../client.js';
+import { TOKEN_REVOCATION_NOTE } from '../auth.js';
+import type {
+  AuthOrgSummary,
+  AuthStatusResult,
+  AuthUserSummary,
+  LoginPollResult,
+  LoginStartResult,
+  LogoutResult,
+} from '../auth.js';
+import type { OmnaraService } from '../service.js';
+import { redactSecrets } from '../redact.js';
+
+const AUTH_STATUS_TIMEOUT_MS = 15_000;
+const LOGIN_START_TIMEOUT_MS = 20_000;
+const LOGOUT_TIMEOUT_MS = 15_000;
+const POLL_TIMEOUT_OVERHEAD_MS = 5_000;
+
+type RenderBlock = { type: 'text'; text: string };
+
+function truncateRender(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const marker = '\n[truncated]';
+  if (maxChars <= marker.length) return text.slice(0, maxChars);
+  return `${text.slice(0, maxChars - marker.length)}${marker}`;
+}
+
+function renderBlock(text: string, maxChars: number): RenderBlock[] {
+  return [{ type: 'text', text: truncateRender(redactSecrets(text), maxChars) }];
+}
+
+async function safely<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    throw normalizeOmnaraError(error);
+  }
+}
+
+type OrgList = AuthOrgSummary[] | readonly AuthOrgSummary[] | undefined;
+
+function formatOrgs(orgs: OrgList): string {
+  if (!orgs || orgs.length === 0) return 'Organizations: none visible';
+  return `Organizations: ${orgs.map((org) => `${org.name} (${org.role})`).join(', ')}`;
+}
+
+function formatUser(user: AuthUserSummary | undefined): string | undefined {
+  if (!user) return undefined;
+  return `Signed in as ${user.displayName} <${user.email}>`;
+}
+
+function renderAuthStatus(value: AuthStatusResult, maxChars: number): RenderBlock[] {
+  const lines: string[] = [
+    `Credential: ${value.credentialRefName} (writable: ${String(value.writable)}${value.source ? `, source: ${value.source}` : ''})`,
+  ];
+  if (value.authenticated) {
+    if (value.principalKind === 'org_key_or_restricted') {
+      lines.push('Omnara: authenticated as an organization API key or restricted principal.');
+      if (value.message) lines.push(value.message);
+    } else {
+      const userLine = formatUser(value.user);
+      lines.push(userLine ? `Omnara: authenticated. ${userLine}.` : 'Omnara: authenticated.');
+      lines.push(formatOrgs(value.orgs));
+    }
+  } else {
+    lines.push('Omnara: not authenticated.');
+    if (value.message) lines.push(value.message);
+  }
+  return renderBlock(lines.join('\n'), maxChars);
+}
+
+function renderLoginStart(value: LoginStartResult, maxChars: number): RenderBlock[] {
+  const lines = [
+    'Approve this Omnara login in a browser:',
+    `Code: ${value.userCode}`,
+    `Open: ${value.verificationUriComplete}`,
+    `Or open: ${value.verificationUri}`,
+    `Expires: ${value.expiresAt} (${value.expiresInSeconds}s, poll every ${value.intervalSeconds}s)`,
+  ];
+  if (value.warning) lines.push(`Warning: ${value.warning}`);
+  lines.push(TOKEN_REVOCATION_NOTE);
+  return renderBlock(lines.join('\n'), maxChars);
+}
+
+function renderLoginPoll(value: LoginPollResult, maxChars: number): RenderBlock[] {
+  switch (value.status) {
+    case 'pending':
+      return renderBlock(
+        `Omnara login is still pending. Approve it in the browser, then call omnara_login_poll again with loginSessionId ${value.loginSessionId} in about ${value.nextPollAfterSeconds}s (expires ${value.expiresAt}).`,
+        maxChars,
+      );
+    case 'authenticated': {
+      const lines = [`Omnara login complete. Credential stored (source: ${value.storedSource}).`];
+      const userLine = formatUser(value.user);
+      if (userLine) lines.push(`${userLine}.`);
+      if (value.orgs) lines.push(formatOrgs(value.orgs));
+      lines.push(TOKEN_REVOCATION_NOTE);
+      return renderBlock(lines.join('\n'), maxChars);
+    }
+    case 'access_denied':
+    case 'expired_token':
+      return renderBlock(value.message, maxChars);
+    default: {
+      const neverValue: never = value;
+      return renderBlock(String(neverValue), maxChars);
+    }
+  }
+}
+
+function renderLogout(value: LogoutResult, maxChars: number): RenderBlock[] {
+  return renderBlock(
+    `${value.note}\nPending logins cleared: ${value.pendingLoginsCleared}.`,
+    maxChars,
+  );
+}
+
+function userValueSchema() {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      id: { type: 'string', required: true },
+      email: { type: 'string', required: true },
+      displayName: { type: 'string', required: true },
+    },
+  } as const;
+}
+
+function orgListValueSchema() {
+  return {
+    type: 'array',
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        id: { type: 'string', required: true },
+        name: { type: 'string', required: true },
+        role: { type: 'string', required: true },
+      },
+    },
+  } as const;
+}
+
+/**
+ * Register the four Batch 1 auth tools and return a disposer that unregisters
+ * exactly those registrations.
+ */
+export function registerAuthTools(
+  ctx: Context,
+  config: Config,
+  service: OmnaraService,
+): () => void {
+  const statusTool = defineTool({
+    name: 'omnara_auth_status',
+    description:
+      'Report whether this host is authenticated to Omnara, which account and organizations the configured credential belongs to, and whether the credential is writable. Does not start a login or reveal the credential.',
+    parameters: {},
+    timeoutMs: AUTH_STATUS_TIMEOUT_MS,
+    isConcurrencySafe: () => true,
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          configured: { type: 'boolean', required: true },
+          authenticated: { type: 'boolean', required: true },
+          credentialRefName: { type: 'string', required: true },
+          writable: { type: 'boolean', required: true },
+          source: { type: 'string' },
+          principalKind: { type: 'string', enum: ['user', 'org_key_or_restricted'] },
+          reason: {
+            type: 'string',
+            enum: ['unconfigured', 'expired_or_revoked', 'restricted_principal'],
+          },
+          message: { type: 'string' },
+          user: userValueSchema(),
+          orgs: orgListValueSchema(),
+        },
+      },
+      render(_args, value) {
+        return renderAuthStatus(value as AuthStatusResult, config.maxRenderTextChars);
+      },
+    },
+    async execute(_args, exec) {
+      return safely(() => service.checkStatus(ctx, exec.signal));
+    },
+  });
+
+  const startTool = defineTool({
+    name: 'omnara_login_start',
+    description:
+      'Begin a device-code sign-in for Omnara. Returns a code and browser links for the user to approve; does not open a browser.',
+    parameters: {},
+    timeoutMs: LOGIN_START_TIMEOUT_MS,
+    isConcurrencySafe: () => false,
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          loginSessionId: { type: 'string', required: true },
+          userCode: { type: 'string', required: true },
+          verificationUri: { type: 'string', required: true },
+          verificationUriComplete: { type: 'string', required: true },
+          expiresAt: { type: 'string', required: true },
+          expiresInSeconds: { type: 'integer', required: true },
+          intervalSeconds: { type: 'integer', required: true },
+          writable: { type: 'boolean', required: true },
+          warning: { type: 'string' },
+        },
+      },
+      render(_args, value) {
+        return renderLoginStart(value as LoginStartResult, config.maxRenderTextChars);
+      },
+    },
+    async execute(_args, exec) {
+      return safely(() => service.startLogin(ctx, exec.signal));
+    },
+  });
+
+  const pollTool = defineTool({
+    name: 'omnara_login_poll',
+    description:
+      'Check whether a device-code sign-in started by omnara_login_start has completed, waiting briefly for approval.',
+    parameters: {
+      loginSessionId: {
+        type: 'string',
+        required: true,
+        description:
+          'Login session returned by omnara_login_start. Reuse the same ID until the result is authenticated, access_denied, or expired_token.',
+      },
+    },
+    timeoutMs: config.maxPollWaitMs + POLL_TIMEOUT_OVERHEAD_MS,
+    isConcurrencySafe: () => false,
+    output: {
+      schema: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              status: { type: 'string', const: 'pending', required: true },
+              loginSessionId: { type: 'string', required: true },
+              nextPollAfterSeconds: { type: 'integer', required: true },
+              expiresAt: { type: 'string', required: true },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              status: { type: 'string', const: 'authenticated', required: true },
+              storedSource: { type: 'string', required: true },
+              user: userValueSchema(),
+              orgs: orgListValueSchema(),
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              status: { type: 'string', const: 'access_denied', required: true },
+              loginSessionId: { type: 'string', required: true },
+              message: { type: 'string', required: true },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              status: { type: 'string', const: 'expired_token', required: true },
+              loginSessionId: { type: 'string', required: true },
+              message: { type: 'string', required: true },
+            },
+          },
+        ],
+      },
+      render(_args, value) {
+        return renderLoginPoll(value as LoginPollResult, config.maxRenderTextChars);
+      },
+    },
+    async execute(args, exec) {
+      return safely(() => service.pollLogin(ctx, args.loginSessionId, exec.signal));
+    },
+  });
+
+  const logoutTool = defineTool({
+    name: 'omnara_logout',
+    description:
+      'Remove the Omnara credential stored on this host and discard pending sign-ins. Does not revoke tokens already minted.',
+    parameters: {},
+    timeoutMs: LOGOUT_TIMEOUT_MS,
+    isConcurrencySafe: () => false,
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          status: { type: 'string', const: 'logged_out', required: true },
+          credentialRefName: { type: 'string', required: true },
+          pendingLoginsCleared: { type: 'integer', required: true },
+          revokedRemotely: { type: 'boolean', const: false, required: true },
+          note: { type: 'string', required: true },
+        },
+      },
+      render(_args, value) {
+        return renderLogout(value as LogoutResult, config.maxRenderTextChars);
+      },
+    },
+    async execute(_args, exec) {
+      return safely(() => service.logout(ctx, exec.signal));
+    },
+  });
+
+  const disposers = [
+    ctx.tools.register(statusTool),
+    ctx.tools.register(startTool),
+    ctx.tools.register(pollTool),
+    ctx.tools.register(logoutTool),
+  ];
+  return () => {
+    for (const dispose of disposers.reverse()) dispose();
+  };
+}

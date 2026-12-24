@@ -1,0 +1,805 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DeviceAuthError } from '@omnara/sdk';
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
+import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials';
+import { Config } from '../src/config.js';
+import type { Config as ConfigType } from '../src/config.js';
+import { clearEphemeralSecrets } from '../src/redact.js';
+import { OmnaraService } from '../src/service.js';
+import type { AuthFlowDeps } from '../src/auth.js';
+import { registerAuthTools } from '../src/tools/auth.js';
+
+const PAT = 'omnara_pat_v1_AbCdEf1234567890_-~+=';
+const USER_ID = 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const ORG_ID = 'org_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const USER_BODY = {
+  user: { id: USER_ID, email: 'user@example.test', display_name: 'Test User' },
+  orgs: [{ id: ORG_ID, name: 'Test Org', role: 'owner', created_at: '2026-01-01T00:00:00Z' }],
+};
+const DEVICE_CODE = 'device_code_tools_secret';
+const MASKED = 'omnara_pat_v1_masked_preview_sentinel';
+
+type FetchInput = Parameters<typeof fetch>[0];
+type FetchInit = Parameters<typeof fetch>[1];
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function createFakeCredentials(
+  options: { stored?: { value: string; source: string }; writable?: boolean } = {},
+) {
+  let stored = options.stored;
+  const writable = options.writable ?? true;
+  const describe = vi.fn(async (_ref: CredentialRef): Promise<CredentialInfo> => ({
+    configured: stored !== undefined,
+    ...(stored ? { source: stored.source } : {}),
+    writable,
+    masked: MASKED,
+  }));
+  const resolve = vi.fn(
+    async (_ref: CredentialRef): Promise<ResolvedCredential | undefined> =>
+      stored ? { ...stored } : undefined,
+  );
+  const set = vi.fn(async (_ref: CredentialRef, value: string): Promise<void> => {
+    if (!writable) throw new Error('credential store is read-only');
+    stored = { value, source: 'file' };
+  });
+  const unset = vi.fn(async (_ref: CredentialRef): Promise<void> => {
+    stored = undefined;
+  });
+  return {
+    ctx: { credentials: { resolve, describe, set, unset } },
+    spies: { resolve, describe, set, unset },
+    setStored: (next: { value: string; source: string } | undefined) => {
+      stored = next;
+    },
+  };
+}
+
+function createRecordingFetch(handler: (request: Request) => Response | Promise<Response>) {
+  const requests: Request[] = [];
+  const spy = vi.fn(async (input: FetchInput, init?: FetchInit) => {
+    const request =
+      input instanceof Request
+        ? new Request(input.url, {
+            method: input.method,
+            headers: input.headers,
+            signal: init?.signal ?? input.signal,
+          })
+        : new Request(input, init);
+    requests.push(request);
+    return handler(request);
+  });
+  return { fetchImpl: spy as unknown as typeof fetch, spy, requests };
+}
+
+function createHarness(
+  options: {
+    config?: ConfigType;
+    stored?: { value: string; source: string };
+    writable?: boolean;
+    deps?: AuthFlowDeps;
+  } = {},
+) {
+  const config = options.config ?? Config({});
+  const fake = createFakeCredentials({ stored: options.stored, writable: options.writable });
+  const tools: ToolDefinition[] = [];
+  const disposers: Array<ReturnType<typeof vi.fn>> = [];
+  const register = vi.fn((tool: ToolDefinition) => {
+    const dispose = vi.fn();
+    tools.push(tool);
+    disposers.push(dispose);
+    return dispose;
+  });
+  const ctx = { credentials: fake.ctx.credentials, tools: { register } };
+  const service = new OmnaraService(config, options.deps);
+  const dispose = registerAuthTools(ctx as never, config, service);
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  return { config, fake, tools, byName, register, disposers, ctx, service, dispose };
+}
+
+function execFor(signal = new AbortController().signal): never {
+  return { signal } as never;
+}
+
+function validateOutput(tool: ToolDefinition, value: unknown): void {
+  expect(validateJsonSchemaValue(tool.output.schema, value)).toEqual([]);
+}
+
+function renderText(
+  tool: ToolDefinition,
+  args: unknown,
+  value: unknown,
+  maxChars: number,
+): string {
+  const blocks = tool.output.render(args, value as never);
+  expect(Array.isArray(blocks)).toBe(true);
+  expect(blocks.length).toBeGreaterThan(0);
+  let text = '';
+  for (const block of blocks) {
+    expect(block.type).toBe('text');
+    if (block.type === 'text') {
+      expect(block.text.length).toBeLessThanOrEqual(maxChars);
+      text += block.text;
+    }
+  }
+  return text;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  clearEphemeralSecrets();
+});
+
+describe('registerAuthTools', () => {
+  it('registers the four Batch 1 auth tools with concurrency and timeout metadata', () => {
+    const config = Config({ maxPollWaitMs: 1_000 });
+    const harness = createHarness({ config });
+
+    expect(harness.register).toHaveBeenCalledTimes(4);
+    expect([...harness.byName.keys()].sort()).toEqual([
+      'omnara_auth_status',
+      'omnara_login_poll',
+      'omnara_login_start',
+      'omnara_logout',
+    ]);
+
+    const status = harness.byName.get('omnara_auth_status')!;
+    const start = harness.byName.get('omnara_login_start')!;
+    const poll = harness.byName.get('omnara_login_poll')!;
+    const logout = harness.byName.get('omnara_logout')!;
+
+    expect(status.isConcurrencySafe?.({})).toBe(true);
+    expect(start.isConcurrencySafe?.({})).toBe(false);
+    expect(poll.isConcurrencySafe?.({})).toBe(false);
+    expect(logout.isConcurrencySafe?.({})).toBe(false);
+
+    for (const tool of [status, start, poll, logout]) {
+      expect(tool.timeoutMs).toBeGreaterThan(0);
+      expect(Number.isFinite(tool.timeoutMs)).toBe(true);
+      expect(tool.description.length).toBeGreaterThan(20);
+      for (const implementationWord of [
+        'ctx.',
+        'sdk.',
+        'startDeviceAuth',
+        'pollDeviceAuthToken',
+        'createOmnaraClient',
+        'getCurrentUser',
+      ]) {
+        expect(tool.description, `${tool.name} description`).not.toContain(implementationWord);
+      }
+    }
+    expect(status.timeoutMs).toBe(15_000);
+    expect(start.timeoutMs).toBe(20_000);
+    expect(logout.timeoutMs).toBe(15_000);
+    expect(poll.timeoutMs).toBeGreaterThanOrEqual(1_000);
+    expect(poll.timeoutMs).toBeLessThanOrEqual(1_000 + 5_000);
+
+    expect((poll.parameters as { required?: string[] }).required).toContain('loginSessionId');
+    const pollParam = (poll.parameters as { properties?: Record<string, { description?: string }> })
+      .properties?.loginSessionId;
+    expect(pollParam?.description).toMatch(/omnara_login_start/i);
+    expect(pollParam?.description).toMatch(/reuse.*same id/i);
+    expect(start.description).not.toMatch(/omnara_login_poll/i);
+    expect(poll.description).not.toMatch(/reuse|same id/i);
+
+    harness.dispose();
+    for (const dispose of harness.disposers) expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects missing required poll arguments through defineTool validation', async () => {
+    const harness = createHarness();
+    const poll = harness.byName.get('omnara_login_poll')!;
+    await expect(poll.execute({}, execFor())).rejects.toThrow(/invalid arguments/i);
+  });
+});
+
+describe('omnara_auth_status tool', () => {
+  it('renders unconfigured state without masked previews or API calls', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse(USER_BODY));
+    const harness = createHarness({ deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_auth_status')!;
+
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+
+    expect(result).toMatchObject({
+      configured: false,
+      authenticated: false,
+      reason: 'unconfigured',
+      credentialRefName: 'OMNARA_TOKEN',
+    });
+    expect(spy).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain(MASKED);
+    expect('masked' in (result as object)).toBe(false);
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toMatch(/not configured|no omnara credential/i);
+    expect(text).toContain('omnara_login_start');
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('reports a valid user, orgs, and metadata only', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() => jsonResponse(USER_BODY));
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_auth_status')!;
+
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+
+    expect(requests[0]?.headers.get('authorization')).toBe(`Bearer ${PAT}`);
+    expect(result).toMatchObject({
+      configured: true,
+      authenticated: true,
+      source: 'env',
+      writable: true,
+      principalKind: 'user',
+      user: { id: USER_ID, email: 'user@example.test', displayName: 'Test User' },
+      orgs: [{ id: ORG_ID, name: 'Test Org', role: 'owner' }],
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain(PAT);
+    expect(serialized).not.toContain(PAT.slice(0, 12));
+    expect(serialized).not.toContain(MASKED);
+    expect('masked' in (result as object)).toBe(false);
+
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toContain('user@example.test');
+    expect(text).toContain('Test Org');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('re-resolves the credential between auth status calls without caching the old token', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() => jsonResponse(USER_BODY));
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_auth_status')!;
+
+    await tool.execute({}, execFor());
+    harness.fake.setStored({ value: 'omnara_pat_v1_SecondTokenValue987', source: 'env' });
+    await tool.execute({}, execFor());
+
+    expect(requests.map((request) => request.headers.get('authorization'))).toEqual([
+      `Bearer ${PAT}`,
+      'Bearer omnara_pat_v1_SecondTokenValue987',
+    ]);
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports 403 org-key credentials as authenticated restricted principals', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ error: 'forbidden', error_description: 'org keys cannot access /me' }, 403),
+    );
+    const harness = createHarness({
+      stored: { value: 'omnara_org_v1_OrgKeySecretSentinel', source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_auth_status')!;
+
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+
+    expect(result).toMatchObject({
+      configured: true,
+      authenticated: true,
+      principalKind: 'org_key_or_restricted',
+      reason: 'restricted_principal',
+    });
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toMatch(/restricted|org.*key/i);
+    expect(text).not.toMatch(/not logged in|logged out/i);
+    expect(text).not.toContain('OrgKeySecretSentinel');
+    expect(JSON.stringify(result)).not.toContain('OrgKeySecretSentinel');
+  });
+
+  it('reports 401 credentials as expired or revoked without leaking the token', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ error: 'unauthorized', error_description: 'token rejected' }, 401),
+    );
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_auth_status')!;
+
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+
+    expect(result).toMatchObject({
+      configured: true,
+      authenticated: false,
+      reason: 'expired_or_revoked',
+    });
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toMatch(/401|expired|revoked/i);
+    expect(text).not.toContain(PAT);
+    expect(JSON.stringify(result)).not.toContain(PAT);
+  });
+
+  it('redacts bearer tokens echoed by upstream errors thrown from the tool', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse(
+        { error: 'invalid_request', error_description: `upstream echoed Bearer ${PAT}` },
+        400,
+      ),
+    );
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_auth_status')!;
+
+    let caught: unknown;
+    try {
+      await tool.execute({}, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    const message = (caught as Error).message;
+    expect(message).not.toContain(PAT);
+    expect(message).toContain('[REDACTED]');
+  });
+
+  it('redacts tokens echoed by upstream profile fields in result and rendered text', async () => {
+    const echoBody = {
+      user: { id: USER_ID, email: 'user@example.test', display_name: `Test ${PAT}` },
+      orgs: [
+        {
+          id: ORG_ID,
+          name: `Org ${PAT}`,
+          role: 'owner',
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+    };
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(echoBody));
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_auth_status')!;
+
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+
+    expect(JSON.stringify(result)).toContain('[REDACTED]');
+    expect(JSON.stringify(result)).not.toContain(PAT);
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+  });
+
+  it('redacts secrets passed directly to the render projection', () => {
+    const harness = createHarness();
+    const status = harness.byName.get('omnara_auth_status')!;
+    const poll = harness.byName.get('omnara_login_poll')!;
+
+    const statusValue = {
+      configured: true,
+      authenticated: true,
+      credentialRefName: 'OMNARA_TOKEN',
+      writable: true,
+      principalKind: 'user',
+      user: { id: USER_ID, email: 'user@example.test', displayName: `Test ${PAT}` },
+      orgs: [{ id: ORG_ID, name: `Org ${PAT}`, role: 'owner' }],
+    };
+    const statusText = renderText(status, {}, statusValue, harness.config.maxRenderTextChars);
+    expect(statusText).toContain('[REDACTED]');
+    expect(statusText).not.toContain(PAT);
+
+    const pollValue = {
+      status: 'authenticated',
+      storedSource: 'file',
+      user: { id: USER_ID, email: 'user@example.test', displayName: `Test ${PAT}` },
+      orgs: [{ id: ORG_ID, name: `Org ${PAT}`, role: 'owner' }],
+    };
+    const pollText = renderText(
+      poll,
+      { loginSessionId: 'login_x' },
+      pollValue,
+      harness.config.maxRenderTextChars,
+    );
+    expect(pollText).toContain('[REDACTED]');
+    expect(pollText).not.toContain(PAT);
+  });
+});
+
+describe('omnara_login_start tool', () => {
+  function startDeps(overrides: Partial<AuthFlowDeps> = {}): AuthFlowDeps {
+    return {
+      now: () => 1_700_000_000_000,
+      hostname: () => 'laptop',
+      startDeviceAuth: async (options) => ({
+        deviceCode: DEVICE_CODE,
+        userCode: 'ABCD-EFGH',
+        verificationUri: 'https://app.omnara.com/device',
+        verificationUriComplete: 'https://app.omnara.com/device?user_code=ABCD-EFGH',
+        expiresInSeconds: 600,
+        intervalSeconds: 5,
+        tokenEndpoint: 'https://app.omnara.com/oauth/token',
+        clientId: options.clientId,
+      }),
+      ...overrides,
+    };
+  }
+
+  it('returns verification details, renders both plain URLs and the code, and hides the device code', async () => {
+    const harness = createHarness({ deps: startDeps() });
+    const tool = harness.byName.get('omnara_login_start')!;
+
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+
+    expect(Object.keys(result as object).sort()).toEqual([
+      'expiresAt',
+      'expiresInSeconds',
+      'intervalSeconds',
+      'loginSessionId',
+      'userCode',
+      'verificationUri',
+      'verificationUriComplete',
+      'writable',
+    ]);
+    expect(result).toMatchObject({
+      userCode: 'ABCD-EFGH',
+      verificationUri: 'https://app.omnara.com/device',
+      verificationUriComplete: 'https://app.omnara.com/device?user_code=ABCD-EFGH',
+      expiresAt: new Date(1_700_000_000_000 + 600_000).toISOString(),
+      expiresInSeconds: 600,
+      intervalSeconds: 5,
+      writable: true,
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain(DEVICE_CODE);
+    expect('deviceCode' in (result as object)).toBe(false);
+
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toContain('ABCD-EFGH');
+    expect(text).toContain('https://app.omnara.com/device?user_code=ABCD-EFGH');
+    expect(text).toContain('https://app.omnara.com/device');
+    expect(text).toMatch(/revokePersonalAccessToken/);
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('surfaces a read-only credential warning in result and rendered text', async () => {
+    const harness = createHarness({ writable: false, deps: startDeps() });
+    const tool = harness.byName.get('omnara_login_start')!;
+
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+
+    expect(result).toMatchObject({ writable: false });
+    expect((result as { warning?: string }).warning).toMatch(/read-only/i);
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toMatch(/read-only/i);
+  });
+
+  it('caps rendered output at maxRenderTextChars with a truncation marker', async () => {
+    const config = Config({ maxRenderTextChars: 32 });
+    const harness = createHarness({ config, deps: startDeps() });
+    const tool = harness.byName.get('omnara_login_start')!;
+
+    const result = await tool.execute({}, execFor());
+    const text = renderText(tool, {}, result, 32);
+    expect(text.length).toBeLessThanOrEqual(32);
+    expect(text).toContain('[truncated]');
+  });
+});
+
+describe('omnara_login_poll tool', () => {
+  const now = 1_700_000_000_000;
+
+  function createPending(service: OmnaraService, loginSessionId = 'login_pending') {
+    const actualId = service.loginStore.add({
+      deviceCode: DEVICE_CODE,
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 600_000,
+    });
+    expect(actualId).toBeTruthy();
+    return actualId;
+  }
+
+  it('returns pending with a reusable session id when the caller signal is already aborted', async () => {
+    const harness = createHarness({ deps: { now: () => now, generateId: () => 'login_pending' } });
+    const tool = harness.byName.get('omnara_login_poll')!;
+    const loginSessionId = createPending(harness.service);
+    const aborted = new AbortController();
+    aborted.abort();
+
+    const result = await tool.execute(
+      { loginSessionId },
+      execFor(aborted.signal),
+    );
+    validateOutput(tool, result);
+
+    expect(result).toEqual({
+      status: 'pending',
+      loginSessionId,
+      nextPollAfterSeconds: 5,
+      expiresAt: new Date(now + 600_000).toISOString(),
+    });
+    const text = renderText(tool, { loginSessionId }, result, harness.config.maxRenderTextChars);
+    expect(text).toMatch(/pending/i);
+    expect(text).toContain(loginSessionId);
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(harness.service.loginStore.get(loginSessionId)?.deviceCode).toBe(DEVICE_CODE);
+  });
+
+  it('returns authenticated without the token and renders the signed-in user', async () => {
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(USER_BODY));
+    const deps: AuthFlowDeps = {
+      now: () => now,
+      generateId: () => 'login_ok',
+      fetch: fetchImpl,
+      pollDeviceAuthToken: async () => PAT,
+    };
+    const harness = createHarness({ deps });
+    const tool = harness.byName.get('omnara_login_poll')!;
+    const loginSessionId = createPending(harness.service);
+
+    const result = await tool.execute({ loginSessionId }, execFor());
+    validateOutput(tool, result);
+
+    expect(Object.keys(result as object).sort()).toEqual([
+      'orgs',
+      'status',
+      'storedSource',
+      'user',
+    ]);
+    expect(result).toMatchObject({
+      status: 'authenticated',
+      storedSource: 'file',
+      user: { id: USER_ID, email: 'user@example.test', displayName: 'Test User' },
+      orgs: [{ id: ORG_ID, name: 'Test Org', role: 'owner' }],
+    });
+    expect(harness.fake.spies.set).toHaveBeenCalledTimes(1);
+    expect(harness.fake.spies.set.mock.calls[0]?.[1]).toBe(PAT);
+    expect(JSON.stringify(result)).not.toContain(PAT);
+    expect(JSON.stringify(result)).not.toContain(DEVICE_CODE);
+
+    const text = renderText(tool, { loginSessionId }, result, harness.config.maxRenderTextChars);
+    expect(text).toMatch(/signed in|complete/i);
+    expect(text).toContain('user@example.test');
+    expect(text).toContain('Test Org');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(DEVICE_CODE);
+  });
+
+  it('redacts tokens echoed by profile data in login poll results and rendered text', async () => {
+    const echoBody = {
+      user: { id: USER_ID, email: 'user@example.test', display_name: `Test ${PAT}` },
+      orgs: [
+        {
+          id: ORG_ID,
+          name: `Org ${PAT}`,
+          role: 'owner',
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+    };
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(echoBody));
+    const deps: AuthFlowDeps = {
+      now: () => now,
+      generateId: () => 'login_echo',
+      fetch: fetchImpl,
+      pollDeviceAuthToken: async () => PAT,
+    };
+    const harness = createHarness({ deps });
+    const tool = harness.byName.get('omnara_login_poll')!;
+    const loginSessionId = createPending(harness.service);
+
+    const result = await tool.execute({ loginSessionId }, execFor());
+    validateOutput(tool, result);
+
+    expect(JSON.stringify(result)).toContain('[REDACTED]');
+    expect(JSON.stringify(result)).not.toContain(PAT);
+    const text = renderText(tool, { loginSessionId }, result, harness.config.maxRenderTextChars);
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+  });
+
+  it.each(['access_denied', 'expired_token'] as const)(
+    'renders terminal %s outcomes and clears pending state',
+    async (code) => {
+      const deps: AuthFlowDeps = {
+        now: () => now,
+        generateId: () => 'login_terminal',
+        pollDeviceAuthToken: async () => {
+          throw new DeviceAuthError(code);
+        },
+      };
+      const harness = createHarness({ deps });
+      const tool = harness.byName.get('omnara_login_poll')!;
+      const loginSessionId = createPending(harness.service);
+
+      const result = await tool.execute({ loginSessionId }, execFor());
+      validateOutput(tool, result);
+
+      expect(result).toMatchObject({ status: code, loginSessionId });
+      expect(harness.service.loginStore.get(loginSessionId)).toBeUndefined();
+      const text = renderText(tool, { loginSessionId }, result, harness.config.maxRenderTextChars);
+      expect(text).toMatch(code === 'access_denied' ? /denied/i : /expired/i);
+      expect(text).not.toContain(DEVICE_CODE);
+      expect(text).not.toContain(PAT);
+    },
+  );
+
+  it('redacts errors thrown by the poll flow', async () => {
+    const deps: AuthFlowDeps = {
+      now: () => now,
+      generateId: () => 'login_error',
+      pollDeviceAuthToken: async () => {
+        throw new Error(`upstream rejected Authorization: Bearer ${PAT}`);
+      },
+    };
+    const harness = createHarness({ deps });
+    const tool = harness.byName.get('omnara_login_poll')!;
+    const loginSessionId = createPending(harness.service);
+
+    let caught: unknown;
+    try {
+      await tool.execute({ loginSessionId }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).not.toContain(PAT);
+    expect((caught as Error).message).toContain('[REDACTED]');
+  });
+});
+
+describe('omnara_logout tool', () => {
+  it('unsets the credential, clears pending logins, and renders the revocation note', async () => {
+    const now = 1_700_000_000_000;
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { now: () => now, generateId: () => 'login_logout' },
+    });
+    const tool = harness.byName.get('omnara_logout')!;
+    harness.service.loginStore.add({
+      deviceCode: DEVICE_CODE,
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 60_000,
+    });
+
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+
+    expect(Object.keys(result as object).sort()).toEqual([
+      'credentialRefName',
+      'note',
+      'pendingLoginsCleared',
+      'revokedRemotely',
+      'status',
+    ]);
+    expect(result).toMatchObject({
+      status: 'logged_out',
+      credentialRefName: 'OMNARA_TOKEN',
+      pendingLoginsCleared: 1,
+      revokedRemotely: false,
+    });
+    expect(harness.fake.spies.unset).toHaveBeenCalledTimes(1);
+    expect(harness.service.loginStore.size).toBe(0);
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toContain('dashboard');
+    expect(text).toContain('revokePersonalAccessToken');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('rejects a pre-aborted logout execution without unsetting', async () => {
+    const harness = createHarness({ stored: { value: PAT, source: 'env' } });
+    const tool = harness.byName.get('omnara_logout')!;
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(tool.execute({}, execFor(controller.signal))).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(harness.fake.spies.unset).not.toHaveBeenCalled();
+  });
+});
+
+describe('auth tool output schemas are strict', () => {
+  it('rejects unexpected extra fields on every auth tool output', () => {
+    const harness = createHarness();
+    const status = harness.byName.get('omnara_auth_status')!;
+    const start = harness.byName.get('omnara_login_start')!;
+    const poll = harness.byName.get('omnara_login_poll')!;
+    const logout = harness.byName.get('omnara_logout')!;
+
+    expect(
+      validateJsonSchemaValue(status.output.schema, {
+        configured: false,
+        authenticated: false,
+        credentialRefName: 'OMNARA_TOKEN',
+        writable: true,
+        reason: 'unconfigured',
+        masked: 'masked-preview-must-not-validate',
+      }).length,
+    ).toBeGreaterThan(0);
+
+    expect(
+      validateJsonSchemaValue(start.output.schema, {
+        loginSessionId: 'login_x',
+        userCode: 'ABCD-EFGH',
+        verificationUri: 'https://app.omnara.com/device',
+        verificationUriComplete: 'https://app.omnara.com/device?user_code=ABCD-EFGH',
+        expiresAt: '2026-01-01T00:00:00.000Z',
+        expiresInSeconds: 600,
+        intervalSeconds: 5,
+        writable: true,
+        deviceCode: 'device-code-must-not-validate',
+      }).length,
+    ).toBeGreaterThan(0);
+
+    const pending = {
+      status: 'pending',
+      loginSessionId: 'login_x',
+      nextPollAfterSeconds: 5,
+      expiresAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(validateJsonSchemaValue(poll.output.schema, pending)).toEqual([]);
+    expect(
+      validateJsonSchemaValue(poll.output.schema, { ...pending, deviceCode: 'secret' }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(poll.output.schema, { ...pending, token: PAT }).length,
+    ).toBeGreaterThan(0);
+
+    const authenticated = { status: 'authenticated', storedSource: 'file' };
+    expect(validateJsonSchemaValue(poll.output.schema, authenticated)).toEqual([]);
+    expect(
+      validateJsonSchemaValue(poll.output.schema, { ...authenticated, token: PAT }).length,
+    ).toBeGreaterThan(0);
+
+    const loggedOut = {
+      status: 'logged_out',
+      credentialRefName: 'OMNARA_TOKEN',
+      pendingLoginsCleared: 0,
+      revokedRemotely: false,
+      note: 'done',
+    };
+    expect(validateJsonSchemaValue(logout.output.schema, loggedOut)).toEqual([]);
+    expect(
+      validateJsonSchemaValue(logout.output.schema, { ...loggedOut, token: PAT }).length,
+    ).toBeGreaterThan(0);
+  });
+});
+
+describe('OmnaraService disposal', () => {
+  it('clears pending logins and unregisters device codes on dispose', () => {
+    const service = new OmnaraService(Config({}), {
+      now: () => 1_700_000_000_000,
+      generateId: () => 'login_dispose',
+    });
+    service.loginStore.add({
+      deviceCode: DEVICE_CODE,
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: 1_700_000_060_000,
+    });
+    expect(service.loginStore.size).toBe(1);
+    service.dispose();
+    expect(service.loginStore.size).toBe(0);
+  });
+});

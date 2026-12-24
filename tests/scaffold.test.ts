@@ -354,6 +354,59 @@ describe('batch 0 dsh-doc metadata and artwork', () => {
   });
 });
 
+
+function createApplyFakeContext() {
+  const registeredTools: Array<{ name: string; description: string }> = [];
+  const toolDisposers: Array<ReturnType<typeof vi.fn>> = [];
+  const register = vi.fn((tool: { name: string; description: string }) => {
+    const dispose = vi.fn();
+    registeredTools.push(tool);
+    toolDisposers.push(dispose);
+    return dispose;
+  });
+  const onDisposer = vi.fn(() => true);
+  const on = vi.fn((_event: string, _listener: unknown) => onDisposer);
+  let cleanup: (() => unknown) | undefined;
+  const effect = vi.fn((fn: () => (() => unknown) | void) => {
+    const disposer = fn();
+    cleanup = typeof disposer === 'function' ? disposer : undefined;
+    return async () => {
+      await cleanup?.();
+    };
+  });
+  const provide = vi.fn((_name: string, _value: unknown) => vi.fn());
+  const credentials = {
+    resolve: vi.fn(),
+    describe: vi.fn(),
+    set: vi.fn(),
+    unset: vi.fn(),
+  };
+  const ctx = {
+    on,
+    once: vi.fn(),
+    emit: vi.fn(),
+    effect,
+    plugin: vi.fn(),
+    provide,
+    tools: { register },
+    credentials,
+    server: { listen: vi.fn() },
+    http: { createServer: vi.fn() },
+  };
+  return {
+    ctx,
+    register,
+    registeredTools,
+    on,
+    onDisposer,
+    effect,
+    provide,
+    credentials,
+    toolDisposers,
+    cleanup: () => cleanup?.(),
+  };
+}
+
 describe('batch 0 config schema', () => {
   it('pins every spec 5.1 default', async () => {
     const { Config } = await import('../src/config.js');
@@ -451,7 +504,9 @@ describe('batch 0 config schema', () => {
     });
     expect(local.apiBaseUrl).toBe('http://127.0.0.1:4010/v1');
     expect(local.issuerUrl).toBe('http://localhost:4011');
-    expect(apply({} as never, local)).toBeUndefined();
+    const fake = createApplyFakeContext();
+    expect(apply(fake.ctx as never, local)).toBeUndefined();
+    expect(fake.register).toHaveBeenCalledTimes(4);
   });
 });
 
@@ -516,27 +571,15 @@ describe('batch 0 iOS R1 constraints', () => {
     expect(Object.keys(mod).sort()).toEqual(['Config', 'apply', 'inject', 'name']);
   });
 
-  it('applies cleanly with no listeners, timers, streams, or registrations', async () => {
+  it('applies cleanly with Batch 1 registrations and zero listeners, timers, or streams', async () => {
     const { apply, name, inject, Config } = await import('../src/index.js');
     expect(name).toBe('dsh-omnara');
     expect(inject).toEqual(['tools', 'credentials']);
     expect(typeof apply).toBe('function');
     expect(Config).toBeDefined();
 
-    const register = vi.fn();
-    const ctx = {
-      on: vi.fn(),
-      once: vi.fn(),
-      emit: vi.fn(),
-      effect: vi.fn(),
-      plugin: vi.fn(),
-      provide: vi.fn(),
-      tools: { register },
-      credentials: { resolve: vi.fn(), describe: vi.fn(), set: vi.fn(), unset: vi.fn() },
-      server: { listen: vi.fn() },
-      http: { createServer: vi.fn() },
-    };
-
+    const fake = createApplyFakeContext();
+    const ctx = fake.ctx;
     const config = Config({});
     const timerAndNetworkSpies = [
       vi.spyOn(globalThis, 'setTimeout'),
@@ -553,15 +596,60 @@ describe('batch 0 iOS R1 constraints', () => {
 
       expect(result).toBeUndefined();
       for (const spy of timerAndNetworkSpies) expect(spy).not.toHaveBeenCalled();
-      expect(register).not.toHaveBeenCalled();
-      expect(ctx.on).not.toHaveBeenCalled();
+
+      expect(fake.register).toHaveBeenCalledTimes(4);
+      expect(fake.registeredTools.map((tool) => tool.name).sort()).toEqual([
+        'omnara_auth_status',
+        'omnara_login_poll',
+        'omnara_login_start',
+        'omnara_logout',
+      ]);
+      expect(fake.on).toHaveBeenCalledTimes(1);
+      expect(fake.on.mock.calls[0]?.[0]).toBe('tools/pre-execute');
+      expect(typeof fake.on.mock.calls[0]?.[1]).toBe('function');
       expect(ctx.once).not.toHaveBeenCalled();
       expect(ctx.emit).not.toHaveBeenCalled();
-      expect(ctx.effect).not.toHaveBeenCalled();
+      expect(fake.effect).toHaveBeenCalledTimes(1);
       expect(ctx.plugin).not.toHaveBeenCalled();
-      expect(ctx.provide).not.toHaveBeenCalled();
+      expect(fake.provide).toHaveBeenCalledTimes(1);
+      expect(fake.provide.mock.calls[0]?.[0]).toBe('omnara');
+      const service = fake.provide.mock.calls[0]?.[1] as {
+        dispose: () => void;
+        loginStore: {
+          add: (input: {
+            deviceCode: string;
+            tokenEndpoint: string;
+            clientId: string;
+            intervalSeconds: number;
+            expiresAt: number;
+          }) => string;
+          size: number;
+        };
+      };
+      expect(typeof service?.dispose).toBe('function');
+      expect(service.loginStore.size).toBe(0);
+      service.loginStore.add({
+        deviceCode: 'device_code_apply_dispose',
+        tokenEndpoint: 'https://app.omnara.com/oauth/token',
+        clientId: 'omnara-cli',
+        intervalSeconds: 5,
+        expiresAt: Date.now() + 60_000,
+      });
+      expect(service.loginStore.size).toBe(1);
+
+      expect(fake.credentials.resolve).not.toHaveBeenCalled();
+      expect(fake.credentials.describe).not.toHaveBeenCalled();
+      expect(fake.credentials.set).not.toHaveBeenCalled();
+      expect(fake.credentials.unset).not.toHaveBeenCalled();
       expect(ctx.server.listen).not.toHaveBeenCalled();
       expect(ctx.http.createServer).not.toHaveBeenCalled();
+      expect(processListeners()).toEqual(listenersBefore);
+
+      fake.cleanup();
+      for (const dispose of fake.toolDisposers) expect(dispose).toHaveBeenCalledTimes(1);
+      expect(fake.onDisposer).toHaveBeenCalledTimes(1);
+      expect(service.loginStore.size).toBe(0);
+      for (const spy of timerAndNetworkSpies) expect(spy).not.toHaveBeenCalled();
       expect(processListeners()).toEqual(listenersBefore);
     } finally {
       for (const spy of timerAndNetworkSpies) spy.mockRestore();
