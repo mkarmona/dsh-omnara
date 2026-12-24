@@ -1,0 +1,175 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { PreToolDecision } from '@deepseek-ai/dsh-tools';
+import { Config } from '../src/config.js';
+import type { PermissionMode } from '../src/config.js';
+import { classifyPermission, registerPermissionGate } from '../src/permissions.js';
+
+interface GateExec {
+  name: string;
+  arguments: unknown;
+  signal: AbortSignal;
+}
+
+type GateListener = (exec: GateExec, next: () => Promise<PreToolDecision>) => Promise<PreToolDecision>;
+
+function setupGate(mode: PermissionMode, toolsConfig = Config({ permissionMode: mode })) {
+  const off = vi.fn(() => true);
+  const on = vi.fn((_event: string, _listener: GateListener) => off);
+  const dispose = registerPermissionGate({ on } as never, toolsConfig);
+  expect(on).toHaveBeenCalledTimes(1);
+  expect(on.mock.calls[0]?.[0]).toBe('tools/pre-execute');
+  const listener = on.mock.calls[0]?.[1] as GateListener;
+  const next = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+  const exec = (name: string, args: unknown = {}, signal = new AbortController().signal): GateExec => ({
+    name,
+    arguments: args,
+    signal,
+  });
+  return { on, off, dispose, listener, next, exec };
+}
+
+const READ_ONLY_NAMES: Array<[string, Record<string, unknown>]> = [
+  ['omnara_auth_status', {}],
+  ['omnara_list_projects', {}],
+  ['omnara_list_resources', {}],
+  ['omnara_list_agents', {}],
+  ['omnara_get_agent', { agentId: 'agt_123' }],
+  ['omnara_read_timeline', { agentId: 'agt_123' }],
+  ['omnara_watch_agent', { action: 'status' }],
+  ['omnara_wait_for_update', { agentId: 'agt_123' }],
+  ['omnara_interactions', { action: 'list' }],
+  ['omnara_artifact', { action: 'get' }],
+  ['omnara_artifact', { action: 'read' }],
+];
+
+const MUTATING_NAMES: Array<[string, Record<string, unknown>]> = [
+  ['omnara_login_start', {}],
+  ['omnara_login_poll', { loginSessionId: 'login_123' }],
+  ['omnara_logout', {}],
+  ['omnara_launch_agent', { projectId: 'proj_123' }],
+  ['omnara_send_message', { agentId: 'agt_123' }],
+  ['omnara_cancel_agent', { agentId: 'agt_123' }],
+  ['omnara_archive_agent', { agentId: 'agt_123' }],
+  ['omnara_interactions', { action: 'resolve' }],
+  ['omnara_watch_agent', { action: 'start', agentId: 'agt_123' }],
+  ['omnara_watch_agent', { action: 'stop', agentId: 'agt_123' }],
+];
+
+describe('classifyPermission', () => {
+  it('allows every tool in allow-all mode', () => {
+    for (const [name, args] of [...READ_ONLY_NAMES, ...MUTATING_NAMES]) {
+      expect(classifyPermission(name, args, 'allow-all')).toBe('allow');
+    }
+    expect(classifyPermission('omnara_interactions', {}, 'allow-all')).toBe('allow');
+    expect(classifyPermission('omnara_unknown_future_tool', {}, 'allow-all')).toBe('allow');
+  });
+
+  it('asks for every omnara tool in ask-all mode', () => {
+    for (const [name, args] of [...READ_ONLY_NAMES, ...MUTATING_NAMES]) {
+      expect(classifyPermission(name, args, 'ask-all')).toBe('ask');
+    }
+    expect(classifyPermission('omnara_auth_status', {}, 'ask-all')).toBe('ask');
+    expect(classifyPermission('omnara_watch_agent', { action: 'status' }, 'ask-all')).toBe('ask');
+    expect(classifyPermission('omnara_interactions', { action: 'list' }, 'ask-all')).toBe('ask');
+  });
+
+  it('allows read-only tools and asks for mutating/auth tools in ask-mutating mode', () => {
+    for (const [name, args] of READ_ONLY_NAMES) {
+      expect(classifyPermission(name, args, 'ask-mutating')).toBe('allow');
+    }
+    for (const [name, args] of MUTATING_NAMES) {
+      expect(classifyPermission(name, args, 'ask-mutating')).toBe('ask');
+    }
+  });
+
+  it('fails closed for unknown omnara tools and missing/invalid actions', () => {
+    expect(classifyPermission('omnara_future_tool', {}, 'ask-mutating')).toBe('ask');
+    expect(classifyPermission('omnara_interactions', {}, 'ask-mutating')).toBe('ask');
+    expect(classifyPermission('omnara_interactions', { action: 'bogus' }, 'ask-mutating')).toBe('ask');
+    expect(classifyPermission('omnara_artifact', {}, 'ask-mutating')).toBe('ask');
+    expect(classifyPermission('omnara_artifact', { action: 'delete' }, 'ask-mutating')).toBe('ask');
+    expect(classifyPermission('omnara_watch_agent', {}, 'ask-mutating')).toBe('ask');
+    expect(classifyPermission('omnara_watch_agent', { action: 'bogus' }, 'ask-mutating')).toBe('ask');
+  });
+
+  it('does not classify non-omnara tools as Omnara mutations', () => {
+    expect(classifyPermission('bash', { command: 'ls' }, 'ask-mutating')).toBe('allow');
+    expect(classifyPermission('read_file', {}, 'ask-all')).toBe('allow');
+  });
+});
+
+describe('registerPermissionGate', () => {
+  it('registers a tools/pre-execute waterfall listener and returns a disposer', () => {
+    const { off, dispose } = setupGate('ask-mutating');
+    expect(typeof dispose).toBe('function');
+    dispose();
+    expect(off).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<PermissionMode>(['ask-mutating', 'ask-all', 'allow-all'])(
+    'passes non-omnara tools through next() untouched in %s mode',
+    async (mode) => {
+      const { listener, next, exec } = setupGate(mode);
+      const customDecision: PreToolDecision = { kind: 'allow' };
+      const customNext = vi.fn(async () => customDecision);
+
+      const result = await listener(exec('bash', { command: 'echo hi' }), customNext);
+
+      expect(customNext).toHaveBeenCalledTimes(1);
+      expect(result).toBe(customDecision);
+      expect(next).not.toHaveBeenCalled();
+    },
+  );
+
+  it('delegates allowed Omnara tools to next() in ask-mutating mode', async () => {
+    const { listener, next, exec } = setupGate('ask-mutating');
+    for (const [name, args] of READ_ONLY_NAMES) {
+      const customNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+      const result = await listener(exec(name, args), customNext);
+      expect(customNext, name).toHaveBeenCalledTimes(1);
+      expect(result, name).toEqual({ kind: 'allow' });
+    }
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('asks for mutating auth tools without leaking raw arguments', async () => {
+    const { listener, next, exec } = setupGate('ask-mutating');
+    const result = await listener(
+      exec('omnara_login_start', { secretLookingArg: 'ShouldNotAppearInPrompt' }),
+      next,
+    );
+
+    expect(next).not.toHaveBeenCalled();
+    expect(result.kind).toBe('ask');
+    if (result.kind === 'ask') {
+      expect(result.reason).toContain('omnara_login_start');
+      expect(result.reason).not.toContain('ShouldNotAppearInPrompt');
+      expect(result.displayReason?.en).toMatch(/omnara_login_start/i);
+      expect(result.displayReason?.en).not.toContain('ShouldNotAppearInPrompt');
+    }
+  });
+
+  it('asks for read-only tools in ask-all mode', async () => {
+    const { listener, next, exec } = setupGate('ask-all');
+    const result = await listener(exec('omnara_auth_status'), next);
+    expect(result.kind).toBe('ask');
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('allows mutating tools in allow-all mode via next()', async () => {
+    const { listener, exec } = setupGate('allow-all');
+    const customNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+    const result = await listener(exec('omnara_logout'), customNext);
+    expect(customNext).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ kind: 'allow' });
+  });
+
+  it('cancels promptly when the execution signal is already aborted', async () => {
+    const { listener, next, exec } = setupGate('ask-mutating');
+    const aborted = new AbortController();
+    aborted.abort();
+    const result = await listener(exec('omnara_login_start', {}, aborted.signal), next);
+    expect(result).toEqual({ kind: 'cancel' });
+    expect(next).not.toHaveBeenCalled();
+  });
+});
