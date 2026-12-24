@@ -1,0 +1,4 @@
+# Insert the dsh-omnara plugin row into a dsh profile's plugin composition.
+- insert:
+    - id: dsh-omnara
+      name: dsh-omnara
