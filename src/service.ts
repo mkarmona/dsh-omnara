@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import type { Context } from '@deepseek-ai/cordis';
+import type { OmnaraClient } from '@omnara/sdk';
 import type { Config } from './config.js';
 import {
   DeviceLoginStore,
@@ -7,6 +9,7 @@ import {
   pollLoginFlow,
   startLoginFlow,
 } from './auth.js';
+import { resolveScopedClient } from './client.js';
 import type {
   AuthContext,
   AuthFlowDeps,
@@ -16,6 +19,11 @@ import type {
   LogoutResult,
 } from './auth.js';
 
+export interface OmnaraServiceDeps extends AuthFlowDeps {
+  /** Override generated per-call idempotency keys in tests. */
+  generateIdempotencyKey?: () => string;
+}
+
 /**
  * In-process Omnara service mounted as `ctx.omnara`. It owns the in-memory
  * pending-login store and delegates every operation to the auth flows so
@@ -24,9 +32,9 @@ import type {
 export class OmnaraService {
   readonly config: Config;
   readonly loginStore: DeviceLoginStore;
-  private readonly deps: AuthFlowDeps;
+  private readonly deps: OmnaraServiceDeps;
 
-  constructor(config: Config, deps: AuthFlowDeps = {}) {
+  constructor(config: Config, deps: OmnaraServiceDeps = {}) {
     this.config = config;
     const now = deps.now ?? Date.now;
     this.deps = { ...deps, now };
@@ -54,6 +62,19 @@ export class OmnaraService {
 
   logout(ctx: AuthContext, signal?: AbortSignal): Promise<LogoutResult> {
     return logoutFlow(ctx, this.config, this.loginStore, this.deps, signal);
+  }
+
+  /** Resolve the credential and build a fresh client for one tool call. */
+  async resolveClient(ctx: AuthContext): Promise<OmnaraClient> {
+    const options = this.deps.fetch !== undefined ? { fetch: this.deps.fetch } : {};
+    const { client } = await resolveScopedClient(ctx, this.config, options);
+    return client;
+  }
+
+  /** Generate a per-call idempotency key (never configured on the client). */
+  nextIdempotencyKey(): string {
+    if (this.deps.generateIdempotencyKey !== undefined) return this.deps.generateIdempotencyKey();
+    return `dsh-omnara-${randomUUID()}`;
   }
 
   dispose(): void {

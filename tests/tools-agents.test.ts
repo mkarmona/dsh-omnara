@@ -1,0 +1,1582 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
+import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials';
+import { Config } from '../src/config.js';
+import type { Config as ConfigType } from '../src/config.js';
+import { clearEphemeralSecrets } from '../src/redact.js';
+import { OmnaraService } from '../src/service.js';
+import { registerAgentTools } from '../src/tools/agents.js';
+
+const PAT = 'omnara_pat_v1_AbCdEf1234567890_-~+=';
+const PAT2 = 'omnara_pat_v1_SecondTokenValue987654321';
+const ORG_A = 'org_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const ORG_B = 'org_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const PROJ_A = 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const PROJ_B = 'proj_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const AGT_A = 'agt_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const AGT_SUB = 'agt_ssssssssssssssssssssssssss';
+const APRF_A = 'aprf_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const AIN_A = 'ain_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const EVT_A = 'evt_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const PRC_A = 'prc_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const AGT_X = 'agt_xxxxxxxxxxxxxxxxxxxxxxxxxx';
+const AGT_Y = 'agt_yyyyyyyyyyyyyyyyyyyyyyyyyy';
+const MCH_1 = 'mch_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const MCH_2 = 'mch_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const ACFG_A = 'acfg_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const MDL_A = 'mdl_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const MREV_A = 'mrev_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const CREATED = '2026-01-01T00:00:00.000Z';
+const UPDATED = '2026-01-02T00:00:00.000Z';
+const ARCHIVED = '2026-01-03T00:00:00.000Z';
+
+type FetchInput = Parameters<typeof fetch>[0];
+type FetchInit = Parameters<typeof fetch>[1];
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function createFakeCredentials(
+  options: { stored?: { value: string; source: string } } = {},
+) {
+  let stored = options.stored;
+  const describe = vi.fn(async (_ref: CredentialRef): Promise<CredentialInfo> => ({
+    configured: stored !== undefined,
+    ...(stored ? { source: stored.source } : {}),
+    writable: true,
+    masked: 'omnara_pat_v1_masked_preview_sentinel',
+  }));
+  const resolve = vi.fn(
+    async (_ref: CredentialRef): Promise<ResolvedCredential | undefined> =>
+      stored ? { ...stored } : undefined,
+  );
+  const set = vi.fn(async (_ref: CredentialRef, value: string): Promise<void> => {
+    stored = { value, source: 'file' };
+  });
+  const unset = vi.fn(async (_ref: CredentialRef): Promise<void> => {
+    stored = undefined;
+  });
+  return {
+    ctx: { credentials: { resolve, describe, set, unset } },
+    spies: { resolve, describe, set, unset },
+    setStored: (next: { value: string; source: string } | undefined) => {
+      stored = next;
+    },
+  };
+}
+
+function createRecordingFetch(handler: (request: Request) => Response | Promise<Response>) {
+  const requests: Request[] = [];
+  const spy = vi.fn(async (input: FetchInput, init?: FetchInit) => {
+    const request = input instanceof Request ? input.clone() : new Request(input, init);
+    requests.push(request);
+    return handler(request);
+  });
+  return { fetchImpl: spy as unknown as typeof fetch, spy, requests };
+}
+
+function createHarness(
+  options: {
+    config?: ConfigType;
+    stored?: { value: string; source: string };
+    deps?: NonNullable<ConstructorParameters<typeof OmnaraService>[1]>;
+  } = {},
+) {
+  const config = options.config ?? Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A });
+  const fake = createFakeCredentials({ stored: options.stored });
+  const tools: ToolDefinition[] = [];
+  const disposers: Array<ReturnType<typeof vi.fn>> = [];
+  const register = vi.fn((tool: ToolDefinition) => {
+    const dispose = vi.fn();
+    tools.push(tool);
+    disposers.push(dispose);
+    return dispose;
+  });
+  const ctx = { credentials: fake.ctx.credentials, tools: { register } };
+  const service = new OmnaraService(config, options.deps);
+  const dispose = registerAgentTools(ctx as never, config, service);
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  return { config, fake, tools, byName, register, disposers, ctx, service, dispose };
+}
+
+function execFor(signal = new AbortController().signal): never {
+  return { signal } as never;
+}
+
+function validateOutput(tool: ToolDefinition, value: unknown): void {
+  expect(validateJsonSchemaValue(tool.output.schema, value)).toEqual([]);
+}
+
+function renderText(tool: ToolDefinition, args: unknown, value: unknown, maxChars: number): string {
+  const blocks = tool.output.render(args, value as never);
+  expect(Array.isArray(blocks)).toBe(true);
+  expect(blocks.length).toBeGreaterThan(0);
+  let text = '';
+  for (const block of blocks) {
+    expect(block.type).toBe('text');
+    if (block.type === 'text') {
+      expect(block.text.length).toBeLessThanOrEqual(maxChars);
+      text += block.text;
+    }
+  }
+  return text;
+}
+
+function pathAndQuery(request: Request): { pathname: string; query: URLSearchParams } {
+  const url = new URL(request.url);
+  return { pathname: url.pathname, query: url.searchParams };
+}
+
+const AGENT = {
+  id: AGT_A,
+  org_id: ORG_A,
+  project_id: PROJ_A,
+  agent_profile_id: APRF_A,
+  state: 'active' as const,
+  name: 'Builder',
+  model: { provider_config: 'anthropic', name: 'claude-sonnet' },
+  activity: {
+    state: 'waiting_on_interaction' as const,
+    last_activity_at: UPDATED,
+    open_interactions: { question_count: 1, permission_request_count: 2 },
+    running_processes: { count: 1, process_ids: [PRC_A] },
+    working_subagents: { count: 2, agent_ids: [AGT_X, AGT_Y] },
+  },
+  created_at: CREATED,
+  updated_at: UPDATED,
+};
+
+const SUBAGENT_NODE = {
+  id: AGT_SUB,
+  project_id: PROJ_A,
+  agent_profile_id: APRF_A,
+  parent_agent_id: AGT_A,
+  subagent_key: 'worker',
+  name: 'Worker',
+  state: 'active' as const,
+  activity: {
+    state: 'running' as const,
+    last_activity_at: UPDATED,
+    open_interactions: { question_count: 0, permission_request_count: 0 },
+    running_processes: { count: 0, process_ids: [] },
+    working_subagents: { count: 0, agent_ids: [] },
+  },
+  has_subagents: false,
+  created_at: CREATED,
+  updated_at: UPDATED,
+};
+
+
+const AGENT_CONFIG_MODEL = {
+  provider_config: 'anthropic',
+  name: 'claude-sonnet',
+  provider_model_slug: 'claude-sonnet-4',
+  configured_model_id: MDL_A,
+  current_revision_id: MREV_A,
+  api_format: 'anthropic-messages',
+  api_variant: 'default',
+  context_window_tokens: 200000,
+  max_output_tokens: 8192,
+  default_cache_retention: 'short',
+  supports_tools: true,
+  supports_reasoning: true,
+  default_reasoning_effort: 'medium',
+  supported_reasoning_efforts: ['low', 'medium', 'high'],
+  input_modalities: ['text'],
+  output_modalities: ['text'],
+};
+
+const AGENT_CONFIG = {
+  id: ACFG_A,
+  org_id: ORG_A,
+  project_id: PROJ_A,
+  effective_definition_hash: 'sha256:abc',
+  model: AGENT_CONFIG_MODEL,
+  created_at: CREATED,
+  compiled_definition: {
+    instruction: 'Do the work',
+    model: { configured_model_id: MDL_A },
+  },
+};
+
+const AGENT_INPUT = {
+  id: AIN_A,
+  agent_id: AGT_A,
+  state: 'received' as const,
+  delivery_mode: 'queued' as const,
+  input_kind: 'content' as const,
+  queued_at: CREATED,
+  input_idempotency_key: 'server-echo',
+};
+
+const USAGE_REPORT = {
+  totals: {
+    model_calls: 3,
+    tokens: {
+      input_tokens_total: 100,
+      uncached_input_tokens: 80,
+      cache_read_input_tokens: 10,
+      cache_write_input_tokens: 10,
+      output_tokens_total: 50,
+      reasoning_output_tokens: 5,
+    },
+    cost: {
+      provider_reported_usd: '0.10',
+      model_calls_with_reported_cost: 2,
+      effective_usd: '0.12',
+      model_calls_with_effective_cost: 3,
+    },
+  },
+  by_model: [],
+};
+
+const VALID_ARGS: Record<string, unknown> = {
+  omnara_list_agents: {},
+  omnara_get_agent: { agentId: AGT_A },
+  omnara_launch_agent: { profile: APRF_A },
+  omnara_send_message: { agentId: AGT_A, message: 'hello' },
+  omnara_cancel_agent: { agentId: AGT_A },
+  omnara_archive_agent: { agentId: AGT_A },
+};
+
+afterEach(() => {
+  vi.useRealTimers();
+  clearEphemeralSecrets();
+});
+
+describe('registerAgentTools metadata', () => {
+  it('registers the six agent lifecycle tools with concurrency, timeouts, and bounded descriptions', () => {
+    const harness = createHarness();
+
+    expect(harness.register).toHaveBeenCalledTimes(6);
+    expect([...harness.byName.keys()].sort()).toEqual([
+      'omnara_archive_agent',
+      'omnara_cancel_agent',
+      'omnara_get_agent',
+      'omnara_launch_agent',
+      'omnara_list_agents',
+      'omnara_send_message',
+    ]);
+
+    expect(harness.byName.get('omnara_list_agents')!.isConcurrencySafe?.(VALID_ARGS.omnara_list_agents)).toBe(true);
+    expect(harness.byName.get('omnara_get_agent')!.isConcurrencySafe?.(VALID_ARGS.omnara_get_agent)).toBe(true);
+    for (const name of [
+      'omnara_launch_agent',
+      'omnara_send_message',
+      'omnara_cancel_agent',
+      'omnara_archive_agent',
+    ]) {
+      const tool = harness.byName.get(name)!;
+      expect(tool.isConcurrencySafe?.(VALID_ARGS[name]), `${name} must be exclusive`).toBe(false);
+      expect(tool.isConcurrencySafe?.({}), `${name} invalid args`).toBe(false);
+    }
+
+    for (const tool of harness.tools) {
+      expect(tool.timeoutMs).toBeGreaterThan(0);
+      expect(Number.isFinite(tool.timeoutMs)).toBe(true);
+      expect(tool.description.length).toBeGreaterThan(20);
+      for (const implementationWord of [
+        'ctx.',
+        'sdk.',
+        'listAgents',
+        'listAgentSubagents',
+        'getAgent',
+        'getAgentUsage',
+        'createAgent',
+        'createAgentInput',
+        'cancelAgent',
+        'cancelQueuedBacklogInput',
+        'archiveAgent',
+        'Idempotency-Key',
+      ]) {
+        expect(tool.description, `${tool.name} description`).not.toContain(implementationWord);
+      }
+      expect(tool.description, `${tool.name} description`).not.toMatch(/idempotency/i);
+      const properties = (tool.parameters as { properties?: Record<string, { description?: string }> })
+        .properties ?? {};
+      for (const [name, schema] of Object.entries(properties)) {
+        expect(typeof schema.description, `${tool.name}.${name} description`).toBe('string');
+        expect(schema.description?.length ?? 0).toBeGreaterThan(10);
+      }
+    }
+
+    const agentsProps = (harness.byName.get('omnara_list_agents')!.parameters as {
+      properties?: Record<string, { description?: string }>;
+    }).properties!;
+    expect(agentsProps.cursor?.description).toMatch(/nextCursor/i);
+    expect(agentsProps.limit?.description).toMatch(/1.*100/);
+    expect(agentsProps.parentAgentId?.description).toMatch(/subagent/i);
+
+    for (const name of ['omnara_launch_agent', 'omnara_send_message']) {
+      const props = (harness.byName.get(name)!.parameters as {
+        properties?: Record<string, { description?: string }>;
+      }).properties!;
+      expect(props.idempotencyKey?.description).toMatch(/same key|reuse/i);
+    }
+
+    harness.dispose();
+    for (const dispose of harness.disposers) expect(dispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('omnara_list_agents tool', () => {
+  it('overrides default org and project IDs, maps query filters, and passes pagination through', async () => {
+    const config = Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A });
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_B}/projects/${PROJ_B}/agents`);
+      expect(query.get('name')).toBe('Build*');
+      expect(query.get('agent_profile_id')).toBe(APRF_A);
+      expect(query.get('include_subagents')).toBe('true');
+      expect(query.get('include_archived')).toBe('true');
+      expect(query.get('activity_state')).toBe('idle');
+      expect(query.get('sort')).toBe('-updated_at');
+      expect(query.get('cursor')).toBe('cur_in');
+      expect(query.get('limit')).toBe('100');
+      return jsonResponse({ data: [AGENT], next_cursor: 'agents_next' });
+    });
+    const harness = createHarness({
+      config,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    const result = await tool.execute(
+      {
+        orgId: ORG_B,
+        projectId: PROJ_B,
+        name: 'Build*',
+        agentProfileId: APRF_A,
+        includeSubagents: true,
+        includeArchived: true,
+        activityState: 'idle',
+        sort: '-updated_at',
+        cursor: 'cur_in',
+        limit: 100,
+      },
+      execFor(),
+    );
+    validateOutput(tool, result);
+
+    expect(requests).toHaveLength(1);
+    expect(result).toEqual({
+      orgId: ORG_B,
+      projectId: PROJ_B,
+      scope: 'agents',
+      agents: [
+        {
+          id: AGT_A,
+          name: 'Builder',
+          state: 'active',
+          activityState: 'waiting_on_interaction',
+          lastActivityAt: UPDATED,
+          agentProfileId: APRF_A,
+          createdAt: CREATED,
+          updatedAt: UPDATED,
+        },
+      ],
+      nextCursor: 'agents_next',
+    });
+  });
+
+  it('uses configured default org and project IDs and omits absent query params', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents`);
+      expect(query.get('cursor')).toBeNull();
+      expect(query.get('limit')).toBeNull();
+      return jsonResponse({ data: [], next_cursor: null });
+    });
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      scope: 'agents',
+      agents: [],
+      nextCursor: null,
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('lists direct subagents when parentAgentId is set and rejects incompatible filters', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/subagents`);
+      expect(query.get('limit')).toBe('10');
+      expect(query.get('cursor')).toBe('sub_cursor');
+      return jsonResponse({ data: [SUBAGENT_NODE], next_cursor: null });
+    });
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    const result = await tool.execute(
+      { parentAgentId: AGT_A, cursor: 'sub_cursor', limit: 10 },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(result).toEqual({
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      scope: 'subagents',
+      agents: [
+        {
+          id: AGT_SUB,
+          name: 'Worker',
+          state: 'active',
+          activityState: 'running',
+          lastActivityAt: UPDATED,
+          parentAgentId: AGT_A,
+          agentProfileId: APRF_A,
+          subagentKey: 'worker',
+          hasSubagents: false,
+          createdAt: CREATED,
+          updatedAt: UPDATED,
+        },
+      ],
+      nextCursor: null,
+    });
+
+    await expect(
+      tool.execute({ parentAgentId: AGT_A, includeArchived: true }, execFor()),
+    ).rejects.toMatchObject({
+      name: 'OmnaraInvalidArgumentError',
+      code: 'omnara_invalid_argument',
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('rejects out-of-range page limits before any request', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    for (const limit of [0, 101]) {
+      await expect(tool.execute({ limit }, execFor())).rejects.toMatchObject({
+        name: 'OmnaraInvalidArgumentError',
+        code: 'omnara_invalid_argument',
+      });
+    }
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('normalizes and redacts API failures while preserving status and code', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ error: `upstream echoed Bearer ${PAT}`, code: 'forbidden' }, 403),
+    );
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    let caught: unknown;
+    try {
+      await tool.execute({}, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ name: 'OmnaraApiError', status: 403, code: 'forbidden' });
+    expect((caught as Error).message).toContain('[REDACTED]');
+    expect((caught as Error).message).not.toContain(PAT);
+  });
+
+  it('redacts agent names echoed from the API and bounds rendered text', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({
+        data: [{ ...AGENT, name: `Builder ${PAT}` }],
+        next_cursor: 'agents_next',
+      }),
+    );
+    const stored = { value: PAT, source: 'env' };
+    const harness = createHarness({ stored, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+    expect(JSON.stringify(result)).toContain('[REDACTED]');
+    expect(JSON.stringify(result)).not.toContain(PAT);
+
+    const tightTool = createHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxRenderTextChars: 80,
+      }),
+      stored,
+      deps: { fetch: fetchImpl },
+    }).byName.get('omnara_list_agents')!;
+    const truncated = renderText(tightTool, {}, result, 80);
+    expect(truncated.length).toBeLessThanOrEqual(80);
+    expect(truncated).toContain('[truncated]');
+    expect(truncated).not.toContain(PAT);
+
+    const full = renderText(tool, {}, result, 4_096);
+    expect(full).toContain('Builder');
+    expect(full).toContain(AGT_A);
+    expect(full).toContain('agents_next');
+    expect(full).not.toContain('|');
+
+    const raw = {
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      scope: 'agents',
+      agents: [
+        {
+          id: AGT_A,
+          name: `Leaked ${PAT}`,
+          state: 'active',
+          createdAt: CREATED,
+          updatedAt: UPDATED,
+        },
+      ],
+      nextCursor: null,
+    };
+    const rawText = renderText(tool, {}, raw, 4_096);
+    expect(rawText).toContain('[REDACTED]');
+    expect(rawText).not.toContain(PAT);
+  });
+});
+
+describe('omnara_get_agent tool', () => {
+  it('maps agent details and pending interaction counts without a usage request', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}`);
+      return jsonResponse({
+        agent: AGENT,
+        managed: false,
+        machine_ids: [MCH_1, MCH_2],
+        mcp_connections: [],
+      });
+    });
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_get_agent')!;
+
+    const result = await tool.execute({ agentId: AGT_A }, execFor());
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(result).toEqual({
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      managed: false,
+      machineCount: 2,
+      agentId: AGT_A,
+      agentName: 'Builder',
+      agentState: 'active',
+      agentProfileId: APRF_A,
+      modelProvider: 'anthropic',
+      modelName: 'claude-sonnet',
+      createdAt: CREATED,
+      updatedAt: UPDATED,
+      activity: {
+        state: 'waiting_on_interaction',
+        lastActivityAt: UPDATED,
+        openQuestions: 1,
+        openPermissionRequests: 2,
+        runningProcesses: 1,
+        workingSubagents: 2,
+      },
+    });
+  });
+
+  it('includes bounded usage totals only when includeUsage is requested', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/usage')) return jsonResponse(USAGE_REPORT);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}`);
+      return jsonResponse({
+        agent: AGENT,
+        managed: false,
+        machine_ids: [],
+        mcp_connections: [],
+      });
+    });
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_get_agent')!;
+
+    const result = await tool.execute({ agentId: AGT_A, includeUsage: true }, execFor());
+    validateOutput(tool, result);
+    expect(requests.map((request) => pathAndQuery(request).pathname)).toEqual([
+      `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}`,
+      `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/usage`,
+    ]);
+    expect((result as { usage?: unknown }).usage).toEqual({
+      modelCalls: 3,
+      inputTokens: 100,
+      outputTokens: 50,
+      effectiveUsd: '0.12',
+    });
+  });
+
+  it('reports normalized redacted 404 errors', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ error: `missing agent Bearer ${PAT}`, code: 'not_found' }, 404),
+    );
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_get_agent')!;
+
+    let caught: unknown;
+    try {
+      await tool.execute({ agentId: AGT_A }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ name: 'OmnaraApiError', status: 404, code: 'not_found' });
+    expect((caught as Error).message).toContain('[REDACTED]');
+    expect((caught as Error).message).not.toContain(PAT);
+  });
+
+  it('renders agent state, interactions, usage, and redacts secrets', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/usage')) return jsonResponse(USAGE_REPORT);
+      return jsonResponse({
+        agent: { ...AGENT, name: `Builder ${PAT}` },
+        managed: false,
+        machine_ids: [],
+        mcp_connections: [],
+      });
+    });
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxRenderTextChars: 4_096,
+    });
+    const harness = createHarness({
+      config,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_get_agent')!;
+
+    const result = await tool.execute({ agentId: AGT_A, includeUsage: true }, execFor());
+    validateOutput(tool, result);
+    expect(JSON.stringify(result)).not.toContain(PAT);
+
+    const text = renderText(tool, { agentId: AGT_A }, result, 4_096);
+    expect(text).toContain(AGT_A);
+    expect(text).toContain('waiting_on_interaction');
+    expect(text).toMatch(/open interactions: 1 question/i);
+    expect(text).toMatch(/2 permission/i);
+    expect(text).toMatch(/3 model calls/i);
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+
+    const tight = createHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxRenderTextChars: 40 }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tightText = renderText(tight.byName.get('omnara_get_agent')!, {}, result, 40);
+    expect(tightText.length).toBeLessThanOrEqual(40);
+    expect(tightText).toContain('[truncated]');
+  });
+});
+
+describe('omnara_launch_agent tool', () => {
+  it('sends the caller idempotencyKey verbatim as a per-call header and maps the launched agent', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse(
+        {
+          agent: AGENT,
+          agent_config: AGENT_CONFIG,
+          machine_bindings: [],
+          agent_input: { ...AGENT_INPUT, input_idempotency_key: 'retry-launch-1' },
+        },
+        201,
+      ),
+    );
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_launch_agent')!;
+
+    const result = await tool.execute(
+      { profile: APRF_A, name: 'Worker', message: 'Hello', idempotencyKey: 'retry-launch-1' },
+      execFor(),
+    );
+    validateOutput(tool, result);
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe('POST');
+    expect(pathAndQuery(requests[0]!).pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents`);
+    expect(requests[0]?.headers.get('Idempotency-Key')).toBe('retry-launch-1');
+    expect(await requests[0]!.json()).toEqual({
+      profile: APRF_A,
+      name: 'Worker',
+      message: 'Hello',
+    });
+    expect(result).toEqual({
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      agentName: 'Builder',
+      agentState: 'active',
+      agentProfileId: APRF_A,
+      createdAt: CREATED,
+      updatedAt: UPDATED,
+      inputId: AIN_A,
+      idempotencyKey: 'retry-launch-1',
+      replayed: false,
+    });
+  });
+
+  it('returns the same stable agent on retry with the same caller key and marks the replay', async () => {
+    let calls = 0;
+    const { fetchImpl, requests } = createRecordingFetch(() => {
+      calls += 1;
+      if (calls === 1) {
+        return jsonResponse(
+          {
+            agent: AGENT,
+            agent_config: AGENT_CONFIG,
+            machine_bindings: [],
+            agent_input: { ...AGENT_INPUT, input_idempotency_key: 'retry-same' },
+          },
+          201,
+        );
+      }
+      return jsonResponse({ agent: AGENT }, 200);
+    });
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_launch_agent')!;
+    const args = { profile: APRF_A, message: 'Hello', idempotencyKey: 'retry-same' };
+
+    const first = await tool.execute(args, execFor());
+    const second = await tool.execute(args, execFor());
+    validateOutput(tool, first);
+    validateOutput(tool, second);
+
+    expect(requests).toHaveLength(2);
+    expect(requests.map((request) => request.headers.get('Idempotency-Key'))).toEqual([
+      'retry-same',
+      'retry-same',
+    ]);
+    expect(await requests[0]!.json()).toEqual(await requests[1]!.json());
+    expect(first).toMatchObject({ agentId: AGT_A, idempotencyKey: 'retry-same', replayed: false });
+    expect(second).toMatchObject({ agentId: AGT_A, idempotencyKey: 'retry-same', replayed: true });
+    expect('inputId' in (second as object)).toBe(false);
+  });
+
+  it('generates a distinct per-call idempotency key when the caller omits one', async () => {
+    const keys = ['auto-launch-1', 'auto-launch-2'];
+    let index = 0;
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse({ agent: AGENT }, 200),
+    );
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        fetch: fetchImpl,
+        generateIdempotencyKey: () => keys[index++] ?? 'overflow-key',
+      },
+    });
+    const tool = harness.byName.get('omnara_launch_agent')!;
+
+    const first = await tool.execute({ profile: APRF_A }, execFor());
+    const second = await tool.execute({ profile: APRF_A }, execFor());
+    validateOutput(tool, first);
+    validateOutput(tool, second);
+
+    expect(requests.map((request) => request.headers.get('Idempotency-Key'))).toEqual(keys);
+    expect(first).toMatchObject({ idempotencyKey: 'auto-launch-1', replayed: true });
+    expect(second).toMatchObject({ idempotencyKey: 'auto-launch-2', replayed: true });
+    expect((first as { idempotencyKey: string }).idempotencyKey).not.toBe(
+      (second as { idempotencyKey: string }).idempotencyKey,
+    );
+  });
+
+  it('defaults to unique dsh-omnara idempotency keys from the service', () => {
+    const service = new OmnaraService(Config({}));
+    const first = service.nextIdempotencyKey();
+    const second = service.nextIdempotencyKey();
+    expect(first).toMatch(/^dsh-omnara-/);
+    expect(first.length).toBeLessThanOrEqual(255);
+    expect(first).not.toBe(second);
+  });
+
+  it('rejects empty or over-long caller idempotency keys before any request', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({ agent: AGENT }, 200));
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_launch_agent')!;
+
+    for (const key of ['', 'k'.repeat(256)]) {
+      await expect(
+        tool.execute({ profile: APRF_A, idempotencyKey: key }, execFor()),
+      ).rejects.toMatchObject({
+        name: 'OmnaraInvalidArgumentError',
+        code: 'omnara_invalid_argument',
+      });
+    }
+    expect(spy).not.toHaveBeenCalled();
+
+    const maxKey = 'k'.repeat(255);
+    const result = await tool.execute({ profile: APRF_A, idempotencyKey: maxKey }, execFor());
+    expect(result).toMatchObject({ idempotencyKey: maxKey });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('normalizes idempotency conflicts and redacts echoed bearer tokens', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse(
+        { error: `idempotency conflict Bearer ${PAT}`, code: 'idempotency_key_conflict' },
+        409,
+      ),
+    );
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_launch_agent')!;
+
+    let caught: unknown;
+    try {
+      await tool.execute({ profile: APRF_A, idempotencyKey: 'k1' }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      name: 'OmnaraApiError',
+      status: 409,
+      code: 'idempotency_key_conflict',
+    });
+    const message = (caught as Error).message;
+    expect(message).toContain('[REDACTED]');
+    expect(message).not.toContain(PAT);
+    expect(message).toMatch(/idempotencyKey|original request/i);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('rejects missing required launch arguments', async () => {
+    const harness = createHarness();
+    const tool = harness.byName.get('omnara_launch_agent')!;
+    await expect(tool.execute({}, execFor())).rejects.toThrow(/invalid arguments/i);
+  });
+});
+
+describe('omnara_send_message tool', () => {
+  it('sends content blocks with per-call idempotency key and stable input identifiers', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse(
+        {
+          agent_input: {
+            ...AGENT_INPUT,
+            delivery_mode: 'steering',
+            input_idempotency_key: 'retry-send-1',
+          },
+        },
+        201,
+      ),
+    );
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_send_message')!;
+
+    const result = await tool.execute(
+      {
+        agentId: AGT_A,
+        message: 'ping',
+        deliveryMode: 'steering',
+        idempotencyKey: 'retry-send-1',
+      },
+      execFor(),
+    );
+    validateOutput(tool, result);
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe('POST');
+    expect(pathAndQuery(requests[0]!).pathname).toBe(
+      `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/inputs`,
+    );
+    expect(requests[0]?.headers.get('Idempotency-Key')).toBe('retry-send-1');
+    expect(await requests[0]!.json()).toEqual({
+      content_blocks: [{ type: 'text', text: 'ping' }],
+      delivery_mode: 'steering',
+    });
+    expect(result).toEqual({
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      inputId: AIN_A,
+      inputState: 'received',
+      deliveryMode: 'steering',
+      queuedAt: CREATED,
+      idempotencyKey: 'retry-send-1',
+      replayed: false,
+    });
+    expect('sequence' in (result as object)).toBe(false);
+  });
+
+  it('omits delivery_mode when not requested and generates a per-call key when omitted', async () => {
+    const keys = ['auto-send-1', 'auto-send-2'];
+    let index = 0;
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse({ agent_input: AGENT_INPUT }, 201),
+    );
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl, generateIdempotencyKey: () => keys[index++] ?? 'overflow' },
+    });
+    const tool = harness.byName.get('omnara_send_message')!;
+
+    await tool.execute({ agentId: AGT_A, message: 'one' }, execFor());
+    await tool.execute({ agentId: AGT_A, message: 'two' }, execFor());
+
+    expect(requests.map((request) => request.headers.get('Idempotency-Key'))).toEqual(keys);
+    expect(await requests[0]!.json()).toEqual({
+      content_blocks: [{ type: 'text', text: 'one' }],
+    });
+    expect(await requests[1]!.json()).toEqual({
+      content_blocks: [{ type: 'text', text: 'two' }],
+    });
+  });
+
+  it('never double-sends when retried with the same caller key and reports the replay', async () => {
+    const seenKeys = new Set<string>();
+    let serverCreates = 0;
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const key = request.headers.get('Idempotency-Key') ?? '';
+      if (seenKeys.has(key)) {
+        return jsonResponse({ agent_input: { ...AGENT_INPUT, input_idempotency_key: key } }, 200);
+      }
+      seenKeys.add(key);
+      serverCreates += 1;
+      return jsonResponse(
+        { agent_input: { ...AGENT_INPUT, input_idempotency_key: key } },
+        201,
+      );
+    });
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_send_message')!;
+    const args = { agentId: AGT_A, message: 'hello', idempotencyKey: 'retry-send-same' };
+
+    const first = await tool.execute(args, execFor());
+    const second = await tool.execute(args, execFor());
+    validateOutput(tool, first);
+    validateOutput(tool, second);
+
+    expect(requests).toHaveLength(2);
+    expect(requests.map((request) => request.headers.get('Idempotency-Key'))).toEqual([
+      'retry-send-same',
+      'retry-send-same',
+    ]);
+    expect(serverCreates).toBe(1);
+    expect(first).toMatchObject({ inputId: AIN_A, idempotencyKey: 'retry-send-same', replayed: false });
+    expect(second).toMatchObject({ inputId: AIN_A, idempotencyKey: 'retry-send-same', replayed: true });
+  });
+
+  it('rejects invalid idempotency keys and missing arguments before any request', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ agent_input: AGENT_INPUT }, 201),
+    );
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_send_message')!;
+
+    await expect(
+      tool.execute({ agentId: AGT_A, message: 'x', idempotencyKey: '' }, execFor()),
+    ).rejects.toMatchObject({ name: 'OmnaraInvalidArgumentError' });
+    await expect(tool.execute({ agentId: AGT_A }, execFor())).rejects.toThrow(/invalid arguments/i);
+    await expect(tool.execute({ message: 'x' }, execFor())).rejects.toThrow(/invalid arguments/i);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('normalizes send conflicts with redacted hints', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse(
+        { error: `state conflict Bearer ${PAT}`, code: 'state_transition_conflict' },
+        409,
+      ),
+    );
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_send_message')!;
+
+    let caught: unknown;
+    try {
+      await tool.execute({ agentId: AGT_A, message: 'x', idempotencyKey: 'k2' }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ name: 'OmnaraApiError', status: 409 });
+    expect((caught as Error).message).toContain('[REDACTED]');
+    expect((caught as Error).message).not.toContain(PAT);
+    expect((caught as Error).message).toMatch(/terminal state|omnara_get_agent/i);
+  });
+});
+
+describe('omnara_cancel_agent tool', () => {
+  it('cancels the running agent and maps the durable cancel response', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/cancel`);
+      return jsonResponse({
+        event: null,
+        runtime_cancel_requested: true,
+        affected: true,
+      });
+    });
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_cancel_agent')!;
+
+    const result = await tool.execute({ agentId: AGT_A }, execFor());
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(result).toEqual({
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      target: 'agent',
+      runtimeCancelRequested: true,
+      affected: true,
+    });
+    const text = renderText(tool, { agentId: AGT_A }, result, harness.config.maxRenderTextChars);
+    expect(text).toContain(AGT_A);
+    expect(text).toMatch(/affected: true/i);
+  });
+
+  it('cancels a queued backlog input when inputId is supplied', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(pathname).toBe(
+        `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/inputs/${AIN_A}/cancel`,
+      );
+      return jsonResponse({ ok: true });
+    });
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_cancel_agent')!;
+
+    const result = await tool.execute({ agentId: AGT_A, inputId: AIN_A }, execFor());
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(result).toEqual({
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      target: 'backlog_input',
+      inputId: AIN_A,
+      ok: true,
+    });
+    const text = renderText(tool, { agentId: AGT_A, inputId: AIN_A }, result, 4_096);
+    expect(text).toContain(AIN_A);
+    expect(text).toMatch(/canceled/i);
+  });
+
+  it('normalizes already-terminal conflicts and 500 failures as redacted errors', async () => {
+    for (const [status, code, hint] of [
+      [409, 'state_transition_conflict', /terminal state|omnara_get_agent/i],
+      [500, 'internal_error', null],
+    ] as const) {
+      const { fetchImpl, requests } = createRecordingFetch(() =>
+        jsonResponse({ error: `failure Bearer ${PAT}`, code }, status),
+      );
+      const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+      const tool = harness.byName.get('omnara_cancel_agent')!;
+
+      let caught: unknown;
+      try {
+        await tool.execute({ agentId: AGT_A }, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toMatchObject({ name: 'OmnaraApiError', status, code });
+      const message = (caught as Error).message;
+      expect(message).toContain('[REDACTED]');
+      expect(message).not.toContain(PAT);
+      if (hint) expect(message).toMatch(hint);
+      expect(requests).toHaveLength(1);
+    }
+  });
+});
+
+describe('omnara_archive_agent tool', () => {
+  it('archives the agent and maps the archived state', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/archive`);
+      return jsonResponse({
+        agent: { ...AGENT, state: 'archived', archived_at: ARCHIVED },
+      });
+    });
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_archive_agent')!;
+
+    const result = await tool.execute({ agentId: AGT_A }, execFor());
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(result).toEqual({
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      agentName: 'Builder',
+      agentState: 'archived',
+      archivedAt: ARCHIVED,
+    });
+    const text = renderText(tool, { agentId: AGT_A }, result, harness.config.maxRenderTextChars);
+    expect(text).toContain(AGT_A);
+    expect(text).toMatch(/archived/i);
+  });
+
+  it('normalizes and redacts 403 failures', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ error: `forbidden Bearer ${PAT}`, code: 'forbidden' }, 403),
+    );
+    const harness = createHarness({ stored: { value: PAT, source: 'env' }, deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_archive_agent')!;
+
+    let caught: unknown;
+    try {
+      await tool.execute({ agentId: AGT_A }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ name: 'OmnaraApiError', status: 403, code: 'forbidden' });
+    expect((caught as Error).message).toContain('[REDACTED]');
+    expect((caught as Error).message).not.toContain(PAT);
+  });
+});
+
+describe('agent tools credential and project resolution', () => {
+  it('fails every agent tool with a typed not-authenticated error when no credential is stored', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+    const harness = createHarness({ deps: { fetch: fetchImpl } });
+
+    for (const [name, tool] of harness.byName) {
+      let caught: unknown;
+      try {
+        await tool.execute(VALID_ARGS[name] as never, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, name).toMatchObject({
+        name: 'OmnaraNotAuthenticatedError',
+        code: 'omnara_not_authenticated',
+      });
+      expect((caught as Error).message, name).toMatch(/omnara_login_start/);
+    }
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(6);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('re-resolves credentials per call for agent reads and mutations', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/archive')) {
+        return jsonResponse({ agent: { ...AGENT, state: 'archived', archived_at: ARCHIVED } });
+      }
+      return jsonResponse({
+        agent: AGENT,
+        managed: false,
+        machine_ids: [],
+        mcp_connections: [],
+      });
+    });
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const getTool = harness.byName.get('omnara_get_agent')!;
+    const archiveTool = harness.byName.get('omnara_archive_agent')!;
+
+    await getTool.execute({ agentId: AGT_A }, execFor());
+    harness.fake.setStored({ value: PAT2, source: 'file' });
+    await getTool.execute({ agentId: AGT_A }, execFor());
+    await archiveTool.execute({ agentId: AGT_A }, execFor());
+
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(3);
+    expect(requests.map((request) => request.headers.get('authorization'))).toEqual([
+      `Bearer ${PAT}`,
+      `Bearer ${PAT2}`,
+      `Bearer ${PAT2}`,
+    ]);
+  });
+
+  it('requires a project ID for all agent tools and reports a typed actionable error', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+    const harness = createHarness({
+      config: Config({ defaultOrgId: ORG_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+
+    for (const [name, tool] of harness.byName) {
+      let caught: unknown;
+      try {
+        await tool.execute(VALID_ARGS[name] as never, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, name).toMatchObject({
+        name: 'OmnaraMissingIdError',
+        code: 'omnara_missing_project_id',
+      });
+      const message = (caught as Error).message;
+      expect(message, name).toMatch(/projectId/);
+      expect(message, name).toMatch(/defaultProjectId/);
+      expect(message, name).toMatch(/omnara_list_projects/);
+      expect(message, name).not.toContain(PAT);
+    }
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe('agent tool output schemas are strict', () => {
+  it('rejects unexpected secret-like fields on every agent tool output', () => {
+    const harness = createHarness();
+    const byName = harness.byName;
+
+    const agents = {
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      scope: 'agents',
+      agents: [
+        {
+          id: AGT_A,
+          name: 'Builder',
+          state: 'active',
+          createdAt: CREATED,
+          updatedAt: UPDATED,
+        },
+      ],
+      nextCursor: null,
+    };
+    const agent = {
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      managed: false,
+      machineCount: 0,
+      agentId: AGT_A,
+      agentName: 'Builder',
+      agentState: 'active',
+      createdAt: CREATED,
+      updatedAt: UPDATED,
+      activity: {
+        openQuestions: 0,
+        openPermissionRequests: 0,
+        runningProcesses: 0,
+        workingSubagents: 0,
+      },
+    };
+    const launched = {
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      agentName: 'Builder',
+      agentState: 'active',
+      createdAt: CREATED,
+      updatedAt: UPDATED,
+      idempotencyKey: 'k',
+      replayed: false,
+    };
+    const sent = {
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      inputId: AIN_A,
+      inputState: 'received',
+      deliveryMode: 'queued',
+      queuedAt: CREATED,
+      idempotencyKey: 'k',
+      replayed: false,
+    };
+    const cancelAgent = {
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      target: 'agent',
+      runtimeCancelRequested: true,
+      affected: true,
+    };
+    const cancelInput = {
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      target: 'backlog_input',
+      inputId: AIN_A,
+      ok: true,
+    };
+    const archived = {
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      agentName: 'Builder',
+      agentState: 'archived',
+      archivedAt: ARCHIVED,
+    };
+
+    const cases: Array<[string, unknown]> = [
+      ['omnara_list_agents', agents],
+      ['omnara_get_agent', agent],
+      ['omnara_launch_agent', launched],
+      ['omnara_send_message', sent],
+      ['omnara_cancel_agent', cancelAgent],
+      ['omnara_cancel_agent', cancelInput],
+      ['omnara_archive_agent', archived],
+    ];
+    for (const [name, valid] of cases) {
+      const tool = byName.get(name)!;
+      expect(validateJsonSchemaValue(tool.output.schema, valid), name).toEqual([]);
+      expect(
+        validateJsonSchemaValue(tool.output.schema, { ...(valid as object), token: PAT }).length,
+        `${name} must reject token`,
+      ).toBeGreaterThan(0);
+      expect(
+        validateJsonSchemaValue(tool.output.schema, { ...(valid as object), secret: PAT }).length,
+        `${name} must reject secret`,
+      ).toBeGreaterThan(0);
+    }
+
+    expect(
+      validateJsonSchemaValue(
+        byName.get('omnara_get_agent')!.output.schema,
+        { ...agent, activity: { ...agent.activity, token: PAT } },
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(byName.get('omnara_launch_agent')!.output.schema, {
+        orgId: ORG_A,
+        projectId: PROJ_A,
+      }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('bounds and redacts every agent tool render projection', () => {
+    const harness = createHarness();
+    const cases: Array<[string, unknown]> = [
+      [
+        'omnara_list_agents',
+        {
+          orgId: ORG_A,
+          projectId: PROJ_A,
+          scope: 'agents',
+          agents: [
+            {
+              id: AGT_A,
+              name: `Builder ${PAT}`,
+              state: 'active',
+              createdAt: CREATED,
+              updatedAt: UPDATED,
+            },
+          ],
+          nextCursor: null,
+        },
+      ],
+      [
+        'omnara_get_agent',
+        {
+          orgId: ORG_A,
+          projectId: PROJ_A,
+          managed: false,
+          machineCount: 0,
+          agentId: AGT_A,
+          agentName: `Builder ${PAT}`,
+          agentState: 'active',
+          createdAt: CREATED,
+          updatedAt: UPDATED,
+          activity: {
+            openQuestions: 0,
+            openPermissionRequests: 0,
+            runningProcesses: 0,
+            workingSubagents: 0,
+          },
+        },
+      ],
+      [
+        'omnara_launch_agent',
+        {
+          orgId: ORG_A,
+          projectId: PROJ_A,
+          agentId: AGT_A,
+          agentName: `Builder ${PAT}`,
+          agentState: 'active',
+          createdAt: CREATED,
+          updatedAt: UPDATED,
+          idempotencyKey: 'k',
+          replayed: false,
+        },
+      ],
+      [
+        'omnara_send_message',
+        {
+          orgId: ORG_A,
+          projectId: PROJ_A,
+          agentId: AGT_A,
+          inputId: AIN_A,
+          inputState: 'received',
+          deliveryMode: 'queued',
+          queuedAt: CREATED,
+          idempotencyKey: `key ${PAT}`,
+          replayed: false,
+        },
+      ],
+      [
+        'omnara_cancel_agent',
+        {
+          orgId: ORG_A,
+          projectId: PROJ_A,
+          agentId: AGT_A,
+          target: 'agent',
+          runtimeCancelRequested: true,
+          affected: true,
+        },
+      ],
+      [
+        'omnara_archive_agent',
+        {
+          orgId: ORG_A,
+          projectId: PROJ_A,
+          agentId: AGT_A,
+          agentName: `Builder ${PAT}`,
+          agentState: 'archived',
+          archivedAt: ARCHIVED,
+        },
+      ],
+    ];
+
+    const tightHarness = createHarness({ config: Config({ maxRenderTextChars: 24 }) });
+    for (const [name, value] of cases) {
+      const tool = harness.byName.get(name)!;
+      const args = VALID_ARGS[name];
+      const text = renderText(tool, args, value, 4_096);
+      expect(text, name).not.toContain(PAT);
+      expect(text, name).not.toContain('|');
+      const tightTool = tightHarness.byName.get(name)!;
+      const tight = renderText(tightTool, args, value, 24);
+      expect(tight.length, name).toBeLessThanOrEqual(24);
+    }
+  });
+});
+
+describe('agent tools per-call credentials, abort, and echo redaction', () => {
+  it('re-resolves credentials on every call for all six agent tools', async () => {
+    const handler = (request: Request): Response => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/archive')) {
+        return jsonResponse({ agent: { ...AGENT, state: 'archived', archived_at: ARCHIVED } });
+      }
+      if (pathname.endsWith('/cancel')) {
+        return jsonResponse({ event: null, runtime_cancel_requested: true, affected: true });
+      }
+      if (pathname.endsWith('/inputs')) {
+        return jsonResponse({ agent_input: AGENT_INPUT }, 201);
+      }
+      if (request.method === 'POST' && pathname.endsWith('/agents')) {
+        return jsonResponse({ agent: AGENT }, 200);
+      }
+      if (pathname.endsWith(`/agents/${AGT_A}`)) {
+        return jsonResponse({
+          agent: AGENT,
+          managed: false,
+          machine_ids: [],
+          mcp_connections: [],
+        });
+      }
+      if (pathname.endsWith('/agents')) {
+        return jsonResponse({ data: [AGENT], next_cursor: null });
+      }
+      throw new Error(`unexpected ${request.method} ${pathname}`);
+    };
+
+    for (const [name, args] of Object.entries(VALID_ARGS)) {
+      const { fetchImpl, requests } = createRecordingFetch(handler);
+      const harness = createHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get(name)!;
+      await tool.execute(args as never, execFor());
+      harness.fake.setStored({ value: PAT2, source: 'file' });
+      await tool.execute(args as never, execFor());
+
+      expect(harness.fake.spies.resolve, name).toHaveBeenCalledTimes(2);
+      expect(
+        requests.map((request) => request.headers.get('authorization')),
+        name,
+      ).toEqual([`Bearer ${PAT}`, `Bearer ${PAT2}`]);
+    }
+  });
+
+  it('rejects pre-aborted executions for all agent tools before credential resolution or requests', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const controller = new AbortController();
+    controller.abort();
+
+    for (const [name, tool] of harness.byName) {
+      await expect(
+        tool.execute(VALID_ARGS[name] as never, execFor(controller.signal)),
+        name,
+      ).rejects.toMatchObject({ name: 'AbortError' });
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('redacts secrets echoed in mutation responses and caller idempotency keys', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/archive')) {
+        return jsonResponse({
+          agent: { ...AGENT, name: `Archived ${PAT}`, state: 'archived', archived_at: ARCHIVED },
+        });
+      }
+      if (pathname.endsWith('/inputs')) {
+        return jsonResponse({ agent_input: AGENT_INPUT }, 201);
+      }
+      return jsonResponse(
+        {
+          agent: AGENT,
+          agent_config: AGENT_CONFIG,
+          machine_bindings: [],
+          agent_input: AGENT_INPUT,
+        },
+        201,
+      );
+    });
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+
+    const launch = await harness.byName.get('omnara_launch_agent')!.execute(
+      { profile: APRF_A, name: `Launched ${PAT}`, idempotencyKey: `key-${PAT}` },
+      execFor(),
+    );
+    const send = await harness.byName.get('omnara_send_message')!.execute(
+      { agentId: AGT_A, message: 'x', idempotencyKey: PAT },
+      execFor(),
+    );
+    const archive = await harness.byName.get('omnara_archive_agent')!.execute(
+      { agentId: AGT_A },
+      execFor(),
+    );
+
+    const launchTool = harness.byName.get('omnara_launch_agent')!;
+    const sendTool = harness.byName.get('omnara_send_message')!;
+    const archiveTool = harness.byName.get('omnara_archive_agent')!;
+    for (const [tool, args, result] of [
+      [launchTool, { profile: APRF_A }, launch],
+      [sendTool, { agentId: AGT_A, message: 'x' }, send],
+      [archiveTool, { agentId: AGT_A }, archive],
+    ] as const) {
+      validateOutput(tool, result);
+      const serialized = JSON.stringify(result);
+      expect(serialized).toContain('[REDACTED]');
+      expect(serialized).not.toContain(PAT);
+      const text = renderText(tool, args, result, 4_096);
+      expect(text).toContain('[REDACTED]');
+      expect(text).not.toContain(PAT);
+    }
+  });
+});
