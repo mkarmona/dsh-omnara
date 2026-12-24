@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import ts from 'typescript';
 import type { GenericCallView, GenericResultView, ToolDefinition, ToolResult } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
 import { apply } from '../src/index.js';
@@ -61,6 +62,31 @@ function resultText(view: GenericResultView | undefined): string {
     .join('');
 }
 
+function sourceModuleSpecifiers(source: string, fileName: string): string[] {
+  const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
+  const specifiers = new Set<string>();
+  const add = (node: ts.Node | undefined) => {
+    if (node !== undefined && ts.isStringLiteral(node)) specifiers.add(node.text);
+  };
+  const visit = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node)) {
+      add(node.moduleSpecifier);
+    } else if (ts.isExportDeclaration(node)) {
+      add(node.moduleSpecifier);
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      add(node.moduleReference.expression);
+    } else if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword
+    ) {
+      add(node.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return [...specifiers];
+}
+
 function localModules(entry: string): { files: string[]; unresolved: string[] } {
   const seen = new Set<string>();
   const unresolved: string[] = [];
@@ -68,17 +94,7 @@ function localModules(entry: string): { files: string[]; unresolved: string[] } 
     if (seen.has(file)) return;
     seen.add(file);
     const source = readFileSync(file, 'utf8');
-    const specifiers = new Set<string>();
-    for (const pattern of [
-      /\bfrom\s+['"]([^'"]+)['"]/g,
-      /\bimport\s+['"]([^'"]+)['"]/g,
-    ]) {
-      for (const match of source.matchAll(pattern)) {
-        const specifier = match[1];
-        if (specifier !== undefined) specifiers.add(specifier);
-      }
-    }
-    for (const specifier of specifiers) {
+    for (const specifier of sourceModuleSpecifiers(source, file)) {
       if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue;
       const candidate = resolve(dirname(file), specifier.replace(/\.js$/u, '.ts'));
       if (existsSync(candidate)) visit(candidate);
@@ -347,20 +363,38 @@ describe('presentation purity and wiring', () => {
     }
   });
 
-  it('scans side-effect relative imports and reports unresolved local imports', () => {
+  it('scans side-effect, no-space, comment-separated, and export-from relative imports', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-presentation-scan-'));
     try {
-      writeFileSync(join(dir, 'entry.ts'), "import './side-effect.js';\nexport const x = 1;\n");
       writeFileSync(join(dir, 'side-effect.ts'), 'queueMicrotask(() => {});\n');
-      const scan = localModules(join(dir, 'entry.ts'));
-      expect(scan.unresolved).toEqual([]);
-      expect(scan.files).toHaveLength(2);
-      const sideEffect = readFileSync(join(dir, 'side-effect.ts'), 'utf8');
-      expect(sideEffect).toContain('queueMicrotask');
+      for (const [label, source] of [
+        ['import spaces', "import './side-effect.js';\nexport const x = 1;\n"],
+        ['import no spaces', "import'./side-effect.js';\nexport const x = 1;\n"],
+        ['import block comment', "import/*hidden*/'./side-effect.js';\nexport const x = 1;\n"],
+        ['export star no spaces', "export*from'./side-effect.js';\n"],
+        ['export star spaces', "export * from './side-effect.js';\n"],
+      ] as const) {
+        const entry = join(dir, `entry-${label.replace(/\s+/gu, '-')}.ts`);
+        writeFileSync(entry, source);
+        const scan = localModules(entry);
+        expect(scan.unresolved, label).toEqual([]);
+        expect(scan.files, label).toHaveLength(2);
+        expect(scan.files, label).toContain(join(dir, 'side-effect.ts'));
+        const sideEffect = readFileSync(join(dir, 'side-effect.ts'), 'utf8');
+        expect(sideEffect).toContain('queueMicrotask');
+      }
 
-      writeFileSync(join(dir, 'missing.ts'), "import './missing-probe.js';\n");
-      const missing = localModules(join(dir, 'missing.ts'));
-      expect(missing.unresolved).toEqual(['./missing-probe.js']);
+      for (const [label, source] of [
+        ['missing import', "import './missing-probe.js';\n"],
+        ['missing no-space', "import'./missing-probe.js';\n"],
+        ['missing comment', "import/*x*/'./missing-probe.js';\n"],
+        ['missing export-from', "export*from'./missing-probe.js';\n"],
+      ] as const) {
+        const entry = join(dir, `missing-${label.replace(/\s+/gu, '-')}.ts`);
+        writeFileSync(entry, source);
+        const missing = localModules(entry);
+        expect(missing.unresolved, label).toEqual(['./missing-probe.js']);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

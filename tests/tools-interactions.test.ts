@@ -284,6 +284,117 @@ describe('omnara_interactions list', () => {
     }
   });
 
+  it('pins each form cap independently on agent/project lists and resolve', async () => {
+    const normalQuestion = {
+      prompt: 'Normal?',
+      multiple: false,
+      options: [{ label: 'Ok', allows_text: false }],
+    };
+    const contextOnly = interactionFixture({
+      request: {
+        title: 'Context only',
+        context: Array.from({ length: 21 }, (_, index) => ({
+          label: `ctx-${index}`,
+          value: `value-${index}`,
+        })),
+        questions: [normalQuestion],
+      },
+    });
+    const questionsOnly = interactionFixture({
+      request: {
+        title: 'Questions only',
+        questions: Array.from({ length: 21 }, (_, index) => ({
+          prompt: `Question ${index}?`,
+          multiple: false,
+          options: [{ label: 'A', allows_text: false }],
+        })),
+      },
+    });
+    const optionsOnly = interactionFixture({
+      request: {
+        title: 'Options only',
+        questions: [
+          normalQuestion,
+          {
+            prompt: 'Many options?',
+            multiple: false,
+            options: Array.from({ length: 21 }, (_, index) => ({
+              label: `Option ${index}`,
+              allows_text: false,
+            })),
+          },
+        ],
+      },
+    });
+    const cases = [
+      { raw: contextOnly, context: 20, questions: 1, optionCounts: [1] },
+      { raw: questionsOnly, context: undefined, questions: 20, optionCounts: Array(20).fill(1) },
+      { raw: optionsOnly, context: undefined, questions: 2, optionCounts: [1, 20] },
+    ] as const;
+
+    for (const testCase of cases) {
+      const { fetchImpl } = createRecordingFetch(() =>
+        jsonResponse({ data: [testCase.raw], next_cursor: null }),
+      );
+      const harness = createInteractionHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_interactions')!;
+      for (const args of [
+        { action: 'list', agentId: AGT_A },
+        { action: 'list', projectId: PROJ_A },
+      ]) {
+        const result = (await tool.execute(args as never, execFor())) as Record<string, unknown>;
+        validateOutput(tool, result);
+        const mapped = (
+          result.interactions as Array<{
+            request: { context?: unknown[]; questions: Array<{ options: unknown[] }> };
+          }>
+        )[0]!;
+        if (testCase.context === undefined) {
+          expect(mapped.request.context, testCase.raw.request.title).toBeUndefined();
+        } else {
+          expect(mapped.request.context, testCase.raw.request.title).toHaveLength(
+            testCase.context,
+          );
+        }
+        expect(mapped.request.questions).toHaveLength(testCase.questions);
+        expect(mapped.request.questions.map((question) => question.options.length)).toEqual(
+          testCase.optionCounts,
+        );
+        expect(result.truncated, `${testCase.raw.request.title} ${String(args.agentId)}`).toBe(true);
+      }
+    }
+
+    const resolvedContext = {
+      ...contextOnly,
+      state: 'resolved',
+    };
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(resolvedContext));
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    const resolved = (await tool.execute(
+      {
+        action: 'resolve',
+        agentId: AGT_A,
+        interactionId: INT_A,
+        answers: [{ optionIndices: [0] }],
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, resolved);
+    const interaction = resolved.interaction as {
+      request: { context?: unknown[]; questions: unknown[] };
+    };
+    expect(interaction.request.context).toHaveLength(20);
+    expect(interaction.request.questions).toHaveLength(1);
+    expect(resolved.truncated).toBe(true);
+  });
+
   it('flags truncated on agent and project lists when resolution answers exceed 20', async () => {
     const raw = interactionFixture({
       state: 'resolved',
