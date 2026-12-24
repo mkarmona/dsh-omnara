@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { GenericCallView, GenericResultView, ToolDefinition, ToolResult } from '@deepseek-ai/dsh-tools';
@@ -60,21 +61,32 @@ function resultText(view: GenericResultView | undefined): string {
     .join('');
 }
 
-function localModules(entry: string): string[] {
+function localModules(entry: string): { files: string[]; unresolved: string[] } {
   const seen = new Set<string>();
+  const unresolved: string[] = [];
   const visit = (file: string) => {
     if (seen.has(file)) return;
     seen.add(file);
     const source = readFileSync(file, 'utf8');
-    for (const match of source.matchAll(/from\s+['"](\.\.?\/[^'"]+)['"]/g)) {
-      const specifier = match[1];
-      if (specifier === undefined) continue;
+    const specifiers = new Set<string>();
+    for (const pattern of [
+      /\bfrom\s+['"]([^'"]+)['"]/g,
+      /\bimport\s+['"]([^'"]+)['"]/g,
+    ]) {
+      for (const match of source.matchAll(pattern)) {
+        const specifier = match[1];
+        if (specifier !== undefined) specifiers.add(specifier);
+      }
+    }
+    for (const specifier of specifiers) {
+      if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue;
       const candidate = resolve(dirname(file), specifier.replace(/\.js$/u, '.ts'));
       if (existsSync(candidate)) visit(candidate);
+      else unresolved.push(specifier);
     }
   };
   visit(entry);
-  return [...seen];
+  return { files: [...seen], unresolved };
 }
 
 function deepFreeze<T>(value: T): T {
@@ -300,7 +312,9 @@ describe('presentation presentResult', () => {
 
 describe('presentation purity and wiring', () => {
   it('keeps the presentation module and its local imports free of I/O, clock, randomness, and forbidden globals', () => {
-    const files = localModules(join(repoRoot, 'src/presentation.ts'));
+    const scan = localModules(join(repoRoot, 'src/presentation.ts'));
+    expect(scan.unresolved).toEqual([]);
+    const files = scan.files;
     expect(files.map((file) => file.slice(repoRoot.length + 1)).sort()).toEqual([
       'src/presentation.ts',
       'src/redact.ts',
@@ -330,6 +344,25 @@ describe('presentation purity and wiring', () => {
       for (const pattern of forbidden) {
         expect(source, `${label} must not match ${pattern}`).not.toMatch(pattern);
       }
+    }
+  });
+
+  it('scans side-effect relative imports and reports unresolved local imports', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-presentation-scan-'));
+    try {
+      writeFileSync(join(dir, 'entry.ts'), "import './side-effect.js';\nexport const x = 1;\n");
+      writeFileSync(join(dir, 'side-effect.ts'), 'queueMicrotask(() => {});\n');
+      const scan = localModules(join(dir, 'entry.ts'));
+      expect(scan.unresolved).toEqual([]);
+      expect(scan.files).toHaveLength(2);
+      const sideEffect = readFileSync(join(dir, 'side-effect.ts'), 'utf8');
+      expect(sideEffect).toContain('queueMicrotask');
+
+      writeFileSync(join(dir, 'missing.ts'), "import './missing-probe.js';\n");
+      const missing = localModules(join(dir, 'missing.ts'));
+      expect(missing.unresolved).toEqual(['./missing-probe.js']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

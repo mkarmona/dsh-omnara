@@ -191,11 +191,25 @@ function mapResolution(
   };
 }
 
-function rawResolutionAnswerCount(raw: unknown): number {
-  if (!isRecord(raw) || !isRecord(raw.resolution) || !Array.isArray(raw.resolution.answers)) {
-    return 0;
+function interactionWasCapped(raw: unknown): boolean {
+  if (!isRecord(raw)) return false;
+  const request = isRecord(raw.request) ? raw.request : {};
+  const context = Array.isArray(request.context) ? request.context.length : 0;
+  if (context > MAX_FORM_CONTEXT_ITEMS) return true;
+  const questions = Array.isArray(request.questions) ? request.questions : [];
+  if (questions.length > MAX_FORM_QUESTIONS) return true;
+  for (const question of questions) {
+    if (
+      isRecord(question) &&
+      Array.isArray(question.options) &&
+      question.options.length > MAX_FORM_OPTIONS
+    ) {
+      return true;
+    }
   }
-  return raw.resolution.answers.length;
+  const resolution = isRecord(raw.resolution) ? raw.resolution : {};
+  const answers = Array.isArray(resolution.answers) ? resolution.answers.length : 0;
+  return answers > MAX_FORM_QUESTIONS;
 }
 
 export function mapInteraction(raw: unknown, maxBytes: number): InteractionSummary {
@@ -664,7 +678,7 @@ export function registerInteractionTools(
             agentId: redactSecrets(agentId),
             interactionId: redactSecrets(interactionId),
             interaction: mapInteraction(response.data, config.maxEventTextBytes),
-            truncated: rawResolutionAnswerCount(response.data) > MAX_FORM_QUESTIONS,
+            truncated: interactionWasCapped(response.data),
           };
           return redactDeep(capResolveResult(result, config.maxResponseBytes));
         }
@@ -694,6 +708,7 @@ export function registerInteractionTools(
             },
             ...signalOption,
           });
+          const rawItems = response.data.data ?? [];
           const result: InteractionListResult = {
             action: 'list',
             source: 'agent',
@@ -701,11 +716,11 @@ export function registerInteractionTools(
             projectId: redactSecrets(projectId),
             agentId: redactSecrets(agentId),
             includeSubagents: true,
-            interactions: (response.data.data ?? []).map((item) =>
+            interactions: rawItems.map((item) =>
               mapInteraction(item, config.maxEventTextBytes),
             ),
             nextCursor: nextCursorOf(response.data.next_cursor),
-            truncated: false,
+            truncated: rawItems.some((item) => interactionWasCapped(item)),
           };
           return redactDeep(capListResult(result, config.maxResponseBytes));
         }
@@ -726,16 +741,17 @@ export function registerInteractionTools(
           },
           ...signalOption,
         });
+        const rawItems = response.data.data ?? [];
         const result: InteractionListResult = {
           action: 'list',
           source: 'project',
           orgId: redactSecrets(orgId),
           projectId: redactSecrets(projectId),
-          interactions: (response.data.data ?? []).map((item) =>
+          interactions: rawItems.map((item) =>
             mapInteraction(item, config.maxEventTextBytes),
           ),
           nextCursor: nextCursorOf(response.data.next_cursor),
-          truncated: false,
+          truncated: rawItems.some((item) => interactionWasCapped(item)),
         };
         return redactDeep(capListResult(result, config.maxResponseBytes));
       } catch (error) {

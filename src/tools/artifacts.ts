@@ -156,6 +156,12 @@ function isTextContentType(value: string | undefined): boolean {
   );
 }
 
+function isJsonContentType(value: string | undefined): boolean {
+  const base = baseContentType(value);
+  if (base === undefined) return false;
+  return base === 'application/json' || base.endsWith('+json');
+}
+
 function mapArtifactMetadata(raw: unknown): Omit<ArtifactMetadataResult, 'action'> {
   const source = isRecord(raw) ? raw : {};
   const contentType = asString(source.content_type);
@@ -521,7 +527,7 @@ export function registerArtifactTools(
           const contentResponse = (await omnaraSdk.getArtifactContent({
             client,
             path,
-            ...(metadata.contentType === undefined ? { parseAs: 'blob' as const } : {}),
+            parseAs: 'blob' as const,
             ...signalOption,
           })) as unknown as { data?: unknown; response?: Response };
           const headerType = contentResponse.response?.headers.get('content-type') ?? undefined;
@@ -529,6 +535,16 @@ export function registerArtifactTools(
           const effectiveContentType = metadata.contentType ?? headerType;
           const textLike =
             isTextContentType(metadata.contentType) || isTextContentType(headerType);
+          const jsonLike =
+            isJsonContentType(metadata.contentType) ||
+            isJsonContentType(headerType) ||
+            isJsonContentType(effectiveContentType);
+          if (textLike && jsonLike) {
+            const normalizedType = baseContentType(effectiveContentType) ?? 'application/json';
+            throw new Error(
+              `Artifact content type ${normalizedType} is not previewed; use omnara_artifact action "get" for metadata and digest.`,
+            );
+          }
           const conversion = await convertContentToText(contentResponse.data, textLike);
           const digest =
             metadata.digest ??

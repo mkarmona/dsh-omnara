@@ -260,25 +260,61 @@ describe('omnara_interactions list', () => {
     });
     const tool = harness.byName.get('omnara_interactions')!;
 
-    const result = (await tool.execute({ action: 'list', agentId: AGT_A }, execFor())) as Record<
-      string,
-      unknown
-    >;
-    validateOutput(tool, result);
-    const interactions = result.interactions as Array<{
-      request: {
-        context?: unknown[];
-        questions: Array<{ options: unknown[] }>;
-      };
-      resolution?: { answers: unknown[] };
-    }>;
-    expect(interactions).toHaveLength(1);
-    expect(interactions[0]!.request.context).toHaveLength(20);
-    expect(interactions[0]!.request.questions).toHaveLength(20);
-    for (const question of interactions[0]!.request.questions) {
-      expect(question.options).toHaveLength(20);
+    for (const args of [
+      { action: 'list', agentId: AGT_A },
+      { action: 'list', projectId: PROJ_A },
+    ]) {
+      const result = (await tool.execute(args as never, execFor())) as Record<string, unknown>;
+      validateOutput(tool, result);
+      const interactions = result.interactions as Array<{
+        request: {
+          context?: unknown[];
+          questions: Array<{ options: unknown[] }>;
+        };
+        resolution?: { answers: unknown[] };
+      }>;
+      expect(interactions).toHaveLength(1);
+      expect(interactions[0]!.request.context).toHaveLength(20);
+      expect(interactions[0]!.request.questions).toHaveLength(20);
+      for (const question of interactions[0]!.request.questions) {
+        expect(question.options).toHaveLength(20);
+      }
+      expect(interactions[0]!.resolution?.answers).toHaveLength(20);
+      expect(result.truncated, String(args.agentId ?? 'project')).toBe(true);
     }
-    expect(interactions[0]!.resolution?.answers).toHaveLength(20);
+  });
+
+  it('flags truncated on agent and project lists when resolution answers exceed 20', async () => {
+    const raw = interactionFixture({
+      state: 'resolved',
+      resolution: {
+        answers: Array.from({ length: 25 }, (_, index) => ({
+          option_indices: [index % 2],
+          text: `answer-${index}`,
+        })),
+      },
+    });
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ data: [raw], next_cursor: null }),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    for (const args of [
+      { action: 'list', agentId: AGT_A },
+      { action: 'list', projectId: PROJ_A },
+    ]) {
+      const result = (await tool.execute(args as never, execFor())) as Record<string, unknown>;
+      validateOutput(tool, result);
+      const interactions = result.interactions as Array<{
+        resolution?: { answers: unknown[] };
+      }>;
+      expect(interactions[0]!.resolution?.answers).toHaveLength(20);
+      expect(result.truncated).toBe(true);
+    }
   });
 
   it('pins malformed interaction mapping defaults and skips invalid form entries', () => {

@@ -412,6 +412,119 @@ describe('omnara_artifact read', () => {
     expect('digest' in result).toBe(false);
   });
 
+  it('previews text with metadata content type and an uppercase response header', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) {
+        return textResponse('Upper header text', {
+          'content-type': 'TEXT/PLAIN; CHARSET=UTF-8',
+        });
+      }
+      return jsonResponse(artifactFixture({ content_type: 'text/plain' }));
+    });
+    const harness = createArtifactHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: false,
+      contentType: 'text/plain',
+      text: 'Upper header text',
+      truncated: false,
+    });
+  });
+
+  it('treats metadata-present binary content with an uppercase IMAGE/PNG header as binary', async () => {
+    const blobText = vi.spyOn(Blob.prototype, 'text');
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'content-type': 'IMAGE/PNG' },
+        });
+      }
+      return jsonResponse(
+        artifactFixture({
+          content_type: 'application/octet-stream',
+          filename: 'pixel.png',
+          digest: 'sha256:upperbin',
+          size_bytes: 4,
+        }),
+      );
+    });
+    const harness = createArtifactHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: true,
+      contentType: 'application/octet-stream',
+      filename: 'pixel.png',
+      digest: 'sha256:upperbin',
+      truncated: false,
+    });
+    expect('text' in result).toBe(false);
+    expect(blobText).not.toHaveBeenCalled();
+  });
+
+  it('normalizes header-only application/json and +json content into redacted errors', async () => {
+    for (const contentType of ['application/json', 'application/vnd.api+json']) {
+      const { fetchImpl } = createRecordingFetch((request) => {
+        const { pathname } = pathAndQuery(request);
+        if (pathname.endsWith('/content')) {
+          return new Response(`{"token":"${PAT}"}`, {
+            status: 200,
+            headers: { 'content-type': contentType },
+          });
+        }
+        return jsonResponse(
+          artifactFixture({
+            content_type: undefined,
+            filename: undefined,
+            digest: undefined,
+            size_bytes: undefined,
+          }),
+        );
+      });
+      const harness = createArtifactHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_artifact')!;
+
+      let caught: unknown;
+      try {
+        await tool.execute({ action: 'read', agentId: AGT_A, artifactId: ART_A }, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, contentType).toBeInstanceOf(Error);
+      const message = (caught as Error).message;
+      expect(message, contentType).not.toContain(PAT);
+      expect(message, contentType).toMatch(/not previewed|metadata and digest/i);
+      expect(message.toLowerCase(), contentType).toContain(
+        contentType.includes('+json') ? '+json' : 'application/json',
+      );
+    }
+  });
+
   it('treats header-only image/png content as binary without a text decode', async () => {
     const blobText = vi.spyOn(Blob.prototype, 'text');
     const { fetchImpl } = createRecordingFetch((request) => {
@@ -474,7 +587,8 @@ describe('omnara_artifact read', () => {
     }
     expect(caught).toBeInstanceOf(Error);
     expect((caught as Error).message).not.toContain(PAT);
-    expect((caught as Error).message).toContain('[REDACTED]');
+    expect((caught as Error).message).toMatch(/application\/json/i);
+    expect((caught as Error).message).toMatch(/not previewed|metadata and digest/i);
   });
 
   it('returns an empty text preview with truncated false for empty text/plain content', async () => {
