@@ -86,8 +86,10 @@ describe('docs parity', () => {
     expect(readme).toMatch(
       /Batch 0 .*Batch 1 .*Batch 2 .*Batch 3 .*Batch 4 .*Batch 4b .*merged on `main`/,
     );
-    expect(readme).toMatch(/Batch 5 .*implemented in this PR \(#7\)/);
-    expect(readme).toMatch(/Batch 6 .*not implemented/i);
+    expect(readme).toMatch(/Batch 5 .*merged on `main`/);
+    expect(readme).toMatch(/Batch 6 .*implemented in this PR \(#8\)/);
+    expect(readme).not.toMatch(/Batch 6 .*not implemented/i);
+    expect(readme).not.toMatch(/Not yet implemented[^\n]*wake bridge/i);
     expect(readme).toContain('## Shipped tools (19 of the planned 19)');
     expect(readme).not.toMatch(/Memory tools are not included/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*memory stores/i);
@@ -120,6 +122,9 @@ describe('docs parity', () => {
     expect(readmeRow('omnara_watch_agent')).toContain(
       '| status: allow / start/stop: ask |',
     );
+    expect(readmeRow('omnara_watch_agent')).toMatch(/notify/i);
+    expect(readmeRow('omnara_watch_agent')).toMatch(/notifyEvents/i);
+    expect(readmeRow('omnara_watch_agent')).toMatch(/default/i);
     expect(readmeRow('omnara_wait_for_update')).toContain(
       'default and maximum `defaultWaitTimeoutMs`, 30,000 ms by default; host ceiling 120,000 ms',
     );
@@ -170,7 +175,7 @@ describe('docs parity', () => {
     }
   });
 
-  it('keeps locale metadata aligned, advertises all shipped capability areas including memory, and excludes wake-bridge claims', () => {
+  it('keeps locale metadata aligned, advertises all shipped capability areas including memory and the opt-in wake bridge without push claims', () => {
     expect(locale.meta?.title).toBe('Omnara agents');
     expect(locale.meta?.detail).toBe('docs/DETAIL.md');
     const description = locale.meta?.description ?? '';
@@ -193,7 +198,15 @@ describe('docs parity', () => {
     expect(description).toMatch(/never shown|redacted/i);
     expect(description).toMatch(/destructive|permanently/i);
     expect(description).not.toMatch(/memory tools are not included/i);
-    expect(description).not.toMatch(/wake bridge|notifyEvents|\bnotify\b|Batch 5|Batch 6/i);
+    expect(description).toMatch(/wake bridge/i);
+    expect(description).toMatch(/opt in|opt-in/i);
+    expect(description).toMatch(/default off/i);
+    expect(description).toMatch(/in-process dsh host agent/i);
+    expect(description).toMatch(/no daemon, webhook, or Apple APNs push/i);
+    expect(description).toMatch(/suspended iPhone/i);
+    expect(description).toMatch(/resume/i);
+    expect(description).not.toMatch(/Batch 5|Batch 6/i);
+    expect(description).not.toMatch(/sends? (?:push|APNs) notifications?/i);
 
     for (const required of [
       'omnara_read_timeline',
@@ -221,10 +234,10 @@ describe('docs parity', () => {
     expect(readme).toContain('## First-turn prompt token estimate (19 tools)');
     expect(readme).toMatch(/projectToolSchema/);
     expect(readme).toMatch(/chars\s*\/\s*4/);
-    expect(readme).toMatch(/4,961/);
-    expect(readme).toMatch(/19,817/);
+    expect(readme).toMatch(/5,157/);
+    expect(readme).toMatch(/20,601/);
     const logStart = plan.indexOf('### Batch 5 — PR #7');
-    const logEnd = plan.indexOf('### Batch 6 (v2) — pending', logStart);
+    const logEnd = plan.indexOf('### Batch 6 (v2) — PR #8', logStart);
     expect(logStart, 'Batch 5 log heading').toBeGreaterThan(0);
     expect(logEnd, 'Batch 6 log heading').toBeGreaterThan(logStart);
     const batch5Log = plan.slice(logStart, logEnd);
@@ -256,11 +269,12 @@ describe('docs parity', () => {
     expect(readme).toMatch(/self-hosted Omnara deployment/i);
   });
 
-  it('checks off Batch 5 steps 1-3 while Batch 5 step 4 and Batch 6 stay unchecked and wake-bridge stays absent', () => {
-    // Batch 5 deliverables exist; Batch 6 wake bridge must stay absent in PR #7.
+  it('checks off Batch 6 steps 1-3 while Batch 6 step 4 stays unchecked and the wake bridge is present', () => {
+    // Batch 5 and Batch 6 deliverables exist on this branch.
     expect(existsSync(join(repoRoot, 'tests/e2e-mock-server.test.ts'))).toBe(true);
     expect(existsSync(join(repoRoot, 'tests/secret-leak-fuzz.test.ts'))).toBe(true);
-    expect(existsSync(join(repoRoot, 'src/wake-bridge.ts'))).toBe(false);
+    expect(existsSync(join(repoRoot, 'src/wake-bridge.ts'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'tests/wake-bridge.test.ts'))).toBe(true);
 
     const batch5 = plan.slice(plan.indexOf('### Batch 5'), plan.indexOf('### Batch 6'));
     expect(batch5.length).toBeGreaterThan(0);
@@ -273,13 +287,65 @@ describe('docs parity', () => {
 
     const batch6 = plan.slice(plan.indexOf('### Batch 6'));
     expect(batch6.length).toBeGreaterThan(0);
-    expect(batch6).not.toMatch(/^- \[x\] \*\*Step [1234]:\*\*/mu);
-    expect(batch6).toMatch(/^- \[ \] \*\*Step 1:\*\* Extend config with `notifyDebounceMs`/mu);
-    expect(batch6).toMatch(/^- \[ \] \*\*Step 2:\*\* Write failing `tests\/wake-bridge\.test\.ts`/mu);
-    expect(batch6).toMatch(/^- \[ \] \*\*Step 3:\*\* Implement `src\/wake-bridge\.ts`/mu);
+    expect(batch6).toMatch(/^- \[x\] \*\*Step 1:\*\* Extend config with `notifyDebounceMs`/mu);
+    expect(batch6).toMatch(/^- \[x\] \*\*Step 2:\*\* Write failing `tests\/wake-bridge\.test\.ts`/mu);
+    expect(batch6).toMatch(/^- \[x\] \*\*Step 3:\*\* Implement `src\/wake-bridge\.ts`/mu);
+    expect(batch6).toMatch(/^- \[ \] \*\*Step 4:\*\* Docs parity/mu);
+    expect(batch6).toMatch(/### Batch 6 \(v2\) — PR #8/);
 
     // Batch 4b implementation steps stay checked on this branch.
     const batch4b = plan.slice(plan.indexOf('### Batch 4b'), plan.indexOf('### Batch 5'));
     expect(batch4b).not.toMatch(/^- \[ \] \*\*Step [123]:\*\*/mu);
+  });
+
+  it('documents the opt-in wake bridge, its config keys, safety limits, and honest iOS R3 boundary', () => {
+    expect(readme).toContain('## Opt-in reactive wake bridge');
+    const section = readme.slice(
+      readme.indexOf('## Opt-in reactive wake bridge'),
+      readme.indexOf('## Install (use in dsh)'),
+    );
+    expect(section.length).toBeGreaterThan(0);
+    const lowerSection = section.toLowerCase();
+    for (const expected of [
+      'agent.inject',
+      'agent.followup',
+      'agent.steer',
+      'exec.agent',
+      'UNTRUSTED EXTERNAL DATA',
+      'afterSequence',
+      'omnara_read_timeline',
+      'maxRenderTextChars',
+      'model_output_delta',
+      'max_tokens',
+      'tool_result',
+      'heartbeat',
+      'agent_input',
+      'context_checkpoint',
+      'notifyDebounceMs',
+      'maxAutoWakesPerHour',
+      '512',
+      'auto-pause',
+      'agent/disposed',
+      'omnara_logout',
+      'fiber',
+      'daemon',
+      'webhook',
+      'Apple APNs push',
+      'iPhone',
+      'resume',
+      'UNVERIFIED',
+    ]) {
+      expect(lowerSection, `wake section must document ${expected}`).toContain(
+        expected.toLowerCase(),
+      );
+    }
+    expect(section).toMatch(/defaults? to `off`/i);
+    expect(section).toMatch(/in-process `dsh` Host agent loop/i);
+    expect(section).toMatch(/no .*daemon.*no .*webhook.*no .*Apple APNs push/is);
+    expect(section).toMatch(/suspended iPhone is not woken directly/i);
+    expect(section).toMatch(/no new tool|still 19 tools/i);
+    expect(readme).toMatch(/\| `notifyDebounceMs` \| `1500` \|/);
+    expect(readme).toMatch(/\| `maxAutoWakesPerHour` \| `30` \|/);
+    expect(readme).toMatch(/notify.*authorizes background turn wake-ups/i);
   });
 });

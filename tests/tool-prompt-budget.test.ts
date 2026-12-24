@@ -27,18 +27,18 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     omnara_read_timeline: { tokens: 403, chars: 1_611 },
     omnara_send_message: { tokens: 266, chars: 1_063 },
     omnara_wait_for_update: { tokens: 206, chars: 822 },
-    omnara_watch_agent: { tokens: 279, chars: 1_114 },
+    omnara_watch_agent: { tokens: 475, chars: 1_898 },
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
     Auth: 286,
     'Projects & agents': 2_017,
-    'Timeline, watch & wait': 888,
+    'Timeline, watch & wait': 1_084,
     'Interactions & artifact': 923,
     Memory: 847,
   };
-  const EXPECTED_CHARS = 19_817;
-  const EXPECTED_TOTAL_TOKENS = 4_961;
-  const EXPECTED_TOTAL_SENTENCE = `**Total: 19,817 serialized chars → 4,961 estimated tokens**`;
+  const EXPECTED_CHARS = 20_601;
+  const EXPECTED_TOTAL_TOKENS = 5_157;
+  const EXPECTED_TOTAL_SENTENCE = `**Total: 20,601 serialized chars → 5,157 estimated tokens**`;
 
   it('projects model-facing schemas with projectToolSchema and pins the recorded README/plan total exactly', async () => {
     const mounted = await mountPluginWithCordis({
@@ -92,25 +92,31 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
       'utf8',
     );
     const logStart = plan.indexOf('### Batch 5 — PR #7');
-    const logEnd = plan.indexOf('### Batch 6 (v2) — pending', logStart);
+    const logEnd = plan.indexOf('### Batch 6 (v2) — PR #8', logStart);
     expect(logStart, 'Batch 5 log heading').toBeGreaterThan(0);
     expect(logEnd, 'Batch 6 log heading').toBeGreaterThan(logStart);
     const batch5Log = plan.slice(logStart, logEnd);
-    expect(batch5Log).toContain(EXPECTED_TOTAL_SENTENCE);
     expect(batch5Log).toContain('`tests/tool-prompt-budget.test.ts`');
 
-    // Every total sentence in the README and the Batch 5 log must match the
-    // computed total; a stale duplicated sentence cannot hide behind toContain.
+    // Every total sentence in the README and Batch 6 log must match the
+    // computed total; the Batch 5 log keeps its historical measurement. A
+    // stale duplicated sentence cannot hide behind toContain.
     const totalSentencePattern =
       /Total: [\d,]+ serialized chars → [\d,]+ estimated tokens/g;
     const expectedPlainTotal = EXPECTED_TOTAL_SENTENCE.replace(/\*\*/g, '');
     const readmeTotals = readme.match(totalSentencePattern) ?? [];
     expect(readmeTotals).toEqual([expectedPlainTotal]);
-    const planTotals = batch5Log.match(totalSentencePattern) ?? [];
-    expect(planTotals.length).toBeGreaterThan(0);
-    for (const sentence of planTotals) {
-      expect(sentence).toBe(expectedPlainTotal);
+    const batch5Totals = batch5Log.match(totalSentencePattern) ?? [];
+    expect(batch5Totals.length).toBeGreaterThan(0);
+    for (const sentence of batch5Totals) {
+      expect(sentence).toBe('Total: 19,817 serialized chars → 4,961 estimated tokens');
     }
+    const batch6LogStart = plan.indexOf('### Batch 6 (v2) — PR #8', logEnd);
+    expect(batch6LogStart, 'Batch 6 log heading').toBe(logEnd);
+    const batch6Log = plan.slice(batch6LogStart);
+    expect(batch6Log).toContain(EXPECTED_TOTAL_SENTENCE);
+    const batch6Totals = batch6Log.match(totalSentencePattern) ?? [];
+    expect(batch6Totals).toEqual([expectedPlainTotal]);
 
     const tokenSection = readme.slice(
       readme.indexOf('## First-turn prompt token estimate (19 tools)'),
