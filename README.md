@@ -105,6 +105,7 @@ npm run typecheck
 npm test              # vitest; builds dist first via pretest
 npm run build
 npm pack --dry-run    # verify packed runtime/metadata files (no tests, secrets, or internal docs)
+npm run verify        # one-shot gate: typecheck + test + build + pack dry-run
 ```
 
 To link a local development checkout into a dev `dsh` profile:

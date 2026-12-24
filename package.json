@@ -39,7 +39,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "verify": "npm run typecheck && npm test && npm run build && npm pack --dry-run"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",
