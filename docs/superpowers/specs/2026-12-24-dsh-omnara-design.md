@@ -1,0 +1,185 @@
+# `dsh-omnara` — DeepSeek Harness Plugin Wrapping `@omnara/sdk` (Design Spec)
+
+**Date:** 2026-12-24
+**Repository:** `https://github.com/mkarmona/dsh-omnara` (empty at design time)
+**Author:** Pan (senior advisor), for Atlas (coordinator) and the maintainer
+**Status:** Proposed design + batched plan ready for implementation
+
+---
+
+## 1. Intent & Why
+
+DeepSeek Harness (`dsh`) is a Cordis-based plugin runtime where capabilities are registered as typed tools via `ctx.tools.register(defineTool({...}))`, secrets are resolved per operation through `ctx.credentials`, and installable plugins are distributed as npm bundles declaring `dsh.bundle.patch`. Omnara exposes a full TypeScript SDK (`@omnara/sdk@0.1.67`, Node 22+) with built-in RFC 8628 OAuth 2.0 Device Authorization Grant helpers (`startDeviceAuth`, `pollDeviceAuthToken`), auto-reconnecting SSE event streaming (`openAgentEventStream`), retry/deadline policies, and typed `sdk.*` REST operations.
+
+`dsh-omnara` bridges the two natively so a `dsh` agent or user can:
+1. Check login state immediately without leaking tokens, and complete browser-approved OAuth Device Login when unauthenticated (with explicit user consent and durable storage via `ctx.credentials`).
+2. Launch, inspect, message, cancel, archive, and resolve interactions on Omnara agents cleanly through typed, permission-gated tools.
+3. Follow agent progress efficiently via a **hybrid durable SSE hub + bounded pull/wait tools** that respects `dsh`'s single-value `ToolDefinition.execute` contract, cancellation signals, and reconnection safety.
+
+---
+
+## 2. Verified Upstream Facts (Checked 2026-12-24)
+
+### 2.1 `@omnara/sdk@0.1.67` (npm tarball + official docs)
+- **Runtime:** Node.js `>=22`; dependencies `zod@^4.6.7`, `yaml@^2.9.1`, `jsonc-parser@^3.3.1`, `standardwebhooks@1.4.2`; Apache-2.0.
+- **Entry points:** `@omnara/sdk` (Node client, auth, streaming), `./browser`, `./tanstack`, `./zod`, `./config-source`.
+- **Client & resilience:** `createOmnaraClient({ baseUrl?, auth, maxRetries?, timeoutMs? })` defaults to 2 retries on network/408/429/500/502/503/504 (replay-safe operations only), honors `Retry-After` (up to 60 s), rejects global `Idempotency-Key` headers (pass per call!).
+- **Auth & OAuth Device Grant (`docs.omnara.com/api/authentication` + `dist/index.d.ts`):**
+  - Token types: personal API key `omnara_pat_v1_…` (user roles, `/me` user-only) and org API key `omnara_org_v1_…` (service principal). Treat bearer tokens as opaque.
+  - Built-in RFC 8628 helpers:
+    - `OMNARA_CLI_OAUTH_CLIENT_ID = "omnara-cli"` *(hard constraint: only `"omnara-cli"` is currently registered as a public client!)*
+    - `OAUTH_DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"`
+    - `startDeviceAuth({ issuerUrl, clientId, tokenName?, fetch? }): Promise<DeviceAuthStart>` (returns `deviceCode`, `userCode`, `verificationUri`, `verificationUriComplete`, `expiresInSeconds`, `intervalSeconds`, `tokenEndpoint`, `clientId`).
+    - `pollDeviceAuthToken({ tokenEndpoint, clientId, deviceCode, intervalSeconds, fetch?, sleep? }): Promise<string>` (returns an `omnara_pat_v1_…` PAT that does **not** expire automatically; throws `DeviceAuthError` with `'access_denied' | 'expired_token'`).
+  - Default hosted URLs: API `https://api.omnara.com/v1`; OAuth issuer/metadata `https://app.omnara.com` (`/.well-known/oauth-authorization-server`). Self-hosted uses `<origin>/api/v1` and `<origin>`.
+- **Streaming (`docs.omnara.com/events/streaming` + `dist/index.d.ts`):**
+  - `openAgentEventStream({ client, path, query, headers, signal, onConnectionStateChange }): AsyncGenerator<AgentEventStreamFrame>` auto-reconnects on transient HTTP/transport/`service_unavailable` errors using `Last-Event-ID`.
+  - Saved SSE events (`sequence` as `id`): `agent_input`, `model_output`, `tool_result`, `context_checkpoint`.
+  - Ephemeral SSE frames (not replayed): `model_output_delta` (preview only — replace with `model_output`; clear on reconnect), `tool_call_update` (includes subagent frames from any depth — treat as a signal to query authoritative `listAgentInteractions` / `listToolCalls`).
+  - `error` frame closes response; only `service_unavailable` is retried.
+- **Verified `sdk.*` operations (from `dist/chunk-3AL52H34.js`, 113 matched names):**
+  - Identity/projects: `getCurrentUser`, `listVisibleProjects`
+  - Resources: `listAgentProfiles`, `listMachinePools`, `listVisibleMachines`, `listVisibleProjectMachines`, `listAgentConfigs`, `getAgentConfig`, `createAgentConfig`
+  - Agents: `listAgents`, `listOrgAgents`, `listAgentSubagents`, `getAgent`, `getAgentUsage`, `createAgent`, `cancelAgent`, `archiveAgent`
+  - Inputs/backlog: `createAgentInput`, `listQueuedBacklogInputs`, `cancelQueuedBacklogInput`
+  - Timeline/turns: `listEvents`, `listTurns`, `listTurnEvents`, `getTurnTrace`, `streamEvents`
+  - Interactions/tool calls: `listAgentInteractions`, `listProjectInteractions`, `resolveAgentInteraction`, `listToolCalls`, `listProjectToolCalls`, `getToolCall`, `submitToolCallResult`
+  - Artifacts/memory: `getArtifact`, `getArtifactContent`, `listMemoryStores`, `listMemoryFiles`, `downloadMemoryFile`, `writeMemoryFile`
+  - Personal tokens: `listPersonalAccessTokens`, `revokePersonalAccessToken`
+
+### 2.2 DeepSeek Harness (`dsh`) (npm tarballs + official docs)
+- **Dist-tags checked:** `@deepseek-ai/dsh` `latest = 0.3.0-rc.4` (`next = 0.3.0-rc.5`, `alpha = 0.4.0-alpha.1`). `@deepseek-ai/dsh-tools` `0.3.0-rc.4` exists; `@deepseek-ai/dsh-credentials` `0.0.1-rc.1` (`next = 0.3.0-rc.5`); `@deepseek-ai/dsh-commands` `0.0.1-rc.1` (`next = 0.3.0-rc.5`); `@deepseek-ai/dsh-user-questions` `0.0.1-rc.3` (`next = 0.3.0-rc.5`).
+- **Bundle manifest:** `package.json` with `"type": "module"`, `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }`, `"engines": { "dsh": "<prerelease-aware SemVer range>" }` (note: standard `>=0.3.0 <0.4.0` rejects prereleases like `0.3.0-rc.4` — lower bound MUST include `-rc.0` or exact tested RC!), host-shared deps in both `peerDependencies` and `devDependencies`.
+- **Cordis plugin shape:** exports `name`, optional `inject` (e.g., `['tools', 'credentials']`), optional `Config` (`@deepseek-ai/schemastery`), and `apply(ctx, config)`. Disposables returned by `ctx.tools.register(...)` clean up automatically with the fiber.
+- **Tool contract (`@deepseek-ai/dsh-tools`):**
+  - `ctx.tools.register(defineTool({ name, description, parameters, output: { schema, render, presentationMeta? }, execute(args, exec), timeoutMs?, isConcurrencySafe?(args), presentCall?, presentResult? }))`.
+  - `execute` must return a **canonical lossless-JSON value** matching `output.schema`, honor `exec.signal`, and settle cleanly before returning.
+  - `isConcurrencySafe(args)` defaults to exclusive unless returning strictly `true`.
+  - `tools/pre-execute` waterfall allows returning `allow` / `deny` / `ask` (missing approval support turns `ask` into denial).
+- **Credentials seam (`@deepseek-ai/dsh-credentials`):**
+  - `credentialRef('OMNARA_TOKEN')` (POSIX env-var identifier).
+  - `ctx.credentials.resolve(ref)` *(per-operation — never cache across operations!)*, `describe(ref)` (`{ configured, source?, writable }` — safe for UI, never exposes secret), `set(ref, value)` *(rejects if shadowed by a read-only source such as ambient `process.env`!)*, `unset(ref)`, event `'credentials/updated'`.
+
+### 2.3 Explicitly Unverified Items (Must Verify in Batch 0/1)
+1. Exact `@deepseek-ai/dsh-tools@0.3.0-rc.4` minor type deltas vs. `0.0.1-rc.1` (`ToolRunContext`, `ToolOutputDefinition`, `PreToolDecision`). Verify with `tsc --noEmit` in Batch 0.
+2. Exact request/response body schemas of `sdk.createAgent`, `sdk.createAgentInput`, `sdk.resolveAgentInteraction`, `sdk.listAgents`, `sdk.listAgentInteractions`, `sdk.getArtifactContent` inside `@omnara/sdk@0.1.67`'s installed `.d.ts`. Verify in Batches 2–4.
+3. Exact behavior of `dsh-credentials` writable storage backend in a real `dsh` profile (e.g., whether `set()` writes to user-env/file when `OMNARA_TOKEN` is unset vs. throws when exported in shell). Handle both gracefully and test.
+4. `dsh plugin add` + `dsh --profile <name> --dump-config` live test requires a local `dsh` CLI install (document exact command if absent in CI).
+5. `omnara` CLI credential-file path on disk (e.g., `~/.omnara/...`): **deliberately do NOT depend on parsing undocumented CLI internal files**; use `ctx.credentials` + `OMNARA_TOKEN` + RFC 8628 Device Login instead.
+
+---
+
+## 3. Goals, Non-Goals, & Anti-Goals
+
+### Goals
+1. Native Cordis `dsh` bundle (`dsh-omnara`) installable via `dsh plugin add` and loadable via `cordis.patch.yml`.
+2. Zero-leak auth lifecycle: login check (`omnara_auth_status`), RFC 8628 OAuth Device Login (`omnara_login_start` + `omnara_login_poll`) using `@omnara/sdk`'s native helpers, logout (`omnara_logout`), and per-operation `ctx.credentials` resolution.
+3. Explicit permission gating via `dsh`'s `tools/pre-execute` waterfall (`ask` by default for auth mutations, agent launch/cancel/archive, and interaction resolution; configurable policy).
+4. Reliable, efficient agent communication cycle using a **Cordis `Service` (`ctx.omnara`)** hosting an in-process **hybrid durable SSE hub (`openAgentEventStream`) + bounded cursor pull/wait tools**.
+5. Strict TDD across every batch (unit + mocked SSE/HTTP integration + secret-leak fuzz tests).
+
+### Non-Goals
+- Building a custom OAuth server, PKCE flow, or undocumented client ID (Omnara only registers `client_id: "omnara-cli"` for device auth).
+- Building a public webhook ingress HTTP server (`verifyEventWebhook` requires public HTTPS).
+- Modifying `omnara-ai/omnara` or `deepseek-ai/deepseek-harness`.
+- Reading/scraping undocumented `omnara` CLI internal config/keychain files.
+- Implementing full admin CRUD (billing, org invitations, secrets/skills/model-provider management, daemon bootstrap) in v1.
+
+### Anti-Goals (Failure Conditions Even If Tests Pass)
+- Ever returning, logging, serializing, or rendering a bearer token (`omnara_pat_v1_…` / `omnara_org_v1_…`) or `deviceCode` in any tool output, error message, or UI card.
+- Caching a resolved credential string across tool calls (violates `ctx.credentials` contract).
+- Silently opening a browser or initiating login without explicit user/tool consent.
+- Returning unbounded event streams or giant raw artifacts that blow up the `dsh` model context.
+- Retrying non-idempotent writes without a caller-supplied or stable `Idempotency-Key`.
+
+---
+
+## 4. Approaches Considered
+
+| Approach | Summary | Trade-offs | Decision |
+|---|---|---|---|
+| **1. Native Cordis `dsh` plugin wrapping `@omnara/sdk` + hybrid SSE hub** | TypeScript ESM bundle (`dsh.bundle.patch`), `ctx.credentials` for secrets, native `startDeviceAuth`/`pollDeviceAuthToken`, `tools/pre-execute` permission gate, `ctx.omnara` service owning `openAgentEventStream` ring buffers + bounded `wait_for_update` / `read_timeline` tools. | Best integration, zero scraping, survives reconnects via `Last-Event-ID`, clean `AbortSignal` & fiber cleanup, full replayable UI views. Moderate code (~1.2–1.8k LoC TS). | **PICKED** |
+| **2. Thin wrapper spawning `omnara` CLI v1.0.66** | Shell out to `npx omnara ...` and parse stdout/JSON. | Fast prototype, reuses CLI login state — but fragile stdout parsing, slow cold starts, awkward `AbortSignal` & streaming, bypasses `ctx.credentials` & `tools/pre-execute`. | Rejected |
+| **3. Attach `https://app.omnara.com/mcp` directly to `dsh`** | Zero plugin code; rely on remote MCP server + MCP OAuth. | Zero maintenance for basic chat — but loses Cordis-native `tools/pre-execute` permissions, custom `presentCall`/`presentResult` cards, persistent SSE ring buffers/`wait_for_update`, and `ctx.credentials` control. | Documented as zero-code alternative, not this repo |
+
+### Why Hybrid Durable SSE + Bounded Pull/Wait Beats Polling and Webhooks
+- **Polling** wastes API calls, adds turn-completion and approval latency, and still needs a cursor loop.
+- **Webhooks** fail on local/desktop `dsh` runs behind NAT without a public HTTPS endpoint.
+- **Pure unbounded streaming inside a tool call** violates `dsh`'s `ToolDefinition.execute` contract (must settle and return one canonical JSON value within `timeoutMs`).
+- **Hybrid SSE hub + `omnara_wait_for_update` / `omnara_read_timeline`** gives **sub-second wake-up** on saved events and `tool_call_update` frames (including subagent approvals/questions!), automatic `Last-Event-ID` reconnect, zero public endpoint, bounded JSON payloads, and clean disposal on fiber teardown.
+
+---
+
+## 5. Architecture
+
+```mermaid
+flowchart LR
+  DSH["dsh Agent / User"] --> PRE["tools/pre-execute\nPermission Gate\n(allow / ask / deny)"]
+  PRE --> TOOLS["16 Registered Tools\n(defineTool + output.schema)"]
+  TOOLS --> SVC["ctx.omnara Service\n(Cordis lifecycle & disposal)"]
+  SVC --> AUTH["Auth & Credentials\nctx.credentials (per-op resolve)\nRFC 8628 startDeviceAuth / poll"]
+  SVC --> CLI["@omnara/sdk Client\ncreateOmnaraClient + sdk.*"]
+  SVC --> HUB["StreamHub (per agentID)\nopenAgentEventStream (SSE)\nLast-Event-ID + ring buffer\n+ pending interaction flag"]
+  AUTH --> OMNARA_AUTH["Omnara OAuth\napp.omnara.com"]
+  CLI --> OMNARA_API["Omnara API\napi.omnara.com/v1"]
+  HUB --> OMNARA_API
+```
+
+### 5.1 Auth, Login Check, & Permission Model
+- **Config (`Schema`):**
+  - `apiBaseUrl`: string, default `'https://api.omnara.com/v1'`
+  - `issuerUrl`: string, default `'https://app.omnara.com'`
+  - `credentialRefName`: string, default `'OMNARA_TOKEN'` (validated via `credentialRef(...)`)
+  - `defaultOrgId?`, `defaultProjectId?`: optional strings
+  - `tokenName?`: optional string (max 64 chars, e.g., `dsh-omnara (<hostname>)` via `cliLoginTokenName`)
+  - `permissionMode`: `'ask-mutating' | 'ask-all' | 'allow-all'`, default `'ask-mutating'`
+  - `maxEventsPerRead`: integer, default `50` (hard max `200`)
+  - `maxEventTextBytes`: integer, default `65_536`
+  - `maxActiveStreams`: integer, default `8`
+  - `streamIdleTtlMs`: integer, default `900_000` (15 min)
+  - `defaultWaitTimeoutMs`: integer, default `30_000` (hard max `120_000`)
+- **Login check (`omnara_auth_status`):** calls `ctx.credentials.describe(ref)` + (if configured) `ctx.credentials.resolve(ref)` → `sdk.getCurrentUser({ client })` (note: Org API keys get `403` on `/me` — handle explicitly by reporting `principalKind: 'org_key_or_restricted'` rather than falsely claiming logged-out!). Never echoes the token value.
+- **OAuth Device Login flow (2 explicit steps — zero silent browser launch):**
+  1. `omnara_login_start` calls `startDeviceAuth({ issuerUrl, clientId: OMNARA_CLI_OAUTH_CLIENT_ID, tokenName })`, stores the pending `{ deviceCode, tokenEndpoint, clientId, intervalSeconds, expiresAt }` **strictly in plugin memory** (keyed by an opaque `loginSessionId` — **never returning `deviceCode` to the model!**), and returns `{ loginSessionId, userCode, verificationUri, verificationUriComplete, expiresInSeconds, intervalSeconds, writable }`. If `!info.writable` (e.g., read-only env var shadows the ref), warn upfront before the user approves in the browser!
+  2. `omnara_login_poll` accepts `{ loginSessionId }`, calls `pollDeviceAuthToken(...)` honoring `exec.signal` + `timeoutMs` (handling `authorization_pending` / `slow_down` inside SDK, and `DeviceAuthError` `'access_denied' | 'expired_token'` cleanly), writes the PAT via `ctx.credentials.set(ref, pat)`, clears `deviceCode` from memory immediately, and returns `{ status: 'authenticated', user?, orgs?, storedSource }` — **never returning the token string**.
+- **Permission gate (`tools/pre-execute`):**
+  - Read-only (`allow` in `'ask-mutating'`): `omnara_auth_status`, `omnara_list_projects`, `omnara_list_resources`, `omnara_list_agents`, `omnara_get_agent`, `omnara_read_timeline`, `omnara_watch_agent` (`status`), `omnara_wait_for_update`, `omnara_interactions` (`list`), `omnara_artifact` (`get`/`read`).
+  - Mutating / external / auth (`ask` in `'ask-mutating'`): `omnara_login_start`, `omnara_login_poll`, `omnara_logout`, `omnara_launch_agent`, `omnara_send_message`, `omnara_cancel_agent`, `omnara_archive_agent`, `omnara_interactions` (`resolve`).
+  - *(Note: missing approval support in `dsh` turns `ask` into denial automatically — safe fail-closed default!)*
+
+### 5.2 Complete v1 Tool Surface (16 Core Tools + 1 Optional Read-Only Artifact Tool)
+
+| # | Tool | Concurrent Safe | Permission (`ask-mutating`) | SDK Backing |
+|---|---|---|---|---|
+| 1 | `omnara_auth_status` | `true` | `allow` | `ctx.credentials.describe` + `sdk.getCurrentUser` |
+| 2 | `omnara_login_start` | `false` | `ask` | `startDeviceAuth` (`clientId: OMNARA_CLI_OAUTH_CLIENT_ID`) |
+| 3 | `omnara_login_poll` | `false` | `ask` | `pollDeviceAuthToken` + `ctx.credentials.set` |
+| 4 | `omnara_logout` | `false` | `ask` | `ctx.credentials.unset` *(notes dashboard revocation)* |
+| 5 | `omnara_list_projects` | `true` | `allow` | `sdk.getCurrentUser` + `sdk.listVisibleProjects` |
+| 6 | `omnara_list_resources` | `true` | `allow` | `sdk.listAgentProfiles`, `listMachinePools`, `listVisibleProjectMachines` |
+| 7 | `omnara_list_agents` | `true` | `allow` | `sdk.listAgents` / `sdk.listAgentSubagents` |
+| 8 | `omnara_get_agent` | `true` | `allow` | `sdk.getAgent` (+ optional `getAgentUsage` / pending interaction count) |
+| 9 | `omnara_launch_agent` | `false` | `ask` | `sdk.createAgent` (with `Idempotency-Key`) |
+| 10 | `omnara_send_message` | `false` | `ask` | `sdk.createAgentInput` (with `Idempotency-Key`) |
+| 11 | `omnara_cancel_agent` | `false` | `ask` | `sdk.cancelAgent` / `sdk.cancelQueuedBacklogInput` |
+| 12 | `omnara_archive_agent` | `false` | `ask` | `sdk.archiveAgent` |
+| 13 | `omnara_read_timeline` | `true` | `allow` | `sdk.listTurns` / `sdk.listTurnEvents` / `sdk.listEvents` |
+| 14 | `omnara_watch_agent` | `false` | `allow` | `StreamHub` (`start` / `status` / `stop`) wrapping `openAgentEventStream` |
+| 15 | `omnara_wait_for_update` | `true` | `allow` | `StreamHub` bounded wait (`afterSequence`, `timeoutMs`, `exec.signal`) |
+| 16 | `omnara_interactions` | `args.action === 'list'` | `list: allow` / `resolve: ask` | `sdk.listAgentInteractions` / `sdk.resolveAgentInteraction` |
+| 17 *(opt)* | `omnara_artifact` | `true` | `allow` | `sdk.getArtifact` / `sdk.getArtifactContent` (bounded text preview) |
+
+### 5.3 StreamHub Behavior & Reconnect Discipline
+- Tracks per-`agentID` state: `{ lastSavedSequence, connectionState, deltaPreviews (cleared on reconnect!), events (bounded ring buffer), pendingInteractionFlag, lastActivityAt, abortController, subscriberCount }`.
+- On `connected` (especially `reconnected: true`): clear `deltaPreviews` and mark `needsAuthoritativeRefresh = true` (triggering `listAgentInteractions` / `listToolCalls` check before reporting clean idle state!).
+- On `tool_call_update`: record wake signal and set `needsAuthoritativeRefresh = true` (never trust ephemeral lifecycle frames alone — they can arrive out of order or drop!).
+- Idle eviction after `streamIdleTtlMs`; hard cap `maxActiveStreams` (rejects new stream cleanly with actionable hint to stop an unused watch); aborts all streams on Cordis fiber disposal.
+- Bounded JSON projection truncates oversized text blocks beyond `maxEventTextBytes` with `truncated: true` + `artifact_id` pointer instead of dumping megabytes into the model context.
+
+---
+
+## 6. What Is Left to the Builder (`talos_assistant`)
+- Exact internal helper names and modular file splits inside `src/`.
+- Exact `output.render()` formatting (keep concise, scannable, secret-redacted).
+- Exact `engines.dsh` prerelease range matched to the tested `@deepseek-ai/dsh-tools` version in `package.json`.
+- Optional `ctx.commands` `/omnara` shortcut (status/login) if cleanly supported by `@deepseek-ai/dsh-commands` — nice-to-have in Batch 4/5, NOT required for MVP.
