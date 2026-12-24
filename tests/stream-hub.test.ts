@@ -961,6 +961,60 @@ describe('StreamHub robustness', () => {
     hub.dispose();
   });
 
+  it('retains durable state when restarting an errored agent throws synchronously', async () => {
+    const config = hubConfig();
+    const fake = createFakeOpenStream();
+    const clock = createFakeClock();
+    let shouldThrow = false;
+    const open = (options: Parameters<typeof fake.open>[0]) => {
+      if (shouldThrow) throw new Error('boom');
+      return fake.open(options);
+    };
+    const hub = new StreamHub(config, {
+      openAgentEventStream: open,
+      now: clock.now,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+    });
+    startAgent(hub);
+    fake.stream().push(inputEvent(1));
+    fake.stream().push(toolCallUpdate('running'));
+    await flush();
+    fake
+      .stream()
+      .fail(new AgentEventStreamError({ kind: 'transport', message: 'lost' }));
+    await flush();
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'error',
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+      needsAuthoritativeRefresh: true,
+    });
+
+    shouldThrow = true;
+    expect(() => startAgent(hub)).toThrow('boom');
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'not_started',
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+      needsAuthoritativeRefresh: true,
+    });
+    expect(clock.pending()).toBe(0);
+
+    shouldThrow = false;
+    const restarted = startAgent(hub);
+    expect(fake.stream(1).options.query).toEqual({ stream_deltas: true, after_sequence: 1 });
+    expect(fake.stream(1).options.headers).toEqual({ 'Last-Event-ID': 1 });
+    expect(restarted.status).toMatchObject({
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+      needsAuthoritativeRefresh: true,
+    });
+    hub.dispose();
+  });
+
   it('does not recreate the idle timer on every delta frame', async () => {
     const config = hubConfig({ maxEventsPerRead: 20, streamIdleTtlMs: 10_000 });
     const fake = createFakeOpenStream();
