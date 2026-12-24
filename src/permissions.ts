@@ -19,6 +19,13 @@ function actionOf(args: unknown): string | undefined {
   return typeof action === 'string' ? action : undefined;
 }
 
+function isWakeNotifyOptIn(args: unknown): boolean {
+  if (typeof args !== 'object' || args === null || !('notify' in args)) return false;
+  const notify = (args as { notify?: unknown }).notify;
+  if (typeof notify !== 'string') return true;
+  return notify !== 'off';
+}
+
 /**
  * Classify one tool call for the configured permission mode. Only omnara
  * tools are policy subjects here; non-omnara tools always read as allowed and
@@ -51,7 +58,10 @@ export function classifyPermission(
     return action === 'list' || action === 'read' ? 'allow' : 'ask';
   }
   if (toolName === 'omnara_watch_agent') {
-    return actionOf(args) === 'status' ? 'allow' : 'ask';
+    const action = actionOf(args);
+    if (action === 'status') return 'allow';
+    if (action === 'start' && isWakeNotifyOptIn(args)) return 'ask';
+    return 'ask';
   }
   if (READ_ONLY_TOOLS.has(toolName)) return 'allow';
   return 'ask';
@@ -79,6 +89,19 @@ export function registerPermissionGate(
     const decision = classifyPermission(exec.name, exec.arguments, config.permissionMode);
     if (decision === 'allow') return next();
     const destructive = isDestructiveMemoryAction(exec.name, exec.arguments);
+    const wakeOptIn =
+      exec.name === 'omnara_watch_agent' &&
+      actionOf(exec.arguments) === 'start' &&
+      isWakeNotifyOptIn(exec.arguments);
+    if (wakeOptIn) {
+      return {
+        kind: 'ask',
+        reason: `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode. Enabling wake notify authorizes background turn wake-ups that may spend model tokens.`,
+        displayReason: {
+          en: `Allow ${exec.name} to wake this agent in the background on Omnara events? Background wake-ups may spend model tokens.`,
+        },
+      };
+    }
     return {
       kind: 'ask',
       reason: destructive

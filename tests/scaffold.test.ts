@@ -437,9 +437,25 @@ describe('batch 0 config schema', () => {
     expect(defaults.maxPollWaitMs).toBe(30_000);
     expect(defaults.maxPendingLogins).toBe(5);
     expect(defaults.allowInsecureHttp).toBe(false);
+    expect(defaults.notifyDebounceMs).toBe(1_500);
+    expect(defaults.maxAutoWakesPerHour).toBe(30);
     expect(defaults.defaultOrgId).toBeUndefined();
     expect(defaults.defaultProjectId).toBeUndefined();
     expect(defaults.tokenName).toBeUndefined();
+  });
+
+  it('bounds the Batch 6 wake-bridge config keys (notifyDebounceMs, maxAutoWakesPerHour)', async () => {
+    const { Config } = await import('../src/config.js');
+    expect(Config({ notifyDebounceMs: 0 }).notifyDebounceMs).toBe(0);
+    expect(Config({ notifyDebounceMs: 60_000 }).notifyDebounceMs).toBe(60_000);
+    expect(() => Config({ notifyDebounceMs: -1 })).toThrow();
+    expect(() => Config({ notifyDebounceMs: 60_001 })).toThrow();
+    expect(() => Config({ notifyDebounceMs: 1.5 })).toThrow();
+    expect(Config({ maxAutoWakesPerHour: 1 }).maxAutoWakesPerHour).toBe(1);
+    expect(Config({ maxAutoWakesPerHour: 1_000 }).maxAutoWakesPerHour).toBe(1_000);
+    expect(() => Config({ maxAutoWakesPerHour: 0 })).toThrow();
+    expect(() => Config({ maxAutoWakesPerHour: 1_001 })).toThrow();
+    expect(() => Config({ maxAutoWakesPerHour: 2.5 })).toThrow();
   });
 
   it('accepts optional org, project, and token name values', async () => {

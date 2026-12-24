@@ -20,6 +20,8 @@ export interface Config {
   maxPollWaitMs: number;
   maxPendingLogins: number;
   allowInsecureHttp: boolean;
+  notifyDebounceMs: number;
+  maxAutoWakesPerHour: number;
 }
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -72,4 +74,6 @@ export const Config = z.object({
   maxPollWaitMs: z.number().min(1).max(120_000).step(1).default(30_000),
   maxPendingLogins: z.number().min(1).max(20).step(1).default(5),
   allowInsecureHttp: z.boolean().default(false),
+  notifyDebounceMs: z.number().min(0).max(60_000).step(1).default(1_500),
+  maxAutoWakesPerHour: z.number().min(1).max(1_000).step(1).default(30),
 });
