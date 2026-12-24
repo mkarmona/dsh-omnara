@@ -378,9 +378,9 @@ export async function startLoginFlow(
 
   const result: LoginStartResult = {
     loginSessionId,
-    userCode: started.userCode,
-    verificationUri: started.verificationUri,
-    verificationUriComplete: started.verificationUriComplete,
+    userCode: redactSecrets(started.userCode),
+    verificationUri: redactSecrets(started.verificationUri),
+    verificationUriComplete: redactSecrets(started.verificationUriComplete),
     expiresAt: new Date(expiresAtMs).toISOString(),
     expiresInSeconds: started.expiresInSeconds,
     intervalSeconds: started.intervalSeconds,
@@ -597,8 +597,6 @@ export async function pollLoginFlow(
       );
     }
 
-    store.remove(loginSessionId);
-
     let storedSource = 'credentials';
     try {
       const described = await ctx.credentials.describe(ref);
@@ -619,6 +617,11 @@ export async function pollLoginFlow(
         profile = {};
       }
     }
+
+    // Clear the pending session (and its ephemeral device-code secret) only
+    // after the profile response has been redacted, so an upstream echo of the
+    // device code cannot leak through the authenticated result.
+    store.remove(loginSessionId);
 
     return {
       status: 'authenticated',
@@ -724,11 +727,13 @@ export async function logout(
   try {
     await ctx.credentials.unset(ref);
   } catch (error) {
-    failure = error;
+    // Normalize/redact the host error while pending device codes are still
+    // registered as ephemeral secrets; clearing the store unregisters them.
+    failure = normalizeOmnaraError(error);
   }
   const pendingLoginsCleared = store.clear();
   if (failure !== undefined) {
-    throw normalizeOmnaraError(failure);
+    throw failure;
   }
   if (signal?.aborted) throw createAbortError('Omnara logout aborted');
   return {
