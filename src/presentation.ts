@@ -281,9 +281,10 @@ function describeCall(
         kind: 'read',
       };
     case 'omnara_watch_agent': {
-      const action = textOf(args.action) ?? 'inspect';
+      const action = textOf(args.action);
+      const verb = action === 'start' ? 'Start' : action === 'stop' ? 'Stop' : 'Check';
       return {
-        title: `${action} Omnara watch${agentId ? ` for ${agentId}` : ''}`,
+        title: `${verb} Omnara watch${agentId ? ` for ${agentId}` : ''}`,
         kind: action === 'start' || action === 'stop' ? 'execute' : 'read',
       };
     }

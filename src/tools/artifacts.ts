@@ -284,12 +284,12 @@ export function registerArtifactTools(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides defaultOrgId; when omitted, the configured defaultOrgId is used, or the only organization visible to the credential.',
+          'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; when omitted, defaultProjectId is used. Use omnara_list_projects to find one.',
+          'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
       },
       agentId: {
         type: 'string',
@@ -314,7 +314,7 @@ export function registerArtifactTools(
       },
       limit: {
         type: 'integer',
-        description: `Maximum events scanned from 1 to ${limitMax} (default ${limitMax}); list_from_timeline only.`,
+        description: `1-${limitMax} events, default ${limitMax}; list_from_timeline only.`,
       },
     },
     timeoutMs: READ_TIMEOUT_MS,

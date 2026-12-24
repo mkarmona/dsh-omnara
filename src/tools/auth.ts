@@ -82,6 +82,9 @@ function renderLoginStart(value: LoginStartResult, maxChars: number): RenderBloc
     `Expires: ${value.expiresAt} (${value.expiresInSeconds}s, poll every ${value.intervalSeconds}s)`,
   ];
   if (value.warning) lines.push(`Warning: ${value.warning}`);
+  lines.push(
+    `Then call omnara_login_poll with loginSessionId ${value.loginSessionId} until it reports authenticated.`,
+  );
   lines.push(TOKEN_REVOCATION_NOTE);
   return renderBlock(lines.join('\n'), maxChars);
 }

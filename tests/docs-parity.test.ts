@@ -4,6 +4,10 @@ import { describe, expect, it } from 'vitest';
 
 const repoRoot = join(import.meta.dirname, '..');
 const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
+const plan = readFileSync(
+  join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'),
+  'utf8',
+);
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
@@ -31,6 +35,28 @@ const SHIPPED_TOOLS = [
   'omnara_watch_agent',
 ] as const;
 
+const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> = {
+  omnara_archive_agent: 'ask',
+  omnara_artifact: 'allow',
+  omnara_auth_status: 'allow',
+  omnara_cancel_agent: 'ask',
+  omnara_get_agent: 'allow',
+  omnara_interactions: 'list: allow / resolve: ask',
+  omnara_launch_agent: 'ask',
+  omnara_list_agents: 'allow',
+  omnara_list_projects: 'allow',
+  omnara_list_resources: 'allow',
+  omnara_login_poll: 'ask',
+  omnara_login_start: 'ask',
+  omnara_logout: 'ask',
+  omnara_memory_files: 'list/read: allow / write/delete: ask',
+  omnara_memory_stores: 'list/list_org/get: allow / create/update/delete: ask',
+  omnara_read_timeline: 'allow',
+  omnara_send_message: 'ask',
+  omnara_wait_for_update: 'allow',
+  omnara_watch_agent: 'status: allow / start/stop: ask',
+};
+
 function readmeRow(name: string): string {
   return (
     readme
@@ -57,20 +83,26 @@ describe('docs parity', () => {
 
   it('states the truthful live implementation status and exact 19-tool table in the README', () => {
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
-    expect(readme).toMatch(/Batch 0 .*Batch 1 .*Batch 2 .*Batch 3 .*Batch 4 .*merged on `main`/);
-    expect(readme).toMatch(/Batch 4b .*implemented in this PR \(#6\)/);
-    expect(readme).toMatch(/Batch 5 .*Batch 6 .*not implemented/i);
+    expect(readme).toMatch(
+      /Batch 0 .*Batch 1 .*Batch 2 .*Batch 3 .*Batch 4 .*Batch 4b .*merged on `main`/,
+    );
+    expect(readme).toMatch(/Batch 5 .*implemented in this PR \(#7\)/);
+    expect(readme).toMatch(/Batch 6 .*not implemented/i);
     expect(readme).toContain('## Shipped tools (19 of the planned 19)');
     expect(readme).not.toMatch(/Memory tools are not included/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*memory stores/i);
 
-    const toolRows = readme
+    const shippedSection = readme.slice(
+      readme.indexOf('## Shipped tools'),
+      readme.indexOf('## First-turn prompt token estimate'),
+    );
+    const toolRows = shippedSection
       .split(/\r?\n/u)
       .filter((line) => line.startsWith('| `omnara_'));
     expect(toolRows.length).toBe(SHIPPED_TOOLS.length);
     for (const row of toolRows) {
       expect(row).toMatch(
-        /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only) \| (?:allow|ask|list: allow \/ resolve: ask|list\/list_org\/get: allow \/ create\/update\/delete: ask|list\/read: allow \/ write\/delete: ask) \|/,
+        /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only) \| (?:allow|ask|list: allow \/ resolve: ask|list\/list_org\/get: allow \/ create\/update\/delete: ask|list\/read: allow \/ write\/delete: ask|status: allow \/ start\/stop: ask) \|/,
       );
     }
     const rowNames = toolRows
@@ -79,8 +111,18 @@ describe('docs parity', () => {
       .sort();
     expect(rowNames).toEqual([...SHIPPED_TOOLS]);
     for (const name of SHIPPED_TOOLS) {
-      expect(readmeRow(name), `missing README row for ${name}`).not.toBe('');
+      const row = readmeRow(name);
+      expect(row, `missing README row for ${name}`).not.toBe('');
+      const cells = row.split('|').map((cell) => cell.trim());
+      expect(cells[1], `${name} name cell`).toBe(`\`${name}\``);
+      expect(cells[3], `${name} permission cell`).toBe(EXPECTED_PERMISSION_CELL[name]);
     }
+    expect(readmeRow('omnara_watch_agent')).toContain(
+      '| status: allow / start/stop: ask |',
+    );
+    expect(readmeRow('omnara_wait_for_update')).toContain(
+      'default and maximum `defaultWaitTimeoutMs`, 30,000 ms by default; host ceiling 120,000 ms',
+    );
   });
 
   it('documents Batch 4 interactions, core artifact, and Batch 4b memory behavior in the README', () => {
@@ -175,36 +217,66 @@ describe('docs parity', () => {
     }
   });
 
-  it('never checks off Batch 5/6 implementation steps while their deliverables are absent', () => {
-    const plan = readFileSync(
-      join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'),
-      'utf8',
+  it('records the Batch 5 token measurement and verification honesty in the README', () => {
+    expect(readme).toContain('## First-turn prompt token estimate (19 tools)');
+    expect(readme).toMatch(/projectToolSchema/);
+    expect(readme).toMatch(/chars\s*\/\s*4/);
+    expect(readme).toMatch(/4,961/);
+    expect(readme).toMatch(/19,817/);
+    const logStart = plan.indexOf('### Batch 5 — PR #7');
+    const logEnd = plan.indexOf('### Batch 6 (v2) — pending', logStart);
+    expect(logStart, 'Batch 5 log heading').toBeGreaterThan(0);
+    expect(logEnd, 'Batch 6 log heading').toBeGreaterThan(logStart);
+    const batch5Log = plan.slice(logStart, logEnd);
+    const reviewMatch =
+      /Round 1 UI\/UX review fixes \(controller-dispatched review at exact SHA `([0-9a-f]{7,40})`/.exec(
+        batch5Log,
+      );
+    expect(reviewMatch, 'plan must record the UI/UX review SHA').not.toBeNull();
+    const reviewedSha = reviewMatch?.[1];
+    expect(reviewedSha).toBeDefined();
+    expect(reviewedSha).toMatch(/^[0-9a-f]{7,40}$/);
+    expect(
+      readme.match(new RegExp(`completed at SHA \`${reviewedSha ?? ''}\``, 'g'))?.length ?? 0,
+    ).toBeGreaterThanOrEqual(2);
+    expect(readme).not.toMatch(/UI\/UX expert review is pending/i);
+    expect(readme).not.toContain('review is pending the controller-dispatched subagent');
+    expect(readme).toMatch(/U1[–-]U7 applied/i);
+    expect(readme).toMatch(/rendered Plugin Manager UI\/icon\/detail\/tool cards remain UNVERIFIED/i);
+    expect(readme).toMatch(/live `dsh` host|living dsh host|live dsh host/i);
+    expect(readme).toMatch(/live Omnara API/i);
+    expect(readme).toMatch(/real (?:provider )?tokenizer/i);
+    expect(readme).toMatch(/mobile layout|light\/dark themes|accessibility/i);
+    expect(readme).toMatch(/no browser was launched/i);
+    expect(readme).toMatch(/no `HOME` was changed/i);
+    expect(readme).toMatch(/no browser profile was inspected/i);
+    expect(readme).toMatch(/no SVG was extracted/i);
+    expect(readme).toMatch(/GitHub Actions CI workflow is not configured/i);
+    expect(readme).toMatch(/organization API keys work as bearer credentials/i);
+    expect(readme).toMatch(/self-hosted Omnara deployment/i);
+  });
+
+  it('checks off Batch 5 steps 1-3 while Batch 5 step 4 and Batch 6 stay unchecked and wake-bridge stays absent', () => {
+    // Batch 5 deliverables exist; Batch 6 wake bridge must stay absent in PR #7.
+    expect(existsSync(join(repoRoot, 'tests/e2e-mock-server.test.ts'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'tests/secret-leak-fuzz.test.ts'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'src/wake-bridge.ts'))).toBe(false);
+
+    const batch5 = plan.slice(plan.indexOf('### Batch 5'), plan.indexOf('### Batch 6'));
+    expect(batch5.length).toBeGreaterThan(0);
+    expect(batch5).toMatch(
+      /^- \[x\] \*\*Step 1:\*\* Write an end-to-end test booting a local `node:http`/mu,
     );
-    const batch56 = plan.slice(plan.indexOf('### Batch 5'));
-    expect(batch56.length).toBeGreaterThan(0);
+    expect(batch5).toMatch(/^- \[x\] \*\*Step 2:\*\* Write `tests\/secret-leak-fuzz\.test\.ts`/mu);
+    expect(batch5).toMatch(/^- \[x\] \*\*Step 3:\*\* Run `npm pack --dry-run`/mu);
+    expect(batch5).toMatch(/^- \[ \] \*\*Step 4:\*\* Full `npm run verify`/mu);
 
-    // These deliverables are not implemented in this PR and must stay absent.
-    for (const absentPath of [
-      'tests/e2e-mock-server.test.ts',
-      'tests/secret-leak-fuzz.test.ts',
-      'src/wake-bridge.ts',
-    ]) {
-      expect(existsSync(join(repoRoot, absentPath)), absentPath).toBe(false);
-    }
-
-    // No Batch 5/6 implementation step may be checked off while the work is absent.
-    expect(batch56).not.toMatch(/^- \[x\] \*\*Step [123]:\*\*/mu);
-    expect(batch56).not.toMatch(
-      /^- \[x\] \*\*Step [123]:\*\*.*(node:http|secret-leak-fuzz|wake-bridge)/mu,
-    );
-
-    // Pin each of the six Batch 5/6 implementation steps as unchecked.
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 1:\*\* Write an end-to-end test booting a local `node:http`/mu);
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 2:\*\* Write `tests\/secret-leak-fuzz\.test\.ts`/mu);
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 3:\*\* Run `npm pack --dry-run`/mu);
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 1:\*\* Extend config with `notifyDebounceMs`/mu);
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 2:\*\* Write failing `tests\/wake-bridge\.test\.ts`/mu);
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 3:\*\* Implement `src\/wake-bridge\.ts`/mu);
+    const batch6 = plan.slice(plan.indexOf('### Batch 6'));
+    expect(batch6.length).toBeGreaterThan(0);
+    expect(batch6).not.toMatch(/^- \[x\] \*\*Step [1234]:\*\*/mu);
+    expect(batch6).toMatch(/^- \[ \] \*\*Step 1:\*\* Extend config with `notifyDebounceMs`/mu);
+    expect(batch6).toMatch(/^- \[ \] \*\*Step 2:\*\* Write failing `tests\/wake-bridge\.test\.ts`/mu);
+    expect(batch6).toMatch(/^- \[ \] \*\*Step 3:\*\* Implement `src\/wake-bridge\.ts`/mu);
 
     // Batch 4b implementation steps stay checked on this branch.
     const batch4b = plan.slice(plan.indexOf('### Batch 4b'), plan.indexOf('### Batch 5'));

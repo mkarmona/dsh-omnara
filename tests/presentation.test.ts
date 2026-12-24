@@ -245,8 +245,23 @@ describe('presentation presentCall', () => {
     expect(JSON.stringify(fileWriteCall)).not.toContain(PAT);
 
     const watchTitle = presentCall('omnara_watch_agent', { action: 'start', agentId: AGT_A })!;
-    expect(watchTitle.title).toMatch(/start/i);
-    expect(watchTitle.title).toContain(AGT_A);
+    expect(watchTitle.title).toBe(`Start Omnara watch for ${AGT_A}`);
+    expect(watchTitle.kind).toBe('execute');
+    const watchStopTitle = presentCall('omnara_watch_agent', { action: 'stop', agentId: AGT_A })!;
+    expect(watchStopTitle.title).toBe(`Stop Omnara watch for ${AGT_A}`);
+    expect(watchStopTitle.kind).toBe('execute');
+    const watchStatusTitle = presentCall('omnara_watch_agent', { action: 'status', agentId: AGT_A })!;
+    expect(watchStatusTitle.title).toBe(`Check Omnara watch for ${AGT_A}`);
+    expect(watchStatusTitle.kind).toBe('read');
+    const watchMissingActionTitle = presentCall('omnara_watch_agent', { agentId: AGT_A })!;
+    expect(watchMissingActionTitle.title).toBe(`Check Omnara watch for ${AGT_A}`);
+    expect(watchMissingActionTitle.kind).toBe('read');
+    const watchNoAgentTitle = presentCall('omnara_watch_agent', { action: 'start' })!;
+    expect(watchNoAgentTitle.title).toBe('Start Omnara watch');
+    expect(watchNoAgentTitle.kind).toBe('execute');
+    expect(JSON.stringify([watchTitle, watchStopTitle, watchStatusTitle, watchMissingActionTitle])).not.toMatch(
+      /inspect/i,
+    );
 
     const violations = presentCall('omnara_send_message', {
       agentId: AGT_A,

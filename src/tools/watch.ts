@@ -103,6 +103,9 @@ function renderWatch(value: WatchOutput, maxChars: number): RenderBlock[] {
         ? `Watch already active for agent ${value.agentId} (${value.connectionState}).`
         : `Watch started for agent ${value.agentId} (${value.connectionState}).`,
     );
+    lines.push(
+      `Next: call omnara_wait_for_update for agent ${value.agentId} to receive the next update.`,
+    );
   } else if (value.action === 'status') {
     lines.push(
       value.status === 'watching'
@@ -246,12 +249,12 @@ export function registerWatchAgentTool(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...) used when starting a watch. Overrides defaultOrgId; when omitted, the configured defaultOrgId is used, or the only organization visible to the credential.',
+          'Organization ID (org_...); start action only. Overrides defaultOrgId; else the configured default or the only visible organization.',
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...) used when starting a watch. Overrides defaultProjectId; when omitted, defaultProjectId is used.',
+          'Project ID (proj_...); start action only. Overrides defaultProjectId; find one with omnara_list_projects.',
       },
       afterSequence: {
         type: 'integer',
@@ -377,7 +380,7 @@ export function registerWaitForUpdateTool(
       },
       timeoutMs: {
         type: 'integer',
-        description: `Maximum wait in milliseconds from 1 to ${waitHardMax} (hard cap 120000); defaults to ${waitHardMax}.`,
+        description: `Maximum wait in milliseconds from 1 to ${waitHardMax}; defaults to ${waitHardMax}. The limit is the host's defaultWaitTimeoutMs.`,
       },
     },
     timeoutMs: waitHardMax + WAIT_TIMEOUT_OVERHEAD_MS,

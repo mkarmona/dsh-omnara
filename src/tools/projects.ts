@@ -256,15 +256,15 @@ export function registerProjectTools(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides defaultOrgId; when omitted, the configured defaultOrgId is used, or the only organization visible to the credential.',
+          'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
       },
       cursor: {
         type: 'string',
-        description: "Opaque cursor from a previous response's nextCursor. Omit for the first page.",
+        description: 'Opaque cursor from a previous nextCursor.',
       },
       limit: {
         type: 'integer',
-        description: 'Page size from 1 to 100 (default 50).',
+        description: '1-100, default 50.',
       },
     },
     timeoutMs: READ_TIMEOUT_MS,
@@ -346,20 +346,20 @@ export function registerProjectTools(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides defaultOrgId; when omitted, the configured defaultOrgId is used, or the only organization visible to the credential.',
+          'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; required for agent_profiles and machines. Use omnara_list_projects to find one.',
+          'Project ID (proj_...). Overrides defaultProjectId; required for agent_profiles and machines; find one with omnara_list_projects.',
       },
       cursor: {
         type: 'string',
-        description: "Opaque cursor from a previous response's nextCursor. Omit for the first page.",
+        description: 'Opaque cursor from a previous nextCursor.',
       },
       limit: {
         type: 'integer',
-        description: 'Page size from 1 to 100 (default 50).',
+        description: '1-100, default 50.',
       },
       name: {
         type: 'string',

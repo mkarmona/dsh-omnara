@@ -276,8 +276,9 @@ describe('registerEventTools metadata', () => {
     expect(readProps.view?.description).toMatch(/events|turns/i);
     const waitProps = (wait.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
-    expect(waitProps.timeoutMs?.description).toMatch(/30,?000|30000/);
-    expect(waitProps.timeoutMs?.description).toMatch(/1.*timeout|milliseconds/i);
+    expect(waitProps.timeoutMs?.description).toBe(
+      "Maximum wait in milliseconds from 1 to 30000; defaults to 30000. The limit is the host's defaultWaitTimeoutMs.",
+    );
     const watchProps = (watch.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
     expect(watchProps.action?.description).toMatch(/start/i);
@@ -285,6 +286,28 @@ describe('registerEventTools metadata', () => {
     expect(watchProps.afterSequence?.description).toMatch(/sequence|cursor/i);
 
     harness.dispose();
+  });
+
+  it('marks watch orgId/projectId as start-action only while keeping shared copy consistent', () => {
+    const { harness } = createEventHarness();
+    const watch = watchTool(harness);
+    const props = (watch.parameters as { properties?: Record<string, { description?: string }> })
+      .properties!;
+    expect(props.orgId?.description).toBe(
+      'Organization ID (org_...); start action only. Overrides defaultOrgId; else the configured default or the only visible organization.',
+    );
+    expect(props.projectId?.description).toBe(
+      'Project ID (proj_...); start action only. Overrides defaultProjectId; find one with omnara_list_projects.',
+    );
+    const read = timelineEvents(harness);
+    const readProps = (read.parameters as { properties?: Record<string, { description?: string }> })
+      .properties!;
+    expect(readProps.orgId?.description).toBe(
+      'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+    );
+    expect(readProps.projectId?.description).toBe(
+      'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
+    );
   });
 
   it('declares strict output schemas that reject extra secret-like fields for every tool', () => {
@@ -807,6 +830,9 @@ describe('omnara_watch_agent', () => {
     const rendered = renderText(tool, { action: 'start', agentId: AGT_A }, result, config.maxRenderTextChars);
     expect(rendered).toMatch(/watch started/i);
     expect(rendered).toContain(AGT_A);
+    expect(rendered).toContain(
+      `Next: call omnara_wait_for_update for agent ${AGT_A} to receive the next update.`,
+    );
     harness.service.dispose();
     harness.dispose();
   });

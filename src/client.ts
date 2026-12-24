@@ -45,7 +45,13 @@ const SAFE_ERROR_CODE = /^[a-z0-9_.-]{1,64}$/iu;
 /** Keep only a short identifier-shaped upstream error code; mask anything else. */
 export function sanitizeErrorCode(code: unknown): string | undefined {
   if (code === undefined) return undefined;
-  if (typeof code === 'string' && SAFE_ERROR_CODE.test(code)) return code;
+  if (
+    typeof code === 'string' &&
+    SAFE_ERROR_CODE.test(code) &&
+    redactSecrets(code) === code
+  ) {
+    return code;
+  }
   return '[REDACTED]';
 }
 
