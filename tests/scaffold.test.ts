@@ -60,8 +60,10 @@ function svgOpenTag(svg: string): string {
 function lengthOf(raw: string | undefined, canvas: number): number {
   if (raw === undefined) return 0;
   const trimmed = raw.trim();
-  if (trimmed.endsWith('%')) return (Number(trimmed.slice(0, -1)) / 100) * canvas;
-  return Number(trimmed);
+  const value = Number.parseFloat(trimmed);
+  if (Number.isNaN(value)) return 0;
+  if (trimmed.endsWith('%')) return (value / 100) * canvas;
+  return value;
 }
 
 function hasFullCanvasBackground(svg: string, viewBoxSize: number): boolean {
@@ -333,6 +335,9 @@ describe('batch 0 dsh-doc metadata and artwork', () => {
     ).toBe(true);
     expect(
       hasFullCanvasBackground('<svg><rect width="100%" height="100%" fill="#fff"/></svg>', 36),
+    ).toBe(true);
+    expect(
+      hasFullCanvasBackground('<svg><rect width="36px" height="36px" fill="#fff"/></svg>', 36),
     ).toBe(true);
     expect(
       hasFullCanvasBackground('<svg><path d="M36 0H0v36h36z" fill="#fff"/></svg>', 36),
