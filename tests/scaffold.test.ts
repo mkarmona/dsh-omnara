@@ -11,6 +11,8 @@ const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as 
 
 const HOST_SHARED_PEERS = [
   ['@deepseek-ai/cordis', '~4.2.1'],
+  ['@deepseek-ai/dsh-agent', '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-llm', '0.3.0-rc.4'],
   ['@deepseek-ai/dsh-tools', '0.3.0-rc.4'],
   ['@deepseek-ai/dsh-credentials', '0.3.0-rc.4'],
   ['@deepseek-ai/schemastery', '~3.20.1'],
@@ -212,6 +214,7 @@ describe('batch 0 bundle manifest', () => {
       'dist/tools/interactions.js',
       'dist/tools/artifacts.js',
       'dist/tools/memory.js',
+      'dist/wake-bridge.js',
     ]) {
       expect(packedPaths, `packed file list must include ${required}`).toContain(required);
     }

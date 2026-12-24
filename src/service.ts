@@ -12,6 +12,8 @@ import {
 import { resolveScopedClient } from './client.js';
 import { StreamHub } from './stream-hub.js';
 import type { StreamHubDeps } from './stream-hub.js';
+import { WakeBridge } from './wake-bridge.js';
+import type { WakeBridgeDeps } from './wake-bridge.js';
 import type {
   AuthContext,
   AuthFlowDeps,
@@ -21,7 +23,7 @@ import type {
   LogoutResult,
 } from './auth.js';
 
-export interface OmnaraServiceDeps extends AuthFlowDeps, StreamHubDeps {
+export interface OmnaraServiceDeps extends AuthFlowDeps, StreamHubDeps, WakeBridgeDeps {
   /** Override generated per-call idempotency keys in tests. */
   generateIdempotencyKey?: () => string;
 }
@@ -34,6 +36,7 @@ export interface OmnaraServiceDeps extends AuthFlowDeps, StreamHubDeps {
 export class OmnaraService {
   readonly config: Config;
   readonly loginStore: DeviceLoginStore;
+  readonly wakeBridge: WakeBridge;
   readonly streamHub: StreamHub;
   private readonly deps: OmnaraServiceDeps;
 
@@ -45,6 +48,16 @@ export class OmnaraService {
       now,
       ...(deps.generateId ? { generateId: deps.generateId } : {}),
     });
+    this.wakeBridge = new WakeBridge(config, {
+      now,
+      ...(deps.setTimeout !== undefined ? { setTimeout: deps.setTimeout } : {}),
+      ...(deps.clearTimeout !== undefined ? { clearTimeout: deps.clearTimeout } : {}),
+      ...(deps.createMessage !== undefined ? { createMessage: deps.createMessage } : {}),
+      ...(deps.dedupeLimit !== undefined ? { dedupeLimit: deps.dedupeLimit } : {}),
+      ...(deps.subscribeAgentDisposed !== undefined
+        ? { subscribeAgentDisposed: deps.subscribeAgentDisposed }
+        : {}),
+    });
     this.streamHub = new StreamHub(config, {
       now,
       ...(deps.openAgentEventStream !== undefined
@@ -52,6 +65,12 @@ export class OmnaraService {
         : {}),
       ...(deps.setTimeout !== undefined ? { setTimeout: deps.setTimeout } : {}),
       ...(deps.clearTimeout !== undefined ? { clearTimeout: deps.clearTimeout } : {}),
+      onWakeSignal: (signal) => {
+        this.wakeBridge.handleSignal(signal);
+      },
+      onWatchStopped: (agentId) => {
+        this.wakeBridge.disarm(agentId);
+      },
     });
   }
 
@@ -72,6 +91,7 @@ export class OmnaraService {
   }
 
   logout(ctx: AuthContext, signal?: AbortSignal): Promise<LogoutResult> {
+    this.wakeBridge.disarmAll();
     return logoutFlow(ctx, this.config, this.loginStore, this.deps, signal);
   }
 
@@ -89,6 +109,7 @@ export class OmnaraService {
   }
 
   dispose(): void {
+    this.wakeBridge.dispose();
     this.streamHub.dispose();
     this.loginStore.clear();
   }

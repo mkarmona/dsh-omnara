@@ -22,6 +22,7 @@ import type {
 } from './event-projection.js';
 import { redactSecrets } from './redact.js';
 import { shortenEventText, trimToBudget } from './response-budget.js';
+import type { WakeSignal } from './wake-bridge.js';
 
 export {
   EVENT_KINDS,
@@ -124,6 +125,10 @@ export interface StreamHubTimers {
 export interface StreamHubDeps extends StreamHubTimers {
   openAgentEventStream?: OpenEventStreamFn;
   now?: () => number;
+  /** Receives filtered wake-bridge signals (never deltas, heartbeats, or own echoes). */
+  onWakeSignal?: (signal: WakeSignal) => void;
+  /** Fires whenever a watch stops, errors out of a restart, or is evicted. */
+  onWatchStopped?: (agentId: string) => void;
 }
 
 export type StreamHubConfig = Pick<
@@ -197,6 +202,8 @@ export class StreamHub {
   private readonly retained = new Map<string, RetainedState>();
   private readonly openStream: OpenEventStreamFn;
   private readonly now: () => number;
+  private readonly onWakeSignal: ((signal: WakeSignal) => void) | undefined;
+  private readonly onWatchStopped: ((agentId: string) => void) | undefined;
   private readonly scheduleTimeout: NonNullable<StreamHubTimers['setTimeout']>;
   private readonly cancelTimeout: NonNullable<StreamHubTimers['clearTimeout']>;
 
@@ -204,6 +211,8 @@ export class StreamHub {
     this.config = config;
     this.openStream = deps.openAgentEventStream ?? openAgentEventStream;
     this.now = deps.now ?? Date.now;
+    this.onWakeSignal = deps.onWakeSignal;
+    this.onWatchStopped = deps.onWatchStopped;
     this.scheduleTimeout =
       deps.setTimeout ?? ((callback: () => void, ms: number) => setTimeout(callback, ms));
     this.cancelTimeout =
@@ -275,6 +284,7 @@ export class StreamHub {
           };
     const prior = existingSnapshot ?? this.retained.get(params.agentId);
     if (existing !== undefined) {
+      this.notifyWatchStopped(existing.agentId);
       this.clearIdleTimer(existing);
       existing.abortController?.abort();
       existing.abortController = undefined;
@@ -480,6 +490,7 @@ export class StreamHub {
   }
 
   private stopState(state: StreamState): void {
+    this.notifyWatchStopped(state.agentId);
     const controller = state.abortController;
     state.abortController = undefined;
     this.clearIdleTimer(state);
@@ -564,6 +575,12 @@ export class StreamHub {
     state.abortController = undefined;
     this.clearIdleTimer(state);
     this.notifyWaiters(state, 'stream_error');
+    this.emitWake({
+      agentId: state.agentId,
+      kind: 'stream_error',
+      afterSequence: state.lastSavedSequence,
+      ...(state.lastError !== undefined ? { summary: state.lastError } : {}),
+    });
   }
 
   private handleConnectionState(
@@ -631,6 +648,42 @@ export class StreamHub {
     }
     this.touch(state);
     this.notifyWaiters(state, 'saved_event', sequence);
+    this.emitSavedEventWake(state, record, event, sequence);
+  }
+
+  private emitSavedEventWake(
+    state: StreamState,
+    record: Record<string, unknown>,
+    event: TimelineEvent,
+    sequence: number,
+  ): void {
+    const eventKind = asString(record.event_kind);
+    const afterSequence = Math.max(0, sequence - 1);
+    if (eventKind === 'model_output') {
+      const stopReason = asString(record.stop_reason);
+      this.emitWake({
+        agentId: state.agentId,
+        kind: 'model_output',
+        sequence,
+        afterSequence,
+        summary: event.text,
+        ...(stopReason !== undefined ? { stopReason } : {}),
+      });
+      return;
+    }
+    if (eventKind === 'tool_result') {
+      const outcome = asString(record.outcome);
+      if (outcome !== 'failed' && outcome !== 'denied') return;
+      const toolCallId = asString(record.tool_call_id);
+      this.emitWake({
+        agentId: state.agentId,
+        kind: 'turn_error',
+        sequence,
+        afterSequence,
+        outcome,
+        ...(toolCallId !== undefined ? { toolCallId } : {}),
+      });
+    }
   }
 
   private applyToolCallUpdate(state: StreamState, record: Record<string, unknown>): void {
@@ -644,6 +697,19 @@ export class StreamHub {
       if (id !== undefined && id.length > 0) {
         if (interactionState === 'open') state.openInteractionIds.add(id);
         else state.openInteractionIds.delete(id);
+        if (
+          interactionState === 'open' ||
+          interactionState === 'resolved' ||
+          interactionState === 'canceled'
+        ) {
+          this.emitWake({
+            agentId: state.agentId,
+            kind: 'interaction',
+            afterSequence: state.lastSavedSequence,
+            interactionId: id,
+            interactionState,
+          });
+        }
       }
       state.pendingInteractionFlag = state.openInteractionIds.size > 0;
     } else if (
@@ -712,6 +778,26 @@ export class StreamHub {
     if (state.idleTimer === undefined) return;
     this.cancelTimeout(state.idleTimer);
     state.idleTimer = undefined;
+  }
+
+  private emitWake(signal: WakeSignal): void {
+    const callback = this.onWakeSignal;
+    if (callback === undefined) return;
+    try {
+      callback(signal);
+    } catch {
+      // Wake delivery must never break the live stream.
+    }
+  }
+
+  private notifyWatchStopped(agentId: string): void {
+    const callback = this.onWatchStopped;
+    if (callback === undefined) return;
+    try {
+      callback(agentId);
+    } catch {
+      // Wake disarm must never break watch teardown.
+    }
   }
 
   private notifyWaiters(
