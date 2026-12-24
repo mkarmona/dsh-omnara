@@ -4,7 +4,7 @@ DeepSeek Harness (`dsh`) Cordis plugin bundle wrapping `@omnara/sdk` for authent
 
 The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a client of `dsh` (Safari/PWA or a companion app): no code from this plugin runs on iOS, and nothing here installs a daemon, listening socket, webhook ingress, or child process.
 
-**Status (live on `main`):** Batch 0 (bundle scaffold, metadata/assets), Batch 1 (credentials, RFC 8628 device login, permission gate, 4 auth tools), Batch 2 (8 discovery/lifecycle tools: list projects/resources/agents, get/launch/send/cancel/archive), Batch 3 (host-side SSE `StreamHub` plus timeline, watch, and wait tools), and Batch 4 (interactions list/resolve, core artifact reader, and pure UI presenters) are merged on `main`; Batch 4b (memory stores/files tools) is implemented in this PR (#6). Later batches (Batch 5 E2E/secret-leak fuzz/final docs; Batch 6 v2 opt-in wake bridge) are **not implemented yet**.
+**Status (live on `main`):** Batch 0 (bundle scaffold, metadata/assets), Batch 1 (credentials, RFC 8628 device login, permission gate, 4 auth tools), Batch 2 (8 discovery/lifecycle tools: list projects/resources/agents, get/launch/send/cancel/archive), Batch 3 (host-side SSE `StreamHub` plus timeline, watch, and wait tools), Batch 4 (interactions list/resolve, core artifact reader, and pure UI presenters), and Batch 4b (memory stores/files tools) are merged on `main`; Batch 5 (mocked HTTP/SSE E2E lifecycle, secret-leak fuzz suite, final docs, pack check, and 19-tool first-turn prompt token measurement) is implemented in this PR (#7). Batch 6 (v2 opt-in host-side wake bridge) is **not implemented yet**.
 
 - Design spec: [`docs/superpowers/specs/2026-12-24-dsh-omnara-design.md`](docs/superpowers/specs/2026-12-24-dsh-omnara-design.md)
 - Batched TDD plan: [`docs/superpowers/plans/2026-12-24-dsh-omnara.md`](docs/superpowers/plans/2026-12-24-dsh-omnara.md)
@@ -33,7 +33,44 @@ The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a
 | `omnara_memory_stores` | reads only | list/list_org/get: allow / create/update/delete: ask | Lists project memory stores (`list` with optional name glob, cursor, limit) or organization memory stores (`list_org`), reads one store (`get`), or creates, updates, or deletes a store (`create`/`update`/`delete`). Deletes are destructive and permanently remove the store; mutations ask for approval in `ask-mutating` mode. |
 | `omnara_memory_files` | reads only | list/read: allow / write/delete: ask | Lists memory store files/directories (`list` with optional path filter and pagination), reads a bounded UTF-8 text preview with `truncated: true` and `X-Omnara-File-Digest` digest (`read`; binary or unknown content returns metadata + digest only and no text is decoded), writes UTF-8 text purely in memory (`write`; refuses payloads over `MAX_MEMORY_FILE_BYTES` (10,485,760 bytes / 10 MiB) before any API call and passes optional `expectedDigest` as `expected_digest` for optimistic concurrency), or deletes a file (`delete`; requires `expectedDigest`, destructive, permanently removes the file). Zero local filesystem I/O. |
 
-Not yet implemented (planned Batches 5–6): the E2E/secret-leak fuzz suite and final prompt-token measurement (Batch 5), and the opt-in v2 wake bridge (Batch 6).
+Not yet implemented (planned Batch 6): the opt-in v2 host-side reactive wake bridge.
+
+## First-turn prompt token estimate (19 tools)
+
+Method: each tool's model-facing schema is projected with `projectToolSchema(tool, true)` from `@deepseek-ai/dsh-tools` (only `name`, `description`, and `parameters`; execution, output schemas, renderers, and presenters are excluded), serialized as `{ name, description, parameters }` JSON, and estimated as `Math.ceil(chars / 4)` using the UTF-16 code-unit length. This is a deterministic **`chars / 4`** heuristic (no tokenizer dependency is installed), not a provider-exact tokenizer, so actual model token counts will vary slightly by tokenizer vocabulary. The recorded numbers are pinned by `tests/e2e-mock-server.test.ts` together with the README and plan log, so a model-facing definition change cannot drift silently.
+
+| Family | Tools (estimated tokens) | Family total |
+|---|---|---|
+| Auth | `omnara_auth_status` 76, `omnara_login_start` 54, `omnara_login_poll` 104, `omnara_logout` 52 | 286 |
+| Projects & agents | `omnara_list_projects` 165, `omnara_list_resources` 423, `omnara_list_agents` 433, `omnara_get_agent` 205, `omnara_launch_agent` 282, `omnara_send_message` 287, `omnara_cancel_agent` 218, `omnara_archive_agent` 167 | 2,180 |
+| Timeline, watch & wait | `omnara_read_timeline` 429, `omnara_watch_agent` 294, `omnara_wait_for_update` 199 | 922 |
+| Interactions & artifact | `omnara_interactions` 554, `omnara_artifact` 431 | 985 |
+| Memory | `omnara_memory_stores` 435, `omnara_memory_files` 470 | 905 |
+
+| Tool | Estimated tokens | Serialized chars |
+|---|---|---|
+| `omnara_archive_agent` | 167 | 665 |
+| `omnara_artifact` | 431 | 1,721 |
+| `omnara_auth_status` | 76 | 304 |
+| `omnara_cancel_agent` | 218 | 872 |
+| `omnara_get_agent` | 205 | 817 |
+| `omnara_interactions` | 554 | 2,213 |
+| `omnara_launch_agent` | 282 | 1,128 |
+| `omnara_list_agents` | 433 | 1,732 |
+| `omnara_list_projects` | 165 | 659 |
+| `omnara_list_resources` | 423 | 1,689 |
+| `omnara_login_poll` | 104 | 414 |
+| `omnara_login_start` | 54 | 215 |
+| `omnara_logout` | 52 | 205 |
+| `omnara_memory_files` | 470 | 1,877 |
+| `omnara_memory_stores` | 435 | 1,737 |
+| `omnara_read_timeline` | 429 | 1,713 |
+| `omnara_send_message` | 287 | 1,146 |
+| `omnara_wait_for_update` | 199 | 794 |
+| `omnara_watch_agent` | 294 | 1,175 |
+
+**Total: 21,076 serialized chars → 5,278 estimated tokens** (sum of per-tool `ceil(chars / 4)`; family totals sum to the same 5,278). Caveat: heuristic estimate from the projected model-facing schema text only; system prompt guidance, tool-result content, and provider-specific tokenizer overhead are not included.
+
 
 ## Configuration
 
@@ -61,6 +98,7 @@ Cordis row `config` keys and defaults (validated on activation; invalid URLs fai
 ## Auth and permissions
 
 - **Credentials:** resolved on every operation via `ctx.credentials.resolve(credentialRef(config.credentialRefName))`; never cached across calls. Tokens are treated as opaque and never appear in tool results, rendered text, errors, or logs (`redactSecrets` masks `omnara_pat_v1_*`, `omnara_org_v1_*`, `Bearer …`, and pending device codes).
+- **Org API keys and self-hosted endpoints:** `omnara_org_v1_…` organization API keys work as bearer credentials too; when `/me` returns `403`, `omnara_auth_status` reports `authenticated: true` with `principalKind: "org_key_or_restricted"` instead of logged-out and never echoes the key (same redaction as PATs). Point `apiBaseUrl` and `issuerUrl` at a self-hosted Omnara deployment or custom HTTPS issuer; both must be `https:` unless `allowInsecureHttp` is enabled for a loopback test mock, and the issuer metadata must match `issuerUrl`'s origin, advertise the RFC 8628 device grant, and allow public clients (`none` token-endpoint auth).
 - **Device login:** RFC 8628 with `OMNARA_CLI_OAUTH_CLIENT_ID = "omnara-cli"` and both `verificationUriComplete` and `verificationUri` returned for a phone browser; no loopback callback listener and no automatic browser launch. Pending sessions live in memory only (never on disk), are capped, and an aborted or timed-out poll keeps the session reusable until `expiresAt` or a terminal outcome. Concurrent polls for one `loginSessionId` are single-flight (the second rejects with `login_poll_in_flight`).
 - **Abort behavior:** polling wires `exec.signal` into an abort-aware `sleep` and per-attempt `fetch` (the SDK has no `AbortSignal` option), so cancellation stops polling immediately; a PAT returned in a 200 that races an abort is still persisted.
 - **Permission gate:** a `tools/pre-execute` waterfall listener allows read-only tools in `ask-mutating` and asks for auth/mutating tools; `ask-all` asks for every Omnara tool; `allow-all` allows them. Non-Omnara tools pass through. Missing approval support in `dsh` turns `ask` into denial (fail-closed). `omnara_watch_agent` allows `status` in `ask-mutating` but asks for `start` and `stop`; `omnara_interactions` allows `list` and asks for `resolve`; `omnara_artifact` allows `get`, `read`, and `list_from_timeline`; `omnara_memory_stores` allows `list`, `list_org`, and `get` and asks for `create`, `update`, and `delete`; `omnara_memory_files` allows `list` and `read` and asks for `write` and `delete` (unknown or non-string actions fail closed to `ask`). Memory delete approvals include an explicit destructive warning.
@@ -95,7 +133,7 @@ Configure a token or log in from a `dsh` session:
 - **Existing token:** set the `OMNARA_TOKEN` credential in `dsh` credentials storage (or export `OMNARA_TOKEN` in the host environment; a stored credential takes precedence over the environment fallback). Treat Omnara tokens as opaque.
 - **Device login (no token yet):** call `omnara_auth_status` to confirm the credential is missing, `omnara_login_start` to get the code and browser link, approve in the browser on your phone or desktop, then `omnara_login_poll` with the returned `loginSessionId`. `omnara_logout` removes the stored credential locally.
 
-**UNVERIFIED:** live `dsh plugin add`, `dsh --profile … --dump-config`, and plugin activation have not been run in this development environment (no `dsh` CLI is installed here). The bundle manifest, patch row, metadata, and packed file list are verified structurally.
+**UNVERIFIED:** live `dsh plugin add`, `dsh --profile … --dump-config`, and plugin activation have not been run in this development environment (no `dsh` CLI is installed here), and the rendered Plugin Manager UI/icon/detail are unverified (no browser launch, `HOME` change, profile inspection, or SVG extraction was performed). The bundle manifest, patch row, metadata, asset bytes, and packed file list are verified structurally; the UI/UX expert review is pending the controller-dispatched subagent.
 
 ### Zero-code alternative
 
@@ -138,9 +176,10 @@ Note (per `dsh-doc`): `files` in `package.json` does not filter a linked local d
 ## Known limits and unverified items
 
 - **No live dsh host install/activation** has been verified (no `dsh` CLI here).
-- **OAuth and API calls are tested with injected fakes**, not the real network; Batch 5 adds a mocked HTTP/SSE end-to-end lifecycle test and secret-leak fuzz suite.
-- **Rendered Plugin Manager icon, detail page, and tool cards are UNVERIFIED** (no browser control here); asset bytes, SVG structure, manifest exports/files, and packed file list are verified structurally only.
-- **Not yet implemented:** E2E/fuzz/docs finalization and first-turn prompt token measurement for the 19-tool surface (Batch 5), and the opt-in v2 wake bridge (Batch 6).
+- **OAuth and API calls are tested with injected fakes plus the Batch 5 loopback mock HTTP/SSE server**, never the real network: `tests/e2e-mock-server.test.ts` mounts the real Cordis plugin (`ctx.plugin` with test-only tool/credential services) and runs the full 19-tool lifecycle over real `fetch`/HTTP/SSE against a local `node:http` server (test-only; the R1 static scan covers `src/**` only), asserting zero dangling timers/sockets/open handles after fiber dispose; `tests/secret-leak-fuzz.test.ts` injects PAT, org-key, device-code, artifact-payload, and memory-payload sentinels across headers, JSON bodies, SSE frames, HTTP 401/403/409/422/500 bodies, and malformed data and asserts zero occurrences in canonical results, renders, presenters, and errors. No real Omnara API or live `dsh` host has been verified.
+- **Rendered Plugin Manager icon/detail page and tool cards are UNVERIFIED:** no browser was launched, no `HOME` was changed, no browser profile was inspected, and no SVG was extracted to fake a screenshot. Asset bytes, SVG structure, manifest exports/files, and the packed file list are verified structurally (`npm pack --dry-run`, 120 files: tests, internal docs, and secrets excluded). The UI/UX expert review is pending the controller-dispatched subagent (the implementer did not spawn a subagent).
+- **Not yet implemented:** the opt-in v2 host-side reactive wake bridge (Batch 6). Batch 0–4b are merged on `main`; Batch 5 (mocked E2E, secret-leak fuzz, final docs, pack check, and 19-tool token measurement) is implemented in PR #7.
+- **GitHub Actions CI workflow is not configured** (the GitHub App token available here lacks `workflows` permission); the local `npm run verify` gate (typecheck + vitest + build + `npm pack --dry-run`) is the evidence source.
 - **Interactions and artifacts are tested with injected fetch fakes**, not a live Omnara API. Covered: agent list `include_subagents: true`, project filters, cursor/limit validation, resolve request body and `409` conflict hint, strict output schemas, redaction, per-operation credentials, abort forwarding, artifact metadata/digest, bounded UTF-8 preview + response budget, binary/unknown content metadata-only (no text decode, zero `fs`), and bounded single-page timeline scans with `timelineDerived: true`.
 - **Memory tools are tested with injected fetch fakes**, not a live Omnara API. Covered: project/org store listing with name glob/cursor/limit, get/create/update/delete exact wire shapes, strict output schemas, name/description/path validation, fail-closed refusal above `MAX_MEMORY_FILE_BYTES` (exact cap allowed, UTF-8 byte length not code units) before credentials/network, optional `expected_digest` passthrough, required `expectedDigest` on delete, bounded UTF-8 read previews with digest, binary/unknown content metadata + digest only (no `Blob.text()`), `maxResponseBytes` caps, secret/payload redaction, abort forwarding, per-operation credentials, and destructive warnings.
 - **Memory SDK deltas/limits:** `@omnara/sdk@0.1.67` exports `MAX_MEMORY_FILE_BYTES = 10 * 1024 * 1024` (10,485,760 bytes) and `FILE_DIGEST_HEADER = "X-Omnara-File-Digest"`. `downloadMemoryFile` returns `Blob | File`; its default auto parser can misparse uppercase/unusual text headers, so the tool always requests `parseAs: 'blob'` and detects content types case-insensitively. `writeMemoryFile` accepts only `Blob | File` bodies (sent raw with `Content-Type: application/octet-stream`, `bodySerializer: null`), supports the optional `expected_digest` query parameter, and validates its response digest as `sha256:<64 hex>`. `deleteMemoryFile` requires both `path` and `expected_digest` query parameters. `listMemoryStores`/`listOrgMemoryStores` support `limit`, `name` glob, and `cursor`; `listMemoryFiles` supports `path`, `limit`, and `cursor` (files/directories with `size_bytes` numbers).

@@ -57,14 +57,20 @@ describe('docs parity', () => {
 
   it('states the truthful live implementation status and exact 19-tool table in the README', () => {
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
-    expect(readme).toMatch(/Batch 0 .*Batch 1 .*Batch 2 .*Batch 3 .*Batch 4 .*merged on `main`/);
-    expect(readme).toMatch(/Batch 4b .*implemented in this PR \(#6\)/);
-    expect(readme).toMatch(/Batch 5 .*Batch 6 .*not implemented/i);
+    expect(readme).toMatch(
+      /Batch 0 .*Batch 1 .*Batch 2 .*Batch 3 .*Batch 4 .*Batch 4b .*merged on `main`/,
+    );
+    expect(readme).toMatch(/Batch 5 .*implemented in this PR \(#7\)/);
+    expect(readme).toMatch(/Batch 6 .*not implemented/i);
     expect(readme).toContain('## Shipped tools (19 of the planned 19)');
     expect(readme).not.toMatch(/Memory tools are not included/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*memory stores/i);
 
-    const toolRows = readme
+    const shippedSection = readme.slice(
+      readme.indexOf('## Shipped tools'),
+      readme.indexOf('## First-turn prompt token estimate'),
+    );
+    const toolRows = shippedSection
       .split(/\r?\n/u)
       .filter((line) => line.startsWith('| `omnara_'));
     expect(toolRows.length).toBe(SHIPPED_TOOLS.length);
@@ -175,36 +181,47 @@ describe('docs parity', () => {
     }
   });
 
-  it('never checks off Batch 5/6 implementation steps while their deliverables are absent', () => {
+  it('records the Batch 5 token measurement and verification honesty in the README', () => {
+    expect(readme).toContain('## First-turn prompt token estimate (19 tools)');
+    expect(readme).toMatch(/projectToolSchema/);
+    expect(readme).toMatch(/chars\s*\/\s*4/);
+    expect(readme).toMatch(/5,278/);
+    expect(readme).toMatch(/21,076/);
+    expect(readme).toMatch(/UI\/UX expert review is pending the controller-dispatched subagent/i);
+    expect(readme).toMatch(/no browser was launched/i);
+    expect(readme).toMatch(/no `HOME` was changed/i);
+    expect(readme).toMatch(/no browser profile was inspected/i);
+    expect(readme).toMatch(/no SVG was extracted/i);
+    expect(readme).toMatch(/GitHub Actions CI workflow is not configured/i);
+    expect(readme).toMatch(/organization API keys work as bearer credentials/i);
+    expect(readme).toMatch(/self-hosted Omnara deployment/i);
+  });
+
+  it('checks off Batch 5 steps 1-3 while Batch 5 step 4 and Batch 6 stay unchecked and wake-bridge stays absent', () => {
     const plan = readFileSync(
       join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'),
       'utf8',
     );
-    const batch56 = plan.slice(plan.indexOf('### Batch 5'));
-    expect(batch56.length).toBeGreaterThan(0);
+    // Batch 5 deliverables exist; Batch 6 wake bridge must stay absent in PR #7.
+    expect(existsSync(join(repoRoot, 'tests/e2e-mock-server.test.ts'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'tests/secret-leak-fuzz.test.ts'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'src/wake-bridge.ts'))).toBe(false);
 
-    // These deliverables are not implemented in this PR and must stay absent.
-    for (const absentPath of [
-      'tests/e2e-mock-server.test.ts',
-      'tests/secret-leak-fuzz.test.ts',
-      'src/wake-bridge.ts',
-    ]) {
-      expect(existsSync(join(repoRoot, absentPath)), absentPath).toBe(false);
-    }
-
-    // No Batch 5/6 implementation step may be checked off while the work is absent.
-    expect(batch56).not.toMatch(/^- \[x\] \*\*Step [123]:\*\*/mu);
-    expect(batch56).not.toMatch(
-      /^- \[x\] \*\*Step [123]:\*\*.*(node:http|secret-leak-fuzz|wake-bridge)/mu,
+    const batch5 = plan.slice(plan.indexOf('### Batch 5'), plan.indexOf('### Batch 6'));
+    expect(batch5.length).toBeGreaterThan(0);
+    expect(batch5).toMatch(
+      /^- \[x\] \*\*Step 1:\*\* Write an end-to-end test booting a local `node:http`/mu,
     );
+    expect(batch5).toMatch(/^- \[x\] \*\*Step 2:\*\* Write `tests\/secret-leak-fuzz\.test\.ts`/mu);
+    expect(batch5).toMatch(/^- \[x\] \*\*Step 3:\*\* Run `npm pack --dry-run`/mu);
+    expect(batch5).toMatch(/^- \[ \] \*\*Step 4:\*\* Full `npm run verify`/mu);
 
-    // Pin each of the six Batch 5/6 implementation steps as unchecked.
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 1:\*\* Write an end-to-end test booting a local `node:http`/mu);
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 2:\*\* Write `tests\/secret-leak-fuzz\.test\.ts`/mu);
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 3:\*\* Run `npm pack --dry-run`/mu);
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 1:\*\* Extend config with `notifyDebounceMs`/mu);
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 2:\*\* Write failing `tests\/wake-bridge\.test\.ts`/mu);
-    expect(batch56).toMatch(/^- \[ \] \*\*Step 3:\*\* Implement `src\/wake-bridge\.ts`/mu);
+    const batch6 = plan.slice(plan.indexOf('### Batch 6'));
+    expect(batch6.length).toBeGreaterThan(0);
+    expect(batch6).not.toMatch(/^- \[x\] \*\*Step [1234]:\*\*/mu);
+    expect(batch6).toMatch(/^- \[ \] \*\*Step 1:\*\* Extend config with `notifyDebounceMs`/mu);
+    expect(batch6).toMatch(/^- \[ \] \*\*Step 2:\*\* Write failing `tests\/wake-bridge\.test\.ts`/mu);
+    expect(batch6).toMatch(/^- \[ \] \*\*Step 3:\*\* Implement `src\/wake-bridge\.ts`/mu);
 
     // Batch 4b implementation steps stay checked on this branch.
     const batch4b = plan.slice(plan.indexOf('### Batch 4b'), plan.indexOf('### Batch 5'));
