@@ -1,0 +1,436 @@
+import { describe, expect, it, vi } from 'vitest';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import semver from 'semver';
+import { parse as parseYaml } from 'yaml';
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as Record<string, any>;
+
+const HOST_SHARED_PEERS = [
+  ['@deepseek-ai/cordis', '~4.2.1'],
+  ['@deepseek-ai/dsh-tools', '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-credentials', '0.3.0-rc.4'],
+  ['@deepseek-ai/schemastery', '~3.20.1'],
+] as const;
+
+function listFiles(dir: string): string[] {
+  const entries = readdirSync(dir, { withFileTypes: true });
+  return entries.flatMap((entry) => {
+    const full = join(dir, entry.name);
+    return entry.isDirectory() ? listFiles(full) : [full];
+  });
+}
+
+function attributeOf(tagAttributes: string, name: string): string | undefined {
+  const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*["']([^"']+)["']`, 'i').exec(tagAttributes);
+  return match?.[1];
+}
+
+function assertTextFreeSelfContainedSvg(svg: string, label: string): void {
+  const trimmed = svg.trim();
+  expect(trimmed, `${label} root element`).toMatch(/^<svg\b/i);
+  expect(trimmed, `${label} closing tag`).toMatch(/<\/svg>$/i);
+  expect(trimmed, `${label} xmlns`).toMatch(/xmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/i);
+
+  for (const element of ['text', 'script', 'style', 'image', 'foreignObject']) {
+    expect(trimmed, `${label} must not contain <${element}>`).not.toMatch(
+      new RegExp(`<${element}\\b`, 'i'),
+    );
+  }
+  expect(trimmed, `${label} must not have event handlers`).not.toMatch(/\son[a-z]+\s*=/i);
+  expect(trimmed, `${label} must not animate`).not.toMatch(
+    /<(?:animate|animateTransform|animateMotion|animateColor|set|discard)\b/i,
+  );
+  expect(trimmed, `${label} must not reference remote resources`).not.toMatch(
+    /(?:href|xlink:href)\s*=\s*["']https?:/i,
+  );
+  expect(trimmed, `${label} must not reference remote url()`).not.toMatch(/url\(\s*["']?https?:/i);
+  expect(trimmed, `${label} must not reference fonts`).not.toMatch(/font-family|@font-face/i);
+}
+
+function svgOpenTag(svg: string): string {
+  const match = /^<svg\b([^>]*)>/i.exec(svg.trim());
+  expect(match, 'svg opening tag').not.toBeNull();
+  return match?.[1] ?? '';
+}
+
+describe('batch 0 bundle manifest', () => {
+  it('declares an ESM dsh bundle named dsh-omnara', () => {
+    expect(pkg.name).toBe('dsh-omnara');
+    expect(pkg.type).toBe('module');
+    expect(semver.valid(pkg.version)).not.toBeNull();
+    expect(pkg.dsh).toEqual({ bundle: { patch: './cordis.patch.yml' } });
+    expect(pkg.main).toBe('./dist/index.js');
+    expect(pkg.types).toBe('./dist/index.d.ts');
+  });
+
+  it('declares a prerelease-aware engines.dsh range and Node >= 22', () => {
+    expect(pkg.engines?.dsh).toBe('^0.3.0-rc.4');
+    const dshRange = pkg.engines.dsh as string;
+    expect(semver.validRange(dshRange)).not.toBeNull();
+    expect(semver.satisfies('0.3.0-rc.4', dshRange)).toBe(true);
+    expect(semver.satisfies('0.3.0-rc.5', dshRange)).toBe(true);
+    expect(semver.satisfies('0.3.0', dshRange)).toBe(true);
+    expect(semver.satisfies('0.3.1', dshRange)).toBe(true);
+    expect(semver.satisfies('0.4.0-alpha.1', dshRange)).toBe(false);
+    expect(semver.satisfies('0.2.9', dshRange)).toBe(false);
+
+    expect(typeof pkg.engines?.node).toBe('string');
+    const nodeRange = pkg.engines.node as string;
+    expect(semver.satisfies('22.0.0', nodeRange)).toBe(true);
+    expect(semver.satisfies('24.24.0', nodeRange)).toBe(true);
+    expect(semver.satisfies('20.19.9', nodeRange)).toBe(false);
+  });
+
+  it('keeps the SDK runtime dependency separate from host-shared peers', () => {
+    expect(pkg.dependencies?.['@omnara/sdk']).toBe('0.1.67');
+
+    for (const [name, range] of HOST_SHARED_PEERS) {
+      expect(pkg.peerDependencies?.[name], `${name} peerDependency`).toBe(range);
+      expect(pkg.devDependencies?.[name], `${name} devDependency`).toBe(range);
+      expect(pkg.dependencies?.[name], `${name} must not be a runtime dependency`).toBeUndefined();
+    }
+  });
+
+  it('defines real test, typecheck, and build scripts', () => {
+    expect(pkg.scripts?.test).toMatch(/\S/);
+    expect(pkg.scripts?.typecheck).toMatch(/\S/);
+    expect(pkg.scripts?.build).toMatch(/\S/);
+  });
+
+  it('exports runtime metadata resources whose targets all exist', () => {
+    expect(pkg.exports).toMatchObject({
+      '.': { types: './dist/index.d.ts', default: './dist/index.js' },
+      './locale/*.json': './locale/*.json',
+      './icon': './icon.svg',
+    });
+
+    const directTargets: Array<[string, string]> = [
+      ['exports["."].types', pkg.exports['.'].types],
+      ['exports["."].default', pkg.exports['.'].default],
+      ['exports["./icon"]', pkg.exports['./icon']],
+    ];
+    for (const [label, target] of directTargets) {
+      expect(typeof target, label).toBe('string');
+      expect(existsSync(join(repoRoot, target)), `${label} -> ${target}`).toBe(true);
+    }
+    expect(pkg.exports['./locale/*.json']).toBe('./locale/*.json');
+    expect(existsSync(join(repoRoot, 'locale/en.json')), 'locale/en.json exists').toBe(true);
+
+    for (const [key, target] of Object.entries(pkg.exports)) {
+      if (key === '.') {
+        const entry = target as { types?: string; default?: string };
+        expect(typeof entry.types).toBe('string');
+        expect(typeof entry.default).toBe('string');
+      } else if (key === './locale/*.json') {
+        expect(target).toBe('./locale/*.json');
+      } else {
+        expect(typeof target, `exports[${key}]`).toBe('string');
+        expect(existsSync(join(repoRoot, target as string)), `exports[${key}] -> ${target}`).toBe(
+          true,
+        );
+      }
+    }
+  });
+
+  it('ships every required file and asset in the package file list', () => {
+    const requiredFiles = [
+      'dist',
+      'cordis.patch.yml',
+      'locale/*.json',
+      'docs',
+      'icon.svg',
+      'README.md',
+      'LICENSE',
+    ];
+    for (const entry of requiredFiles) {
+      expect(pkg.files, `files includes ${entry}`).toContain(entry);
+    }
+    expect(pkg.license).toBe('MIT');
+    expect(existsSync(join(repoRoot, 'LICENSE'))).toBe(true);
+  });
+
+  it('inserts a dsh-omnara row from cordis.patch.yml', () => {
+    const patch = parseYaml(readFileSync(join(repoRoot, 'cordis.patch.yml'), 'utf8')) as unknown;
+    expect(Array.isArray(patch)).toBe(true);
+
+    const rows = (patch as unknown[]).flatMap((entry) => {
+      if (entry !== null && typeof entry === 'object' && 'insert' in entry) {
+        const insert = (entry as { insert?: unknown }).insert;
+        if (Array.isArray(insert)) return insert as unknown[];
+      }
+      return [];
+    });
+
+    const row = rows.find(
+      (candidate): candidate is { id: string; name: string } =>
+        candidate !== null &&
+        typeof candidate === 'object' &&
+        (candidate as { name?: unknown }).name === 'dsh-omnara',
+    );
+    expect(row).toBeDefined();
+    expect(typeof row?.id).toBe('string');
+    expect(row?.id.length).toBeGreaterThan(0);
+  });
+});
+
+describe('batch 0 dsh-doc metadata and artwork', () => {
+  it('provides locale/en.json with sentence-case title, description, and detail path', () => {
+    const localePath = join(repoRoot, 'locale/en.json');
+    expect(existsSync(localePath)).toBe(true);
+    const locale = JSON.parse(readFileSync(localePath, 'utf8')) as {
+      meta?: { title?: unknown; description?: unknown; detail?: unknown };
+    };
+
+    expect(locale.meta?.title).toBe('Omnara agents');
+    const title = locale.meta?.title as string;
+    expect(title[0]).toBe(title[0]?.toUpperCase());
+    const remainderWords = title.slice(1).split(/\s+/u).filter(Boolean);
+    for (const word of remainderWords) {
+      expect(word, `title word "${word}" must be sentence case`).toBe(word.toLowerCase());
+    }
+
+    expect(typeof locale.meta?.description).toBe('string');
+    const description = locale.meta?.description as string;
+    expect(description.length).toBeGreaterThan(40);
+    expect(description).toContain('Omnara');
+    expect(locale.meta?.detail).toBe('docs/DETAIL.md');
+    expect(existsSync(join(repoRoot, locale.meta?.detail as string))).toBe(true);
+  });
+
+  it('provides docs/DETAIL.md as a small single-image document', () => {
+    const detailPath = join(repoRoot, 'docs/DETAIL.md');
+    expect(existsSync(detailPath)).toBe(true);
+    expect(statSync(detailPath).size).toBeLessThan(1024 * 1024);
+
+    const content = readFileSync(detailPath, 'utf8');
+    const lines = content.split(/\r?\n/u).filter((line) => line.trim().length > 0);
+    expect(lines, 'DETAIL.md must contain exactly one line').toHaveLength(1);
+    const imageLine = lines[0]?.trim() ?? '';
+    const match = /^!\[([^\]]+)\]\(([^)]+)\)$/u.exec(imageLine);
+    expect(match, 'DETAIL.md must contain exactly one markdown image line').not.toBeNull();
+
+    const altText = match?.[1]?.trim() ?? '';
+    const imageTarget = match?.[2]?.trim() ?? '';
+    expect(altText.length).toBeGreaterThanOrEqual(8);
+    expect(imageTarget).not.toMatch(/^(?:https?:|data:|\/)/iu);
+    expect(existsSync(join(repoRoot, 'docs', imageTarget))).toBe(true);
+  });
+
+  it('provides a self-contained text-free 640x300 docs/preview.svg', () => {
+    const previewPath = join(repoRoot, 'docs/preview.svg');
+    expect(existsSync(previewPath)).toBe(true);
+    expect(statSync(previewPath).size).toBeLessThan(1024 * 1024);
+
+    const svg = readFileSync(previewPath, 'utf8');
+    assertTextFreeSelfContainedSvg(svg, 'docs/preview.svg');
+    const attrs = svgOpenTag(svg);
+    expect(attributeOf(attrs, 'width')).toBe('640');
+    expect(attributeOf(attrs, 'height')).toBe('300');
+    expect(attributeOf(attrs, 'viewBox')).toBe('0 0 640 300');
+  });
+
+  it('provides a self-contained 36x36 icon.svg without a tile or background', () => {
+    const iconPath = join(repoRoot, 'icon.svg');
+    expect(existsSync(iconPath)).toBe(true);
+    expect(statSync(iconPath).size).toBeLessThanOrEqual(256 * 1024);
+
+    const svg = readFileSync(iconPath, 'utf8');
+    assertTextFreeSelfContainedSvg(svg, 'icon.svg');
+    const attrs = svgOpenTag(svg);
+    expect(attributeOf(attrs, 'width')).toBe('36');
+    expect(attributeOf(attrs, 'height')).toBe('36');
+    expect(attributeOf(attrs, 'viewBox')).toBe('0 0 36 36');
+
+    for (const match of svg.matchAll(/<rect\b([^>]*)>/gi)) {
+      const rectAttrs = match[1] ?? '';
+      const width = Number(attributeOf(rectAttrs, 'width') ?? 0);
+      const height = Number(attributeOf(rectAttrs, 'height') ?? 0);
+      expect(width >= 28 && height >= 28, 'icon.svg must not draw a tile/background').toBe(false);
+    }
+  });
+});
+
+describe('batch 0 config schema', () => {
+  it('pins every spec 5.1 default', async () => {
+    const { Config } = await import('../src/config.js');
+    const defaults = Config({});
+
+    expect(defaults.apiBaseUrl).toBe('https://api.omnara.com/v1');
+    expect(defaults.issuerUrl).toBe('https://app.omnara.com');
+    expect(defaults.credentialRefName).toBe('OMNARA_TOKEN');
+    expect(defaults.permissionMode).toBe('ask-mutating');
+    expect(defaults.maxEventsPerRead).toBe(50);
+    expect(defaults.maxEventTextBytes).toBe(65_536);
+    expect(defaults.maxRenderTextChars).toBe(4_096);
+    expect(defaults.maxResponseBytes).toBe(131_072);
+    expect(defaults.maxActiveStreams).toBe(8);
+    expect(defaults.streamIdleTtlMs).toBe(900_000);
+    expect(defaults.defaultWaitTimeoutMs).toBe(30_000);
+    expect(defaults.maxPollWaitMs).toBe(30_000);
+    expect(defaults.maxPendingLogins).toBe(5);
+    expect(defaults.allowInsecureHttp).toBe(false);
+    expect(defaults.defaultOrgId).toBeUndefined();
+    expect(defaults.defaultProjectId).toBeUndefined();
+    expect(defaults.tokenName).toBeUndefined();
+  });
+
+  it('accepts optional org, project, and token name values', async () => {
+    const { Config } = await import('../src/config.js');
+    const config = Config({
+      defaultOrgId: 'org_123',
+      defaultProjectId: 'proj_456',
+      tokenName: 'dsh-omnara (laptop)',
+    });
+
+    expect(config.defaultOrgId).toBe('org_123');
+    expect(config.defaultProjectId).toBe('proj_456');
+    expect(config.tokenName).toBe('dsh-omnara (laptop)');
+  });
+
+  it('rejects invalid values and enforces https unless explicitly allowed for loopback', async () => {
+    const { Config } = await import('../src/config.js');
+
+    expect(() => Config({ permissionMode: 'bogus' } as never)).toThrow();
+    expect(() => Config({ credentialRefName: 'not-a-valid-ref' })).toThrow();
+    expect(() => Config({ tokenName: 'x'.repeat(65) })).toThrow();
+    expect(() => Config({ maxEventsPerRead: 201 })).toThrow();
+    expect(() => Config({ defaultWaitTimeoutMs: 120_001 })).toThrow();
+    expect(() => Config({ maxPollWaitMs: 120_001 })).toThrow();
+    expect(() => Config({ maxPendingLogins: 21 })).toThrow();
+
+    expect(() => Config({ apiBaseUrl: 'http://api.omnara.test/v1' })).toThrow(/https/i);
+    expect(() => Config({ issuerUrl: 'http://app.omnara.test' })).toThrow(/https/i);
+
+    const local = Config({
+      apiBaseUrl: 'http://127.0.0.1:4010/v1',
+      issuerUrl: 'http://localhost:4011',
+      allowInsecureHttp: true,
+    });
+    expect(local.apiBaseUrl).toBe('http://127.0.0.1:4010/v1');
+    expect(local.issuerUrl).toBe('http://localhost:4011');
+
+    expect(() =>
+      Config({
+        apiBaseUrl: 'http://api.omnara.test/v1',
+        allowInsecureHttp: true,
+      }),
+    ).toThrow(/loopback|https/i);
+  });
+});
+
+describe('batch 0 iOS R1 constraints', () => {
+  it('keeps src free of forbidden imports, dynamic execution, and OS service assumptions', () => {
+    const srcDir = join(repoRoot, 'src');
+    const sourceFiles = listFiles(srcDir).filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+    expect(sourceFiles.length).toBeGreaterThan(0);
+
+    const forbiddenModules = new Set([
+      'http',
+      'https',
+      'http2',
+      'net',
+      'tls',
+      'dgram',
+      'child_process',
+      'worker_threads',
+      'cluster',
+      'dns',
+      'fs',
+      'fs/promises',
+    ]);
+
+    const findings: string[] = [];
+    for (const file of sourceFiles) {
+      const rel = relative(repoRoot, file);
+      const text = readFileSync(file, 'utf8');
+      const specifiers = new Set<string>();
+      for (const pattern of [/\bfrom\s*['"]([^'"]+)['"]/g, /\bimport\s*['"]([^'"]+)['"]/g]) {
+        for (const match of text.matchAll(pattern)) {
+          const specifier = match[1];
+          if (specifier !== undefined) specifiers.add(specifier);
+        }
+      }
+      for (const specifier of specifiers) {
+        const normalized = specifier.startsWith('node:') ? specifier.slice('node:'.length) : specifier;
+        if (forbiddenModules.has(normalized)) {
+          findings.push(`${rel}: forbidden import "${specifier}"`);
+        }
+      }
+      if (/\bimport\s*\(/.test(text)) findings.push(`${rel}: dynamic import()`);
+      if (/\bcreateRequire\b/.test(text)) findings.push(`${rel}: createRequire`);
+      if (/\beval\s*\(/.test(text)) findings.push(`${rel}: eval`);
+      if (/\bFunction\b/.test(text)) findings.push(`${rel}: Function`);
+      if (/\b(?:launchd|systemd|omnarad)\b/i.test(text)) {
+        findings.push(`${rel}: OS service reference`);
+      }
+    }
+
+    expect(findings).toEqual([]);
+  });
+
+  it('uses only the apply plugin export form without a default export', async () => {
+    const indexSource = readFileSync(join(repoRoot, 'src/index.ts'), 'utf8');
+    expect(indexSource).not.toMatch(/\bexport\s+default\b/u);
+    expect(indexSource).not.toMatch(/\bclass\s+\w+\s+extends\s+Service\b/u);
+    expect(indexSource).toMatch(/\bexport\s+function\s+apply\b/u);
+
+    const mod = await import('../src/index.js');
+    expect('default' in mod).toBe(false);
+    expect(Object.keys(mod).sort()).toEqual(['Config', 'apply', 'inject', 'name']);
+  });
+
+  it('applies cleanly with no listeners, timers, streams, or registrations', async () => {
+    const { apply, name, inject, Config } = await import('../src/index.js');
+    expect(name).toBe('dsh-omnara');
+    expect(inject).toEqual(['tools', 'credentials']);
+    expect(typeof apply).toBe('function');
+    expect(Config).toBeDefined();
+
+    const register = vi.fn();
+    const ctx = {
+      on: vi.fn(),
+      once: vi.fn(),
+      emit: vi.fn(),
+      effect: vi.fn(),
+      plugin: vi.fn(),
+      provide: vi.fn(),
+      tools: { register },
+      credentials: { resolve: vi.fn(), describe: vi.fn(), set: vi.fn(), unset: vi.fn() },
+      server: { listen: vi.fn() },
+      http: { createServer: vi.fn() },
+    };
+
+    const config = Config({});
+    const timerAndNetworkSpies = [
+      vi.spyOn(globalThis, 'setTimeout'),
+      vi.spyOn(globalThis, 'setInterval'),
+      vi.spyOn(globalThis, 'setImmediate'),
+      vi.spyOn(globalThis, 'fetch'),
+    ];
+    const processListeners = () =>
+      process.eventNames().map((event) => [event, process.listenerCount(event)] as const);
+    const listenersBefore = processListeners();
+
+    try {
+      const result = apply(ctx as never, config);
+
+      expect(result).toBeUndefined();
+      for (const spy of timerAndNetworkSpies) expect(spy).not.toHaveBeenCalled();
+      expect(register).not.toHaveBeenCalled();
+      expect(ctx.on).not.toHaveBeenCalled();
+      expect(ctx.once).not.toHaveBeenCalled();
+      expect(ctx.emit).not.toHaveBeenCalled();
+      expect(ctx.effect).not.toHaveBeenCalled();
+      expect(ctx.plugin).not.toHaveBeenCalled();
+      expect(ctx.provide).not.toHaveBeenCalled();
+      expect(ctx.server.listen).not.toHaveBeenCalled();
+      expect(ctx.http.createServer).not.toHaveBeenCalled();
+      expect(processListeners()).toEqual(listenersBefore);
+    } finally {
+      for (const spy of timerAndNetworkSpies) spy.mockRestore();
+    }
+  });
+});

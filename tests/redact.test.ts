@@ -1,0 +1,85 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  clearEphemeralSecrets,
+  redactSecrets,
+  registerEphemeralSecret,
+  unregisterEphemeralSecret,
+} from '../src/redact.js';
+
+const PAT = 'omnara_pat_v1_AbCdEf1234567890_-~+=';
+
+afterEach(() => {
+  clearEphemeralSecrets();
+});
+
+describe('redactSecrets', () => {
+  it('masks personal access tokens', () => {
+    expect(redactSecrets(`token=${PAT}`)).toBe('token=[REDACTED]');
+    expect(redactSecrets(`token=${PAT}`)).not.toContain('omnara_pat_v1_');
+  });
+
+  it('masks org API keys', () => {
+    const orgKey = 'omnara_org_v1_ZyXwVu9876543210';
+    expect(redactSecrets(`key: ${orgKey}`)).toBe('key: [REDACTED]');
+    expect(redactSecrets(`key: ${orgKey}`)).not.toContain('omnara_org_v1_');
+  });
+
+  it('masks Bearer credentials while preserving the scheme', () => {
+    expect(redactSecrets('Authorization: Bearer opaque-secret-value')).toBe(
+      'Authorization: Bearer [REDACTED]',
+    );
+    expect(redactSecrets(`Authorization: Bearer ${PAT}`)).toBe(
+      'Authorization: Bearer [REDACTED]',
+    );
+  });
+
+  it('masks registered ephemeral device codes until unregistered', () => {
+    const deviceCode = 'devcode_9f8e7d6c5b4a';
+    registerEphemeralSecret(deviceCode);
+
+    expect(redactSecrets(`device_code=${deviceCode}`)).toBe('device_code=[REDACTED]');
+    expect(redactSecrets(JSON.stringify({ device_code: deviceCode }))).toBe(
+      JSON.stringify({ device_code: '[REDACTED]' }),
+    );
+
+    unregisterEphemeralSecret(deviceCode);
+    expect(redactSecrets(`device_code=${deviceCode}`)).toBe(`device_code=${deviceCode}`);
+  });
+
+  it('unregisters ephemeral device codes through the returned disposer', () => {
+    const deviceCode = 'devcode_with_disposer';
+    const dispose = registerEphemeralSecret(deviceCode);
+
+    expect(redactSecrets(`code=${deviceCode}`)).toBe('code=[REDACTED]');
+    dispose();
+    expect(redactSecrets(`code=${deviceCode}`)).toBe(`code=${deviceCode}`);
+  });
+
+  it('ignores empty ephemeral secret registrations', () => {
+    registerEphemeralSecret('');
+    registerEphemeralSecret('   ');
+    expect(redactSecrets('plain text stays intact')).toBe('plain text stays intact');
+  });
+
+  it('leaves non-secret text intact', () => {
+    const text = [
+      'Omnara API: https://api.omnara.com/v1',
+      'Device login: https://app.omnara.com/oauth/device?user_code=ABCD-EFGH',
+      'omnara_pat_v2_is_not_a_v1_token',
+      'Authorization header missing',
+    ].join('\n');
+
+    expect(redactSecrets(text)).toBe(text);
+  });
+
+  it('is idempotent', () => {
+    registerEphemeralSecret('devcode_idem');
+    const once = redactSecrets(
+      `Authorization: Bearer ${PAT} and device_code=devcode_idem and key=omnara_org_v1_abc123`,
+    );
+    expect(once).toBe(
+      'Authorization: Bearer [REDACTED] and device_code=[REDACTED] and key=[REDACTED]',
+    );
+    expect(redactSecrets(once)).toBe(once);
+  });
+});
