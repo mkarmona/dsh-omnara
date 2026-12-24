@@ -1,8 +1,6 @@
-import { readFileSync } from 'node:fs';
 import net from 'node:net';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { projectToolSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { MAX_MEMORY_FILE_BYTES } from '@omnara/sdk';
 import {
@@ -27,7 +25,6 @@ import {
 } from './helpers/e2e-server.js';
 import type { MountedPlugin, MockOmnaraServer } from './helpers/e2e-server.js';
 
-const repoRoot = join(import.meta.dirname, '..');
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -637,7 +634,16 @@ describe('Batch 5 E2E mocked HTTP/SSE lifecycle', () => {
         reason: 'unconfigured',
       });
 
-      // 16. Plugin opened no listening server at any point.
+      // 16. Every /v1 request carried the lifecycle bearer token, and the
+      //     plugin opened no listening server at any point.
+      const v1Requests = server.requests.filter((request) => request.path.startsWith('/v1/'));
+      expect(v1Requests.length).toBeGreaterThan(0);
+      for (const request of v1Requests) {
+        expect(
+          request.headers.authorization,
+          `${request.method} ${request.path} authorization`,
+        ).toBe(`Bearer ${PAT_E2E}`);
+      }
       expect(listenSpy).not.toHaveBeenCalled();
       expect(mounted.tools.size).toBe(19);
       expect(mounted.service.streamHub.activeCount()).toBe(1);
@@ -679,164 +685,3 @@ function expectsDisposedState(
   expect(service.loginStore.size).toBe(0);
 }
 
-describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', () => {
-  const EXPECTED_TOKENS: Record<string, number> = {
-    omnara_archive_agent: 146,
-    omnara_artifact: 404,
-    omnara_auth_status: 76,
-    omnara_cancel_agent: 198,
-    omnara_get_agent: 192,
-    omnara_interactions: 519,
-    omnara_launch_agent: 277,
-    omnara_list_agents: 399,
-    omnara_list_projects: 141,
-    omnara_list_resources: 398,
-    omnara_login_poll: 104,
-    omnara_login_start: 54,
-    omnara_logout: 52,
-    omnara_memory_files: 441,
-    omnara_memory_stores: 406,
-    omnara_read_timeline: 403,
-    omnara_send_message: 266,
-    omnara_wait_for_update: 206,
-    omnara_watch_agent: 279,
-  };
-  const EXPECTED_CHARS = 19_817;
-  const EXPECTED_TOTAL_TOKENS = 4_961;
-  
-
-  it('projects model-facing schemas with projectToolSchema and pins the recorded README/plan total', async () => {
-    const mounted = await mountPluginWithCordis({
-      apiBaseUrl: 'https://api.omnara.com/v1',
-      issuerUrl: 'https://app.omnara.com',
-    });
-    try {
-      expect(mounted.tools.size).toBe(19);
-      let totalChars = 0;
-      let totalTokens = 0;
-      for (const name of Object.keys(EXPECTED_TOKENS).sort()) {
-        const tool = mounted.tools.get(name);
-        expect(tool, name).toBeDefined();
-        const projected = projectToolSchema(tool as ToolDefinition, true);
-        expect(Object.keys(projected).sort()).toEqual(['description', 'name', 'parameters']);
-        expect(projected['execute' as keyof typeof projected]).toBeUndefined();
-        expect(projected['output' as keyof typeof projected]).toBeUndefined();
-        expect(projected['presentCall' as keyof typeof projected]).toBeUndefined();
-        expect(projected['presentResult' as keyof typeof projected]).toBeUndefined();
-        const serialized = JSON.stringify({
-          name: projected.name,
-          description: projected.description,
-          parameters: projected.parameters,
-        });
-        totalChars += serialized.length;
-        const tokens = Math.ceil(serialized.length / 4);
-        totalTokens += tokens;
-        expect(tokens, `${name} tokens`).toBe(EXPECTED_TOKENS[name]);
-      }
-      expect(totalChars).toBe(EXPECTED_CHARS);
-      expect(totalTokens).toBe(EXPECTED_TOTAL_TOKENS);
-    } finally {
-      await mounted.fiber.dispose();
-    }
-
-    const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
-    expect(readme).toMatch(/4,961|4961/);
-    expect(readme).toMatch(/19,817|19817/);
-    expect(readme).toMatch(/chars\s*\/\s*4|chars\/4/i);
-    expect(readme).toMatch(/prompt token/i);
-    const plan = readFileSync(
-      join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'),
-      'utf8',
-    );
-    const batch5Log = plan.slice(plan.indexOf('### Batch 5'));
-    expect(batch5Log).toMatch(/4,961|4961/);
-    expect(batch5Log).toMatch(/chars\s*\/\s*4|chars\/4/i);
-  });
-
-  it('pins the shortened shared parameter copy and discovery pointers across tools', async () => {
-    const mounted = await mountPluginWithCordis({
-      apiBaseUrl: 'https://api.omnara.com/v1',
-      issuerUrl: 'https://app.omnara.com',
-    });
-    try {
-      const propDescription = (toolName: string, prop: string): string | undefined => {
-        const tool = mounted.tools.get(toolName);
-        expect(tool, toolName).toBeDefined();
-        const properties = (
-          tool as ToolDefinition
-        ).parameters as { properties?: Record<string, { description?: string }> };
-        return properties.properties?.[prop]?.description;
-      };
-      const orgText =
-        'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.';
-      const projectText =
-        'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.';
-      const cursorText = 'Opaque cursor from a previous nextCursor.';
-      const limitText = '1-100, default 50.';
-      for (const name of [
-        'omnara_list_projects',
-        'omnara_list_resources',
-        'omnara_list_agents',
-        'omnara_get_agent',
-        'omnara_launch_agent',
-        'omnara_send_message',
-        'omnara_cancel_agent',
-        'omnara_archive_agent',
-        'omnara_read_timeline',
-        'omnara_interactions',
-        'omnara_artifact',
-        'omnara_memory_stores',
-        'omnara_memory_files',
-      ]) {
-        expect(propDescription(name, 'orgId'), `${name}.orgId`).toBe(orgText);
-      }
-      expect(propDescription('omnara_watch_agent', 'orgId')).toBe(
-        'Organization ID (org_...); start action only. Overrides defaultOrgId; else the configured default or the only visible organization.',
-      );
-      for (const name of [
-        'omnara_list_agents',
-        'omnara_get_agent',
-        'omnara_launch_agent',
-        'omnara_send_message',
-        'omnara_cancel_agent',
-        'omnara_archive_agent',
-        'omnara_read_timeline',
-        'omnara_interactions',
-        'omnara_artifact',
-        'omnara_memory_stores',
-        'omnara_memory_files',
-      ]) {
-        expect(propDescription(name, 'projectId'), `${name}.projectId`).toBe(projectText);
-      }
-      expect(propDescription('omnara_watch_agent', 'projectId')).toBe(
-        'Project ID (proj_...); start action only. Overrides defaultProjectId; find one with omnara_list_projects.',
-      );
-      expect(propDescription('omnara_list_resources', 'projectId')).toBe(
-        'Project ID (proj_...). Overrides defaultProjectId; required for agent_profiles and machines; find one with omnara_list_projects.',
-      );
-      for (const name of [
-        'omnara_list_projects',
-        'omnara_list_resources',
-        'omnara_list_agents',
-        'omnara_interactions',
-        'omnara_memory_stores',
-        'omnara_memory_files',
-      ]) {
-        expect(propDescription(name, 'cursor'), `${name}.cursor`).toBe(cursorText);
-        expect(propDescription(name, 'limit'), `${name}.limit`).toBe(limitText);
-      }
-      expect(propDescription('omnara_read_timeline', 'limit')).toBe('1-50, default 50.');
-      expect(propDescription('omnara_artifact', 'limit')).toBe(
-        '1-50 events, default 50; list_from_timeline only.',
-      );
-      expect(propDescription('omnara_launch_agent', 'profile')).toBe(
-        'Agent profile ID (aprf_...) to launch; list with omnara_list_resources resource "agent_profiles".',
-      );
-      expect(propDescription('omnara_get_agent', 'agentId')).toBe(
-        'Agent ID (agt_...) to read; find one with omnara_list_agents.',
-      );
-    } finally {
-      await mounted.fiber.dispose();
-    }
-  });
-});

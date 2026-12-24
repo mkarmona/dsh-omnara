@@ -4,6 +4,10 @@ import { describe, expect, it } from 'vitest';
 
 const repoRoot = join(import.meta.dirname, '..');
 const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
+const plan = readFileSync(
+  join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'),
+  'utf8',
+);
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
@@ -30,6 +34,28 @@ const SHIPPED_TOOLS = [
   'omnara_wait_for_update',
   'omnara_watch_agent',
 ] as const;
+
+const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> = {
+  omnara_archive_agent: 'ask',
+  omnara_artifact: 'allow',
+  omnara_auth_status: 'allow',
+  omnara_cancel_agent: 'ask',
+  omnara_get_agent: 'allow',
+  omnara_interactions: 'list: allow / resolve: ask',
+  omnara_launch_agent: 'ask',
+  omnara_list_agents: 'allow',
+  omnara_list_projects: 'allow',
+  omnara_list_resources: 'allow',
+  omnara_login_poll: 'ask',
+  omnara_login_start: 'ask',
+  omnara_logout: 'ask',
+  omnara_memory_files: 'list/read: allow / write/delete: ask',
+  omnara_memory_stores: 'list/list_org/get: allow / create/update/delete: ask',
+  omnara_read_timeline: 'allow',
+  omnara_send_message: 'ask',
+  omnara_wait_for_update: 'allow',
+  omnara_watch_agent: 'status: allow / start/stop: ask',
+};
 
 function readmeRow(name: string): string {
   return (
@@ -85,7 +111,11 @@ describe('docs parity', () => {
       .sort();
     expect(rowNames).toEqual([...SHIPPED_TOOLS]);
     for (const name of SHIPPED_TOOLS) {
-      expect(readmeRow(name), `missing README row for ${name}`).not.toBe('');
+      const row = readmeRow(name);
+      expect(row, `missing README row for ${name}`).not.toBe('');
+      const cells = row.split('|').map((cell) => cell.trim());
+      expect(cells[1], `${name} name cell`).toBe(`\`${name}\``);
+      expect(cells[3], `${name} permission cell`).toBe(EXPECTED_PERMISSION_CELL[name]);
     }
     expect(readmeRow('omnara_watch_agent')).toContain(
       '| status: allow / start/stop: ask |',
@@ -193,10 +223,22 @@ describe('docs parity', () => {
     expect(readme).toMatch(/chars\s*\/\s*4/);
     expect(readme).toMatch(/4,961/);
     expect(readme).toMatch(/19,817/);
-    expect(readme).toMatch(
-      /controller-dispatched UI\/UX expert review completed at SHA `446cbc9`/i,
-    );
-    expect(readme.match(/completed at SHA `446cbc9`/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    const logStart = plan.indexOf('### Batch 5 — PR #7');
+    const logEnd = plan.indexOf('### Batch 6 (v2) — pending', logStart);
+    expect(logStart, 'Batch 5 log heading').toBeGreaterThan(0);
+    expect(logEnd, 'Batch 6 log heading').toBeGreaterThan(logStart);
+    const batch5Log = plan.slice(logStart, logEnd);
+    const reviewMatch =
+      /Round 1 UI\/UX review fixes \(controller-dispatched review at exact SHA `([0-9a-f]{7,40})`/.exec(
+        batch5Log,
+      );
+    expect(reviewMatch, 'plan must record the UI/UX review SHA').not.toBeNull();
+    const reviewedSha = reviewMatch?.[1];
+    expect(reviewedSha).toBeDefined();
+    expect(reviewedSha).toMatch(/^[0-9a-f]{7,40}$/);
+    expect(
+      readme.match(new RegExp(`completed at SHA \`${reviewedSha ?? ''}\``, 'g'))?.length ?? 0,
+    ).toBeGreaterThanOrEqual(2);
     expect(readme).not.toMatch(/UI\/UX expert review is pending/i);
     expect(readme).not.toContain('review is pending the controller-dispatched subagent');
     expect(readme).toMatch(/U1[–-]U7 applied/i);
@@ -215,10 +257,6 @@ describe('docs parity', () => {
   });
 
   it('checks off Batch 5 steps 1-3 while Batch 5 step 4 and Batch 6 stay unchecked and wake-bridge stays absent', () => {
-    const plan = readFileSync(
-      join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'),
-      'utf8',
-    );
     // Batch 5 deliverables exist; Batch 6 wake bridge must stay absent in PR #7.
     expect(existsSync(join(repoRoot, 'tests/e2e-mock-server.test.ts'))).toBe(true);
     expect(existsSync(join(repoRoot, 'tests/secret-leak-fuzz.test.ts'))).toBe(true);

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
-import { clearEphemeralSecrets } from '../src/redact.js';
+import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import { mapInteraction, registerInteractionTools } from '../src/tools/interactions.js';
 import {
   CREATED,
@@ -1124,5 +1124,88 @@ describe('omnara_interactions resolve', () => {
       'interactions resolve in-flight abort',
     );
     expect(requests[0]?.signal.aborted).toBe(true);
+  });
+
+  it('redacts ephemeral secrets before truncating interaction prompts and resolution answers', async () => {
+    const code = 'devcode_boundary_secret_1234567890';
+    const unregister = registerEphemeralSecret(code);
+    try {
+      const body = `${'x'.repeat(30)}${code}${'y'.repeat(30)}`;
+      expect(Buffer.byteLength(body, 'utf8')).toBeGreaterThan(40);
+      const openFixture = interactionFixture({
+        request: {
+          title: 'Allow command?',
+          questions: [
+            {
+              prompt: body,
+              multiple: false,
+              options: [{ label: 'Allow', allows_text: false }],
+            },
+          ],
+        },
+      });
+      const resolvedFixture = interactionFixture({
+        state: 'resolved',
+        request: {
+          title: 'Allow command?',
+          questions: [
+            {
+              prompt: 'Approve?',
+              multiple: false,
+              options: [{ label: 'Allow', allows_text: false }],
+            },
+          ],
+        },
+        resolution: { answers: [{ option_indices: [0], text: body }] },
+      });
+      const { fetchImpl } = createRecordingFetch((request) => {
+        const { pathname } = pathAndQuery(request);
+        if (pathname.endsWith(`/interactions/${INT_A}/resolve`)) {
+          return jsonResponse(resolvedFixture);
+        }
+        return jsonResponse({ data: [openFixture], next_cursor: null });
+      });
+      const config = Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxEventTextBytes: 40,
+        maxResponseBytes: 10_000,
+      });
+      const harness = createInteractionHarness({
+        config,
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_interactions')!;
+
+      const listResult = (await tool.execute(
+        { action: 'list', agentId: AGT_A },
+        execFor(),
+      )) as {
+        interactions: Array<{ request: { questions: Array<{ prompt: string }> } }>;
+      };
+      validateOutput(tool, listResult);
+      const prompt = listResult.interactions[0]!.request.questions[0]!.prompt;
+      expect(prompt).toContain('[REDACTED]');
+      expect(prompt).not.toContain('devcode_');
+      expect(JSON.stringify(listResult)).not.toContain(code);
+
+      const resolveResult = (await tool.execute(
+        {
+          action: 'resolve',
+          agentId: AGT_A,
+          interactionId: INT_A,
+          answers: [{ optionIndices: [0] }],
+        },
+        execFor(),
+      )) as { interaction: { resolution?: { answers: Array<{ text?: string }> } } };
+      validateOutput(tool, resolveResult);
+      const answerText = resolveResult.interaction.resolution!.answers[0]!.text;
+      expect(answerText).toContain('[REDACTED]');
+      expect(answerText).not.toContain('devcode_');
+      expect(JSON.stringify(resolveResult)).not.toContain(code);
+    } finally {
+      unregister();
+    }
   });
 });

@@ -37,7 +37,7 @@ Not yet implemented (planned Batch 6): the opt-in v2 host-side reactive wake bri
 
 ## First-turn prompt token estimate (19 tools)
 
-Method: each tool's model-facing schema is projected with `projectToolSchema(tool, true)` from `@deepseek-ai/dsh-tools` (only `name`, `description`, and `parameters`; execution, output schemas, renderers, and presenters are excluded), serialized as `{ name, description, parameters }` JSON, and estimated as `Math.ceil(chars / 4)` using the UTF-16 code-unit length. This is a deterministic **`chars / 4`** heuristic (no tokenizer dependency is installed), not a provider-exact tokenizer, so actual model token counts will vary slightly by tokenizer vocabulary. The recorded numbers are pinned by `tests/e2e-mock-server.test.ts` together with the README and plan log, so a model-facing definition change cannot drift silently.
+Method: each tool's model-facing schema is projected with `projectToolSchema(tool, true)` from `@deepseek-ai/dsh-tools` (only `name`, `description`, and `parameters`; execution, output schemas, renderers, and presenters are excluded), serialized as `{ name, description, parameters }` JSON, and estimated as `Math.ceil(chars / 4)` using the UTF-16 code-unit length. This is a deterministic **`chars / 4`** heuristic (no tokenizer dependency is installed), not a provider-exact tokenizer, so actual model token counts will vary slightly by tokenizer vocabulary. The recorded numbers are pinned by `tests/tool-prompt-budget.test.ts` together with the README and plan log, so a model-facing definition change cannot drift silently.
 
 | Family | Tools (estimated tokens) | Family total |
 |---|---|---|

@@ -461,6 +461,15 @@ export function createMockOmnaraServer(): MockOmnaraServer {
       };
       const apiPrefix = `/v1/orgs/${ORG_A}/projects/${PROJ_A}`;
 
+      // Every /v1/** route (including /v1/me) requires the lifecycle bearer
+      // token; only OAuth discovery/device/token routes are unauthenticated.
+      if (path === '/v1' || path.startsWith('/v1/')) {
+        if (headers.authorization !== `Bearer ${PAT_E2E}`) {
+          json(401, { error: 'missing or invalid bearer token', code: 'unauthorized' });
+          return;
+        }
+      }
+
       // OAuth discovery + device flow.
       if (method === 'GET' && path === '/.well-known/oauth-authorization-server') {
         json(200, {
