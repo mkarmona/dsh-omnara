@@ -3,7 +3,7 @@ import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { MAX_MEMORY_FILE_BYTES } from '@omnara/sdk';
 import { Config } from '../src/config.js';
-import { clearEphemeralSecrets } from '../src/redact.js';
+import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import { registerMemoryTools } from '../src/tools/memory.js';
 import {
   CREATED,
@@ -220,6 +220,17 @@ describe('memory tools metadata', () => {
     expect(fileProps.content?.description).not.toMatch(/10,485,760|10 MiB|before any API call/i);
     expect(fileProps.expectedDigest?.description).toMatch(/sha256|SHA-256/i);
     expect(fileProps.expectedDigest?.description).not.toMatch(/required for delete|optional/i);
+  });
+
+  it('disposes memory tool registrations in reverse registration order', () => {
+    const harness = createMemoryHarness();
+    expect(harness.disposers).toHaveLength(2);
+    harness.dispose();
+    expect(harness.disposers[0]).toHaveBeenCalledTimes(1);
+    expect(harness.disposers[1]).toHaveBeenCalledTimes(1);
+    expect(harness.disposers[1]!.mock.invocationCallOrder[0]).toBeLessThan(
+      harness.disposers[0]!.mock.invocationCallOrder[0]!,
+    );
   });
 });
 
@@ -1382,6 +1393,84 @@ describe('omnara_memory_files reads', () => {
     }
   });
 
+  it('redacts ephemeral secrets that straddle maxEventTextBytes before truncating a preview', async () => {
+    const code = 'devcode_boundary_secret_1234567890';
+    const unregister = registerEphemeralSecret(code);
+    try {
+      const body = `${'x'.repeat(30)}${code}${'y'.repeat(30)}`;
+      expect(Buffer.byteLength(body, 'utf8')).toBeGreaterThan(40);
+      const { fetchImpl, spy } = createRecordingFetch(
+        () =>
+          new Response(body, {
+            status: 200,
+            headers: {
+              'content-type': 'text/plain',
+              'X-Omnara-File-Digest': DIGEST_A,
+            },
+          }),
+      );
+      const config = Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxEventTextBytes: 40,
+        maxResponseBytes: 10_000,
+      });
+      const harness = createMemoryHarness({
+        config,
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_memory_files')!;
+
+      const result = (await tool.execute(
+        { action: 'read', memoryStoreId: MST_A, path: 'notes.txt' },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result).toMatchObject({ action: 'read', binary: false, truncated: true });
+      const text = result.text as string;
+      expect(text).not.toMatch(/devcode_/);
+      expect(text).toContain('[REDACTED]');
+      expect(JSON.stringify(result)).not.toContain(code);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('redacts ephemeral secrets before truncating store descriptions', async () => {
+    const code = 'devcode_store_secret_9876543210';
+    const unregister = registerEphemeralSecret(code);
+    try {
+      const description = `${'x'.repeat(30)}${code}${'y'.repeat(30)}`;
+      const { fetchImpl } = createRecordingFetch(() =>
+        jsonResponse({ data: [storeFixture({ description })], next_cursor: null }),
+      );
+      const config = Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxEventTextBytes: 40,
+        maxResponseBytes: 10_000,
+      });
+      const harness = createMemoryHarness({
+        config,
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_memory_stores')!;
+
+      const result = (await tool.execute({ action: 'list' }, execFor())) as Record<string, unknown>;
+      validateOutput(tool, result);
+      const stores = result.stores as Array<{ description: string }>;
+      expect(stores).toHaveLength(1);
+      expect(stores[0]!.description).not.toMatch(/devcode_/);
+      expect(stores[0]!.description).toContain('[REDACTED]');
+      expect(JSON.stringify(result)).not.toContain(code);
+    } finally {
+      unregister();
+    }
+  });
+
   it('rejects invalid file read arguments before credentials or network', async () => {
     const { fetchImpl, spy } = createRecordingFetch(() => new Response('ok'));
     const harness = createMemoryHarness({
@@ -1538,6 +1627,41 @@ describe('omnara_memory_files mutations', () => {
     expect(message).not.toContain('é');
     expect(spy).toHaveBeenCalledTimes(1);
     expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects whole-string writes above MAX_MEMORY_FILE_BYTES before encoding, credentials, or network', async () => {
+    const encodeSpy = vi.spyOn(TextEncoder.prototype, 'encode');
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ path: 'big.txt', digest: DIGEST_A }),
+    );
+    const harness = createMemoryHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_memory_files')!;
+    const oversized = 'a'.repeat(MAX_FILE_BYTES + 1);
+    expect(oversized.length).toBeGreaterThan(MAX_FILE_BYTES);
+
+    let caught: unknown;
+    try {
+      await tool.execute(
+        { action: 'write', memoryStoreId: MST_A, path: 'big.txt', content: oversized },
+        execFor(),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      name: 'OmnaraInvalidArgumentError',
+      code: 'omnara_invalid_argument',
+    });
+    const message = (caught as Error).message;
+    expect(message).toMatch(new RegExp(`at least ${MAX_FILE_BYTES + 1} UTF-8 bytes`));
+    expect(message).toMatch(/10,485,760|10485760/);
+    expect(message).toMatch(/exceed|limit|shorten|reduce/i);
+    expect(encodeSpy).not.toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
   });
 
   it('rejects invalid write arguments before credentials or network', async () => {

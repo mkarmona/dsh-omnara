@@ -39,10 +39,10 @@ export function apply(ctx: Context, config: ConfigType): void {
     const disposeMemory = registerMemoryTools(ctx, config, service);
     const disposeAuth = registerAuthTools(ctx, config, service);
     return () => {
+      disposeAuth();
       disposeMemory();
       disposeArtifacts();
       disposeInteractions();
-      disposeAuth();
       disposeEvents();
       disposeAgents();
       disposeProjects();

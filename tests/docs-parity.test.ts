@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -173,5 +173,41 @@ describe('docs parity', () => {
     for (const name of mentionedToolNames) {
       expect(SHIPPED_TOOLS as readonly string[], `unknown tool advertised: ${name}`).toContain(name);
     }
+  });
+
+  it('never checks off Batch 5/6 implementation steps while their deliverables are absent', () => {
+    const plan = readFileSync(
+      join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'),
+      'utf8',
+    );
+    const batch56 = plan.slice(plan.indexOf('### Batch 5'));
+    expect(batch56.length).toBeGreaterThan(0);
+
+    // These deliverables are not implemented in this PR and must stay absent.
+    for (const absentPath of [
+      'tests/e2e-mock-server.test.ts',
+      'tests/secret-leak-fuzz.test.ts',
+      'src/wake-bridge.ts',
+    ]) {
+      expect(existsSync(join(repoRoot, absentPath)), absentPath).toBe(false);
+    }
+
+    // No Batch 5/6 implementation step may be checked off while the work is absent.
+    expect(batch56).not.toMatch(/^- \[x\] \*\*Step [123]:\*\*/mu);
+    expect(batch56).not.toMatch(
+      /^- \[x\] \*\*Step [123]:\*\*.*(node:http|secret-leak-fuzz|wake-bridge)/mu,
+    );
+
+    // Pin each of the six Batch 5/6 implementation steps as unchecked.
+    expect(batch56).toMatch(/^- \[ \] \*\*Step 1:\*\* Write an end-to-end test booting a local `node:http`/mu);
+    expect(batch56).toMatch(/^- \[ \] \*\*Step 2:\*\* Write `tests\/secret-leak-fuzz\.test\.ts`/mu);
+    expect(batch56).toMatch(/^- \[ \] \*\*Step 3:\*\* Run `npm pack --dry-run`/mu);
+    expect(batch56).toMatch(/^- \[ \] \*\*Step 1:\*\* Extend config with `notifyDebounceMs`/mu);
+    expect(batch56).toMatch(/^- \[ \] \*\*Step 2:\*\* Write failing `tests\/wake-bridge\.test\.ts`/mu);
+    expect(batch56).toMatch(/^- \[ \] \*\*Step 3:\*\* Implement `src\/wake-bridge\.ts`/mu);
+
+    // Batch 4b implementation steps stay checked on this branch.
+    const batch4b = plan.slice(plan.indexOf('### Batch 4b'), plan.indexOf('### Batch 5'));
+    expect(batch4b).not.toMatch(/^- \[ \] \*\*Step [123]:\*\*/mu);
   });
 });
