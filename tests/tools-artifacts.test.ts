@@ -374,6 +374,135 @@ describe('omnara_artifact read', () => {
     });
   });
 
+  it('previews text from an uppercase response header when metadata omits content type', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) {
+        return textResponse('Hello header text', {
+          'content-type': 'TEXT/PLAIN; CHARSET=UTF-8',
+        });
+      }
+      return jsonResponse(
+        artifactFixture({
+          content_type: undefined,
+          filename: undefined,
+          digest: undefined,
+          size_bytes: undefined,
+        }),
+      );
+    });
+    const harness = createArtifactHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: false,
+      contentType: 'TEXT/PLAIN; CHARSET=UTF-8',
+      text: 'Hello header text',
+      truncated: false,
+    });
+    expect('digest' in result).toBe(false);
+  });
+
+  it('treats header-only image/png content as binary without a text decode', async () => {
+    const blobText = vi.spyOn(Blob.prototype, 'text');
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'content-type': 'image/png' },
+        });
+      }
+      return jsonResponse(
+        artifactFixture({
+          content_type: undefined,
+          filename: undefined,
+          digest: undefined,
+          size_bytes: undefined,
+        }),
+      );
+    });
+    const harness = createArtifactHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: true,
+      contentType: 'image/png',
+      truncated: false,
+    });
+    expect('text' in result).toBe(false);
+    expect(blobText).not.toHaveBeenCalled();
+  });
+
+  it('normalizes application/json artifact content into a redacted error', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) {
+        return jsonResponse({ token: PAT });
+      }
+      return jsonResponse(artifactFixture({ content_type: 'application/json' }));
+    });
+    const harness = createArtifactHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    let caught: unknown;
+    try {
+      await tool.execute({ action: 'read', agentId: AGT_A, artifactId: ART_A }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).not.toContain(PAT);
+    expect((caught as Error).message).toContain('[REDACTED]');
+  });
+
+  it('returns an empty text preview with truncated false for empty text/plain content', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) return textResponse('');
+      return jsonResponse(artifactFixture({ content_type: 'text/plain' }));
+    });
+    const harness = createArtifactHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: false,
+      contentType: 'text/plain',
+      text: '',
+      truncated: false,
+    });
+  });
+
   it('returns metadata and digest only for binary content without reading text', async () => {
     const blobText = vi.spyOn(Blob.prototype, 'text');
     const { fetchImpl } = createRecordingFetch((request) => {
@@ -675,6 +804,151 @@ describe('omnara_artifact list_from_timeline', () => {
     expect((result as { artifacts: unknown[] }).artifacts).toHaveLength(2);
   });
 
+  it('forwards a positive beforeSequence cursor and maps returned cursors', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/events`);
+      expect(query.get('before_sequence')).toBe('10');
+      expect(query.get('after_sequence')).toBeNull();
+      expect(query.get('limit')).toBe('2');
+      return jsonResponse({
+        data: [
+          eventFixture(8, EVT_1, [{ type: 'media_ref', artifact_id: ART_A }]),
+          eventFixture(9, EVT_2, [{ type: 'media_ref', artifact_id: ART_B }]),
+        ],
+        next_after_sequence: 9,
+        next_before_sequence: 8,
+        has_more: true,
+      });
+    });
+    const harness = createArtifactHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxEventsPerRead: 2,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'list_from_timeline', agentId: AGT_A, beforeSequence: 10, limit: 2 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(result).toMatchObject({
+      action: 'list_from_timeline',
+      timelineDerived: true,
+      scannedEvents: 2,
+      nextAfterSequence: 9,
+      nextBeforeSequence: 8,
+      hasMore: true,
+      truncated: false,
+    });
+    const artifacts = result.artifacts as Array<{ sequence: number }>;
+    expect(artifacts.map((item) => item.sequence)).toEqual([8, 9]);
+  });
+
+  it('preserves non-skipping cursors when trimming a backward scan', async () => {
+    const events = [
+      eventFixture(3, EVT_1, [{ type: 'media_ref', artifact_id: ART_A }]),
+      eventFixture(4, EVT_2, [{ type: 'media_ref', artifact_id: ART_B }]),
+      eventFixture(5, EVT_3, [{ type: 'media_ref', artifact_id: ART_C }]),
+    ];
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { query } = pathAndQuery(request);
+      expect(query.get('before_sequence')).toBe('10');
+      return jsonResponse({
+        data: events,
+        next_after_sequence: 5,
+        next_before_sequence: 42,
+        has_more: true,
+      });
+    });
+    const harness = createArtifactHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxResponseBytes: 700,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'list_from_timeline', agentId: AGT_A, beforeSequence: 10 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(700);
+    const artifacts = result.artifacts as Array<{ sequence: number }>;
+    expect(artifacts.length).toBeGreaterThan(0);
+    expect(artifacts.length).toBeLessThan(3);
+    expect(result.nextAfterSequence).toBe(artifacts.at(-1)!.sequence);
+    expect(result.nextBeforeSequence).toBe(artifacts[0]!.sequence);
+    expect(result).toMatchObject({ hasMore: true, truncated: true });
+  });
+
+  it('uses false hasMore and request cursors when no artifact reference fits the budget', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { query } = pathAndQuery(request);
+      if (query.get('before_sequence') === '10') {
+        return jsonResponse({
+          data: [eventFixture(3, EVT_1, [{ type: 'media_ref', artifact_id: ART_A }])],
+          next_after_sequence: 5,
+          next_before_sequence: 1,
+          has_more: true,
+        });
+      }
+      return jsonResponse({
+        data: [eventFixture(3, EVT_1, [{ type: 'media_ref', artifact_id: ART_A }])],
+        next_after_sequence: 5,
+        next_before_sequence: null,
+        has_more: true,
+      });
+    });
+    const harness = createArtifactHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxResponseBytes: 400,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const forward = (await tool.execute(
+      { action: 'list_from_timeline', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, forward);
+    expect(forward).toMatchObject({
+      artifacts: [],
+      truncated: true,
+      hasMore: false,
+      nextAfterSequence: 0,
+      nextBeforeSequence: null,
+    });
+
+    const backward = (await tool.execute(
+      { action: 'list_from_timeline', agentId: AGT_A, beforeSequence: 10 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, backward);
+    expect(backward).toMatchObject({
+      artifacts: [],
+      truncated: true,
+      hasMore: false,
+      nextAfterSequence: 5,
+      nextBeforeSequence: 10,
+    });
+  });
+
   it('caps list_from_timeline output by maxResponseBytes and sets clean truncation flags', async () => {
     const events = Array.from({ length: 10 }, (_, index) =>
       eventFixture(index + 1, validId('evt', index), [
@@ -711,6 +985,7 @@ describe('omnara_artifact list_from_timeline', () => {
     expect(artifacts.length).toBeLessThan(events.length);
     const sequences = artifacts.map((item) => item.sequence);
     expect(sequences).toEqual([...sequences].sort((a, b) => a - b));
+    expect(result.nextAfterSequence).toBe(sequences.at(-1));
   });
 
   it('redacts secrets in artifact references and rendered output', () => {
@@ -758,6 +1033,35 @@ describe('omnara_artifact list_from_timeline', () => {
     );
     expect(rendered).toContain('[REDACTED]');
     expect(rendered).not.toContain(PAT);
+  });
+
+  it('rejects list_from_timeline-only parameters on get and read before credentials or network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse(artifactFixture()));
+    const harness = createArtifactHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    for (const action of ['get', 'read'] as const) {
+      for (const extra of [
+        { afterSequence: 1 },
+        { beforeSequence: 2 },
+        { limit: 5 },
+      ]) {
+        await expect(
+          tool.execute(
+            { action, agentId: AGT_A, artifactId: ART_A, ...extra } as never,
+            execFor(),
+          ),
+        ).rejects.toMatchObject({
+          name: 'OmnaraInvalidArgumentError',
+          code: 'omnara_invalid_argument',
+        });
+      }
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
   });
 
   it('rejects invalid actions and list_from_timeline arguments before credentials or network', async () => {

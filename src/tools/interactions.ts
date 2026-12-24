@@ -4,7 +4,7 @@ import { sdk as omnaraSdk } from '@omnara/sdk';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
-import { jsonByteLength, truncateToBytes } from '../event-projection.js';
+import { jsonByteLength, truncateToBytes, utf8ByteLength } from '../event-projection.js';
 import { presentersFor } from '../presentation.js';
 import {
   MUTATION_TIMEOUT_MS,
@@ -147,26 +147,30 @@ function mapForm(raw: unknown, maxBytes: number): InteractionFormSummary {
       return [{ label: boundText(label, maxBytes), value: boundText(value, maxBytes) }];
     });
   const rawQuestions = Array.isArray(form.questions) ? form.questions : [];
-  const questions = rawQuestions.slice(0, MAX_FORM_QUESTIONS).map((item) => {
-    const question = isRecord(item) ? item : {};
-    const rawOptions = Array.isArray(question.options) ? question.options : [];
-    const options = rawOptions.slice(0, MAX_FORM_OPTIONS).flatMap((option) => {
-      if (!isRecord(option)) return [];
-      const label = asString(option.label);
-      if (label === undefined) return [];
+  const questions = rawQuestions
+    .slice(0, MAX_FORM_QUESTIONS)
+    .flatMap((item): InteractionQuestionSummary[] => {
+      if (!isRecord(item)) return [];
+      const rawOptions = Array.isArray(item.options) ? item.options : [];
+      const options = rawOptions.slice(0, MAX_FORM_OPTIONS).flatMap((option) => {
+        if (!isRecord(option)) return [];
+        const label = asString(option.label);
+        if (label === undefined) return [];
+        return [
+          {
+            label: boundText(label, maxBytes),
+            ...(typeof option.allows_text === 'boolean' ? { allowsText: option.allows_text } : {}),
+          },
+        ];
+      });
       return [
         {
-          label: boundText(label, maxBytes),
-          ...(typeof option.allows_text === 'boolean' ? { allowsText: option.allows_text } : {}),
+          prompt: boundText(asString(item.prompt) ?? '', maxBytes),
+          ...(typeof item.multiple === 'boolean' ? { multiple: item.multiple } : {}),
+          options,
         },
       ];
     });
-    return {
-      prompt: boundText(asString(question.prompt) ?? '', maxBytes),
-      ...(typeof question.multiple === 'boolean' ? { multiple: question.multiple } : {}),
-      options,
-    };
-  });
   return {
     title: boundText(asString(form.title) ?? '', maxBytes),
     ...(context.length > 0 ? { context } : {}),
@@ -181,12 +185,20 @@ function mapResolution(
   if (!isRecord(raw) || !Array.isArray(raw.answers)) return undefined;
   return {
     answers: raw.answers
+      .slice(0, MAX_FORM_QUESTIONS)
       .map((item) => mapAnswer(item, maxBytes))
       .filter((item): item is InteractionAnswerSummary => item !== undefined),
   };
 }
 
-function mapInteraction(raw: unknown, maxBytes: number): InteractionSummary {
+function rawResolutionAnswerCount(raw: unknown): number {
+  if (!isRecord(raw) || !isRecord(raw.resolution) || !Array.isArray(raw.resolution.answers)) {
+    return 0;
+  }
+  return raw.resolution.answers.length;
+}
+
+export function mapInteraction(raw: unknown, maxBytes: number): InteractionSummary {
   const source = isRecord(raw) ? raw : {};
   const toolName = asString(source.tool_name);
   const agentName = asString(source.agent_name);
@@ -236,15 +248,70 @@ function capListResult(result: InteractionListResult, maxBytes: number): Interac
 
 function capResolveResult(result: InteractionResolveResult, maxBytes: number): InteractionResolveResult {
   if (jsonByteLength(result) <= maxBytes) return result;
-  const bareInteraction: InteractionSummary = {
-    ...result.interaction,
-    request: { title: result.interaction.request.title, questions: [] },
-  };
-  return {
+  let interaction = result.interaction;
+  const build = (candidate: InteractionSummary): InteractionResolveResult => ({
     ...result,
-    interaction: bareInteraction,
+    interaction: candidate,
     truncated: true,
-  };
+  });
+  const fits = (): boolean => jsonByteLength(build(interaction)) <= maxBytes;
+
+  while (!fits() && interaction.resolution !== undefined && interaction.resolution.answers.length > 0) {
+    interaction = {
+      ...interaction,
+      resolution: { answers: interaction.resolution.answers.slice(0, -1) },
+    };
+  }
+  if (!fits() && interaction.resolution !== undefined) {
+    const { resolution: _dropped, ...rest } = interaction;
+    interaction = rest;
+  }
+  if (!fits() && interaction.request.context !== undefined) {
+    const { context: _dropped, ...restRequest } = interaction.request;
+    interaction = { ...interaction, request: restRequest };
+  }
+  if (!fits() && interaction.resolvedAt !== undefined) {
+    const { resolvedAt: _dropped, ...rest } = interaction;
+    interaction = rest;
+  }
+  if (!fits() && interaction.resolvedByActorId !== undefined) {
+    const { resolvedByActorId: _dropped, ...rest } = interaction;
+    interaction = rest;
+  }
+  if (!fits() && interaction.resolvedByInputId !== undefined) {
+    const { resolvedByInputId: _dropped, ...rest } = interaction;
+    interaction = rest;
+  }
+  if (!fits() && interaction.subagentKey !== undefined) {
+    const { subagentKey: _dropped, ...rest } = interaction;
+    interaction = rest;
+  }
+  if (!fits() && interaction.agentName !== undefined) {
+    const { agentName: _dropped, ...rest } = interaction;
+    interaction = rest;
+  }
+  if (!fits() && interaction.toolName !== undefined) {
+    const { toolName: _dropped, ...rest } = interaction;
+    interaction = rest;
+  }
+  while (!fits() && interaction.request.questions.length > 0) {
+    interaction = {
+      ...interaction,
+      request: { ...interaction.request, questions: interaction.request.questions.slice(0, -1) },
+    };
+  }
+  while (!fits() && interaction.request.title.length > 0) {
+    const overflow = jsonByteLength(build(interaction)) - maxBytes;
+    const currentBytes = utf8ByteLength(interaction.request.title);
+    const targetBytes = Math.max(0, currentBytes - Math.max(overflow, 1));
+    const nextTitle = truncateToBytes(interaction.request.title, targetBytes).text;
+    const title =
+      nextTitle.length < interaction.request.title.length
+        ? nextTitle
+        : interaction.request.title.slice(0, -1);
+    interaction = { ...interaction, request: { ...interaction.request, title } };
+  }
+  return build(interaction);
 }
 
 function answerSchema() {
@@ -597,11 +664,12 @@ export function registerInteractionTools(
             agentId: redactSecrets(agentId),
             interactionId: redactSecrets(interactionId),
             interaction: mapInteraction(response.data, config.maxEventTextBytes),
-            truncated: false,
+            truncated: rawResolutionAnswerCount(response.data) > MAX_FORM_QUESTIONS,
           };
           return redactDeep(capResolveResult(result, config.maxResponseBytes));
         }
 
+        if (args.answers !== undefined) throw invalid('answers is only supported for resolve.');
         const state = parseStateFilter(args.state);
         const interactionKind = parseKindFilter(args.interactionKind);
         const agentProfileId = explicitId(args.agentProfileId, 'agentProfileId');

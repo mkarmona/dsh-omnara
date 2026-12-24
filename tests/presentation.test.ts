@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { GenericCallView, GenericResultView, ToolDefinition, ToolResult } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
@@ -31,6 +31,51 @@ const TOOL_NAMES = [
 const AGT_A = 'agt_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const ART_A = 'art_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const INT_A = 'int_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+const VALID_ARGS: Record<string, Record<string, unknown>> = {
+  omnara_auth_status: {},
+  omnara_login_start: {},
+  omnara_login_poll: { loginSessionId: 'login_123' },
+  omnara_logout: {},
+  omnara_list_projects: {},
+  omnara_list_resources: { resource: 'machine_pools' },
+  omnara_list_agents: {},
+  omnara_get_agent: { agentId: AGT_A },
+  omnara_launch_agent: { profile: 'aprf_aaaaaaaaaaaaaaaaaaaaaaaaaa' },
+  omnara_send_message: { agentId: AGT_A, message: 'hello' },
+  omnara_cancel_agent: { agentId: AGT_A },
+  omnara_archive_agent: { agentId: AGT_A },
+  omnara_read_timeline: { agentId: AGT_A },
+  omnara_watch_agent: { action: 'status', agentId: AGT_A },
+  omnara_wait_for_update: { agentId: AGT_A },
+  omnara_interactions: { action: 'list' },
+  omnara_artifact: { action: 'get', agentId: AGT_A, artifactId: ART_A },
+};
+
+function resultText(view: GenericResultView | undefined): string {
+  const content = view?.content ?? [];
+  return content
+    .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
+    .map((block) => block.text)
+    .join('');
+}
+
+function localModules(entry: string): string[] {
+  const seen = new Set<string>();
+  const visit = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(/from\s+['"](\.\.?\/[^'"]+)['"]/g)) {
+      const specifier = match[1];
+      if (specifier === undefined) continue;
+      const candidate = resolve(dirname(file), specifier.replace(/\.js$/u, '.ts'));
+      if (existsSync(candidate)) visit(candidate);
+    }
+  };
+  visit(entry);
+  return [...seen];
+}
 
 function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === 'object') {
@@ -254,62 +299,114 @@ describe('presentation presentResult', () => {
 });
 
 describe('presentation purity and wiring', () => {
-  it('keeps the presentation module free of I/O, clock, randomness, and forbidden imports', () => {
-    const source = readFileSync(join(repoRoot, 'src/presentation.ts'), 'utf8');
-    for (const pattern of [
+  it('keeps the presentation module and its local imports free of I/O, clock, randomness, and forbidden globals', () => {
+    const files = localModules(join(repoRoot, 'src/presentation.ts'));
+    expect(files.map((file) => file.slice(repoRoot.length + 1)).sort()).toEqual([
+      'src/presentation.ts',
+      'src/redact.ts',
+    ]);
+    const forbidden = [
       /\bDate\b/,
       /\bMath\s*\.\s*random\b/,
       /\bperformance\b/,
       /\bfetch\s*\(/,
       /\bsetTimeout\b/,
       /\bsetInterval\b/,
-      /\bprocess\s*\./,
+      /\bsetImmediate\b/,
+      /\bqueueMicrotask\b/,
+      /\bglobalThis\b/,
+      /\bAtomics\b/,
+      /\bcrypto\b/,
+      /\brequire\b/,
+      /\bprocess\b/,
+      /\beval\s*\(/,
+      /\bFunction\b/,
       /\bimport\s*\(/,
       /from\s+['"]node:/,
-    ]) {
-      expect(source, `presentation.ts must not match ${pattern}`).not.toMatch(pattern);
+    ];
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8');
+      const label = file.slice(repoRoot.length + 1);
+      for (const pattern of forbidden) {
+        expect(source, `${label} must not match ${pattern}`).not.toMatch(pattern);
+      }
     }
   });
 
-  it('wires pure presenters into all 17 registered tools via apply', () => {
-    const { ctx, tools } = createApplyCapture();
-    apply(ctx as never, Config({}));
-    expect(tools).toHaveLength(17);
-    expect(tools.map((tool) => tool.name).sort()).toEqual([...TOOL_NAMES].sort());
+  it('calls no timers, network, or randomness and returns deterministic presenter output', () => {
+    const spies = [
+      vi.spyOn(globalThis, 'setTimeout'),
+      vi.spyOn(globalThis, 'setInterval'),
+      vi.spyOn(globalThis, 'setImmediate'),
+      vi.spyOn(globalThis, 'queueMicrotask'),
+      vi.spyOn(globalThis, 'fetch'),
+      vi.spyOn(Date, 'now'),
+      vi.spyOn(Math, 'random'),
+      vi.spyOn(globalThis.crypto, 'getRandomValues'),
+    ];
+    try {
+      for (const name of TOOL_NAMES) {
+        const args = deepFreeze({ ...VALID_ARGS[name] });
+        const result = deepFreeze(resultWithText(`ok Bearer ${PAT} ${'x'.repeat(200)}`));
+        const callA = presentCall(name, args);
+        const callB = presentCall(name, args);
+        expect(callA, name).toEqual(callB);
+        const resultA = presentResult(name, args, result, 60);
+        const resultB = presentResult(name, args, result, 60);
+        expect(resultA, name).toEqual(resultB);
+        expect(resultText(resultA).length).toBeLessThanOrEqual(60);
+        expect(JSON.stringify(resultA)).not.toContain(PAT);
+      }
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
 
-    const validArgs: Record<string, Record<string, unknown>> = {
-      omnara_auth_status: {},
-      omnara_login_start: {},
-      omnara_login_poll: { loginSessionId: 'login_123' },
-      omnara_logout: {},
-      omnara_list_projects: {},
-      omnara_list_resources: { resource: 'machine_pools' },
-      omnara_list_agents: {},
-      omnara_get_agent: { agentId: AGT_A },
-      omnara_launch_agent: { profile: 'aprf_aaaaaaaaaaaaaaaaaaaaaaaaaa' },
-      omnara_send_message: { agentId: AGT_A, message: 'hello' },
-      omnara_cancel_agent: { agentId: AGT_A },
-      omnara_archive_agent: { agentId: AGT_A },
-      omnara_read_timeline: { agentId: AGT_A },
-      omnara_watch_agent: { action: 'status', agentId: AGT_A },
-      omnara_wait_for_update: { agentId: AGT_A },
-      omnara_interactions: { action: 'list' },
-      omnara_artifact: { action: 'get', agentId: AGT_A, artifactId: ART_A },
-    };
-    for (const tool of tools) {
+  it('wires pure presenters into all 17 registered tools with each tool honoring maxRenderTextChars', () => {
+    const narrow = createApplyCapture();
+    apply(narrow.ctx as never, Config({ maxRenderTextChars: 40 }));
+    expect(narrow.tools).toHaveLength(17);
+    expect(narrow.tools.map((tool) => tool.name).sort()).toEqual([...TOOL_NAMES].sort());
+
+    const wide = createApplyCapture();
+    apply(wide.ctx as never, Config({ maxRenderTextChars: 80 }));
+    const wideByName = new Map(wide.tools.map((tool) => [tool.name, tool]));
+
+    const longText = `ok Bearer ${PAT} ${'x'.repeat(200)}`;
+    for (const tool of narrow.tools) {
       expect(typeof tool.presentCall, `${tool.name} presentCall`).toBe('function');
       expect(typeof tool.presentResult, `${tool.name} presentResult`).toBe('function');
-      const args = validArgs[tool.name];
+      const args = VALID_ARGS[tool.name];
       expect(args, `${tool.name} valid args`).toBeDefined();
       const callView = tool.presentCall!(args);
       expect(callView, `${tool.name} call view`).toMatchObject({ card: 'generic' });
-      const resultView = tool.presentResult!(
-        args,
-        resultWithText(`ok Bearer ${PAT}`),
-      );
+      const resultView = tool.presentResult!(args, resultWithText(longText)) as GenericResultView | undefined;
       expect(resultView, `${tool.name} result view`).toMatchObject({ card: 'generic' });
-      expect(JSON.stringify(resultView)).not.toContain(PAT);
+      const content = resultView?.content ?? [];
+      expect(Array.isArray(content)).toBe(true);
+      for (const block of content) {
+        if (block.type === 'text') {
+          expect(block.text.length, `${tool.name} result block`).toBeLessThanOrEqual(40);
+          expect(block.text, `${tool.name} redaction`).not.toContain(PAT);
+        }
+      }
+      const narrowText = resultText(resultView);
+      expect(narrowText.length, `${tool.name} narrow length`).toBeLessThanOrEqual(40);
+      expect(narrowText, `${tool.name} narrow truncation`).toContain('[truncated]');
       expect(JSON.stringify(callView)).not.toContain(PAT);
+
+      const wideTool = wideByName.get(tool.name);
+      expect(wideTool, `${tool.name} wide tool`).toBeDefined();
+      const wideView = wideTool!.presentResult!(args, resultWithText(longText)) as
+        | GenericResultView
+        | undefined;
+      const wideText = resultText(wideView);
+      expect(wideText.length, `${tool.name} wide length`).toBeLessThanOrEqual(80);
+      expect(wideText.length, `${tool.name} budget changes length`).toBeGreaterThan(
+        narrowText.length,
+      );
+      expect(wideText).toContain('[truncated]');
     }
   });
 

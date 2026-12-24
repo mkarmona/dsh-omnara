@@ -237,17 +237,35 @@ function capReadResult(result: ArtifactReadResult, maxBytes: number): ArtifactRe
 function capTimelineResult(
   result: ArtifactTimelineResult,
   maxBytes: number,
-  requestAfterSequence: number,
+  cursors: { requestAfterSequence?: number; requestBeforeSequence?: number },
 ): ArtifactTimelineResult {
   if (jsonByteLength(result) <= maxBytes) return result;
+  const backward = cursors.requestBeforeSequence !== undefined;
   let kept = [...result.artifacts];
   const build = (items: ArtifactReference[]): ArtifactTimelineResult => {
+    if (items.length === 0) {
+      return {
+        ...result,
+        artifacts: [],
+        nextAfterSequence: backward
+          ? result.nextAfterSequence
+          : (cursors.requestAfterSequence ?? 0),
+        nextBeforeSequence: backward
+          ? (cursors.requestBeforeSequence ?? result.nextBeforeSequence)
+          : result.nextBeforeSequence,
+        hasMore: false,
+        truncated: true,
+      };
+    }
+    const firstSequence = items[0]?.sequence;
     const lastSequence = items.at(-1)?.sequence;
     return {
       ...result,
       artifacts: items,
-      nextAfterSequence: lastSequence ?? requestAfterSequence,
-      nextBeforeSequence: null,
+      nextAfterSequence: lastSequence ?? result.nextAfterSequence,
+      nextBeforeSequence: backward
+        ? (firstSequence ?? result.nextBeforeSequence)
+        : result.nextBeforeSequence,
       hasMore: true,
       truncated: true,
     };
@@ -467,6 +485,15 @@ export function registerArtifactTools(
         const signalOption = exec.signal !== undefined ? { signal: exec.signal } : {};
 
         if (action === 'get' || action === 'read') {
+          if (
+            args.afterSequence !== undefined ||
+            args.beforeSequence !== undefined ||
+            args.limit !== undefined
+          ) {
+            throw invalid(
+              'afterSequence, beforeSequence, and limit are only supported for list_from_timeline.',
+            );
+          }
           const requiredAgentId = requireId(agentId, 'agentId');
           const requiredArtifactId = requireId(artifactId, 'artifactId');
           const client = await service.resolveClient(ctx);
@@ -494,6 +521,7 @@ export function registerArtifactTools(
           const contentResponse = (await omnaraSdk.getArtifactContent({
             client,
             path,
+            ...(metadata.contentType === undefined ? { parseAs: 'blob' as const } : {}),
             ...signalOption,
           })) as unknown as { data?: unknown; response?: Response };
           const headerType = contentResponse.response?.headers.get('content-type') ?? undefined;
@@ -595,7 +623,10 @@ export function registerArtifactTools(
           truncated: limited,
         };
         return redactDeep(
-          capTimelineResult(result, config.maxResponseBytes, afterSequence ?? 0),
+          capTimelineResult(result, config.maxResponseBytes, {
+            ...(afterSequence !== undefined ? { requestAfterSequence: afterSequence } : {}),
+            ...(beforeSequence !== undefined ? { requestBeforeSequence: beforeSequence } : {}),
+          }),
         );
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') throw error;
