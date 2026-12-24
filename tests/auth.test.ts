@@ -563,21 +563,12 @@ describe('pollLoginFlow', () => {
     const { store, loginSessionId } = createStoreWithSession(now, 5, { intervalSeconds: 1 });
     const controller = new AbortController();
     let fetchSignal: AbortSignal | undefined;
-    const fetchSpy = vi.fn(
-      async (_input: FetchInput, init?: FetchInit) =>
-        await new Promise<Response>((_resolve, reject) => {
-          fetchSignal = init?.signal ?? undefined;
-          if (fetchSignal?.aborted) {
-            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
-            return;
-          }
-          fetchSignal?.addEventListener(
-            'abort',
-            () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
-            { once: true },
-          );
-        }),
-    );
+    const fetchSpy = vi.fn(async (_input: FetchInput, init?: FetchInit) => {
+      fetchSignal = init?.signal ?? undefined;
+      return await new Promise<Response>(() => {
+        // Intentionally ignore the signal so the wrapper's own abort race is exercised.
+      });
+    });
     const pollDeviceAuthToken = sdkLikePoll(async ({ sleep, fetch, tokenEndpoint }) => {
       await sleep(1);
       await fetch(tokenEndpoint, { method: 'POST' });

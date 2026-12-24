@@ -504,7 +504,41 @@ export async function pollLoginFlow(
       if (signal.aborted) throw abortReason(signal, 'Omnara login poll aborted');
       const initSignal = init?.signal;
       const merged: AbortSignal = initSignal ? AbortSignal.any([initSignal, signal]) : signal;
-      return baseFetch(input, { ...(init ?? {}), signal: merged });
+      const requestPromise = baseFetch(input, { ...(init ?? {}), signal: merged });
+      return await new Promise<Response>((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => {
+          signal.removeEventListener('abort', onAbort);
+        };
+        const fail = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(abortReason(signal, 'Omnara login poll aborted'));
+        };
+        const onAbort = () => {
+          queueMicrotask(fail);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        requestPromise.then(
+          (response) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(response);
+          },
+          (error) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(error);
+          },
+        );
+        if (signal.aborted) {
+          // Let an already-produced response win over the abort it raced.
+          queueMicrotask(fail);
+        }
+      });
     };
 
     const poll = deps.pollDeviceAuthToken ?? sdkPollDeviceAuthToken;
@@ -555,7 +589,7 @@ export async function pollLoginFlow(
       throw new AuthFlowError(
         'credential_store_failed',
         `Omnara login succeeded, but storing the credential at ${config.credentialRefName} failed: ${reason}. Remove any read-only source shadowing it and try again.`,
-        { cause: error },
+        { cause: normalizeOmnaraError(error) },
       );
     }
 
