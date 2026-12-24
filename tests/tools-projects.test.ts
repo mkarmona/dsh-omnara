@@ -422,6 +422,37 @@ describe('omnara_list_projects tool', () => {
     }
   });
 
+  it('adds a re-login hint to 401 errors from a non-auth tool while redacting the echoed token', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse(
+        { error: `credential rejected Bearer ${PAT}`, code: 'unauthorized' },
+        401,
+      ),
+    );
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    let caught: unknown;
+    try {
+      await harness.byName.get('omnara_list_projects')!.execute({}, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      name: 'OmnaraApiError',
+      status: 401,
+      code: 'unauthorized',
+    });
+    const message = (caught as Error).message;
+    expect(message).toContain(
+      'The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.',
+    );
+    expect(message).toContain('[REDACTED]');
+    expect(message).not.toContain(PAT);
+  });
+
   it('redacts secrets echoed in result fields and rendered text', async () => {
     const { fetchImpl } = createRecordingFetch(() =>
       jsonResponse(

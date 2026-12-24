@@ -468,6 +468,12 @@ describe('omnara_login_start tool', () => {
     expect(text).toContain('ABCD-EFGH');
     expect(text).toContain('https://app.omnara.com/device?user_code=ABCD-EFGH');
     expect(text).toContain('https://app.omnara.com/device');
+    expect(text).toContain(
+      `Then call omnara_login_poll with loginSessionId ${(result as { loginSessionId: string }).loginSessionId} until it reports authenticated.`,
+    );
+    expect(text.indexOf('Then call omnara_login_poll')).toBeLessThan(
+      text.indexOf('Minted Omnara tokens'),
+    );
     expect(text).toMatch(/revokePersonalAccessToken/);
     expect(text).not.toContain(DEVICE_CODE);
     expect(text).not.toContain(PAT);

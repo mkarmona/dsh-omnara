@@ -276,8 +276,9 @@ describe('registerEventTools metadata', () => {
     expect(readProps.view?.description).toMatch(/events|turns/i);
     const waitProps = (wait.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
-    expect(waitProps.timeoutMs?.description).toMatch(/30,?000|30000/);
-    expect(waitProps.timeoutMs?.description).toMatch(/1.*timeout|milliseconds/i);
+    expect(waitProps.timeoutMs?.description).toBe(
+      "Maximum wait in milliseconds from 1 to 30000; defaults to 30000. The limit is the host's defaultWaitTimeoutMs.",
+    );
     const watchProps = (watch.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
     expect(watchProps.action?.description).toMatch(/start/i);
@@ -807,6 +808,9 @@ describe('omnara_watch_agent', () => {
     const rendered = renderText(tool, { action: 'start', agentId: AGT_A }, result, config.maxRenderTextChars);
     expect(rendered).toMatch(/watch started/i);
     expect(rendered).toContain(AGT_A);
+    expect(rendered).toContain(
+      `Next: call omnara_wait_for_update for agent ${AGT_A} to receive the next update.`,
+    );
     harness.service.dispose();
     harness.dispose();
   });

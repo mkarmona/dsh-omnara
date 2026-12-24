@@ -76,7 +76,7 @@ describe('docs parity', () => {
     expect(toolRows.length).toBe(SHIPPED_TOOLS.length);
     for (const row of toolRows) {
       expect(row).toMatch(
-        /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only) \| (?:allow|ask|list: allow \/ resolve: ask|list\/list_org\/get: allow \/ create\/update\/delete: ask|list\/read: allow \/ write\/delete: ask) \|/,
+        /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only) \| (?:allow|ask|list: allow \/ resolve: ask|list\/list_org\/get: allow \/ create\/update\/delete: ask|list\/read: allow \/ write\/delete: ask|status: allow \/ start\/stop: ask) \|/,
       );
     }
     const rowNames = toolRows
@@ -87,6 +87,12 @@ describe('docs parity', () => {
     for (const name of SHIPPED_TOOLS) {
       expect(readmeRow(name), `missing README row for ${name}`).not.toBe('');
     }
+    expect(readmeRow('omnara_watch_agent')).toContain(
+      '| status: allow / start/stop: ask |',
+    );
+    expect(readmeRow('omnara_wait_for_update')).toContain(
+      'default and maximum `defaultWaitTimeoutMs`, 30,000 ms by default; host ceiling 120,000 ms',
+    );
   });
 
   it('documents Batch 4 interactions, core artifact, and Batch 4b memory behavior in the README', () => {
@@ -185,9 +191,20 @@ describe('docs parity', () => {
     expect(readme).toContain('## First-turn prompt token estimate (19 tools)');
     expect(readme).toMatch(/projectToolSchema/);
     expect(readme).toMatch(/chars\s*\/\s*4/);
-    expect(readme).toMatch(/5,278/);
-    expect(readme).toMatch(/21,076/);
-    expect(readme).toMatch(/UI\/UX expert review is pending the controller-dispatched subagent/i);
+    expect(readme).toMatch(/4,939/);
+    expect(readme).toMatch(/19,730/);
+    expect(readme).toMatch(
+      /controller-dispatched UI\/UX expert review completed at SHA `446cbc9`/i,
+    );
+    expect(readme.match(/completed at SHA `446cbc9`/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(readme).not.toMatch(/UI\/UX expert review is pending/i);
+    expect(readme).not.toContain('review is pending the controller-dispatched subagent');
+    expect(readme).toMatch(/U1[–-]U7 applied/i);
+    expect(readme).toMatch(/rendered Plugin Manager UI\/icon\/detail\/tool cards remain UNVERIFIED/i);
+    expect(readme).toMatch(/live `dsh` host|living dsh host|live dsh host/i);
+    expect(readme).toMatch(/live Omnara API/i);
+    expect(readme).toMatch(/real (?:provider )?tokenizer/i);
+    expect(readme).toMatch(/mobile layout|light\/dark themes|accessibility/i);
     expect(readme).toMatch(/no browser was launched/i);
     expect(readme).toMatch(/no `HOME` was changed/i);
     expect(readme).toMatch(/no browser profile was inspected/i);

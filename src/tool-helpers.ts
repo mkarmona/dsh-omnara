@@ -82,6 +82,16 @@ export function normalizeToolError(error: unknown, conflictHint?: string): Error
     return error;
   }
   const normalized = normalizeOmnaraError(error);
+  if (normalized instanceof OmnaraApiError && normalized.status === 401) {
+    return new OmnaraApiError(
+      normalized.status,
+      redactSecrets(
+        `${normalized.message} The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.`,
+      ),
+      sanitizeErrorCode(normalized.code),
+      normalized.retryAfterMs,
+    );
+  }
   if (normalized instanceof OmnaraApiError && normalized.status === 409) {
     const hint =
       normalized.code === 'idempotency_key_conflict'

@@ -26,8 +26,8 @@ The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a
 | `omnara_cancel_agent` | no | ask | Requests cancellation of an agent, or cancels one queued/scheduled backlog input when `inputId` is supplied. Returns the affected/runtime-cancel flags or `{ ok }`. |
 | `omnara_archive_agent` | no | ask | Archives an agent and returns its archived state and timestamp. |
 | `omnara_read_timeline` | yes | allow | Reads saved events (`events`), turn summaries (`turns`, via `beforeTurnSequence`), or one turn's events (`turn_events`, requires `turnId`) with sequence-based pagination. Truncates oversized event text by UTF-8 bytes (`truncated: true` + `artifactId` pointer for media references) and caps the canonical JSON by `maxResponseBytes`. Durable recovery path after aborts or disconnects. |
-| `omnara_watch_agent` | no | allow | Starts, inspects, or stops a host-side live event watch for one agent (`status` is allowed in `ask-mutating`; `start`/`stop` ask for approval). `start` resolves scope, opens one stream with an optional `afterSequence` resume cursor, and is rejected with an actionable stop hint when `maxActiveStreams` is reached. Idle watches are evicted after `streamIdleTtlMs`; `status`/`stop` never call the network. |
-| `omnara_wait_for_update` | yes | allow | Waits up to `timeoutMs` (default `defaultWaitTimeoutMs`, hard cap `120000` ms) for a new saved event, a tool-call/interaction update, or a reconnect that needs an authoritative refresh. Wakes immediately on buffered events, settles on timeout or `exec.signal` abort without stopping the shared watch, and returns bounded, redacted JSON plus the `nextSequence` cursor. |
+| `omnara_watch_agent` | no | status: allow / start/stop: ask | Starts, inspects, or stops a host-side live event watch for one agent (`status` is allowed in `ask-mutating`; `start`/`stop` ask for approval). `start` resolves scope, opens one stream with an optional `afterSequence` resume cursor, and is rejected with an actionable stop hint when `maxActiveStreams` is reached. Idle watches are evicted after `streamIdleTtlMs`; `status`/`stop` never call the network. |
+| `omnara_wait_for_update` | yes | allow | Waits up to `timeoutMs` (default and maximum `defaultWaitTimeoutMs`, 30,000 ms by default; host ceiling 120,000 ms) for a new saved event, a tool-call/interaction update, or a reconnect that needs an authoritative refresh. Wakes immediately on buffered events, settles on timeout or `exec.signal` abort without stopping the shared watch, and returns bounded, redacted JSON plus the `nextSequence` cursor. |
 | `omnara_interactions` | list only | list: allow / resolve: ask | Lists Omnara interactions for a project or for one agent including its subagents (agent lists always request subagent interactions) with cursor/limit pagination, or resolves an open interaction with answers mapped to the real resolve request. Resolve is a gated mutation; a `409` conflict reports an actionable redacted already-resolved/canceled hint so the caller refreshes with `omnara_interactions` instead of retrying blindly. |
 | `omnara_artifact` | yes | allow | Reads artifact metadata and digest (`get`), a bounded UTF-8 text preview capped by `maxEventTextBytes` and `maxResponseBytes` with `truncated: true` and digest (`read`; binary content returns metadata and digest only and no text is decoded), or timeline-derived artifact references from one bounded agent event scan (`list_from_timeline`; never a global list — the API has no global artifact listing). Zero local filesystem I/O: nothing is written, and no local path is returned. |
 | `omnara_memory_stores` | reads only | list/list_org/get: allow / create/update/delete: ask | Lists project memory stores (`list` with optional name glob, cursor, limit) or organization memory stores (`list_org`), reads one store (`get`), or creates, updates, or deletes a store (`create`/`update`/`delete`). Deletes are destructive and permanently remove the store; mutations ask for approval in `ask-mutating` mode. |
@@ -42,35 +42,34 @@ Method: each tool's model-facing schema is projected with `projectToolSchema(too
 | Family | Tools (estimated tokens) | Family total |
 |---|---|---|
 | Auth | `omnara_auth_status` 76, `omnara_login_start` 54, `omnara_login_poll` 104, `omnara_logout` 52 | 286 |
-| Projects & agents | `omnara_list_projects` 165, `omnara_list_resources` 423, `omnara_list_agents` 433, `omnara_get_agent` 205, `omnara_launch_agent` 282, `omnara_send_message` 287, `omnara_cancel_agent` 218, `omnara_archive_agent` 167 | 2,180 |
-| Timeline, watch & wait | `omnara_read_timeline` 429, `omnara_watch_agent` 294, `omnara_wait_for_update` 199 | 922 |
-| Interactions & artifact | `omnara_interactions` 554, `omnara_artifact` 431 | 985 |
-| Memory | `omnara_memory_stores` 435, `omnara_memory_files` 470 | 905 |
+| Projects & agents | `omnara_list_projects` 141, `omnara_list_resources` 388, `omnara_list_agents` 399, `omnara_get_agent` 192, `omnara_launch_agent` 277, `omnara_send_message` 266, `omnara_cancel_agent` 198, `omnara_archive_agent` 146 | 2,007 |
+| Timeline, watch & wait | `omnara_read_timeline` 403, `omnara_watch_agent` 269, `omnara_wait_for_update` 206 | 878 |
+| Interactions & artifact | `omnara_interactions` 519, `omnara_artifact` 402 | 921 |
+| Memory | `omnara_memory_stores` 406, `omnara_memory_files` 441 | 847 |
 
 | Tool | Estimated tokens | Serialized chars |
 |---|---|---|
-| `omnara_archive_agent` | 167 | 665 |
-| `omnara_artifact` | 431 | 1,721 |
+| `omnara_archive_agent` | 146 | 582 |
+| `omnara_artifact` | 402 | 1,606 |
 | `omnara_auth_status` | 76 | 304 |
-| `omnara_cancel_agent` | 218 | 872 |
-| `omnara_get_agent` | 205 | 817 |
-| `omnara_interactions` | 554 | 2,213 |
-| `omnara_launch_agent` | 282 | 1,128 |
-| `omnara_list_agents` | 433 | 1,732 |
-| `omnara_list_projects` | 165 | 659 |
-| `omnara_list_resources` | 423 | 1,689 |
+| `omnara_cancel_agent` | 198 | 789 |
+| `omnara_get_agent` | 192 | 768 |
+| `omnara_interactions` | 519 | 2,075 |
+| `omnara_launch_agent` | 277 | 1,106 |
+| `omnara_list_agents` | 399 | 1,594 |
+| `omnara_list_projects` | 141 | 563 |
+| `omnara_list_resources` | 388 | 1,549 |
 | `omnara_login_poll` | 104 | 414 |
 | `omnara_login_start` | 54 | 215 |
 | `omnara_logout` | 52 | 205 |
-| `omnara_memory_files` | 470 | 1,877 |
-| `omnara_memory_stores` | 435 | 1,737 |
-| `omnara_read_timeline` | 429 | 1,713 |
-| `omnara_send_message` | 287 | 1,146 |
-| `omnara_wait_for_update` | 199 | 794 |
-| `omnara_watch_agent` | 294 | 1,175 |
+| `omnara_memory_files` | 441 | 1,764 |
+| `omnara_memory_stores` | 406 | 1,624 |
+| `omnara_read_timeline` | 403 | 1,611 |
+| `omnara_send_message` | 266 | 1,063 |
+| `omnara_wait_for_update` | 206 | 822 |
+| `omnara_watch_agent` | 269 | 1,076 |
 
-**Total: 21,076 serialized chars → 5,278 estimated tokens** (sum of per-tool `ceil(chars / 4)`; family totals sum to the same 5,278). Caveat: heuristic estimate from the projected model-facing schema text only; system prompt guidance, tool-result content, and provider-specific tokenizer overhead are not included.
-
+**Total: 19,730 serialized chars → 4,939 estimated tokens** (sum of per-tool `ceil(chars / 4)`; family totals sum to the same 4,939). Caveat: heuristic estimate from the projected model-facing schema text only; system prompt guidance, tool-result content, and provider-specific tokenizer overhead are not included. Shared parameter copy was shortened after the UI/UX review (U7), and the totals were regenerated from the projected schemas.
 
 ## Configuration
 
@@ -133,7 +132,7 @@ Configure a token or log in from a `dsh` session:
 - **Existing token:** set the `OMNARA_TOKEN` credential in `dsh` credentials storage (or export `OMNARA_TOKEN` in the host environment; a stored credential takes precedence over the environment fallback). Treat Omnara tokens as opaque.
 - **Device login (no token yet):** call `omnara_auth_status` to confirm the credential is missing, `omnara_login_start` to get the code and browser link, approve in the browser on your phone or desktop, then `omnara_login_poll` with the returned `loginSessionId`. `omnara_logout` removes the stored credential locally.
 
-**UNVERIFIED:** live `dsh plugin add`, `dsh --profile … --dump-config`, and plugin activation have not been run in this development environment (no `dsh` CLI is installed here), and the rendered Plugin Manager UI/icon/detail are unverified (no browser launch, `HOME` change, profile inspection, or SVG extraction was performed). The bundle manifest, patch row, metadata, asset bytes, and packed file list are verified structurally; the UI/UX expert review is pending the controller-dispatched subagent.
+**UNVERIFIED:** live `dsh plugin add`, `dsh --profile … --dump-config`, and plugin activation have not been run in this development environment (no `dsh` CLI is installed here), and the rendered Plugin Manager UI/icon/detail are unverified (no browser launch, `HOME` change, profile inspection, or SVG extraction was performed). The bundle manifest, patch row, metadata, asset bytes, and packed file list are verified structurally. The controller-dispatched UI/UX expert review completed at SHA `446cbc9`; its findings U1–U7 were applied (U8 recording wording and test pins), while the rendered Plugin Manager UI/icon/detail, mobile layout, light/dark themes, accessibility, approval-prompt rendering, live `dsh` host, live Omnara API, and real provider tokenizer counts remain UNVERIFIED.
 
 ### Zero-code alternative
 
@@ -177,7 +176,7 @@ Note (per `dsh-doc`): `files` in `package.json` does not filter a linked local d
 
 - **No live dsh host install/activation** has been verified (no `dsh` CLI here).
 - **OAuth and API calls are tested with injected fakes plus the Batch 5 loopback mock HTTP/SSE server**, never the real network: `tests/e2e-mock-server.test.ts` mounts the real Cordis plugin (`ctx.plugin` with test-only tool/credential services) and runs the full 19-tool lifecycle over real `fetch`/HTTP/SSE against a local `node:http` server (test-only; the R1 static scan covers `src/**` only), asserting zero dangling timers/sockets/open handles after fiber dispose; `tests/secret-leak-fuzz.test.ts` injects PAT, org-key, device-code, artifact-payload, and memory-payload sentinels across headers, JSON bodies, SSE frames, HTTP 401/403/409/422/500 bodies, and malformed data and asserts zero occurrences in canonical results, renders, presenters, and errors. No real Omnara API or live `dsh` host has been verified.
-- **Rendered Plugin Manager icon/detail page and tool cards are UNVERIFIED:** no browser was launched, no `HOME` was changed, no browser profile was inspected, and no SVG was extracted to fake a screenshot. Asset bytes, SVG structure, manifest exports/files, and the packed file list are verified structurally (`npm pack --dry-run`, 120 files: tests, internal docs, and secrets excluded). The UI/UX expert review is pending the controller-dispatched subagent (the implementer did not spawn a subagent).
+- **Rendered Plugin Manager UI/icon/detail/tool cards remain UNVERIFIED, as do interaction cards:** a controller-dispatched UI/UX expert review completed at SHA `446cbc9` (findings U1–U7 applied in the follow-up commit; U8 notes recorded here and in tests): permission-cell truthfulness, wait-timeout copy, decoded interaction question/answer cards, watch presenter titles, next-step hints, 401 re-login guidance, and shared parameter/token-table trimming. Review blind spots remain UNVERIFIED: no browser was launched, no `HOME` was changed, no browser profile was inspected, and no SVG was extracted to fake a screenshot; rendered Plugin Manager UI/icon/detail, tool/interaction card rendering, mobile layout, light/dark themes, keyboard/screen-reader accessibility, approval-prompt rendering, live `dsh` host installation/activation, live Omnara API/OAuth network behavior, and real provider tokenizer counts are not visually or live verified. Asset bytes, SVG structure, manifest exports/files, and the packed file list are verified structurally (`npm pack --dry-run`, 120 files: tests, internal docs, and secrets excluded).
 - **Not yet implemented:** the opt-in v2 host-side reactive wake bridge (Batch 6). Batch 0–4b are merged on `main`; Batch 5 (mocked E2E, secret-leak fuzz, final docs, pack check, and 19-tool token measurement) is implemented in PR #7.
 - **GitHub Actions CI workflow is not configured** (the GitHub App token available here lacks `workflows` permission); the local `npm run verify` gate (typecheck + vitest + build + `npm pack --dry-run`) is the evidence source.
 - **Interactions and artifacts are tested with injected fetch fakes**, not a live Omnara API. Covered: agent list `include_subagents: true`, project filters, cursor/limit validation, resolve request body and `409` conflict hint, strict output schemas, redaction, per-operation credentials, abort forwarding, artifact metadata/digest, bounded UTF-8 preview + response budget, binary/unknown content metadata-only (no text decode, zero `fs`), and bounded single-page timeline scans with `timelineDerived: true`.

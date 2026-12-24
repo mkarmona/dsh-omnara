@@ -20,6 +20,30 @@ describe('error code sanitization call sites', () => {
     }
   });
 
+  it('adds the re-login hint to 401 OmnaraApiErrors while preserving status, safe code, and retryAfterMs', () => {
+    const normalized = normalizeToolError(
+      new OmnaraApiError(401, `denied Bearer ${PAT}`, `secret-${PAT}`, 1234),
+    ) as OmnaraApiError;
+    expect(normalized.status).toBe(401);
+    expect(normalized.code).toBe('[REDACTED]');
+    expect(normalized.retryAfterMs).toBe(1234);
+    expect(normalized.message).toContain(
+      'The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.',
+    );
+    expect(normalized.message).not.toContain(PAT);
+    expect(normalized.message).toContain('[REDACTED]');
+
+    const safe = normalizeToolError(
+      new OmnaraApiError(401, 'denied', 'unauthorized', 55),
+    ) as OmnaraApiError;
+    expect(safe.status).toBe(401);
+    expect(safe.code).toBe('unauthorized');
+    expect(safe.retryAfterMs).toBe(55);
+    expect(safe.message).toBe(
+      'denied The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.',
+    );
+  });
+
   it('sanitizes an unsafe code when re-wrapping a 409 OmnaraApiError and preserves safe codes', () => {
     const normalized = normalizeToolError(
       new OmnaraApiError(409, 'conflict', `secret-${PAT}`),

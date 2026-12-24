@@ -133,12 +133,12 @@ export function registerMemoryFileTool(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides defaultOrgId; when omitted, the configured defaultOrgId is used, or the only organization visible to the credential.',
+          'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; when omitted, defaultProjectId is used. Use omnara_list_projects to find one.',
+          'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
       },
       memoryStoreId: {
         type: 'string',
@@ -160,11 +160,11 @@ export function registerMemoryFileTool(
       },
       cursor: {
         type: 'string',
-        description: "Opaque cursor from a previous response's nextCursor.",
+        description: 'Opaque cursor from a previous nextCursor.',
       },
       limit: {
         type: 'integer',
-        description: 'Page size from 1 to 100 (default 50).',
+        description: '1-100, default 50.',
       },
     },
     timeoutMs: MUTATION_TIMEOUT_MS,

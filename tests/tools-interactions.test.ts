@@ -612,6 +612,67 @@ describe('omnara_interactions list', () => {
     expect(rendered.length).toBeLessThanOrEqual(90);
   });
 
+  it('renders the first question prompt and labelled options for open interactions only', async () => {
+    const resolved = interactionFixture({
+      id: INT_B,
+      state: 'resolved',
+      request: {
+        title: 'Already answered',
+        questions: [
+          {
+            prompt: 'Hidden resolved question?',
+            multiple: false,
+            options: [{ label: 'Hidden option', allows_text: false }],
+          },
+        ],
+      },
+    });
+    const openWithSecret = interactionFixture({
+      request: {
+        title: 'Allow command?',
+        questions: [
+          {
+            prompt: `Approve ${PAT}?`,
+            multiple: false,
+            options: [
+              { label: 'Allow', allows_text: false },
+              { label: `Deny ${PAT}`, allows_text: true },
+            ],
+          },
+        ],
+      },
+    });
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ data: [resolved, openWithSecret], next_cursor: null }),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    const result = (await tool.execute({ action: 'list', agentId: AGT_A }, execFor())) as Record<
+      string,
+      unknown
+    >;
+    const text = renderText(tool, { action: 'list' }, result, harness.config.maxRenderTextChars);
+    expect(text).toContain(`Q: Approve [REDACTED]? [0=Allow | 1=Deny [REDACTED]]`);
+    expect(text).not.toContain('Hidden resolved question?');
+    expect(text).not.toContain(PAT);
+
+    const tight = createInteractionHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxRenderTextChars: 60,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    }).byName.get('omnara_interactions')!;
+    const bounded = renderText(tight, { action: 'list' }, result, 60);
+    expect(bounded.length).toBeLessThanOrEqual(60);
+    expect(bounded).toContain('[truncated]');
+  });
+
   it('uses strict schemas that reject extra secret fields at every level', async () => {
     const harness = createInteractionHarness();
     const tool = harness.byName.get('omnara_interactions')!;
@@ -668,6 +729,67 @@ describe('omnara_interactions list', () => {
 });
 
 describe('omnara_interactions resolve', () => {
+  it('renders decoded chosen option labels, answer text, and the no-option fallback redacted and bounded', () => {
+    const harness = createInteractionHarness();
+    const tool = harness.byName.get('omnara_interactions')!;
+    const value = {
+      action: 'resolve',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      interactionId: INT_A,
+      truncated: false,
+      interaction: {
+        id: INT_A,
+        orgId: ORG_A,
+        projectId: PROJ_A,
+        agentId: AGT_A,
+        toolCallId: TC_A,
+        interactionKind: 'permission',
+        state: 'resolved',
+        request: {
+          title: 'Allow command?',
+          questions: [
+            {
+              prompt: 'Approve?',
+              multiple: false,
+              options: [
+                { label: 'Allow', allowsText: false },
+                { label: 'Deny', allowsText: true },
+              ],
+            },
+          ],
+        },
+        resolution: {
+          answers: [
+            { optionIndices: [0], text: 'ship it' },
+            { optionIndices: [1], text: `secret ${PAT}` },
+            { optionIndices: [], text: 'no option' },
+            { optionIndices: [7] },
+          ],
+        },
+        createdAt: CREATED,
+      },
+    };
+    const text = renderText(tool, { action: 'resolve' }, value, harness.config.maxRenderTextChars);
+    expect(text).toContain('Answer 1: Allow — "ship it"');
+    expect(text).toContain('Answer 2: Deny — "secret [REDACTED]"');
+    expect(text).toContain('Answer 3: (no option) — "no option"');
+    expect(text).toContain('Answer 4: (no option)');
+    expect(text).not.toContain(PAT);
+
+    const tight = createInteractionHarness({
+      config: Config({
+        defaultOrgId: ORG_DEFAULT,
+        defaultProjectId: PROJ_DEFAULT,
+        maxRenderTextChars: 30,
+      }),
+    }).byName.get('omnara_interactions')!;
+    const bounded = renderText(tight, { action: 'resolve' }, value, 30);
+    expect(bounded.length).toBeLessThanOrEqual(30);
+    expect(bounded).toContain('[truncated]');
+  });
+
   it('sends the real resolve request shape and returns the resolved interaction', async () => {
     const resolved = interactionFixture({
       state: 'resolved',

@@ -425,6 +425,15 @@ function renderList(value: InteractionListResult, maxChars: number): RenderBlock
     lines.push(
       `- [${interaction.state}] ${interaction.interactionKind} ${interaction.id} for ${interaction.agentId}${title}`,
     );
+    if (interaction.state === 'open') {
+      const question = interaction.request.questions[0];
+      if (question !== undefined) {
+        const options = question.options
+          .map((option, optionIndex) => `${optionIndex}=${option.label}`)
+          .join(' | ');
+        lines.push(`  Q: ${question.prompt} [${options}]`);
+      }
+    }
   }
   if (value.truncated) {
     lines.push('Output truncated by maxResponseBytes; narrow the request with limit or filters.');
@@ -442,7 +451,20 @@ function renderResolve(value: InteractionResolveResult, maxChars: number): Rende
     `Form: ${interaction.request.title || interaction.interactionKind}`,
   ];
   if (interaction.resolution !== undefined) {
-    lines.push(`Answers recorded: ${interaction.resolution.answers.length}.`);
+    interaction.resolution.answers.forEach((answer, answerIndex) => {
+      const question =
+        interaction.request.questions[answerIndex] ??
+        (interaction.request.questions.length === 1
+          ? interaction.request.questions[0]
+          : undefined);
+      const labels = answer.optionIndices
+        .map((optionIndex) => question?.options[optionIndex]?.label)
+        .filter((label): label is string => label !== undefined && label.length > 0);
+      const choice = labels.length > 0 ? labels.join(', ') : '(no option)';
+      const textPart =
+        answer.text !== undefined && answer.text.length > 0 ? ` — "${answer.text}"` : '';
+      lines.push(`Answer ${answerIndex + 1}: ${choice}${textPart}`);
+    });
   }
   if (value.truncated) lines.push('Output truncated by maxResponseBytes.');
   return renderTextBlock(lines.join('\n'), maxChars);
@@ -533,12 +555,12 @@ export function registerInteractionTools(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides defaultOrgId; when omitted, the configured defaultOrgId is used, or the only organization visible to the credential.',
+          'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; when omitted, defaultProjectId is used. Use omnara_list_projects to find one.',
+          'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
       },
       agentId: {
         type: 'string',
@@ -579,11 +601,11 @@ export function registerInteractionTools(
       },
       cursor: {
         type: 'string',
-        description: "Opaque cursor from a previous response's nextCursor. Omit for the first page.",
+        description: 'Opaque cursor from a previous nextCursor.',
       },
       limit: {
         type: 'integer',
-        description: 'Page size from 1 to 100 (default 50).',
+        description: '1-100, default 50.',
       },
     },
     timeoutMs: MUTATION_TIMEOUT_MS,

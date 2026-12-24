@@ -681,28 +681,29 @@ function expectsDisposedState(
 
 describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', () => {
   const EXPECTED_TOKENS: Record<string, number> = {
-    omnara_archive_agent: 167,
-    omnara_artifact: 431,
+    omnara_archive_agent: 146,
+    omnara_artifact: 402,
     omnara_auth_status: 76,
-    omnara_cancel_agent: 218,
-    omnara_get_agent: 205,
-    omnara_interactions: 554,
-    omnara_launch_agent: 282,
-    omnara_list_agents: 433,
-    omnara_list_projects: 165,
-    omnara_list_resources: 423,
+    omnara_cancel_agent: 198,
+    omnara_get_agent: 192,
+    omnara_interactions: 519,
+    omnara_launch_agent: 277,
+    omnara_list_agents: 399,
+    omnara_list_projects: 141,
+    omnara_list_resources: 388,
     omnara_login_poll: 104,
     omnara_login_start: 54,
     omnara_logout: 52,
-    omnara_memory_files: 470,
-    omnara_memory_stores: 435,
-    omnara_read_timeline: 429,
-    omnara_send_message: 287,
-    omnara_wait_for_update: 199,
-    omnara_watch_agent: 294,
+    omnara_memory_files: 441,
+    omnara_memory_stores: 406,
+    omnara_read_timeline: 403,
+    omnara_send_message: 266,
+    omnara_wait_for_update: 206,
+    omnara_watch_agent: 269,
   };
-  const EXPECTED_CHARS = 21_076;
-  const EXPECTED_TOTAL_TOKENS = 5_278;
+  const EXPECTED_CHARS = 19_730;
+  const EXPECTED_TOTAL_TOKENS = 4_939;
+  
 
   it('projects model-facing schemas with projectToolSchema and pins the recorded README/plan total', async () => {
     const mounted = await mountPluginWithCordis({
@@ -739,8 +740,8 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     }
 
     const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
-    expect(readme).toMatch(/5,278|5278/);
-    expect(readme).toMatch(/21,076|21076/);
+    expect(readme).toMatch(/4,939|4939/);
+    expect(readme).toMatch(/19,730|19730/);
     expect(readme).toMatch(/chars\s*\/\s*4|chars\/4/i);
     expect(readme).toMatch(/prompt token/i);
     const plan = readFileSync(
@@ -748,7 +749,88 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
       'utf8',
     );
     const batch5Log = plan.slice(plan.indexOf('### Batch 5'));
-    expect(batch5Log).toMatch(/5,278|5278/);
+    expect(batch5Log).toMatch(/4,939|4939/);
     expect(batch5Log).toMatch(/chars\s*\/\s*4|chars\/4/i);
+  });
+
+  it('pins the shortened shared parameter copy and discovery pointers across tools', async () => {
+    const mounted = await mountPluginWithCordis({
+      apiBaseUrl: 'https://api.omnara.com/v1',
+      issuerUrl: 'https://app.omnara.com',
+    });
+    try {
+      const propDescription = (toolName: string, prop: string): string | undefined => {
+        const tool = mounted.tools.get(toolName);
+        expect(tool, toolName).toBeDefined();
+        const properties = (
+          tool as ToolDefinition
+        ).parameters as { properties?: Record<string, { description?: string }> };
+        return properties.properties?.[prop]?.description;
+      };
+      const orgText =
+        'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.';
+      const projectText =
+        'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.';
+      const cursorText = 'Opaque cursor from a previous nextCursor.';
+      const limitText = '1-100, default 50.';
+      for (const name of [
+        'omnara_list_projects',
+        'omnara_list_resources',
+        'omnara_list_agents',
+        'omnara_get_agent',
+        'omnara_launch_agent',
+        'omnara_send_message',
+        'omnara_cancel_agent',
+        'omnara_archive_agent',
+        'omnara_read_timeline',
+        'omnara_watch_agent',
+        'omnara_interactions',
+        'omnara_artifact',
+        'omnara_memory_stores',
+        'omnara_memory_files',
+      ]) {
+        expect(propDescription(name, 'orgId'), `${name}.orgId`).toBe(orgText);
+      }
+      for (const name of [
+        'omnara_list_resources',
+        'omnara_list_agents',
+        'omnara_get_agent',
+        'omnara_launch_agent',
+        'omnara_send_message',
+        'omnara_cancel_agent',
+        'omnara_archive_agent',
+        'omnara_read_timeline',
+        'omnara_watch_agent',
+        'omnara_interactions',
+        'omnara_artifact',
+        'omnara_memory_stores',
+        'omnara_memory_files',
+      ]) {
+        expect(propDescription(name, 'projectId'), `${name}.projectId`).toBe(projectText);
+      }
+      for (const name of [
+        'omnara_list_projects',
+        'omnara_list_resources',
+        'omnara_list_agents',
+        'omnara_interactions',
+        'omnara_memory_stores',
+        'omnara_memory_files',
+      ]) {
+        expect(propDescription(name, 'cursor'), `${name}.cursor`).toBe(cursorText);
+        expect(propDescription(name, 'limit'), `${name}.limit`).toBe(limitText);
+      }
+      expect(propDescription('omnara_read_timeline', 'limit')).toBe('1-50, default 50.');
+      expect(propDescription('omnara_artifact', 'limit')).toBe(
+        '1-50, default 50; list_from_timeline only.',
+      );
+      expect(propDescription('omnara_launch_agent', 'profile')).toBe(
+        'Agent profile ID (aprf_...) to launch; list with omnara_list_resources resource "agent_profiles".',
+      );
+      expect(propDescription('omnara_get_agent', 'agentId')).toBe(
+        'Agent ID (agt_...) to read; find one with omnara_list_agents.',
+      );
+    } finally {
+      await mounted.fiber.dispose();
+    }
   });
 });
