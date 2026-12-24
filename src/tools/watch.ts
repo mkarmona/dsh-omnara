@@ -160,6 +160,42 @@ function wakeStatusOf(status: WakeStatus): WakeStatus {
   };
 }
 
+export type ActiveWakeReconcileAction = 'disarm' | 'rearm' | 'unchanged' | 'reject';
+
+export interface ActiveWakeReconcileResult {
+  action: ActiveWakeReconcileAction;
+  events?: NotifyEventKind[];
+  reason?: string;
+}
+
+/**
+ * Decide how `start` should reconcile an already-active watch's wake arm.
+ * Pure so the active-watch rules stay explicit and directly testable.
+ */
+export function reconcileActiveWakeArm(params: {
+  agentId: string;
+  notify: NotifyMode;
+  notifyProvided: boolean;
+  notifyEvents: readonly NotifyEventKind[] | undefined;
+  currentWake: WakeStatus;
+}): ActiveWakeReconcileResult {
+  if (params.notifyProvided && params.notify === 'off') return { action: 'disarm' };
+  if (params.notify === 'off') return { action: 'unchanged' };
+  const requestedEvents =
+    params.notifyEvents !== undefined ? [...params.notifyEvents] : [...NOTIFY_EVENTS];
+  const currentEvents = params.currentWake.events ?? [];
+  const sameConfig =
+    params.currentWake.mode === params.notify &&
+    requestedEvents.length === currentEvents.length &&
+    requestedEvents.every((event) => currentEvents.includes(event));
+  if (params.currentWake.paused) return { action: 'rearm', events: requestedEvents };
+  if (sameConfig) return { action: 'unchanged' };
+  return {
+    action: 'reject',
+    reason: `A watch is already active for agent ${params.agentId}; call omnara_watch_agent action "stop" before changing notify settings.`,
+  };
+}
+
 function parseWaitTimeout(timeoutMs: unknown, config: Pick<Config, 'defaultWaitTimeoutMs'>): number {
   const hardMax = Math.min(config.defaultWaitTimeoutMs, MAX_WAIT_TIMEOUT_MS);
   if (timeoutMs === undefined) return hardMax;
@@ -215,19 +251,7 @@ function renderWatch(value: WatchOutput, maxChars: number): RenderBlock[] {
   if (value.pendingInteraction) {
     lines.push('Open interaction pending: check interactions or agent state before assuming idle.');
   }
-  if (value.wake.paused) {
-    lines.push(
-      `Wake bridge auto-paused: ${value.wake.pausedReason ?? 'rate limit reached'}`,
-    );
-    lines.push(
-      'No further wakes until you re-arm with a new start or stop and start the watch.',
-    );
-  } else if (value.wake.mode !== 'off') {
-    const events = value.wake.events?.join(', ') ?? NOTIFY_EVENTS.join(', ');
-    lines.push(
-      `Wake bridge: ${value.wake.mode} (events: ${events}; wakes sent: ${value.wake.wakesSent}${value.wake.pending ? '; debounce pending' : ''}).`,
-    );
-  }
+  pushWakeStatusLines(lines, value.wake, true);
   if (value.lastActivityAt !== undefined) lines.push(`Last activity: ${value.lastActivityAt}.`);
   if (value.lastError !== undefined) lines.push(`Last stream error: ${value.lastError}`);
   return renderTextBlock(lines.join('\n'), maxChars);
@@ -299,15 +323,27 @@ function renderWait(value: WaitOutput, maxChars: number): RenderBlock[] {
   return renderTextBlock(lines.join('\n'), maxChars);
 }
 
-function appendWaitWakeLines(lines: string[], wake: WakeStatus): void {
+function pushWakeStatusLines(lines: string[], wake: WakeStatus, detailed = false): void {
   if (wake.paused) {
     lines.push(`Wake bridge auto-paused: ${wake.pausedReason ?? 'rate limit reached'}`);
     lines.push(
       'No further wakes until you re-arm with a new start or stop and start the watch.',
     );
-  } else if (wake.mode !== 'off') {
+    return;
+  }
+  if (wake.mode === 'off') return;
+  if (detailed) {
+    const events = wake.events?.join(', ') ?? NOTIFY_EVENTS.join(', ');
+    lines.push(
+      `Wake bridge: ${wake.mode} (events: ${events}; wakes sent: ${wake.wakesSent}${wake.pending ? '; debounce pending' : ''}).`,
+    );
+  } else {
     lines.push(`Wake bridge: ${wake.mode} (wakes sent: ${wake.wakesSent}).`);
   }
+}
+
+function appendWaitWakeLines(lines: string[], wake: WakeStatus): void {
+  pushWakeStatusLines(lines, wake);
 }
 
 function toWatchOutput(
@@ -472,47 +508,31 @@ export function registerWatchAgentTool(
         const current = hub.status(agentId);
         if (current.active) {
           const currentWake = service.wakeBridge.status(agentId);
-          if (args.notify !== undefined && notify === 'off') {
+          const reconciled = reconcileActiveWakeArm({
+            agentId,
+            notify,
+            notifyProvided: args.notify !== undefined,
+            notifyEvents,
+            currentWake,
+          });
+          if (reconciled.action === 'disarm') {
             service.wakeBridge.disarm(agentId);
-            return redactDeep(
-              toWatchOutput(
-                'start',
-                agentId,
-                current,
-                'already_active',
-                service.wakeBridge.status(agentId),
-              ),
-            );
-          }
-          if (notify !== 'off' && wakeAgent !== undefined) {
-            const requestedEvents = notifyEvents ?? [...NOTIFY_EVENTS];
-            const currentEvents = currentWake.events ?? [];
-            const sameConfig =
-              currentWake.mode === notify &&
-              requestedEvents.length === currentEvents.length &&
-              requestedEvents.every((event) => currentEvents.includes(event));
-            if (currentWake.paused) {
-              service.wakeBridge.arm({
-                agentId,
-                mode: notify,
-                events: requestedEvents,
-                agent: wakeAgent,
-              });
-              return redactDeep(
-                toWatchOutput(
-                  'start',
-                  agentId,
-                  current,
-                  'already_active',
-                  service.wakeBridge.status(agentId),
-                ),
-              );
-            }
-            if (!sameConfig) {
-              throw invalidArgument(
+          } else if (
+            reconciled.action === 'rearm' &&
+            wakeAgent !== undefined &&
+            notify !== 'off'
+          ) {
+            service.wakeBridge.arm({
+              agentId,
+              mode: notify,
+              events: reconciled.events ?? [...NOTIFY_EVENTS],
+              agent: wakeAgent,
+            });
+          } else if (reconciled.action === 'reject') {
+            throw invalidArgument(
+              reconciled.reason ??
                 `A watch is already active for agent ${agentId}; call omnara_watch_agent action "stop" before changing notify settings.`,
-              );
-            }
+            );
           }
           return redactDeep(
             toWatchOutput(

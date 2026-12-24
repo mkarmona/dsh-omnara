@@ -359,6 +359,9 @@ describe('registerEventTools metadata', () => {
         },
       };
       expect(validateJsonSchemaValue(watch.output.schema, validWatch)).toEqual([]);
+      const watchWithoutWake = { ...validWatch } as Record<string, unknown>;
+      delete watchWithoutWake.wake;
+      expect(validateJsonSchemaValue(watch.output.schema, watchWithoutWake).length).toBeGreaterThan(0);
       expect(
         validateJsonSchemaValue(watch.output.schema, { ...validWatch, secret: PAT }).length,
       ).toBeGreaterThan(0);
@@ -413,6 +416,9 @@ describe('registerEventTools metadata', () => {
       wake: { mode: 'off', paused: false, pending: false, wakesSent: 0 },
     };
     expect(validateJsonSchemaValue(wait.output.schema, validWait)).toEqual([]);
+    const waitWithoutWake = { ...validWait } as Record<string, unknown>;
+    delete waitWithoutWake.wake;
+    expect(validateJsonSchemaValue(wait.output.schema, waitWithoutWake).length).toBeGreaterThan(0);
     expect(validateJsonSchemaValue(wait.output.schema, { ...validWait, secret: PAT }).length).toBeGreaterThan(0);
     expect(validateJsonSchemaValue(wait.output.schema, { ...validWait, token: PAT }).length).toBeGreaterThan(0);
     expect(

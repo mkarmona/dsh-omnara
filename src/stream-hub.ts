@@ -22,6 +22,7 @@ import type {
 } from './event-projection.js';
 import { redactSecrets } from './redact.js';
 import { shortenEventText, trimToBudget } from './response-budget.js';
+import { MAX_WAKE_SNIPPET_CHARS } from './wake-bridge.js';
 import type { WakeSignal } from './wake-bridge.js';
 
 export {
@@ -127,7 +128,7 @@ export interface StreamHubDeps extends StreamHubTimers {
   now?: () => number;
   /** Receives filtered wake-bridge signals (never deltas, heartbeats, or own echoes). */
   onWakeSignal?: (signal: WakeSignal) => void;
-  /** Fires whenever a watch stops, errors out of a restart, or is evicted. */
+  /** Fires when a watch stops, is idle-evicted, is disposed, or an inactive state is replaced on restart (not on terminal stream error itself). */
   onWatchStopped?: (agentId: string) => void;
 }
 
@@ -579,7 +580,9 @@ export class StreamHub {
       agentId: state.agentId,
       kind: 'stream_error',
       afterSequence: state.lastSavedSequence,
-      ...(state.lastError !== undefined ? { summary: state.lastError } : {}),
+      ...(state.lastError !== undefined
+        ? { summary: state.lastError.slice(0, MAX_WAKE_SNIPPET_CHARS) }
+        : {}),
     });
   }
 
@@ -666,7 +669,7 @@ export class StreamHub {
         kind: 'model_output',
         sequence,
         afterSequence,
-        summary: event.text,
+        summary: event.text.slice(0, MAX_WAKE_SNIPPET_CHARS),
         ...(stopReason !== undefined ? { stopReason } : {}),
       });
       return;
