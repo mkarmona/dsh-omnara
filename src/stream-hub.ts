@@ -221,14 +221,15 @@ export class StreamHub {
   status(agentId: string): AgentStreamStatus {
     const state = this.states.get(agentId);
     if (state === undefined) {
+      const snapshot = this.retained.get(agentId);
       return {
         agentId: redactSecrets(agentId),
         active: false,
         connectionState: 'not_started',
-        lastSavedSequence: 0,
-        bufferedEvents: 0,
+        lastSavedSequence: snapshot?.lastSavedSequence ?? 0,
+        bufferedEvents: snapshot?.events.length ?? 0,
         deltaPreviewCount: 0,
-        needsAuthoritativeRefresh: false,
+        needsAuthoritativeRefresh: snapshot?.needsAuthoritativeRefresh ?? false,
         pendingInteraction: false,
         activeStreams: this.activeCount(),
         maxActiveStreams: this.config.maxActiveStreams,
@@ -265,7 +266,7 @@ export class StreamHub {
     this.ensureCapacity(params.agentId);
     const prior: RetainedState | undefined = existing ?? this.retained.get(params.agentId);
     if (existing !== undefined) {
-      this.retained.set(params.agentId, {
+      this.storeRetained(params.agentId, {
         lastSavedSequence: existing.lastSavedSequence,
         events: [...existing.events],
         droppedBeforeSequence: existing.droppedBeforeSequence,
@@ -464,12 +465,22 @@ export class StreamHub {
     this.retained.clear();
   }
 
+  private storeRetained(agentId: string, snapshot: RetainedState): void {
+    this.retained.set(agentId, snapshot);
+    const limit = 2 * this.config.maxActiveStreams;
+    while (this.retained.size > limit) {
+      const oldest = this.retained.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this.retained.delete(oldest);
+    }
+  }
+
   private stopState(state: StreamState): void {
     const controller = state.abortController;
     state.abortController = undefined;
     this.clearIdleTimer(state);
     state.connectionState = 'stopped';
-    this.retained.set(state.agentId, {
+    this.storeRetained(state.agentId, {
       lastSavedSequence: state.lastSavedSequence,
       events: [...state.events],
       droppedBeforeSequence: state.droppedBeforeSequence,

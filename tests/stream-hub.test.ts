@@ -2,6 +2,7 @@ import { getEventListeners } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { AgentEventStreamError } from '@omnara/sdk';
 import { Config } from '../src/config.js';
+import { jsonByteLength } from '../src/event-projection.js';
 import { StreamHub } from '../src/stream-hub.js';
 import type { WaitResult } from '../src/stream-hub.js';
 import {
@@ -988,6 +989,125 @@ describe('StreamHub robustness', () => {
     expect(hub.status(AGT_A).deltaPreviewCount).toBe(20);
     expect(scheduled).toBe(1);
     expect(clock.pending()).toBe(1);
+    hub.dispose();
+  });
+});
+
+describe('StreamHub retained snapshots and wait budget', () => {
+  it('shortens oversized wait event text within maxResponseBytes instead of dropping the event', async () => {
+    // Minimum canonical schema-valid WaitResult with one event is 479 bytes
+    // (base 277 + required event fields 202), so 600 exercises text shortening.
+    const { hub, fake } = createHub({ maxResponseBytes: 600, maxEventsPerRead: 20 });
+    startAgent(hub);
+    fake.stream().push(inputEvent(1, 'y'.repeat(600)));
+    await flush();
+    const result = await hub.waitForUpdate({ agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 });
+    expect(result.events.map((event) => event.sequence)).toEqual([1]);
+    expect(result.events[0]?.truncated).toBe(true);
+    expect(result.events[0]?.text.length ?? 0).toBeLessThan(600);
+    expect(result.nextSequence).toBe(1);
+    expect(jsonByteLength(result)).toBeLessThanOrEqual(600);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(600);
+    hub.dispose();
+  });
+
+  it('clears retained snapshots on dispose so a later start opens fresh', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(inputEvent(3));
+    await flush();
+    hub.stopWatch(AGT_A);
+    expect(hub.status(AGT_A)).toMatchObject({ lastSavedSequence: 3, bufferedEvents: 1 });
+
+    hub.dispose();
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'not_started',
+      lastSavedSequence: 0,
+      bufferedEvents: 0,
+      needsAuthoritativeRefresh: false,
+    });
+
+    const restarted = startAgent(hub);
+    expect(fake.stream(1).options.query).toEqual({ stream_deltas: true });
+    expect(fake.stream(1).options.headers).toBeUndefined();
+    expect(restarted.status).toMatchObject({
+      lastSavedSequence: 0,
+      bufferedEvents: 0,
+      needsAuthoritativeRefresh: false,
+    });
+    hub.dispose();
+  });
+
+  it('exposes retained durable snapshot fields in status after stop and idle eviction', async () => {
+    const { hub, fake, clock } = createHub({ streamIdleTtlMs: 1_000 });
+    startAgent(hub, AGT_A);
+    fake.stream().push(inputEvent(1));
+    fake.stream().push(toolCallUpdate('running'));
+    await flush();
+    hub.stopWatch(AGT_A);
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'not_started',
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+      deltaPreviewCount: 0,
+      needsAuthoritativeRefresh: true,
+      pendingInteraction: false,
+    });
+
+    startAgent(hub, AGT_B);
+    fake.stream(1).push(inputEvent(2));
+    await flush();
+    clock.advance(1_000);
+    expect(fake.stream(1).aborted).toBe(true);
+    expect(hub.status(AGT_B)).toMatchObject({
+      active: false,
+      connectionState: 'not_started',
+      lastSavedSequence: 2,
+      bufferedEvents: 1,
+      deltaPreviewCount: 0,
+    });
+
+    hub.dispose();
+    expect(hub.status(AGT_B)).toMatchObject({
+      lastSavedSequence: 0,
+      bufferedEvents: 0,
+      needsAuthoritativeRefresh: false,
+    });
+  });
+
+  it('caps retained snapshots at twice maxActiveStreams and evicts the oldest agent', async () => {
+    const { hub, fake } = createHub({ maxActiveStreams: 1 });
+    startAgent(hub, AGT_A);
+    fake.stream().push(inputEvent(1));
+    await flush();
+    hub.stopWatch(AGT_A);
+
+    startAgent(hub, AGT_B);
+    fake.stream(1).push(inputEvent(5));
+    await flush();
+    hub.stopWatch(AGT_B);
+
+    startAgent(hub, AGT_X);
+    fake.stream(2).push(inputEvent(9));
+    await flush();
+    hub.stopWatch(AGT_X);
+
+    expect(hub.status(AGT_A)).toMatchObject({ lastSavedSequence: 0, bufferedEvents: 0 });
+    expect(hub.status(AGT_B)).toMatchObject({ lastSavedSequence: 5, bufferedEvents: 1 });
+    expect(hub.status(AGT_X)).toMatchObject({ lastSavedSequence: 9, bufferedEvents: 1 });
+
+    const restartedB = startAgent(hub, AGT_B);
+    expect(fake.stream(3).options.query).toEqual({ stream_deltas: true, after_sequence: 5 });
+    expect(fake.stream(3).options.headers).toEqual({ 'Last-Event-ID': 5 });
+    expect(restartedB.status).toMatchObject({ lastSavedSequence: 5, bufferedEvents: 1 });
+    hub.stopWatch(AGT_B);
+
+    const restartedA = startAgent(hub, AGT_A);
+    expect(fake.stream(4).options.query).toEqual({ stream_deltas: true });
+    expect(fake.stream(4).options.headers).toBeUndefined();
+    expect(restartedA.status).toMatchObject({ lastSavedSequence: 0, bufferedEvents: 0 });
     hub.dispose();
   });
 });
