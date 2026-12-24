@@ -27,18 +27,18 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     omnara_read_timeline: { tokens: 403, chars: 1_611 },
     omnara_send_message: { tokens: 266, chars: 1_063 },
     omnara_wait_for_update: { tokens: 206, chars: 822 },
-    omnara_watch_agent: { tokens: 475, chars: 1_898 },
+    omnara_watch_agent: { tokens: 536, chars: 2_142 },
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
     Auth: 286,
     'Projects & agents': 2_017,
-    'Timeline, watch & wait': 1_084,
+    'Timeline, watch & wait': 1_145,
     'Interactions & artifact': 923,
     Memory: 847,
   };
-  const EXPECTED_CHARS = 20_601;
-  const EXPECTED_TOTAL_TOKENS = 5_157;
-  const EXPECTED_TOTAL_SENTENCE = `**Total: 20,601 serialized chars → 5,157 estimated tokens**`;
+  const EXPECTED_CHARS = 20_845;
+  const EXPECTED_TOTAL_TOKENS = 5_218;
+  const EXPECTED_TOTAL_SENTENCE = `**Total: 20,845 serialized chars → 5,218 estimated tokens**`;
 
   it('projects model-facing schemas with projectToolSchema and pins the recorded README/plan total exactly', async () => {
     const mounted = await mountPluginWithCordis({

@@ -202,6 +202,9 @@ describe('docs parity', () => {
     expect(description).toMatch(/opt in|opt-in/i);
     expect(description).toMatch(/default off/i);
     expect(description).toMatch(/in-process dsh host agent/i);
+    expect(description).toMatch(/followup or steer wakes an idle agent/i);
+    expect(description).toMatch(/inject queues silent model-facing context/i);
+    expect(description).toMatch(/never wakes an idle driver/i);
     expect(description).toMatch(/no daemon, webhook, or Apple APNs push/i);
     expect(description).toMatch(/suspended iPhone/i);
     expect(description).toMatch(/resume/i);
@@ -234,8 +237,8 @@ describe('docs parity', () => {
     expect(readme).toContain('## First-turn prompt token estimate (19 tools)');
     expect(readme).toMatch(/projectToolSchema/);
     expect(readme).toMatch(/chars\s*\/\s*4/);
-    expect(readme).toMatch(/5,157/);
-    expect(readme).toMatch(/20,601/);
+    expect(readme).toMatch(/5,218/);
+    expect(readme).toMatch(/20,845/);
     const logStart = plan.indexOf('### Batch 5 — PR #7');
     const logEnd = plan.indexOf('### Batch 6 (v2) — PR #8', logStart);
     expect(logStart, 'Batch 5 log heading').toBeGreaterThan(0);
@@ -341,11 +344,16 @@ describe('docs parity', () => {
     }
     expect(section).toMatch(/defaults? to `off`/i);
     expect(section).toMatch(/in-process `dsh` Host agent loop/i);
+    expect(section).toMatch(/`?inject`? queues silent model-facing context/i);
+    expect(section).toMatch(/never wakes an idle driver/i);
+    expect(section).toMatch(/followup`?\/`?steer.*background|background.*followup`?\/`?steer/is);
+    expect(readme).toMatch(/`?inject`? queues silent model-facing context/i);
+    expect(readme).toMatch(/never wakes an idle driver/i);
     expect(section).toMatch(/no .*daemon.*no .*webhook.*no .*Apple APNs push/is);
     expect(section).toMatch(/suspended iPhone is not woken directly/i);
     expect(section).toMatch(/no new tool|still 19 tools/i);
     expect(readme).toMatch(/\| `notifyDebounceMs` \| `1500` \|/);
     expect(readme).toMatch(/\| `maxAutoWakesPerHour` \| `30` \|/);
-    expect(readme).toMatch(/notify.*authorizes background turn wake-ups/i);
+    expect(readme).toMatch(/followup.*steer.*authorize.*background turn wake-ups|background turn wake-ups.*followup.*steer/is);
   });
 });

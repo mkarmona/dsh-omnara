@@ -322,9 +322,9 @@ describe('registerPermissionGate', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it('explains that wake opt-in authorizes background turn wake-ups and token spend without leaking arguments', async () => {
+  it('explains followup/steer background turn wake-ups and inject silent-context semantics without leaking arguments', async () => {
     const { listener, next, exec } = setupGate('ask-mutating');
-    for (const notify of ['inject', 'followup', 'steer']) {
+    for (const notify of ['followup', 'steer']) {
       const result = await listener(
         exec('omnara_watch_agent', {
           action: 'start',
@@ -339,9 +339,47 @@ describe('registerPermissionGate', () => {
         expect(result.reason).toMatch(/background/i);
         expect(result.reason).toMatch(/wake/i);
         expect(result.reason).toMatch(/token/i);
+        expect(result.reason).toContain(notify);
         expect(result.reason).not.toContain('ShouldNotAppearInPrompt');
         expect(result.displayReason?.en).toMatch(/background wake-ups|token spend/i);
         expect(result.displayReason?.en).not.toContain('ShouldNotAppearInPrompt');
+      }
+    }
+    const injectResult = await listener(
+      exec('omnara_watch_agent', {
+        action: 'start',
+        agentId: 'agt_123',
+        notify: 'inject',
+        secretLookingArg: 'ShouldNotAppearInPrompt',
+      }),
+      next,
+    );
+    expect(injectResult.kind).toBe('ask');
+    if (injectResult.kind === 'ask') {
+      expect(injectResult.reason).toMatch(/inject/i);
+      expect(injectResult.reason).toMatch(/silent model-facing context/i);
+      expect(injectResult.reason).toMatch(/never wakes an idle driver/i);
+      expect(injectResult.reason).toMatch(/token/i);
+      expect(injectResult.reason).not.toMatch(/background turn wake-ups|background wake-ups/i);
+      expect(injectResult.reason).not.toContain('ShouldNotAppearInPrompt');
+      expect(injectResult.displayReason?.en).toMatch(/never wakes an idle driver/i);
+      expect(injectResult.displayReason?.en).not.toMatch(/background wake-ups/i);
+      expect(injectResult.displayReason?.en).not.toContain('ShouldNotAppearInPrompt');
+    }
+    for (const badNotify of [42, 'bogus', null]) {
+      const result = await listener(
+        exec('omnara_watch_agent', {
+          action: 'start',
+          agentId: 'agt_123',
+          notify: badNotify,
+        }),
+        next,
+      );
+      expect(result.kind).toBe('ask');
+      if (result.kind === 'ask') {
+        expect(result.reason).not.toContain('42');
+        expect(result.reason).not.toContain('bogus');
+        expect(result.reason).not.toContain('null');
       }
     }
     expect(next).not.toHaveBeenCalled();

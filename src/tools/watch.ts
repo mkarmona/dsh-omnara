@@ -347,7 +347,7 @@ export function registerWatchAgentTool(
     name: 'omnara_watch_agent',
     ...presentersFor('omnara_watch_agent', config.maxRenderTextChars),
     description:
-      'Start, inspect, or stop a host-side live event watch for one agent. A watch delivers saved events and tool-call or interaction updates to omnara_wait_for_update and is bounded by the configured active-stream and idle limits. Start can opt in to waking the calling dsh agent in-process on meaningful Omnara events, with debounce, an hourly rate cap, and auto-pause.',
+      'Start, inspect, or stop a host-side live event watch for one agent. A watch delivers saved events and tool-call or interaction updates to omnara_wait_for_update and is bounded by the configured active-stream and idle limits. Start can opt in to delivering meaningful Omnara events to the calling dsh agent in-process: followup or steer wakes an idle agent, while inject only queues silent context for a running agent and never wakes an idle driver.',
     parameters: {
       action: {
         type: 'string',
@@ -379,7 +379,7 @@ export function registerWatchAgentTool(
         type: 'string',
         enum: NOTIFY_MODES,
         description:
-          'Wake mode for the calling dsh agent: default off, or inject, followup, or steer to call the matching wake method on that agent. Start action only; a mode other than off requires an agent context and authorizes background turn wake-ups that may spend model tokens.',
+          'Notify mode for the calling dsh agent: default off, or inject, followup, or steer to call the matching wake method on that agent. followup or steer wakes an idle agent and authorizes background turn wake-ups that may spend model tokens; inject queues silent model-facing context that a running agent claims at its next step and never wakes an idle driver. Start action only; a mode other than off requires an agent context.',
       },
       notifyEvents: {
         type: 'array',
