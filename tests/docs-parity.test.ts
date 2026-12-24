@@ -355,5 +355,12 @@ describe('docs parity', () => {
     expect(readme).toMatch(/\| `notifyDebounceMs` \| `1500` \|/);
     expect(readme).toMatch(/\| `maxAutoWakesPerHour` \| `30` \|/);
     expect(readme).toMatch(/followup.*steer.*authorize.*background turn wake-ups|background turn wake-ups.*followup.*steer/is);
+    expect(section).toContain('MAX_PENDING_SIGNALS');
+    expect(section).toMatch(/\b64\b/);
+    expect(section).toContain('hidden events not shown');
+    expect(section).toMatch(/Events: N \(M shown\)|Events: <total> \(<shown> shown\)/);
+    expect(section).toMatch(
+      /dropped by the pending cap remain in the dedupe map|remain in the dedupe map and are recovered/i,
+    );
   });
 });
