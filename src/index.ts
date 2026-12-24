@@ -5,6 +5,8 @@ import type { Config as ConfigType } from './config.js';
 import { OmnaraService } from './service.js';
 import { registerPermissionGate } from './permissions.js';
 import { registerAuthTools } from './tools/auth.js';
+import { registerProjectTools } from './tools/projects.js';
+import { registerAgentTools } from './tools/agents.js';
 
 export { Config };
 
@@ -12,9 +14,9 @@ export const name = 'dsh-omnara';
 export const inject: Inject = ['tools', 'credentials'];
 
 /**
- * Mount the Omnara service, permission gate, and Batch 1 auth tools. Applying
- * opens zero timers, streams, or network listeners; every registration is
- * disposed with the owning Cordis fiber.
+ * Mount the Omnara service, permission gate, auth tools, and Batch 2
+ * discovery/lifecycle tools. Applying opens zero timers, streams, or network
+ * listeners; every registration is disposed with the owning Cordis fiber.
  */
 export function apply(ctx: Context, config: ConfigType): void {
   assertSecureUrls(config);
@@ -23,9 +25,13 @@ export function apply(ctx: Context, config: ConfigType): void {
   ctx.provide('omnara', service);
   ctx.effect(() => {
     const disposeGate = registerPermissionGate(ctx, config);
-    const disposeTools = registerAuthTools(ctx, config, service);
+    const disposeProjects = registerProjectTools(ctx, config, service);
+    const disposeAgents = registerAgentTools(ctx, config, service);
+    const disposeAuth = registerAuthTools(ctx, config, service);
     return () => {
-      disposeTools();
+      disposeAuth();
+      disposeAgents();
+      disposeProjects();
       disposeGate();
       service.dispose();
     };

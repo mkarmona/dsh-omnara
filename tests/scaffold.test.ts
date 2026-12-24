@@ -506,7 +506,7 @@ describe('batch 0 config schema', () => {
     expect(local.issuerUrl).toBe('http://localhost:4011');
     const fake = createApplyFakeContext();
     expect(apply(fake.ctx as never, local)).toBeUndefined();
-    expect(fake.register).toHaveBeenCalledTimes(4);
+    expect(fake.register).toHaveBeenCalledTimes(12);
   });
 });
 
@@ -571,7 +571,7 @@ describe('batch 0 iOS R1 constraints', () => {
     expect(Object.keys(mod).sort()).toEqual(['Config', 'apply', 'inject', 'name']);
   });
 
-  it('applies cleanly with Batch 1 registrations and zero listeners, timers, or streams', async () => {
+  it('applies cleanly with Batch 1 and Batch 2 registrations and zero listeners, timers, or streams', async () => {
     const { apply, name, inject, Config } = await import('../src/index.js');
     expect(name).toBe('dsh-omnara');
     expect(inject).toEqual(['tools', 'credentials']);
@@ -597,12 +597,20 @@ describe('batch 0 iOS R1 constraints', () => {
       expect(result).toBeUndefined();
       for (const spy of timerAndNetworkSpies) expect(spy).not.toHaveBeenCalled();
 
-      expect(fake.register).toHaveBeenCalledTimes(4);
+      expect(fake.register).toHaveBeenCalledTimes(12);
       expect(fake.registeredTools.map((tool) => tool.name).sort()).toEqual([
+        'omnara_archive_agent',
         'omnara_auth_status',
+        'omnara_cancel_agent',
+        'omnara_get_agent',
+        'omnara_launch_agent',
+        'omnara_list_agents',
+        'omnara_list_projects',
+        'omnara_list_resources',
         'omnara_login_poll',
         'omnara_login_start',
         'omnara_logout',
+        'omnara_send_message',
       ]);
       expect(fake.on).toHaveBeenCalledTimes(1);
       expect(fake.on.mock.calls[0]?.[0]).toBe('tools/pre-execute');

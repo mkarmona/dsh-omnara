@@ -4,12 +4,12 @@ DeepSeek Harness (`dsh`) Cordis plugin bundle wrapping `@omnara/sdk` for authent
 
 The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a client of `dsh` (Safari/PWA or a companion app): no code from this plugin runs on iOS, and nothing here installs a daemon, listening socket, webhook ingress, or child process.
 
-**Status (live on `main`):** Batch 0 (bundle scaffold, metadata/assets) and Batch 1 (credentials, RFC 8628 device login, permission gate, 4 auth tools) are implemented and merged. Batch 2 (discovery/lifecycle tools) and later batches (SSE `StreamHub`, interactions/artifacts, E2E/secret-leak fuzz) are **not implemented yet**.
+**Status (live on `main`):** Batch 0 (bundle scaffold, metadata/assets) and Batch 1 (credentials, RFC 8628 device login, permission gate, 4 auth tools) are merged on `main`; Batch 2 (8 discovery/lifecycle tools: list projects/resources/agents, get/launch/send/cancel/archive) is implemented in this PR (#3). Later batches (Batch 3 SSE `StreamHub`/timeline/watch/wait; Batch 4 interactions/core artifact/UI; Batch 4b memory stores/files; Batch 5 E2E/secret-leak fuzz/docs) are **not implemented yet**.
 
 - Design spec: [`docs/superpowers/specs/2026-12-24-dsh-omnara-design.md`](docs/superpowers/specs/2026-12-24-dsh-omnara-design.md)
 - Batched TDD plan: [`docs/superpowers/plans/2026-12-24-dsh-omnara.md`](docs/superpowers/plans/2026-12-24-dsh-omnara.md)
 
-## Shipped tools (4 of the planned 19)
+## Shipped tools (12 of the planned 19)
 
 | Tool | Concurrency safe | Permission (`ask-mutating`) | What it does |
 |---|---|---|---|
@@ -17,8 +17,16 @@ The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a
 | `omnara_login_start` | no | ask | Begins an RFC 8628 device-code login (`client_id: "omnara-cli"`). Returns `loginSessionId`, `userCode`, `verificationUri`, `verificationUriComplete`, ISO `expiresAt`, and a writability warning when the credential reference is read-only. Never returns `deviceCode` or opens a browser. |
 | `omnara_login_poll` | no | ask | Runs one bounded poll (`maxPollWaitMs`) for a pending login. Persists the minted PAT through `ctx.credentials.set` and returns `authenticated`, `pending` (session stays reusable), `access_denied`, or `expired_token`. Never returns the token. |
 | `omnara_logout` | no | ask | Removes the locally stored credential (`ctx.credentials.unset`) and clears pending logins. Does not revoke the token remotely — revoke it in the Omnara dashboard or with `revokePersonalAccessToken`. |
+| `omnara_list_projects` | yes | allow | Lists visible projects in an organization with access flags and `nextCursor` pagination. Uses an explicit `orgId`, then `defaultOrgId`, then the sole organization visible to the credential. |
+| `omnara_list_resources` | yes | allow | Lists `agent_profiles`, `machine_pools`, or project `machines`, with resource-specific filters and `nextCursor` pagination. Pools need only an organization; profiles/machines need a project. |
+| `omnara_list_agents` | yes | allow | Lists project agents (filters for name/profile/activity/archived/subagents/sort) or direct subagents via `parentAgentId`, with `nextCursor` pagination. |
+| `omnara_get_agent` | yes | allow | Reads one agent with lifecycle/activity state, pending question and permission-request counts, running processes, working subagents, and machine count; optional bounded usage totals via `includeUsage`. |
+| `omnara_launch_agent` | no | ask | Launches an agent from an agent profile with optional name and initial message. Sends a per-call `Idempotency-Key` (caller-supplied verbatim or generated) and returns the stable `agentId`, `inputId` when present, and `replayed`. |
+| `omnara_send_message` | no | ask | Sends a text message (`queued` or `steering`) to an agent. Sends a per-call `Idempotency-Key` and returns stable `inputId`, `inputState`, `deliveryMode`, `queuedAt`, and `replayed`. |
+| `omnara_cancel_agent` | no | ask | Requests cancellation of an agent, or cancels one queued/scheduled backlog input when `inputId` is supplied. Returns the affected/runtime-cancel flags or `{ ok }`. |
+| `omnara_archive_agent` | no | ask | Archives an agent and returns its archived state and timestamp. |
 
-Not yet implemented (planned Batches 2–4): listing/launching/messaging/cancelling/archiving agents, reading timelines, SSE watch/wait, interactions, artifacts.
+Not yet implemented (planned Batches 3–5): reading timelines, SSE watch/wait (`StreamHub`), interactions, core artifact tools, memory stores/files (Batch 4b), UI presenters, and the E2E/secret-leak fuzz suite.
 
 ## Configuration
 
@@ -29,15 +37,15 @@ Cordis row `config` keys and defaults (validated on activation; invalid URLs fai
 | `apiBaseUrl` | `https://api.omnara.com/v1` | Must be `https:` unless `allowInsecureHttp` and a loopback host. |
 | `issuerUrl` | `https://app.omnara.com` | OAuth issuer; same HTTPS rule. |
 | `credentialRefName` | `OMNARA_TOKEN` | POSIX env-style reference resolved per operation through `ctx.credentials`. |
-| `defaultOrgId` / `defaultProjectId` | unset | Optional defaults for future agent tools. |
+| `defaultOrgId` / `defaultProjectId` | unset | Optional defaults used when a tool argument omits the ID. An explicit tool argument always overrides these; when no organization ID is available, the sole visible organization is selected, otherwise the call fails with an actionable error. |
 | `tokenName` | `dsh-omnara (<host>)` | Device-login token name (max 64 chars), so the token is distinguishable from CLI tokens in the Omnara dashboard. |
 | `permissionMode` | `ask-mutating` | `ask-mutating`, `ask-all`, or `allow-all`. |
 | `maxEventsPerRead` | `50` | Hard max `200`. |
 | `maxEventTextBytes` | `65536` | Per-event text cap. |
 | `maxRenderTextChars` | `4096` | Per rendered tool block. |
-| `maxResponseBytes` | `131072` | Canonical JSON response cap for future timeline/artifact reads. |
-| `maxActiveStreams` | `8` | Future SSE hub cap. |
-| `streamIdleTtlMs` | `900000` | Future SSE idle eviction. |
+| `maxResponseBytes` | `131072` | Canonical JSON response cap for future timeline/artifact reads (Batch 3–4). |
+| `maxActiveStreams` | `8` | Future SSE hub cap (Batch 3). |
+| `streamIdleTtlMs` | `900000` | Future SSE idle eviction (Batch 3). |
 | `defaultWaitTimeoutMs` | `30000` | Hard max `120000`. |
 | `maxPollWaitMs` | `30000` | Hard max `120000`; internal login poll window. |
 | `maxPendingLogins` | `5` | Hard max `20`; expired sessions evicted first, then oldest. |
@@ -121,7 +129,8 @@ Note (per `dsh-doc`): `files` in `package.json` does not filter a linked local d
 - **No live dsh host install/activation** has been verified (no `dsh` CLI here).
 - **OAuth and API calls are tested with injected fakes**, not the real network; Batch 5 adds a mocked HTTP/SSE end-to-end lifecycle test and secret-leak fuzz suite.
 - **Rendered Plugin Manager icon, detail page, and tool cards are UNVERIFIED** (no browser control here); asset bytes, SVG structure, manifest exports/files, and packed file list are verified structurally only.
-- **Not yet implemented:** agent discovery/lifecycle tools (Batch 2), SSE `StreamHub`/timeline/wait tools (Batch 3), interactions/artifacts/UI presenters (Batch 4), E2E/fuzz/docs finalization (Batch 5).
+- **Not yet implemented:** SSE `StreamHub`/timeline/wait tools (Batch 3), interactions/artifacts/UI presenters (Batch 4), E2E/fuzz/docs finalization (Batch 5).
+- **Agent tools are tested with injected fakes** (mock fetch and fake credentials), not against a live Omnara API; Batch 2 covers default/override ID resolution, cursor/limit pagination, per-call `Idempotency-Key` replay, concurrency flags, strict output schemas, redaction, and normalized API errors.
 - **iOS constraints:** nothing runs on iPhone; the plugin creates no daemons/listeners/child processes, keeps secrets on the host, bounds outputs/waits, and does not rely on push notifications or background execution.
 
 ## License

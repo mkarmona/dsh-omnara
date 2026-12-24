@@ -40,6 +40,15 @@ export class OmnaraApiError extends Error {
   }
 }
 
+const SAFE_ERROR_CODE = /^[a-z0-9_.-]{1,64}$/iu;
+
+/** Keep only a short identifier-shaped upstream error code; mask anything else. */
+export function sanitizeErrorCode(code: unknown): string | undefined {
+  if (code === undefined) return undefined;
+  if (typeof code === 'string' && SAFE_ERROR_CODE.test(code)) return code;
+  return '[REDACTED]';
+}
+
 function safeMessage(error: unknown): string {
   if (error instanceof Error) return redactSecrets(error.message);
   if (typeof error === 'string') return redactSecrets(error);
@@ -59,14 +68,20 @@ export function normalizeOmnaraError(error: unknown): Error {
   }
   const message = safeMessage(error);
   if (error instanceof ApiError) {
-    return new OmnaraApiError(error.status, message, error.code, error.retryAfterMs);
+    return new OmnaraApiError(
+      error.status,
+      message,
+      sanitizeErrorCode(error.code),
+      error.retryAfterMs,
+    );
   }
   const safe = new Error(message);
   if (error instanceof Error) {
     safe.name = error.name;
     const candidate = error as Error & { code?: unknown; status?: unknown; retryAfterMs?: unknown };
-    if (typeof candidate.code === 'string') {
-      (safe as Error & { code?: string }).code = candidate.code;
+    const code = sanitizeErrorCode(candidate.code);
+    if (code !== undefined) {
+      (safe as Error & { code?: string }).code = code;
     }
     if (typeof candidate.status === 'number') {
       (safe as Error & { status?: number }).status = candidate.status;
