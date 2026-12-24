@@ -1,0 +1,407 @@
+import type {
+  GenericCallView,
+  GenericResultView,
+  ToolCallKind,
+  ToolResult,
+} from '@deepseek-ai/dsh-tools';
+import { redactSecrets } from './redact.js';
+
+const MAX_TITLE_CHARS = 120;
+const DEFAULT_RESULT_CHARS = 4_096;
+const MAX_RAW_STRING_CHARS = 200;
+const MAX_RAW_ARRAY_ITEMS = 20;
+
+const KNOWN_TOOLS = new Set([
+  'omnara_archive_agent',
+  'omnara_artifact',
+  'omnara_auth_status',
+  'omnara_cancel_agent',
+  'omnara_get_agent',
+  'omnara_interactions',
+  'omnara_launch_agent',
+  'omnara_list_agents',
+  'omnara_list_projects',
+  'omnara_list_resources',
+  'omnara_login_poll',
+  'omnara_login_start',
+  'omnara_logout',
+  'omnara_read_timeline',
+  'omnara_send_message',
+  'omnara_wait_for_update',
+  'omnara_watch_agent',
+]);
+
+type UnknownRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function textOf(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function clipTitle(text: string): string {
+  const single = redactSecrets(text).replace(/\s+/gu, ' ').trim();
+  const safe = single.length > 0 ? single : 'Omnara tool';
+  if (safe.length <= MAX_TITLE_CHARS) return safe;
+  const marker = '...';
+  return `${safe.slice(0, Math.max(0, MAX_TITLE_CHARS - marker.length))}${marker}`;
+}
+
+function clipText(text: string, maxChars: number): string {
+  const safe = redactSecrets(text);
+  if (safe.length <= maxChars) return safe;
+  const marker = '\n[truncated]';
+  if (maxChars <= marker.length) return safe.slice(0, maxChars);
+  return `${safe.slice(0, maxChars - marker.length)}${marker}`;
+}
+
+function redactValue(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') {
+    const safe = redactSecrets(value);
+    if (safe.length <= MAX_RAW_STRING_CHARS) return safe;
+    return `${safe.slice(0, MAX_RAW_STRING_CHARS - 3)}...`;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean' || value === null) return value;
+  if (value === undefined) return undefined;
+  if (depth >= 4) return '[nested]';
+  if (Array.isArray(value)) {
+    return value
+      .slice(0, MAX_RAW_ARRAY_ITEMS)
+      .map((item) => redactValue(item, depth + 1));
+  }
+  if (isRecord(value)) {
+    const output: UnknownRecord = {};
+    for (const key of Object.keys(value)) {
+      const item = redactValue(value[key], depth + 1);
+      if (item !== undefined) output[redactSecrets(key)] = item;
+    }
+    return output;
+  }
+  return undefined;
+}
+
+function compact(entries: Array<[string, unknown]>): UnknownRecord | undefined {
+  const output: UnknownRecord = {};
+  for (const [key, value] of entries) {
+    if (value === undefined) continue;
+    const redacted = redactValue(value);
+    if (redacted === undefined) continue;
+    output[key] = redacted;
+  }
+  return Object.keys(output).length > 0 ? output : undefined;
+}
+
+function answerSummary(value: unknown): unknown {
+  if (!Array.isArray(value)) return undefined;
+  return value.slice(0, MAX_RAW_ARRAY_ITEMS).map((item) => {
+    if (!isRecord(item)) return '[answer]';
+    const indices = Array.isArray(item.optionIndices)
+      ? item.optionIndices.filter((entry): entry is number => typeof entry === 'number')
+      : [];
+    return compact([
+      ['optionIndices', indices],
+      ['text', textOf(item.text)],
+    ]);
+  });
+}
+
+function artifactTitle(args: UnknownRecord): { title: string; kind: ToolCallKind } {
+  const action = textOf(args.action);
+  const artifactId = textOf(args.artifactId);
+  const agentId = textOf(args.agentId);
+  if (action === 'list_from_timeline') {
+    return {
+      title: `List timeline-derived Omnara artifacts${agentId ? ` for ${agentId}` : ''}`,
+      kind: 'search',
+    };
+  }
+  if (action === 'read') {
+    return {
+      title: `Read Omnara artifact content${artifactId ? ` ${artifactId}` : ''}`,
+      kind: 'read',
+    };
+  }
+  if (action === 'get') {
+    return { title: `Read Omnara artifact${artifactId ? ` ${artifactId}` : ''}`, kind: 'read' };
+  }
+  return { title: `Read Omnara artifact${artifactId ? ` ${artifactId}` : ''}`, kind: 'read' };
+}
+
+function interactionTitle(args: UnknownRecord): { title: string; kind: ToolCallKind } {
+  const action = textOf(args.action);
+  if (action === 'resolve') {
+    const interactionId = textOf(args.interactionId);
+    return {
+      title: `Resolve Omnara interaction${interactionId ? ` ${interactionId}` : ''}`,
+      kind: 'execute',
+    };
+  }
+  const agentId = textOf(args.agentId);
+  return {
+    title: `List Omnara interactions${agentId ? ` for ${agentId}` : ''}`,
+    kind: 'search',
+  };
+}
+
+function describeCall(
+  toolName: string,
+  args: UnknownRecord,
+): { title: string; kind: ToolCallKind } {
+  const agentId = textOf(args.agentId);
+  const inputId = textOf(args.inputId);
+  switch (toolName) {
+    case 'omnara_auth_status':
+      return { title: 'Check Omnara sign-in', kind: 'read' };
+    case 'omnara_login_start':
+      return { title: 'Start Omnara device login', kind: 'execute' };
+    case 'omnara_login_poll':
+      return { title: 'Check Omnara login completion', kind: 'read' };
+    case 'omnara_logout':
+      return { title: 'Log out of Omnara', kind: 'delete' };
+    case 'omnara_list_projects':
+      return { title: 'List Omnara projects', kind: 'search' };
+    case 'omnara_list_resources': {
+      const resource = textOf(args.resource);
+      return {
+        title: `List Omnara ${resource ?? 'resources'}`,
+        kind: 'search',
+      };
+    }
+    case 'omnara_list_agents': {
+      const parent = textOf(args.parentAgentId);
+      return {
+        title: parent ? `List Omnara subagents of ${parent}` : 'List Omnara agents',
+        kind: 'search',
+      };
+    }
+    case 'omnara_get_agent':
+      return { title: `Read Omnara agent${agentId ? ` ${agentId}` : ''}`, kind: 'read' };
+    case 'omnara_launch_agent': {
+      const profile = textOf(args.profile);
+      return {
+        title: `Launch Omnara agent${profile ? ` from ${profile}` : ''}`,
+        kind: 'execute',
+      };
+    }
+    case 'omnara_send_message':
+      return { title: `Message Omnara agent${agentId ? ` ${agentId}` : ''}`, kind: 'execute' };
+    case 'omnara_cancel_agent':
+      return {
+        title: inputId
+          ? `Cancel Omnara input ${inputId}`
+          : `Cancel Omnara agent${agentId ? ` ${agentId}` : ''}`,
+        kind: 'execute',
+      };
+    case 'omnara_archive_agent':
+      return { title: `Archive Omnara agent${agentId ? ` ${agentId}` : ''}`, kind: 'delete' };
+    case 'omnara_read_timeline':
+      return {
+        title: `Read Omnara timeline${agentId ? ` for ${agentId}` : ''}`,
+        kind: 'read',
+      };
+    case 'omnara_watch_agent': {
+      const action = textOf(args.action) ?? 'inspect';
+      return {
+        title: `${action} Omnara watch${agentId ? ` for ${agentId}` : ''}`,
+        kind: action === 'start' || action === 'stop' ? 'execute' : 'read',
+      };
+    }
+    case 'omnara_wait_for_update':
+      return {
+        title: `Wait for Omnara update${agentId ? ` on ${agentId}` : ''}`,
+        kind: 'read',
+      };
+    case 'omnara_interactions':
+      return interactionTitle(args);
+    case 'omnara_artifact':
+      return artifactTitle(args);
+    default:
+      return { title: 'Omnara tool', kind: 'other' };
+  }
+}
+
+function rawInputFor(toolName: string, args: UnknownRecord): UnknownRecord | undefined {
+  switch (toolName) {
+    case 'omnara_auth_status':
+    case 'omnara_login_start':
+    case 'omnara_logout':
+      return undefined;
+    case 'omnara_login_poll':
+      return compact([['loginSessionId', textOf(args.loginSessionId)]]);
+    case 'omnara_list_projects':
+      return compact([
+        ['orgId', textOf(args.orgId)],
+        ['cursor', textOf(args.cursor)],
+        ['limit', args.limit],
+      ]);
+    case 'omnara_list_resources':
+      return compact([
+        ['resource', textOf(args.resource)],
+        ['orgId', textOf(args.orgId)],
+        ['projectId', textOf(args.projectId)],
+        ['cursor', textOf(args.cursor)],
+        ['limit', args.limit],
+        ['name', textOf(args.name)],
+        ['sort', textOf(args.sort)],
+      ]);
+    case 'omnara_list_agents':
+      return compact([
+        ['orgId', textOf(args.orgId)],
+        ['projectId', textOf(args.projectId)],
+        ['parentAgentId', textOf(args.parentAgentId)],
+        ['cursor', textOf(args.cursor)],
+        ['limit', args.limit],
+        ['name', textOf(args.name)],
+        ['agentProfileId', textOf(args.agentProfileId)],
+      ]);
+    case 'omnara_get_agent':
+      return compact([
+        ['agentId', textOf(args.agentId)],
+        ['includeUsage', args.includeUsage],
+      ]);
+    case 'omnara_launch_agent':
+      return compact([
+        ['profile', textOf(args.profile)],
+        ['name', textOf(args.name)],
+        ['message', textOf(args.message)],
+      ]);
+    case 'omnara_send_message':
+      return compact([
+        ['agentId', textOf(args.agentId)],
+        ['deliveryMode', textOf(args.deliveryMode)],
+        ['message', textOf(args.message)],
+      ]);
+    case 'omnara_cancel_agent':
+      return compact([
+        ['agentId', textOf(args.agentId)],
+        ['inputId', textOf(args.inputId)],
+      ]);
+    case 'omnara_archive_agent':
+      return compact([['agentId', textOf(args.agentId)]]);
+    case 'omnara_read_timeline':
+      return compact([
+        ['agentId', textOf(args.agentId)],
+        ['view', textOf(args.view)],
+        ['turnId', textOf(args.turnId)],
+        ['afterSequence', args.afterSequence],
+        ['beforeSequence', args.beforeSequence],
+        ['beforeTurnSequence', args.beforeTurnSequence],
+        ['limit', args.limit],
+      ]);
+    case 'omnara_watch_agent':
+      return compact([
+        ['action', textOf(args.action)],
+        ['agentId', textOf(args.agentId)],
+        ['afterSequence', args.afterSequence],
+      ]);
+    case 'omnara_wait_for_update':
+      return compact([
+        ['agentId', textOf(args.agentId)],
+        ['afterSequence', args.afterSequence],
+        ['timeoutMs', args.timeoutMs],
+      ]);
+    case 'omnara_interactions': {
+      const action = textOf(args.action);
+      if (action === 'resolve') {
+        return compact([
+          ['action', 'resolve'],
+          ['agentId', textOf(args.agentId)],
+          ['interactionId', textOf(args.interactionId)],
+          ['answers', answerSummary(args.answers)],
+        ]);
+      }
+      return compact([
+        ['action', action],
+        ['agentId', textOf(args.agentId)],
+        ['projectId', textOf(args.projectId)],
+        ['state', textOf(args.state)],
+        ['interactionKind', textOf(args.interactionKind)],
+        ['cursor', textOf(args.cursor)],
+        ['limit', args.limit],
+      ]);
+    }
+    case 'omnara_artifact': {
+      const action = textOf(args.action);
+      if (action === 'list_from_timeline') {
+        return compact([
+          ['action', action],
+          ['agentId', textOf(args.agentId)],
+          ['afterSequence', args.afterSequence],
+          ['beforeSequence', args.beforeSequence],
+          ['limit', args.limit],
+        ]);
+      }
+      return compact([
+        ['action', action],
+        ['agentId', textOf(args.agentId)],
+        ['artifactId', textOf(args.artifactId)],
+      ]);
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** Pure pending-call view for one tool call; unknown tools return undefined. */
+export function presentCall(toolName: string, args: unknown): GenericCallView | undefined {
+  if (!KNOWN_TOOLS.has(toolName)) return undefined;
+  const parsed = isRecord(args) ? args : {};
+  const { title, kind } = describeCall(toolName, parsed);
+  const rawInput = rawInputFor(toolName, parsed);
+  return {
+    card: 'generic',
+    title: clipTitle(title),
+    kind,
+    ...(rawInput !== undefined ? { rawInput } : {}),
+  };
+}
+
+/** Pure completed-call view: bounded, secret-redacted text projection of the result. */
+export function presentResult(
+  toolName: string,
+  args: unknown,
+  result: ToolResult,
+  maxChars: number = DEFAULT_RESULT_CHARS,
+): GenericResultView | undefined {
+  if (!KNOWN_TOOLS.has(toolName)) return undefined;
+  const parsed = isRecord(args) ? args : {};
+  const base = describeCall(toolName, parsed);
+  const safeResult: Partial<ToolResult> = result !== null && typeof result === 'object' ? result : {};
+  const isError = safeResult.isError === true;
+  const title = clipTitle(isError ? `${base.title} — failed` : base.title);
+  const blocks = Array.isArray(safeResult.content) ? safeResult.content : [];
+  const parts: string[] = [];
+  for (const block of blocks) {
+    if (isRecord(block) && block.type === 'text' && typeof block.text === 'string') {
+      parts.push(block.text);
+    }
+  }
+  const budget =
+    typeof maxChars === 'number' && Number.isFinite(maxChars) && maxChars >= 1
+      ? Math.floor(maxChars)
+      : DEFAULT_RESULT_CHARS;
+  const combined = parts.join('\n');
+  if (combined.length === 0) {
+    return { card: 'generic', title };
+  }
+  return {
+    card: 'generic',
+    title,
+    content: [{ type: 'text', text: clipText(combined, budget) }],
+  };
+}
+
+/** Bind a tool name and render budget into defineTool-compatible presenters. */
+export function presentersFor(toolName: string, maxChars: number): {
+  presentCall: (args: unknown) => GenericCallView | undefined;
+  presentResult: (args: unknown, result: ToolResult) => GenericResultView | undefined;
+} {
+  return {
+    presentCall: (args) => presentCall(toolName, args),
+    presentResult: (args, result) => presentResult(toolName, args, result, maxChars),
+  };
+}

@@ -29,6 +29,7 @@ import type {
   LaunchAgentResult,
   SendMessageResult,
 } from './agent-mappers.js';
+import { presentersFor } from '../presentation.js';
 
 const DELIVERY_MODES = ['queued', 'steering'] as const;
 
@@ -40,6 +41,7 @@ export function registerAgentLifecycleTools(
 ): () => void {
   const launchAgentTool = defineTool({
     name: 'omnara_launch_agent',
+    ...presentersFor('omnara_launch_agent', config.maxRenderTextChars),
     description:
       'Launch a new Omnara agent from an agent profile, optionally with a name and initial message. Returns the stable agent ID and whether an earlier request was replayed.',
     parameters: {
@@ -147,6 +149,7 @@ export function registerAgentLifecycleTools(
 
   const sendMessageTool = defineTool({
     name: 'omnara_send_message',
+    ...presentersFor('omnara_send_message', config.maxRenderTextChars),
     description:
       'Send a text message to an Omnara agent and return the stable input ID, delivery state, and whether the request was replayed.',
     parameters: {
@@ -253,6 +256,7 @@ export function registerAgentLifecycleTools(
 
   const cancelAgentTool = defineTool({
     name: 'omnara_cancel_agent',
+    ...presentersFor('omnara_cancel_agent', config.maxRenderTextChars),
     description:
       'Request cancellation of an Omnara agent, or cancel one queued backlog input when an input ID is supplied. Returns what the server reported as affected.',
     parameters: {
@@ -375,6 +379,7 @@ export function registerAgentLifecycleTools(
 
   const archiveAgentTool = defineTool({
     name: 'omnara_archive_agent',
+    ...presentersFor('omnara_archive_agent', config.maxRenderTextChars),
     description:
       'Archive an Omnara agent so it no longer appears in default listings. Returns the archived agent state.',
     parameters: {

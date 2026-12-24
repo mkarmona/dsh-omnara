@@ -22,6 +22,7 @@ import {
   requireId,
   timelineEventSchema,
 } from './timeline.js';
+import { presentersFor } from '../presentation.js';
 
 const WATCH_ACTIONS = ['start', 'status', 'stop'] as const;
 const WATCH_STATUSES = [
@@ -227,6 +228,7 @@ export function registerWatchAgentTool(
 ): () => void {
   const watchAgentTool = defineTool({
     name: 'omnara_watch_agent',
+    ...presentersFor('omnara_watch_agent', config.maxRenderTextChars),
     description:
       'Start, inspect, or stop a host-side live event watch for one agent. A watch delivers saved events and tool-call or interaction updates to omnara_wait_for_update and is bounded by the configured active-stream and idle limits.',
     parameters: {
@@ -359,6 +361,7 @@ export function registerWaitForUpdateTool(
 
   const waitForUpdateTool = defineTool({
     name: 'omnara_wait_for_update',
+    ...presentersFor('omnara_wait_for_update', config.maxRenderTextChars),
     description:
       'Wait briefly for the next update on a watched agent: a new saved event, a tool-call or interaction update, or a reconnect that needs an authoritative refresh. Settles on timeout or cancellation and never stops the shared watch.',
     parameters: {

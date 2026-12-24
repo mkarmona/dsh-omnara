@@ -33,6 +33,7 @@ import type {
   AgentUsageSummary,
   GetAgentResult,
 } from './agent-mappers.js';
+import { presentersFor } from '../presentation.js';
 
 const ACTIVITY_STATES = ['running', 'idle', 'waiting_on_interaction', 'archived'] as const;
 
@@ -53,6 +54,7 @@ export function registerAgentReadTools(
 ): () => void {
   const listAgentsTool = defineTool({
     name: 'omnara_list_agents',
+    ...presentersFor('omnara_list_agents', config.maxRenderTextChars),
     description:
       'List Omnara agents in a project, or the direct subagents of one agent, with lifecycle and activity summaries. Returns a page of agents and the cursor for the following page.',
     parameters: {
@@ -219,6 +221,7 @@ export function registerAgentReadTools(
 
   const getAgentTool = defineTool({
     name: 'omnara_get_agent',
+    ...presentersFor('omnara_get_agent', config.maxRenderTextChars),
     description:
       'Read one Omnara agent by ID with its lifecycle state, activity, pending interactions, and machine count. Optionally includes bounded model usage totals.',
     parameters: {

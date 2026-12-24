@@ -1,0 +1,687 @@
+import type { Context } from '@deepseek-ai/cordis';
+import { defineTool } from '@deepseek-ai/dsh-tools';
+import { sdk as omnaraSdk } from '@omnara/sdk';
+import type { Config } from '../config.js';
+import type { OmnaraService } from '../service.js';
+import { redactSecrets } from '../redact.js';
+import { jsonByteLength, truncateToBytes } from '../event-projection.js';
+import { presentersFor } from '../presentation.js';
+import {
+  MUTATION_TIMEOUT_MS,
+  OmnaraInvalidArgumentError,
+  READ_TIMEOUT_MS,
+  assertNotAborted,
+  explicitId,
+  moreResultsLine,
+  nextCursorOf,
+  normalizeToolError,
+  nullableStringSchema,
+  paginationQuery,
+  parseCursor,
+  parsePageLimit,
+  redactDeep,
+  renderTextBlock,
+  resolveScope,
+  validateScopeArgs,
+} from '../tool-helpers.js';
+import type { RenderBlock } from '../tool-helpers.js';
+
+const INTERACTION_ACTIONS = ['list', 'resolve'] as const;
+const INTERACTION_STATES = ['open', 'resolved', 'canceled'] as const;
+const INTERACTION_KINDS = ['permission', 'question'] as const;
+const MAX_FORM_CONTEXT_ITEMS = 20;
+const MAX_FORM_QUESTIONS = 20;
+const MAX_FORM_OPTIONS = 20;
+
+type InteractionState = (typeof INTERACTION_STATES)[number];
+type InteractionKind = (typeof INTERACTION_KINDS)[number];
+
+interface InteractionAnswerSummary {
+  optionIndices: number[];
+  text?: string;
+}
+
+interface InteractionQuestionSummary {
+  prompt: string;
+  multiple?: boolean;
+  options: Array<{ label: string; allowsText?: boolean }>;
+}
+
+interface InteractionFormSummary {
+  title: string;
+  context?: Array<{ label: string; value: string }>;
+  questions: InteractionQuestionSummary[];
+}
+
+interface InteractionSummary {
+  id: string;
+  orgId: string;
+  projectId: string;
+  agentId: string;
+  toolCallId: string;
+  toolName?: string;
+  agentName?: string;
+  subagentKey?: string;
+  interactionKind: InteractionKind;
+  state: InteractionState;
+  request: InteractionFormSummary;
+  resolution?: { answers: InteractionAnswerSummary[] };
+  resolvedByInputId?: string;
+  resolvedByActorId?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+interface InteractionListResult {
+  action: 'list';
+  source: 'agent' | 'project';
+  orgId: string;
+  projectId: string;
+  agentId?: string;
+  includeSubagents?: boolean;
+  interactions: InteractionSummary[];
+  nextCursor: string | null;
+  truncated: boolean;
+}
+
+interface InteractionResolveResult {
+  action: 'resolve';
+  orgId: string;
+  projectId: string;
+  agentId: string;
+  interactionId: string;
+  interaction: InteractionSummary;
+  truncated: boolean;
+}
+
+type InteractionResult = InteractionListResult | InteractionResolveResult;
+
+function invalid(message: string): OmnaraInvalidArgumentError {
+  return new OmnaraInvalidArgumentError(message);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function boundText(value: string, maxBytes: number): string {
+  return truncateToBytes(redactSecrets(value), maxBytes).text;
+}
+
+function mapState(value: unknown): InteractionState {
+  if (value === 'resolved' || value === 'canceled' || value === 'open') return value;
+  return 'open';
+}
+
+function mapKind(value: unknown): InteractionKind {
+  return value === 'question' ? 'question' : 'permission';
+}
+
+function mapAnswer(raw: unknown, maxBytes: number): InteractionAnswerSummary | undefined {
+  if (!isRecord(raw) || !Array.isArray(raw.option_indices)) return undefined;
+  const optionIndices = raw.option_indices.filter(
+    (entry): entry is number =>
+      typeof entry === 'number' && Number.isInteger(entry) && entry >= 0 && Number.isSafeInteger(entry),
+  );
+  const text = asString(raw.text);
+  return {
+    optionIndices,
+    ...(text !== undefined ? { text: boundText(text, maxBytes) } : {}),
+  };
+}
+
+function mapForm(raw: unknown, maxBytes: number): InteractionFormSummary {
+  const form = isRecord(raw) ? raw : {};
+  const rawContext = Array.isArray(form.context) ? form.context : [];
+  const context = rawContext
+    .slice(0, MAX_FORM_CONTEXT_ITEMS)
+    .flatMap((item) => {
+      if (!isRecord(item)) return [];
+      const label = asString(item.label);
+      const value = asString(item.value);
+      if (label === undefined || value === undefined) return [];
+      return [{ label: boundText(label, maxBytes), value: boundText(value, maxBytes) }];
+    });
+  const rawQuestions = Array.isArray(form.questions) ? form.questions : [];
+  const questions = rawQuestions.slice(0, MAX_FORM_QUESTIONS).map((item) => {
+    const question = isRecord(item) ? item : {};
+    const rawOptions = Array.isArray(question.options) ? question.options : [];
+    const options = rawOptions.slice(0, MAX_FORM_OPTIONS).flatMap((option) => {
+      if (!isRecord(option)) return [];
+      const label = asString(option.label);
+      if (label === undefined) return [];
+      return [
+        {
+          label: boundText(label, maxBytes),
+          ...(typeof option.allows_text === 'boolean' ? { allowsText: option.allows_text } : {}),
+        },
+      ];
+    });
+    return {
+      prompt: boundText(asString(question.prompt) ?? '', maxBytes),
+      ...(typeof question.multiple === 'boolean' ? { multiple: question.multiple } : {}),
+      options,
+    };
+  });
+  return {
+    title: boundText(asString(form.title) ?? '', maxBytes),
+    ...(context.length > 0 ? { context } : {}),
+    questions,
+  };
+}
+
+function mapResolution(
+  raw: unknown,
+  maxBytes: number,
+): { answers: InteractionAnswerSummary[] } | undefined {
+  if (!isRecord(raw) || !Array.isArray(raw.answers)) return undefined;
+  return {
+    answers: raw.answers
+      .map((item) => mapAnswer(item, maxBytes))
+      .filter((item): item is InteractionAnswerSummary => item !== undefined),
+  };
+}
+
+function mapInteraction(raw: unknown, maxBytes: number): InteractionSummary {
+  const source = isRecord(raw) ? raw : {};
+  const toolName = asString(source.tool_name);
+  const agentName = asString(source.agent_name);
+  const subagentKey = asString(source.subagent_key);
+  const resolvedByInputId = asString(source.resolved_by_input_id);
+  const resolvedByActorId = asString(source.resolved_by_actor_id);
+  const resolvedAt = asString(source.resolved_at);
+  const resolution = mapResolution(source.resolution, maxBytes);
+  return {
+    id: boundText(asString(source.id) ?? '', maxBytes),
+    orgId: boundText(asString(source.org_id) ?? '', maxBytes),
+    projectId: boundText(asString(source.project_id) ?? '', maxBytes),
+    agentId: boundText(asString(source.agent_id) ?? '', maxBytes),
+    toolCallId: boundText(asString(source.tool_call_id) ?? '', maxBytes),
+    ...(toolName !== undefined ? { toolName: boundText(toolName, maxBytes) } : {}),
+    ...(agentName !== undefined ? { agentName: boundText(agentName, maxBytes) } : {}),
+    ...(subagentKey !== undefined ? { subagentKey: boundText(subagentKey, maxBytes) } : {}),
+    interactionKind: mapKind(source.interaction_kind),
+    state: mapState(source.state),
+    request: mapForm(source.request, maxBytes),
+    ...(resolution !== undefined ? { resolution } : {}),
+    ...(resolvedByInputId !== undefined
+      ? { resolvedByInputId: boundText(resolvedByInputId, maxBytes) }
+      : {}),
+    ...(resolvedByActorId !== undefined
+      ? { resolvedByActorId: boundText(resolvedByActorId, maxBytes) }
+      : {}),
+    createdAt: boundText(asString(source.created_at) ?? '', maxBytes),
+    ...(resolvedAt !== undefined ? { resolvedAt: boundText(resolvedAt, maxBytes) } : {}),
+  };
+}
+
+function capListResult(result: InteractionListResult, maxBytes: number): InteractionListResult {
+  if (jsonByteLength(result) <= maxBytes) return result;
+  let kept = [...result.interactions];
+  const build = (items: InteractionSummary[]): InteractionListResult => ({
+    ...result,
+    interactions: items,
+    nextCursor: null,
+    truncated: true,
+  });
+  while (kept.length > 0 && jsonByteLength(build(kept)) > maxBytes) {
+    kept = kept.slice(0, -1);
+  }
+  return build(kept);
+}
+
+function capResolveResult(result: InteractionResolveResult, maxBytes: number): InteractionResolveResult {
+  if (jsonByteLength(result) <= maxBytes) return result;
+  const bareInteraction: InteractionSummary = {
+    ...result.interaction,
+    request: { title: result.interaction.request.title, questions: [] },
+  };
+  return {
+    ...result,
+    interaction: bareInteraction,
+    truncated: true,
+  };
+}
+
+function answerSchema() {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      optionIndices: { type: 'array', items: { type: 'integer' }, required: true },
+      text: { type: 'string' },
+    },
+  } as const;
+}
+
+function interactionSummarySchema() {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      id: { type: 'string', required: true },
+      orgId: { type: 'string', required: true },
+      projectId: { type: 'string', required: true },
+      agentId: { type: 'string', required: true },
+      toolCallId: { type: 'string', required: true },
+      toolName: { type: 'string' },
+      agentName: { type: 'string' },
+      subagentKey: { type: 'string' },
+      interactionKind: { type: 'string', enum: [...INTERACTION_KINDS], required: true },
+      state: { type: 'string', enum: [...INTERACTION_STATES], required: true },
+      request: {
+        type: 'object',
+        additionalProperties: false,
+        required: true,
+        properties: {
+          title: { type: 'string', required: true },
+          context: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                label: { type: 'string', required: true },
+                value: { type: 'string', required: true },
+              },
+            },
+          },
+          questions: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                prompt: { type: 'string', required: true },
+                multiple: { type: 'boolean' },
+                options: {
+                  type: 'array',
+                  required: true,
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      label: { type: 'string', required: true },
+                      allowsText: { type: 'boolean' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      resolution: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          answers: { type: 'array', required: true, items: answerSchema() },
+        },
+      },
+      resolvedByInputId: { type: 'string' },
+      resolvedByActorId: { type: 'string' },
+      createdAt: { type: 'string', required: true },
+      resolvedAt: { type: 'string' },
+    },
+  } as const;
+}
+
+function renderList(value: InteractionListResult, maxChars: number): RenderBlock[] {
+  const lines = [
+    `Omnara ${value.source} interactions in project ${value.projectId}${value.agentId ? ` for agent ${value.agentId}${value.includeSubagents ? ' (including subagents)' : ''}` : ''} (${value.interactions.length}):`,
+  ];
+  if (value.interactions.length === 0) lines.push('No interactions found.');
+  for (const interaction of value.interactions) {
+    const title =
+      interaction.request.title.length > 0
+        ? ` — ${interaction.request.title}`
+        : '';
+    lines.push(
+      `- [${interaction.state}] ${interaction.interactionKind} ${interaction.id} for ${interaction.agentId}${title}`,
+    );
+  }
+  if (value.truncated) {
+    lines.push('Output truncated by maxResponseBytes; narrow the request with limit or filters.');
+  }
+  if (value.nextCursor !== null) {
+    lines.push(moreResultsLine('omnara_interactions', value.nextCursor));
+  }
+  return renderTextBlock(lines.join('\n'), maxChars);
+}
+
+function renderResolve(value: InteractionResolveResult, maxChars: number): RenderBlock[] {
+  const interaction = value.interaction;
+  const lines = [
+    `Resolved Omnara interaction ${value.interactionId} (${interaction.state}) for agent ${value.agentId}.`,
+    `Form: ${interaction.request.title || interaction.interactionKind}`,
+  ];
+  if (interaction.resolution !== undefined) {
+    lines.push(`Answers recorded: ${interaction.resolution.answers.length}.`);
+  }
+  if (value.truncated) lines.push('Output truncated by maxResponseBytes.');
+  return renderTextBlock(lines.join('\n'), maxChars);
+}
+
+function parseAction(args: { action?: unknown }): 'list' | 'resolve' {
+  if (args.action === 'list' || args.action === 'resolve') return args.action;
+  throw invalid('action must be "list" or "resolve".');
+}
+
+function parseStateFilter(value: unknown): InteractionState | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'string' && (INTERACTION_STATES as readonly string[]).includes(value)) {
+    return value as InteractionState;
+  }
+  throw invalid('state must be open, resolved, or canceled.');
+}
+
+function parseKindFilter(value: unknown): InteractionKind | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'string' && (INTERACTION_KINDS as readonly string[]).includes(value)) {
+    return value as InteractionKind;
+  }
+  throw invalid('interactionKind must be permission or question.');
+}
+
+interface WireAnswer {
+  option_indices: number[];
+  text?: string;
+}
+
+function parseAnswers(value: unknown): WireAnswer[] {
+  if (!Array.isArray(value)) {
+    throw invalid('answers must be an array of answer objects for resolve.');
+  }
+  return value.map((item, index) => {
+    if (!isRecord(item)) {
+      throw invalid(`answers[${index}] must be an object with optionIndices.`);
+    }
+    const indices = item.optionIndices;
+    if (!Array.isArray(indices)) {
+      throw invalid(`answers[${index}].optionIndices must be an array of non-negative integers.`);
+    }
+    const optionIndices = indices.map((entry, optionIndex) => {
+      if (
+        typeof entry !== 'number' ||
+        !Number.isInteger(entry) ||
+        entry < 0 ||
+        !Number.isSafeInteger(entry)
+      ) {
+        throw invalid(
+          `answers[${index}].optionIndices[${optionIndex}] must be a non-negative integer.`,
+        );
+      }
+      return entry;
+    });
+    const text = item.text;
+    if (text !== undefined) {
+      if (typeof text !== 'string' || text.length === 0) {
+        throw invalid(`answers[${index}].text must be a non-empty string when provided.`);
+      }
+    }
+    return {
+      option_indices: optionIndices,
+      ...(typeof text === 'string' ? { text } : {}),
+    };
+  });
+}
+
+/** Register the Batch 4 interactions tool and return its disposer. */
+export function registerInteractionTools(
+  ctx: Context,
+  config: Config,
+  service: OmnaraService,
+): () => void {
+  const interactionsTool = defineTool({
+    name: 'omnara_interactions',
+    description:
+      'List Omnara interactions for a project or for one agent including its subagents, or resolve an open interaction with answers matched to its form. Listing is read-only; resolving changes agent state and asks for approval in ask-mutating mode.',
+    parameters: {
+      action: {
+        type: 'string',
+        required: true,
+        enum: INTERACTION_ACTIONS,
+        description:
+          'list reads interactions without changing them; resolve answers an open interaction. list may target one agent (including its subagents) or the project; resolve needs agentId and interactionId.',
+      },
+      orgId: {
+        type: 'string',
+        description:
+          'Organization ID (org_...). Overrides defaultOrgId; when omitted, the configured defaultOrgId is used, or the only organization visible to the credential.',
+      },
+      projectId: {
+        type: 'string',
+        description:
+          'Project ID (proj_...). Overrides defaultProjectId; when omitted, defaultProjectId is used. Use omnara_list_projects to find one.',
+      },
+      agentId: {
+        type: 'string',
+        description:
+          'Agent ID (agt_...). For list, restricts to that agent and its subagents; for resolve, the agent that owns the interaction (use the subagent id for subagent interactions).',
+      },
+      interactionId: {
+        type: 'string',
+        description: 'Interaction ID (int_...) to resolve. resolve only.',
+      },
+      state: {
+        type: 'string',
+        enum: INTERACTION_STATES,
+        description: 'Filter by state (open, resolved, or canceled). Agent lists only.',
+      },
+      interactionKind: {
+        type: 'string',
+        enum: INTERACTION_KINDS,
+        description: 'Filter by kind (permission or question). Project-wide lists only.',
+      },
+      agentProfileId: {
+        type: 'string',
+        description:
+          'Return only interactions from agents launched from this agent profile. Project-wide lists only.',
+      },
+      answers: {
+        type: 'array',
+        description:
+          'Answers for resolve, one per form question in order. Each answer selects one or more zero-based optionIndices and optional text when the option allows it.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            optionIndices: { type: 'array', items: { type: 'integer' }, required: true },
+            text: { type: 'string' },
+          },
+        },
+      },
+      cursor: {
+        type: 'string',
+        description: "Opaque cursor from a previous response's nextCursor. Omit for the first page.",
+      },
+      limit: {
+        type: 'integer',
+        description: 'Page size from 1 to 100 (default 50).',
+      },
+    },
+    timeoutMs: MUTATION_TIMEOUT_MS,
+    isConcurrencySafe: (args) =>
+      isRecord(args) && args.action === 'list',
+    ...presentersFor('omnara_interactions', config.maxRenderTextChars),
+    output: {
+      schema: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              action: { type: 'string', const: 'list', required: true },
+              source: { type: 'string', enum: ['agent', 'project'], required: true },
+              orgId: { type: 'string', required: true },
+              projectId: { type: 'string', required: true },
+              agentId: { type: 'string' },
+              includeSubagents: { type: 'boolean' },
+              interactions: {
+                type: 'array',
+                required: true,
+                items: interactionSummarySchema(),
+              },
+              nextCursor: { ...nullableStringSchema(), required: true },
+              truncated: { type: 'boolean', required: true },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              action: { type: 'string', const: 'resolve', required: true },
+              orgId: { type: 'string', required: true },
+              projectId: { type: 'string', required: true },
+              agentId: { type: 'string', required: true },
+              interactionId: { type: 'string', required: true },
+              interaction: interactionSummarySchema(),
+              truncated: { type: 'boolean', required: true },
+            },
+          },
+        ],
+      },
+      render(_args, value) {
+        const result = value as InteractionResult;
+        return result.action === 'resolve'
+          ? renderResolve(result, config.maxRenderTextChars)
+          : renderList(result, config.maxRenderTextChars);
+      },
+    },
+    async execute(args, exec) {
+      try {
+        assertNotAborted(exec.signal);
+        const action = parseAction(args);
+        validateScopeArgs({ orgId: args.orgId, projectId: args.projectId });
+        const agentId = explicitId(args.agentId, 'agentId');
+        const interactionId = explicitId(args.interactionId, 'interactionId');
+        const cursor = parseCursor(args.cursor);
+        const limit = parsePageLimit(args.limit);
+        const signalOption = exec.signal !== undefined ? { signal: exec.signal } : {};
+
+        if (action === 'resolve') {
+          if (agentId === undefined) throw invalid('agentId is required for resolve.');
+          if (interactionId === undefined) throw invalid('interactionId is required for resolve.');
+          if (args.state !== undefined) throw invalid('state is only supported for list.');
+          if (args.interactionKind !== undefined) {
+            throw invalid('interactionKind is only supported for list.');
+          }
+          if (args.agentProfileId !== undefined) {
+            throw invalid('agentProfileId is only supported for project-wide lists.');
+          }
+          if (cursor !== undefined) throw invalid('cursor is only supported for list.');
+          if (limit !== undefined) throw invalid('limit is only supported for list.');
+          const answers = parseAnswers(args.answers);
+          const client = await service.resolveClient(ctx);
+          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+          const response = await omnaraSdk.resolveAgentInteraction({
+            client,
+            path: {
+              orgID: orgId,
+              projectID: projectId,
+              agentID: agentId,
+              interactionID: interactionId,
+            },
+            body: { answers },
+            ...signalOption,
+          });
+          const result: InteractionResolveResult = {
+            action: 'resolve',
+            orgId: redactSecrets(orgId),
+            projectId: redactSecrets(projectId),
+            agentId: redactSecrets(agentId),
+            interactionId: redactSecrets(interactionId),
+            interaction: mapInteraction(response.data, config.maxEventTextBytes),
+            truncated: false,
+          };
+          return redactDeep(capResolveResult(result, config.maxResponseBytes));
+        }
+
+        const state = parseStateFilter(args.state);
+        const interactionKind = parseKindFilter(args.interactionKind);
+        const agentProfileId = explicitId(args.agentProfileId, 'agentProfileId');
+
+        if (agentId !== undefined) {
+          if (interactionKind !== undefined) {
+            throw invalid('interactionKind is only supported for project-wide interaction lists.');
+          }
+          if (agentProfileId !== undefined) {
+            throw invalid('agentProfileId is only supported for project-wide interaction lists.');
+          }
+          if (interactionId !== undefined) throw invalid('interactionId is only supported for resolve.');
+          const client = await service.resolveClient(ctx);
+          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+          const response = await omnaraSdk.listAgentInteractions({
+            client,
+            path: { orgID: orgId, projectID: projectId, agentID: agentId },
+            query: {
+              include_subagents: true,
+              ...(state !== undefined ? { state } : {}),
+              ...paginationQuery(cursor, limit),
+            },
+            ...signalOption,
+          });
+          const result: InteractionListResult = {
+            action: 'list',
+            source: 'agent',
+            orgId: redactSecrets(orgId),
+            projectId: redactSecrets(projectId),
+            agentId: redactSecrets(agentId),
+            includeSubagents: true,
+            interactions: (response.data.data ?? []).map((item) =>
+              mapInteraction(item, config.maxEventTextBytes),
+            ),
+            nextCursor: nextCursorOf(response.data.next_cursor),
+            truncated: false,
+          };
+          return redactDeep(capListResult(result, config.maxResponseBytes));
+        }
+
+        if (state !== undefined) {
+          throw invalid('state is only supported when listing interactions for one agent.');
+        }
+        if (interactionId !== undefined) throw invalid('interactionId is only supported for resolve.');
+        const client = await service.resolveClient(ctx);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const response = await omnaraSdk.listProjectInteractions({
+          client,
+          path: { orgID: orgId, projectID: projectId },
+          query: {
+            ...(interactionKind !== undefined ? { interaction_kind: interactionKind } : {}),
+            ...(agentProfileId !== undefined ? { agent_profile_id: agentProfileId } : {}),
+            ...paginationQuery(cursor, limit),
+          },
+          ...signalOption,
+        });
+        const result: InteractionListResult = {
+          action: 'list',
+          source: 'project',
+          orgId: redactSecrets(orgId),
+          projectId: redactSecrets(projectId),
+          interactions: (response.data.data ?? []).map((item) =>
+            mapInteraction(item, config.maxEventTextBytes),
+          ),
+          nextCursor: nextCursorOf(response.data.next_cursor),
+          truncated: false,
+        };
+        return redactDeep(capListResult(result, config.maxResponseBytes));
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') throw error;
+        if (isRecord(args) && args.action === 'resolve') {
+          throw normalizeToolError(
+            error,
+            'The interaction may already be resolved or canceled; refresh it with omnara_interactions (action: "list") before retrying.',
+          );
+        }
+        throw normalizeToolError(error);
+      }
+    },
+  });
+
+  return ctx.tools.register(interactionsTool);
+}

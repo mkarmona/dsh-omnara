@@ -40,6 +40,7 @@ const READ_ONLY_NAMES: Array<[string, Record<string, unknown>]> = [
   ['omnara_interactions', { action: 'list' }],
   ['omnara_artifact', { action: 'get' }],
   ['omnara_artifact', { action: 'read' }],
+  ['omnara_artifact', { action: 'list_from_timeline' }],
 ];
 
 const MUTATING_NAMES: Array<[string, Record<string, unknown>]> = [
@@ -103,6 +104,37 @@ describe('classifyPermission', () => {
     expect(classifyPermission('omnara_watch_agent', { action: 'status' }, 'ask-mutating')).toBe('allow');
     expect(classifyPermission('omnara_watch_agent', { action: 'start' }, 'ask-mutating')).toBe('ask');
     expect(classifyPermission('omnara_watch_agent', { action: 'stop' }, 'ask-mutating')).toBe('ask');
+  });
+
+  it('classifies Batch 4 interactions and artifact actions across all three modes, failing closed on non-string actions', () => {
+    const matrix: Array<[unknown, 'allow' | 'ask', 'allow' | 'ask', 'allow']> = [
+      [{ action: 'list' }, 'allow', 'ask', 'allow'],
+      [{ action: 'resolve' }, 'ask', 'ask', 'allow'],
+      [{ action: 'delete' }, 'ask', 'ask', 'allow'],
+      [{ action: 42 }, 'ask', 'ask', 'allow'],
+      [{ action: null }, 'ask', 'ask', 'allow'],
+      [{}, 'ask', 'ask', 'allow'],
+    ];
+    for (const [args, askMutating, askAll, allowAll] of matrix) {
+      expect(classifyPermission('omnara_interactions', args, 'ask-mutating')).toBe(askMutating);
+      expect(classifyPermission('omnara_interactions', args, 'ask-all')).toBe(askAll);
+      expect(classifyPermission('omnara_interactions', args, 'allow-all')).toBe(allowAll);
+    }
+
+    const artifactMatrix: Array<[unknown, 'allow' | 'ask', 'allow' | 'ask', 'allow']> = [
+      [{ action: 'get' }, 'allow', 'ask', 'allow'],
+      [{ action: 'read' }, 'allow', 'ask', 'allow'],
+      [{ action: 'list_from_timeline' }, 'allow', 'ask', 'allow'],
+      [{ action: 'delete' }, 'ask', 'ask', 'allow'],
+      [{ action: 42 }, 'ask', 'ask', 'allow'],
+      [{ action: ['get'] }, 'ask', 'ask', 'allow'],
+      [{}, 'ask', 'ask', 'allow'],
+    ];
+    for (const [args, askMutating, askAll, allowAll] of artifactMatrix) {
+      expect(classifyPermission('omnara_artifact', args, 'ask-mutating')).toBe(askMutating);
+      expect(classifyPermission('omnara_artifact', args, 'ask-all')).toBe(askAll);
+      expect(classifyPermission('omnara_artifact', args, 'allow-all')).toBe(allowAll);
+    }
   });
 
   it('does not classify non-omnara tools as Omnara mutations', () => {
