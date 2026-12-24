@@ -42,11 +42,25 @@ export function classifyPermission(
       ? 'allow'
       : 'ask';
   }
+  if (toolName === 'omnara_memory_stores') {
+    const action = actionOf(args);
+    return action === 'list' || action === 'list_org' || action === 'get' ? 'allow' : 'ask';
+  }
+  if (toolName === 'omnara_memory_files') {
+    const action = actionOf(args);
+    return action === 'list' || action === 'read' ? 'allow' : 'ask';
+  }
   if (toolName === 'omnara_watch_agent') {
     return actionOf(args) === 'status' ? 'allow' : 'ask';
   }
   if (READ_ONLY_TOOLS.has(toolName)) return 'allow';
   return 'ask';
+}
+
+/** True when a memory delete action needs an explicit destructive warning. */
+export function isDestructiveMemoryAction(toolName: string, args: unknown): boolean {
+  if (toolName !== 'omnara_memory_stores' && toolName !== 'omnara_memory_files') return false;
+  return actionOf(args) === 'delete';
 }
 
 /**
@@ -64,10 +78,17 @@ export function registerPermissionGate(
     if (exec.signal.aborted) return { kind: 'cancel' };
     const decision = classifyPermission(exec.name, exec.arguments, config.permissionMode);
     if (decision === 'allow') return next();
+    const destructive = isDestructiveMemoryAction(exec.name, exec.arguments);
     return {
       kind: 'ask',
-      reason: `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode.`,
-      displayReason: { en: `Allow Omnara to run ${exec.name}?` },
+      reason: destructive
+        ? `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode. Destructive action: this permanently deletes Omnara data.`
+        : `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode.`,
+      displayReason: {
+        en: destructive
+          ? `Allow Omnara to permanently delete data with ${exec.name}?`
+          : `Allow Omnara to run ${exec.name}?`,
+      },
     };
   });
   return () => {

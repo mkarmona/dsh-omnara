@@ -24,6 +24,8 @@ const TOOL_NAMES = [
   'omnara_login_poll',
   'omnara_login_start',
   'omnara_logout',
+  'omnara_memory_files',
+  'omnara_memory_stores',
   'omnara_read_timeline',
   'omnara_send_message',
   'omnara_wait_for_update',
@@ -33,6 +35,8 @@ const TOOL_NAMES = [
 const AGT_A = 'agt_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const ART_A = 'art_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const INT_A = 'int_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const MST_A = 'mst_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const DIGEST_A = `sha256:${'a'.repeat(64)}`;
 
 const VALID_ARGS: Record<string, Record<string, unknown>> = {
   omnara_auth_status: {},
@@ -52,6 +56,8 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   omnara_wait_for_update: { agentId: AGT_A },
   omnara_interactions: { action: 'list' },
   omnara_artifact: { action: 'get', agentId: AGT_A, artifactId: ART_A },
+  omnara_memory_stores: { action: 'list' },
+  omnara_memory_files: { action: 'read', memoryStoreId: MST_A, path: 'notes.txt' },
 };
 
 function resultText(view: GenericResultView | undefined): string {
@@ -191,6 +197,52 @@ describe('presentation presentCall', () => {
     })!;
     expect(resolveTitle.title).toContain(INT_A);
     expect(resolveTitle.title).toMatch(/resolve/i);
+
+    const storeListTitle = presentCall('omnara_memory_stores', { action: 'list' })!;
+    expect(storeListTitle.title).toMatch(/memory stores/i);
+    expect(storeListTitle.kind).toBe('search');
+
+    const storeDeleteTitle = presentCall('omnara_memory_stores', {
+      action: 'delete',
+      memoryStoreId: MST_A,
+    })!;
+    expect(storeDeleteTitle.title).toContain(MST_A);
+    expect(storeDeleteTitle.title).toMatch(/destructive/i);
+    expect(storeDeleteTitle.kind).toBe('delete');
+    expect(JSON.stringify(storeDeleteTitle.content)).toMatch(/destructive|permanently deletes/i);
+
+    const fileReadTitle = presentCall('omnara_memory_files', {
+      action: 'read',
+      memoryStoreId: MST_A,
+      path: 'notes.txt',
+    })!;
+    expect(fileReadTitle.title).toMatch(/memory file/i);
+    expect(fileReadTitle.title).toContain('notes.txt');
+    expect(fileReadTitle.kind).toBe('read');
+
+    const fileDeleteTitle = presentCall('omnara_memory_files', {
+      action: 'delete',
+      memoryStoreId: MST_A,
+      path: 'notes.txt',
+      expectedDigest: DIGEST_A,
+    })!;
+    expect(fileDeleteTitle.title).toMatch(/destructive/i);
+    expect(fileDeleteTitle.kind).toBe('delete');
+    expect(JSON.stringify(fileDeleteTitle.content)).toMatch(/destructive|permanently deletes/i);
+
+    const fileWriteCall = presentCall('omnara_memory_files', {
+      action: 'write',
+      memoryStoreId: MST_A,
+      path: `notes-${PAT}.txt`,
+      content: `secret payload Bearer ${PAT}`,
+    })!;
+    expect(fileWriteCall.kind).toBe('edit');
+    const fileWriteRaw = JSON.stringify(fileWriteCall.rawInput);
+    expect(fileWriteRaw).toContain('[REDACTED]');
+    expect(fileWriteRaw).not.toContain(PAT);
+    expect(fileWriteRaw).not.toContain('secret payload');
+    expect((fileWriteCall.rawInput as Record<string, unknown> | undefined)?.content).toBeUndefined();
+    expect(JSON.stringify(fileWriteCall)).not.toContain(PAT);
 
     const watchTitle = presentCall('omnara_watch_agent', { action: 'start', agentId: AGT_A })!;
     expect(watchTitle.title).toMatch(/start/i);
@@ -430,10 +482,10 @@ describe('presentation purity and wiring', () => {
     }
   });
 
-  it('wires pure presenters into all 17 registered tools with each tool honoring maxRenderTextChars', () => {
+  it('wires pure presenters into all 19 registered tools with each tool honoring maxRenderTextChars', () => {
     const narrow = createApplyCapture();
     apply(narrow.ctx as never, Config({ maxRenderTextChars: 40 }));
-    expect(narrow.tools).toHaveLength(17);
+    expect(narrow.tools).toHaveLength(19);
     expect(narrow.tools.map((tool) => tool.name).sort()).toEqual([...TOOL_NAMES].sort());
 
     const wide = createApplyCapture();

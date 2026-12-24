@@ -41,6 +41,11 @@ const READ_ONLY_NAMES: Array<[string, Record<string, unknown>]> = [
   ['omnara_artifact', { action: 'get' }],
   ['omnara_artifact', { action: 'read' }],
   ['omnara_artifact', { action: 'list_from_timeline' }],
+  ['omnara_memory_stores', { action: 'list' }],
+  ['omnara_memory_stores', { action: 'list_org' }],
+  ['omnara_memory_stores', { action: 'get', memoryStoreId: 'mst_123' }],
+  ['omnara_memory_files', { action: 'list', memoryStoreId: 'mst_123' }],
+  ['omnara_memory_files', { action: 'read', memoryStoreId: 'mst_123', path: 'notes.txt' }],
 ];
 
 const MUTATING_NAMES: Array<[string, Record<string, unknown>]> = [
@@ -54,6 +59,14 @@ const MUTATING_NAMES: Array<[string, Record<string, unknown>]> = [
   ['omnara_interactions', { action: 'resolve' }],
   ['omnara_watch_agent', { action: 'start', agentId: 'agt_123' }],
   ['omnara_watch_agent', { action: 'stop', agentId: 'agt_123' }],
+  ['omnara_memory_stores', { action: 'create', name: 'notes' }],
+  ['omnara_memory_stores', { action: 'update', memoryStoreId: 'mst_123' }],
+  ['omnara_memory_stores', { action: 'delete', memoryStoreId: 'mst_123' }],
+  ['omnara_memory_files', { action: 'write', memoryStoreId: 'mst_123', path: 'notes.txt', content: 'x' }],
+  [
+    'omnara_memory_files',
+    { action: 'delete', memoryStoreId: 'mst_123', path: 'notes.txt', expectedDigest: 'sha256:abc' },
+  ],
 ];
 
 describe('classifyPermission', () => {
@@ -137,6 +150,42 @@ describe('classifyPermission', () => {
     }
   });
 
+  it('classifies Batch 4b memory store and file actions across all three modes, failing closed on unknown/non-string actions', () => {
+    const storeMatrix: Array<[unknown, 'allow' | 'ask', 'allow' | 'ask', 'allow']> = [
+      [{ action: 'list' }, 'allow', 'ask', 'allow'],
+      [{ action: 'list_org' }, 'allow', 'ask', 'allow'],
+      [{ action: 'get' }, 'allow', 'ask', 'allow'],
+      [{ action: 'create' }, 'ask', 'ask', 'allow'],
+      [{ action: 'update' }, 'ask', 'ask', 'allow'],
+      [{ action: 'delete' }, 'ask', 'ask', 'allow'],
+      [{ action: 'bogus' }, 'ask', 'ask', 'allow'],
+      [{ action: 42 }, 'ask', 'ask', 'allow'],
+      [{ action: null }, 'ask', 'ask', 'allow'],
+      [{}, 'ask', 'ask', 'allow'],
+    ];
+    for (const [args, askMutating, askAll, allowAll] of storeMatrix) {
+      expect(classifyPermission('omnara_memory_stores', args, 'ask-mutating')).toBe(askMutating);
+      expect(classifyPermission('omnara_memory_stores', args, 'ask-all')).toBe(askAll);
+      expect(classifyPermission('omnara_memory_stores', args, 'allow-all')).toBe(allowAll);
+    }
+
+    const fileMatrix: Array<[unknown, 'allow' | 'ask', 'allow' | 'ask', 'allow']> = [
+      [{ action: 'list' }, 'allow', 'ask', 'allow'],
+      [{ action: 'read' }, 'allow', 'ask', 'allow'],
+      [{ action: 'write' }, 'ask', 'ask', 'allow'],
+      [{ action: 'delete' }, 'ask', 'ask', 'allow'],
+      [{ action: 'bogus' }, 'ask', 'ask', 'allow'],
+      [{ action: 42 }, 'ask', 'ask', 'allow'],
+      [{ action: ['read'] }, 'ask', 'ask', 'allow'],
+      [{}, 'ask', 'ask', 'allow'],
+    ];
+    for (const [args, askMutating, askAll, allowAll] of fileMatrix) {
+      expect(classifyPermission('omnara_memory_files', args, 'ask-mutating')).toBe(askMutating);
+      expect(classifyPermission('omnara_memory_files', args, 'ask-all')).toBe(askAll);
+      expect(classifyPermission('omnara_memory_files', args, 'allow-all')).toBe(allowAll);
+    }
+  });
+
   it('does not classify non-omnara tools as Omnara mutations', () => {
     expect(classifyPermission('bash', { command: 'ls' }, 'ask-mutating')).toBe('allow');
     expect(classifyPermission('read_file', {}, 'ask-all')).toBe('allow');
@@ -207,6 +256,27 @@ describe('registerPermissionGate', () => {
     const result = await listener(exec('omnara_logout'), customNext);
     expect(customNext).toHaveBeenCalledTimes(1);
     expect(result).toEqual({ kind: 'allow' });
+  });
+
+  it('adds an explicit destructive warning for memory delete approvals without leaking arguments', async () => {
+    const { listener, next, exec } = setupGate('ask-mutating');
+    for (const [name, args] of [
+      ['omnara_memory_stores', { action: 'delete', memoryStoreId: 'mst_123' }],
+      ['omnara_memory_files', { action: 'delete', path: 'secret.txt', expectedDigest: 'sha256:abc' }],
+    ] as const) {
+      const result = await listener(
+        exec(name, { ...args, secretLookingArg: 'ShouldNotAppearInPrompt' }),
+        next,
+      );
+      expect(result.kind).toBe('ask');
+      if (result.kind === 'ask') {
+        expect(result.reason).toMatch(/destructive|permanently delete/i);
+        expect(result.reason).not.toContain('ShouldNotAppearInPrompt');
+        expect(result.displayReason?.en).toMatch(/destructive|permanently delete/i);
+        expect(result.displayReason?.en).not.toContain('ShouldNotAppearInPrompt');
+      }
+    }
+    expect(next).not.toHaveBeenCalled();
   });
 
   it('cancels promptly when the execution signal is already aborted', async () => {
