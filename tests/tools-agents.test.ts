@@ -127,6 +127,25 @@ function renderText(tool: ToolDefinition, args: unknown, value: unknown, maxChar
   return text;
 }
 
+async function expectAborted(promise: Promise<unknown>, label: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label}: timed out without abort rejection`)), 250);
+  });
+  let caught: unknown;
+  try {
+    try {
+      await Promise.race([promise, timeout]);
+    } catch (error) {
+      caught = error;
+    }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  expect(caught, label).toBeInstanceOf(Error);
+  expect((caught as Error).name, label).toBe('AbortError');
+}
+
 function pathAndQuery(request: Request): { pathname: string; query: URLSearchParams } {
   const url = new URL(request.url);
   return { pathname: url.pathname, query: url.searchParams };
@@ -1578,5 +1597,62 @@ describe('agent tools per-call credentials, abort, and echo redaction', () => {
       expect(text).toContain('[REDACTED]');
       expect(text).not.toContain(PAT);
     }
+  });
+});
+
+
+describe('agent tools in-flight abort and cursor boundaries', () => {
+  it('forwards exec.signal so in-flight requests abort with AbortError for every agent tool', async () => {
+    for (const [name, args] of Object.entries(VALID_ARGS)) {
+      const controller = new AbortController();
+      let markStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      const requests: Request[] = [];
+      const fetchImpl = vi.fn(async (input: FetchInput, init?: FetchInit) => {
+        const request = input instanceof Request ? input.clone() : new Request(input, init);
+        requests.push(request);
+        markStarted();
+        return await new Promise<Response>(() => {});
+      }) as unknown as typeof fetch;
+      const harness = createHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const pending = harness.byName.get(name)!.execute(args as never, execFor(controller.signal));
+      await started;
+      controller.abort();
+      await expectAborted(pending, name);
+      expect(requests, name).toHaveLength(1);
+      expect(requests[0]?.signal.aborted, name).toBe(true);
+    }
+  });
+
+  it('rejects empty or over-long cursors before any request and passes a 1024-character cursor through', async () => {
+    const maxCursor = 'c'.repeat(1024);
+    const { fetchImpl, spy, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents`);
+      expect(query.get('cursor')).toBe(maxCursor);
+      return jsonResponse({ data: [], next_cursor: null });
+    });
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_agents')!;
+    for (const cursor of ['', 'c'.repeat(1025)]) {
+      await expect(tool.execute({ cursor }, execFor())).rejects.toMatchObject({
+        name: 'OmnaraInvalidArgumentError',
+        code: 'omnara_invalid_argument',
+      });
+    }
+    expect(spy).not.toHaveBeenCalled();
+
+    const result = await tool.execute({ cursor: maxCursor }, execFor());
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
