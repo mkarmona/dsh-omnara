@@ -264,14 +264,17 @@ export class StreamHub {
       return { alreadyActive: true, status: this.statusFromState(existing) };
     }
     this.ensureCapacity(params.agentId);
-    const prior: RetainedState | undefined = existing ?? this.retained.get(params.agentId);
+    const existingSnapshot: RetainedState | undefined =
+      existing === undefined
+        ? undefined
+        : {
+            lastSavedSequence: existing.lastSavedSequence,
+            events: [...existing.events],
+            droppedBeforeSequence: existing.droppedBeforeSequence,
+            needsAuthoritativeRefresh: existing.needsAuthoritativeRefresh,
+          };
+    const prior = existingSnapshot ?? this.retained.get(params.agentId);
     if (existing !== undefined) {
-      this.storeRetained(params.agentId, {
-        lastSavedSequence: existing.lastSavedSequence,
-        events: [...existing.events],
-        droppedBeforeSequence: existing.droppedBeforeSequence,
-        needsAuthoritativeRefresh: existing.needsAuthoritativeRefresh,
-      });
       this.clearIdleTimer(existing);
       existing.abortController?.abort();
       existing.abortController = undefined;
@@ -319,6 +322,7 @@ export class StreamHub {
       state.abortController = undefined;
       this.clearIdleTimer(state);
       if (this.states.get(params.agentId) === state) this.states.delete(params.agentId);
+      if (prior !== undefined) this.storeRetained(params.agentId, prior);
       controller.abort();
       throw error;
     }

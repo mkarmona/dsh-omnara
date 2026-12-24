@@ -1110,4 +1110,46 @@ describe('StreamHub retained snapshots and wait budget', () => {
     expect(restartedA.status).toMatchObject({ lastSavedSequence: 0, bufferedEvents: 0 });
     hub.dispose();
   });
+
+  it('does not evict another agent snapshot when restarting an errored agent at capacity', async () => {
+    const { hub, fake } = createHub({ maxActiveStreams: 1 });
+    startAgent(hub, AGT_A);
+    fake.stream().push(inputEvent(1));
+    await flush();
+    fake
+      .stream()
+      .fail(new AgentEventStreamError({ kind: 'transport', message: 'stream failed' }));
+    await flush();
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'error',
+      lastSavedSequence: 1,
+    });
+
+    startAgent(hub, AGT_B);
+    fake.stream(1).push(inputEvent(5));
+    await flush();
+    hub.stopWatch(AGT_B);
+    startAgent(hub, AGT_X);
+    fake.stream(2).push(inputEvent(9));
+    await flush();
+    hub.stopWatch(AGT_X);
+    expect(hub.status(AGT_B)).toMatchObject({ lastSavedSequence: 5, bufferedEvents: 1 });
+    expect(hub.status(AGT_X)).toMatchObject({ lastSavedSequence: 9, bufferedEvents: 1 });
+
+    const restartedA = startAgent(hub, AGT_A);
+    expect(restartedA.status).toMatchObject({ lastSavedSequence: 1, bufferedEvents: 1 });
+    expect(hub.status(AGT_B)).toMatchObject({ lastSavedSequence: 5, bufferedEvents: 1 });
+    expect(hub.status(AGT_X)).toMatchObject({ lastSavedSequence: 9, bufferedEvents: 1 });
+
+    fake
+      .stream(3)
+      .fail(new AgentEventStreamError({ kind: 'transport', message: 'stream failed again' }));
+    await flush();
+    const restartedB = startAgent(hub, AGT_B);
+    expect(fake.stream(4).options.query).toEqual({ stream_deltas: true, after_sequence: 5 });
+    expect(fake.stream(4).options.headers).toEqual({ 'Last-Event-ID': 5 });
+    expect(restartedB.status).toMatchObject({ lastSavedSequence: 5, bufferedEvents: 1 });
+    hub.dispose();
+  });
 });
