@@ -191,8 +191,8 @@ describe('docs parity', () => {
     expect(readme).toContain('## First-turn prompt token estimate (19 tools)');
     expect(readme).toMatch(/projectToolSchema/);
     expect(readme).toMatch(/chars\s*\/\s*4/);
-    expect(readme).toMatch(/4,939/);
-    expect(readme).toMatch(/19,730/);
+    expect(readme).toMatch(/4,961/);
+    expect(readme).toMatch(/19,817/);
     expect(readme).toMatch(
       /controller-dispatched UI\/UX expert review completed at SHA `446cbc9`/i,
     );

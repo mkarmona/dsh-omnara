@@ -194,6 +194,24 @@ describe('registerProjectTools metadata', () => {
     harness.dispose();
     for (const dispose of harness.disposers) expect(dispose).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps the list_resources projectId requirement and shared copy qualifiers', () => {
+    const harness = createProjectHarness();
+    const listResources = harness.byName.get('omnara_list_resources')!;
+    const props = (listResources.parameters as { properties?: Record<string, { description?: string }> })
+      .properties!;
+    expect(props.orgId?.description).toBe(
+      'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+    );
+    expect(props.projectId?.description).toBe(
+      'Project ID (proj_...). Overrides defaultProjectId; required for agent_profiles and machines; find one with omnara_list_projects.',
+    );
+    const listProjects = harness.byName.get('omnara_list_projects')!;
+    const listProps = (listProjects.parameters as { properties?: Record<string, { description?: string }> })
+      .properties!;
+    expect(listProps.cursor?.description).toBe('Opaque cursor from a previous nextCursor.');
+    expect(listProps.limit?.description).toBe('1-100, default 50.');
+  });
 });
 
 describe('omnara_list_projects tool', () => {

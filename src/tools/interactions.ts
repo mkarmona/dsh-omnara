@@ -457,10 +457,26 @@ function renderResolve(value: InteractionResolveResult, maxChars: number): Rende
         (interaction.request.questions.length === 1
           ? interaction.request.questions[0]
           : undefined);
-      const labels = answer.optionIndices
-        .map((optionIndex) => question?.options[optionIndex]?.label)
-        .filter((label): label is string => label !== undefined && label.length > 0);
-      const choice = labels.length > 0 ? labels.join(', ') : '(no option)';
+      const choice = (() => {
+        if (answer.optionIndices.length === 0) return '(no options selected)';
+        const labels: string[] = [];
+        const missing: number[] = [];
+        for (const optionIndex of answer.optionIndices) {
+          const label = question?.options[optionIndex]?.label;
+          if (label !== undefined && label.length > 0) {
+            if (!labels.includes(label)) labels.push(label);
+          } else if (!missing.includes(optionIndex)) {
+            missing.push(optionIndex);
+          }
+        }
+        if (labels.length === 0) {
+          return `option ${missing.join(', ')} (label unavailable)`;
+        }
+        if (missing.length > 0) {
+          return `${labels.join(', ')}, option ${missing.join(', ')}`;
+        }
+        return labels.join(', ');
+      })();
       const textPart =
         answer.text !== undefined && answer.text.length > 0 ? ` — "${answer.text}"` : '';
       lines.push(`Answer ${answerIndex + 1}: ${choice}${textPart}`);

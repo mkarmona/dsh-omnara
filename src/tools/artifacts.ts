@@ -314,7 +314,7 @@ export function registerArtifactTools(
       },
       limit: {
         type: 'integer',
-        description: `1-${limitMax}, default ${limitMax}; list_from_timeline only.`,
+        description: `1-${limitMax} events, default ${limitMax}; list_from_timeline only.`,
       },
     },
     timeoutMs: READ_TIMEOUT_MS,

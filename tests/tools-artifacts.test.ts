@@ -143,6 +143,32 @@ describe('omnara_artifact metadata', () => {
     expect(props.action?.description).toMatch(/never a global listing|no global artifact list/i);
     expect(props.artifactId?.description).toMatch(/art_/);
   });
+
+  it('keeps the timeline-scan limit qualifier and events meaning', () => {
+    const defaultHarness = createArtifactHarness();
+    const defaultProps = (defaultHarness.byName.get('omnara_artifact')!.parameters as {
+      properties?: Record<string, { description?: string }>;
+    }).properties!;
+    expect(defaultProps.limit?.description).toBe(
+      '1-50 events, default 50; list_from_timeline only.',
+    );
+    const customHarness = createArtifactHarness({
+      config: Config({
+        defaultOrgId: ORG_DEFAULT,
+        defaultProjectId: PROJ_DEFAULT,
+        maxEventsPerRead: 25,
+      }),
+    });
+    const customProps = (customHarness.byName.get('omnara_artifact')!.parameters as {
+      properties?: Record<string, { description?: string }>;
+    }).properties!;
+    expect(customProps.limit?.description).toBe(
+      '1-25 events, default 25; list_from_timeline only.',
+    );
+    expect(defaultProps.orgId?.description).toBe(
+      'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+    );
+  });
 });
 
 describe('omnara_artifact get', () => {

@@ -249,12 +249,12 @@ export function registerWatchAgentTool(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+          'Organization ID (org_...); start action only. Overrides defaultOrgId; else the configured default or the only visible organization.',
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
+          'Project ID (proj_...); start action only. Overrides defaultProjectId; find one with omnara_list_projects.',
       },
       afterSequence: {
         type: 'integer',

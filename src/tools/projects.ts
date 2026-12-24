@@ -351,7 +351,7 @@ export function registerProjectTools(
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
+          'Project ID (proj_...). Overrides defaultProjectId; required for agent_profiles and machines; find one with omnara_list_projects.',
       },
       cursor: {
         type: 'string',

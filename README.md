@@ -42,15 +42,15 @@ Method: each tool's model-facing schema is projected with `projectToolSchema(too
 | Family | Tools (estimated tokens) | Family total |
 |---|---|---|
 | Auth | `omnara_auth_status` 76, `omnara_login_start` 54, `omnara_login_poll` 104, `omnara_logout` 52 | 286 |
-| Projects & agents | `omnara_list_projects` 141, `omnara_list_resources` 388, `omnara_list_agents` 399, `omnara_get_agent` 192, `omnara_launch_agent` 277, `omnara_send_message` 266, `omnara_cancel_agent` 198, `omnara_archive_agent` 146 | 2,007 |
-| Timeline, watch & wait | `omnara_read_timeline` 403, `omnara_watch_agent` 269, `omnara_wait_for_update` 206 | 878 |
-| Interactions & artifact | `omnara_interactions` 519, `omnara_artifact` 402 | 921 |
+| Projects & agents | `omnara_list_projects` 141, `omnara_list_resources` 398, `omnara_list_agents` 399, `omnara_get_agent` 192, `omnara_launch_agent` 277, `omnara_send_message` 266, `omnara_cancel_agent` 198, `omnara_archive_agent` 146 | 2,017 |
+| Timeline, watch & wait | `omnara_read_timeline` 403, `omnara_watch_agent` 279, `omnara_wait_for_update` 206 | 888 |
+| Interactions & artifact | `omnara_interactions` 519, `omnara_artifact` 404 | 923 |
 | Memory | `omnara_memory_stores` 406, `omnara_memory_files` 441 | 847 |
 
 | Tool | Estimated tokens | Serialized chars |
 |---|---|---|
 | `omnara_archive_agent` | 146 | 582 |
-| `omnara_artifact` | 402 | 1,606 |
+| `omnara_artifact` | 404 | 1,613 |
 | `omnara_auth_status` | 76 | 304 |
 | `omnara_cancel_agent` | 198 | 789 |
 | `omnara_get_agent` | 192 | 768 |
@@ -58,7 +58,7 @@ Method: each tool's model-facing schema is projected with `projectToolSchema(too
 | `omnara_launch_agent` | 277 | 1,106 |
 | `omnara_list_agents` | 399 | 1,594 |
 | `omnara_list_projects` | 141 | 563 |
-| `omnara_list_resources` | 388 | 1,549 |
+| `omnara_list_resources` | 398 | 1,591 |
 | `omnara_login_poll` | 104 | 414 |
 | `omnara_login_start` | 54 | 215 |
 | `omnara_logout` | 52 | 205 |
@@ -67,9 +67,9 @@ Method: each tool's model-facing schema is projected with `projectToolSchema(too
 | `omnara_read_timeline` | 403 | 1,611 |
 | `omnara_send_message` | 266 | 1,063 |
 | `omnara_wait_for_update` | 206 | 822 |
-| `omnara_watch_agent` | 269 | 1,076 |
+| `omnara_watch_agent` | 279 | 1,114 |
 
-**Total: 19,730 serialized chars → 4,939 estimated tokens** (sum of per-tool `ceil(chars / 4)`; family totals sum to the same 4,939). Caveat: heuristic estimate from the projected model-facing schema text only; system prompt guidance, tool-result content, and provider-specific tokenizer overhead are not included. Shared parameter copy was shortened after the UI/UX review (U7), and the totals were regenerated from the projected schemas.
+**Total: 19,817 serialized chars → 4,961 estimated tokens** (sum of per-tool `ceil(chars / 4)`; family totals sum to the same 4,961). Caveat: heuristic estimate from the projected model-facing schema text only; system prompt guidance, tool-result content, and provider-specific tokenizer overhead are not included. Shared parameter copy was shortened after the UI/UX review (U7), then load-bearing qualifiers (`list_resources` project requirement, timeline-scan `events` limit wording, watch start-action-only scope) were restored after the scoped UI/UX re-review; the totals were regenerated from the projected schemas.
 
 ## Configuration
 

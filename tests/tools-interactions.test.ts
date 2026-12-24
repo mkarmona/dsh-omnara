@@ -766,6 +766,8 @@ describe('omnara_interactions resolve', () => {
             { optionIndices: [1], text: `secret ${PAT}` },
             { optionIndices: [], text: 'no option' },
             { optionIndices: [7] },
+            { optionIndices: [0, 7], text: 'mixed' },
+            { optionIndices: [0, 1] },
           ],
         },
         createdAt: CREATED,
@@ -774,8 +776,10 @@ describe('omnara_interactions resolve', () => {
     const text = renderText(tool, { action: 'resolve' }, value, harness.config.maxRenderTextChars);
     expect(text).toContain('Answer 1: Allow — "ship it"');
     expect(text).toContain('Answer 2: Deny — "secret [REDACTED]"');
-    expect(text).toContain('Answer 3: (no option) — "no option"');
-    expect(text).toContain('Answer 4: (no option)');
+    expect(text).toContain('Answer 3: (no options selected) — "no option"');
+    expect(text).toContain('Answer 4: option 7 (label unavailable)');
+    expect(text).toContain('Answer 5: Allow, option 7 — "mixed"');
+    expect(text).toContain('Answer 6: Allow, Deny');
     expect(text).not.toContain(PAT);
 
     const tight = createInteractionHarness({
