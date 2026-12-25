@@ -8,7 +8,21 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.2.1` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.2.2` is the current release.
+
+## [0.2.2] - 2026-12-25
+
+Compatibility patch for `dsh` `0.2.2-rc.5`/`0.2.2` alongside the tested `0.3.0-rc.4` line. Tagged `v0.2.2` on `main` (the `v0.2.1` tag at `f3f63a4`, `v0.2.0` tag at `a4b76c7`, and `v0.1.0` tag at `4b00de5` remain immutable); not yet published to npm (npm publish remains manual pending explicit maintainer sign-off).
+
+### Fixed
+
+- **dsh `0.2.2-rc.5` compatibility:** widen `engines.dsh` to the dual prerelease-aware range `^0.2.2-rc.5 || ^0.3.0-rc.4` so the `dsh 0.2.2` host accepts the plugin again (previously `^0.3.0-rc.4` made `dsh 0.2.2-rc.5` reject `dsh-omnara@0.2.1` with `Plugin dsh-omnara@0.2.1 is incompatible with dsh 0.2.2-rc.5: requirements {"engines.dsh":"^0.3.0-rc.4"}`). Widen host peer ranges to match: `@deepseek-ai/dsh-{agent,commands,credentials,llm,tools}` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`, `@deepseek-ai/schemastery` `^3.19.0` (the `dsh 0.2.2-rc.5` host ships cordis `~4.1.0`/schemastery `~3.19.0`, which previously triggered pnpm peer warnings against `~4.2.1`/`~3.20.1`). Development pins stay on the tested `0.3.0-rc.4` line (`@deepseek-ai/dsh-*` exact `0.3.0-rc.4`, cordis `~4.2.1`, schemastery `~3.20.1`), `@deepseek-ai/dsh-commands` stays an optional peer in `peerDependenciesMeta`, and `package-lock.json` syncs only the root version/engines/peer ranges/peer meta with no other dependency drift.
+
+### Verification
+
+- **Compatibility check (`0.2.2-rc.5`):** an isolated `/tmp` copy installed `@deepseek-ai/dsh-{agent,commands,credentials,llm,tools}@0.2.2-rc.5`, `@deepseek-ai/cordis@4.1.0`, and `@deepseek-ai/schemastery@3.19.0`; `npm run typecheck` passed cleanly (`tsc --noEmit` and `tsconfig.scripts.json`) and the API/behavior suite passed **529 tests across 24 files** with no source or API changes required (`npm test` in that copy had only the 4 expected stale version/range pin failures in `tests/docs-parity.test.ts`/`tests/scaffold.test.ts`; 570 passed otherwise).
+- **pnpm peer-clean installs:** a packed `dsh-omnara-0.2.2.tgz` consumer on the `0.2.2-rc.5` line (`cordis@4.1.0`, `schemastery@3.19.0`, `dsh-*@0.2.2-rc.5`) and a consumer on the `0.3.0-rc.4` line (`cordis@4.2.1`, `schemastery@3.20.1`, `dsh-*@0.3.0-rc.4`) both installed cleanly with `pnpm` and zero peer warnings/errors in `pnpm peers check`; the `pnpm` install with `npm` and `tsc` absent from `PATH` succeeded with no prepare/build scripts and `import('dsh-omnara')` exported `Config`, `apply`, `inject`, and `name`.
+- Full suite: **575 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main + scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.2.2.tgz`); `dist/**` stays 120 tracked LF files and `src/` is unchanged. First-turn model-facing token totals unchanged at **20,929 serialized chars → 5,239 estimated tokens** (19 tools); `v0.2.1`, `v0.2.0`, and `v0.1.0` release notes below are unchanged.
 
 ## [0.2.1] - 2026-12-25
 

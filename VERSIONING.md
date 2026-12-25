@@ -25,20 +25,31 @@ While the major version is `0`, the public surface is still settling:
 - Every release is an annotated git tag named `v<version>` (for example `v0.1.0`) created on the release
   commit on `main` by the maintainer after the release PR merges.
 - Published tags are **immutable**: `v0.1.0` stays at commit `4b00de5` (the `v0.1.0` release merge on
-  `main`, "Merge pull request #10 from mkarmona/fix/residuals-release"). Tags are never moved, deleted,
-  retagged, or rewritten — a fix ships as a new version with a new tag.
+  `main`, "Merge pull request #10 from mkarmona/fix/residuals-release"); `v0.2.0` stays at `a4b76c7` and
+  `v0.2.1` stays at `f3f63a4`. Tags are never moved, deleted, retagged, or rewritten — a fix ships as a
+  new version with a new tag.
 - Do not force-push or rewrite history that a tag points at.
 
 ## `engines.dsh` rules
 
-- The package declares `engines.dsh` as a prerelease-aware range, currently `^0.3.0-rc.4`.
+- The package declares `engines.dsh` as a prerelease-aware dual supported/tested range, currently
+  `^0.2.2-rc.5 || ^0.3.0-rc.4`.
 - **dsh-doc prerelease-lower-bound rule:** when the plugin is verified against a `dsh` prerelease, the
   `engines.dsh` range MUST include that tested prerelease as its **lower bound** so that semver range
-  matching accepts the tested prerelease and later compatible releases (`^0.3.0-rc.4` accepts
-  `0.3.0-rc.4`, `0.3.0-rc.5`, `0.3.0`, `0.3.1`, and rejects `0.2.9` and `0.4.0-alpha.1`). A plain
-  `^0.3.0` range would exclude the very prerelease that was tested.
-- Widen or move the range only after verifying the plugin against that `dsh` line; `tests/scaffold.test.ts`
-  pins the current range and its prerelease/lower-bound behavior.
+  matching accepts the tested prerelease and later compatible releases. The current dual range
+  `^0.2.2-rc.5 || ^0.3.0-rc.4` accepts `0.2.2-rc.5`, `0.2.2`, `0.3.0-rc.4`, `0.3.0-rc.5`, `0.3.0`, and
+  `0.3.1`, and rejects `0.2.0`, `0.4.0-alpha.1`, and `0.4.0`. A plain `^0.3.0` range would exclude the
+  very prerelease that was tested.
+- **Dual supported/tested range:** both the `0.2.2-rc.5` line and the `0.3.0-rc.4` line are supported
+  and tested (the `0.2.2-rc.5` line was verified against an isolated install). Widen or move the range
+  only after verifying the plugin against that `dsh` line; `tests/scaffold.test.ts` pins the current
+  range and its prerelease/lower-bound behavior.
+- **Peer and dev pin policy:** `peerDependencies` declare broad compatible ranges for both supported
+  lines (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`,
+  `@deepseek-ai/schemastery` `^3.19.0`, with `@deepseek-ai/dsh-commands` optional via
+  `peerDependenciesMeta`), while `devDependencies` stay pinned on the exact tested `dsh` release
+  (`0.3.0-rc.4`, cordis `~4.2.1`, schemastery `~3.20.1`) so the local gate tests one known combination
+  without drifting.
 - `engines.node` stays `>=22` (CI tests Node 22 and Node 24).
 
 ## Release gate for `1.0.0`
