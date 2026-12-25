@@ -205,7 +205,7 @@ function asNumber(value: unknown): number | undefined {
 export class StreamHub {
   private readonly config: StreamHubConfig;
   private readonly states = new Map<string, StreamState>();
-  /** Durable cursor/ring/refresh snapshots retained after a watch stops so a restart never gaps. */
+  /** Durable cursor/ring/refresh snapshots retained after a watch stops so an implicit-baseline restart never gaps; explicit afterSequence starts clean. */
   private readonly retained = new Map<string, RetainedState>();
   private readonly openStream: OpenEventStreamFn;
   private readonly now: () => number;
@@ -330,6 +330,8 @@ export class StreamHub {
     projectId: string;
     agentId: string;
     afterSequence?: number;
+    /** Caller-supplied override: true discards the retained ring and starts clean. */
+    explicitAfterSequence?: boolean;
   }): StartWatchResult {
     const existing = this.states.get(params.agentId);
     if (existing !== undefined && this.isActive(existing)) {
@@ -356,7 +358,7 @@ export class StreamHub {
     const resumeFrom = params.afterSequence ?? prior?.lastSavedSequence;
     const carryRefresh = prior?.needsAuthoritativeRefresh ?? false;
     const carriedEvents =
-      prior === undefined || params.afterSequence !== undefined ? [] : [...prior.events];
+      prior === undefined || params.explicitAfterSequence === true ? [] : [...prior.events];
     const state: StreamState = {
       agentId: params.agentId,
       orgId: params.orgId,

@@ -24,6 +24,7 @@ import {
 import {
   INT_A,
   TCL_A,
+  TRN_A,
   createFakeClock,
   createFakeOpenStream,
   deltaFrame,
@@ -1432,6 +1433,22 @@ describe('reconcileActiveWakeArm', () => {
         action: 'rearm',
         events: [...NOTIFY_EVENTS],
       },
+      {
+        name: 're-arms a paused watch preserving omitted opt-in and narrowed events',
+        params: {
+          agentId: AGT_A,
+          notify: 'followup',
+          notifyProvided: true,
+          notifyEvents: undefined,
+          currentWake: current({
+            paused: true,
+            events: ['interaction'],
+            includeIntermediateToolUse: true,
+          }),
+        },
+        action: 'rearm',
+        events: ['interaction'],
+      },
     ];
     for (const entry of cases) {
       const result = reconcileActiveWakeArm(entry.params);
@@ -1439,7 +1456,10 @@ describe('reconcileActiveWakeArm', () => {
       if (entry.events !== undefined) {
         expect(result.events, entry.name).toEqual(entry.events);
       }
-      if (entry.name === 're-arms a paused watch preserving includeIntermediateToolUse') {
+      if (
+        entry.name === 're-arms a paused watch preserving includeIntermediateToolUse' ||
+        entry.name === 're-arms a paused watch preserving omitted opt-in and narrowed events'
+      ) {
         expect(result.includeIntermediateToolUse, entry.name).toBe(true);
       }
       if (entry.reason !== undefined) {
@@ -2091,6 +2111,331 @@ describe('v0.6.0 wake stop-reason filtering, opt-in intermediate wakes, latest b
     const text = deliveredText(agent.followup);
     expect(text).toContain('sequence 2125');
     expect(text).not.toContain('sequence 2122');
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('sparse event-view acknowledgement drops only the delivered sequence and keeps unread lower pending and future wakes', async () => {
+    const { harness, fakeStream, clock } = createWakeHarness({
+      fetchHandler: (request) => {
+        const url = new URL(request.url);
+        if (url.searchParams.get('before_sequence') === '0' && url.searchParams.get('limit') === '1') {
+          return jsonResponse(latestEventsBody(0));
+        }
+        if (url.searchParams.get('after_sequence') === '2124' && url.searchParams.get('limit') === '1') {
+          return jsonResponse({
+            data: [modelOutputRaw(2125, { text: 'single delivered event' })],
+            next_after_sequence: 2125,
+            next_before_sequence: null,
+            has_more: false,
+          });
+        }
+        return jsonResponse({ data: [], next_after_sequence: 0, next_before_sequence: null, has_more: false });
+      },
+    });
+    const agent = fakeAgent();
+    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
+    await pushFrame(fakeStream.stream(), modelOutputRaw(2122, { text: 'pending 2122' }));
+    await pushFrame(fakeStream.stream(), modelOutputRaw(2125, { text: 'pending 2125' }));
+    const timeline = timelineToolOf(harness);
+    const read = (await timeline.execute(
+      { agentId: AGT_A, view: 'event', sequence: 2125 },
+      execWithAgent(),
+    )) as Record<string, unknown>;
+    expect((read.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      2125,
+    ]);
+    expect(harness.service.wakeBridge.status(AGT_A)).toMatchObject({
+      acknowledgedSequence: 2125,
+      pending: true,
+    });
+    expect(clock.pending()).toBe(2);
+    // Unread fresh lower sequence (above baseline 0) still wakes; replayed
+    // delivered sequence stays suppressed by saved dedupe.
+    harness.service.wakeBridge.handleSignal(
+      signalOf({ agentId: AGT_A, sequence: 2123, afterSequence: 2122 }),
+    );
+    harness.service.wakeBridge.handleSignal(
+      signalOf({ agentId: AGT_A, sequence: 2125, afterSequence: 2124 }),
+    );
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('sequence 2122');
+    expect(text).toContain('sequence 2123');
+    expect(text).not.toContain('sequence 2125');
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('sparse backward beforeSequence acknowledgement keeps unread lower pending wakes', async () => {
+    const { harness, fakeStream, clock } = createWakeHarness({
+      fetchHandler: (request) => {
+        const url = new URL(request.url);
+        if (url.searchParams.get('before_sequence') === '0' && url.searchParams.get('limit') === '1') {
+          return jsonResponse(latestEventsBody(0));
+        }
+        if (url.searchParams.get('before_sequence') === '2130') {
+          return jsonResponse({
+            data: [modelOutputRaw(2125, { text: 'older page event' })],
+            next_after_sequence: 2125,
+            next_before_sequence: 2124,
+            has_more: true,
+          });
+        }
+        return jsonResponse({ data: [], next_after_sequence: 0, next_before_sequence: null, has_more: false });
+      },
+    });
+    const agent = fakeAgent();
+    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
+    await pushFrame(fakeStream.stream(), modelOutputRaw(2122, { text: 'pending 2122' }));
+    await pushFrame(fakeStream.stream(), modelOutputRaw(2125, { text: 'pending 2125' }));
+    const timeline = timelineToolOf(harness);
+    const read = (await timeline.execute(
+      { agentId: AGT_A, beforeSequence: 2130 },
+      execWithAgent(),
+    )) as Record<string, unknown>;
+    expect((read.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      2125,
+    ]);
+    expect(harness.service.wakeBridge.status(AGT_A)).toMatchObject({
+      acknowledgedSequence: 2125,
+      pending: true,
+    });
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('sequence 2122');
+    expect(text).not.toContain('sequence 2125');
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('pop-front-capped turn_events acknowledgement drops only the higher delivered subset', async () => {
+    const { harness, fakeStream, clock } = createWakeHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        notifyDebounceMs: 1_000,
+        maxAutoWakesPerHour: 30,
+        maxResponseBytes: 700,
+      }),
+      fetchHandler: (request) => {
+        const url = new URL(request.url);
+        if (url.searchParams.get('before_sequence') === '0' && url.searchParams.get('limit') === '1') {
+          return jsonResponse(latestEventsBody(0));
+        }
+        if (url.pathname.endsWith(`/turns/${TRN_A}/events`)) {
+          return jsonResponse({
+            data: [
+              modelOutputRaw(2122, { text: 'first turn event' }),
+              modelOutputRaw(2125, { text: 'second turn event' }),
+            ],
+            next_before_sequence: null,
+          });
+        }
+        return jsonResponse({ data: [], next_after_sequence: 0, next_before_sequence: null, has_more: false });
+      },
+    });
+    const agent = fakeAgent();
+    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
+    await pushFrame(fakeStream.stream(), modelOutputRaw(2122, { text: 'pending 2122' }));
+    await pushFrame(fakeStream.stream(), modelOutputRaw(2125, { text: 'pending 2125' }));
+    const timeline = timelineToolOf(harness);
+    const read = (await timeline.execute(
+      { agentId: AGT_A, view: 'turn_events', turnId: TRN_A },
+      execWithAgent(),
+    )) as Record<string, unknown>;
+    expect(read.truncated).toBe(true);
+    expect((read.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      2125,
+    ]);
+    expect(harness.service.wakeBridge.status(AGT_A)).toMatchObject({
+      acknowledgedSequence: 2125,
+      pending: true,
+    });
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('sequence 2122');
+    expect(text).not.toContain('sequence 2125');
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('rearm preserves opt-in, watermark baseline, and dedupe across a rate-limit pause', async () => {
+    const { harness, fakeStream, clock } = createWakeHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        notifyDebounceMs: 1_000,
+        maxAutoWakesPerHour: 1,
+      }),
+      fetchHandler: (request) => {
+        const url = new URL(request.url);
+        if (url.searchParams.get('before_sequence') === '0' && url.searchParams.get('limit') === '1') {
+          return jsonResponse(latestEventsBody(0));
+        }
+        return jsonResponse({
+          data: [modelOutputRaw(2125, { text: 'acknowledged 2125' })],
+          next_after_sequence: 2125,
+          next_before_sequence: null,
+          has_more: false,
+        });
+      },
+    });
+    const agent = fakeAgent();
+    await startWatch(
+      harness,
+      {
+        action: 'start',
+        agentId: AGT_A,
+        notify: 'followup',
+        includeIntermediateToolUse: true,
+        afterSequence: 0,
+      },
+      agent,
+    );
+    await pushFrame(fakeStream.stream(), modelOutputRaw(2124, { text: 'first wake' }));
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    await pushFrame(fakeStream.stream(), modelOutputRaw(2126, { text: 'pause trigger' }));
+    expect(harness.service.wakeBridge.status(AGT_A).paused).toBe(true);
+    const timeline = timelineToolOf(harness);
+    await timeline.execute({ agentId: AGT_A, afterSequence: 2124, limit: 1 }, execWithAgent());
+    expect(harness.service.wakeBridge.status(AGT_A)).toMatchObject({
+      acknowledgedSequence: 2125,
+      paused: true,
+    });
+
+    const rearmed = await startWatch(
+      harness,
+      {
+        action: 'start',
+        agentId: AGT_A,
+        notify: 'followup',
+        includeIntermediateToolUse: true,
+      },
+      agent,
+    );
+    expect(rearmed.status).toBe('already_active');
+    expect(rearmed.wake).toMatchObject({
+      mode: 'followup',
+      paused: false,
+      includeIntermediateToolUse: true,
+      acknowledgedSequence: 2125,
+      baselineSequence: 0,
+    });
+    harness.service.wakeBridge.handleSignal(
+      signalOf({ agentId: AGT_A, sequence: 2125, afterSequence: 2124 }),
+    );
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    await pushFrame(
+      fakeStream.stream(),
+      modelOutputRaw(2127, { text: 'tool step after rearm', stopReason: 'tool_use' }),
+    );
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(2);
+    expect(deliveredText(agent.followup, 1)).toContain('stop_reason tool_use');
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('paused rearm with omitted notify options preserves narrowed notifyEvents and opt-in', async () => {
+    const { harness, fakeStream, clock } = createWakeHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        notifyDebounceMs: 1_000,
+        maxAutoWakesPerHour: 1,
+      }),
+    });
+    const agent = fakeAgent();
+    await startWatch(
+      harness,
+      {
+        action: 'start',
+        agentId: AGT_A,
+        notify: 'followup',
+        notifyEvents: ['model_output', 'interaction'],
+        includeIntermediateToolUse: true,
+        afterSequence: 0,
+      },
+      agent,
+    );
+    await pushFrame(fakeStream.stream(), modelOutputRaw(1, { text: 'first wake' }));
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    await pushFrame(fakeStream.stream(), modelOutputRaw(2, { text: 'pause trigger' }));
+    expect(harness.service.wakeBridge.status(AGT_A).paused).toBe(true);
+
+    const rearmed = await startWatch(
+      harness,
+      { action: 'start', agentId: AGT_A, notify: 'followup' },
+      agent,
+    );
+    expect(rearmed.wake).toMatchObject({
+      mode: 'followup',
+      paused: false,
+      events: ['model_output', 'interaction'],
+      includeIntermediateToolUse: true,
+    });
+    await pushFrame(fakeStream.stream(), toolResultRaw(3, 'failed'));
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    await pushFrame(
+      fakeStream.stream(),
+      modelOutputRaw(4, { text: 'preserved tool step', stopReason: 'tool_use' }),
+    );
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(2);
+    expect(deliveredText(agent.followup, 1)).toContain('stop_reason tool_use');
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('ignores mismatched event agent_id in deliveredSavedSequences acknowledgement', async () => {
+    const { harness, fakeStream, clock } = createWakeHarness({
+      fetchHandler: (request) => {
+        const url = new URL(request.url);
+        if (url.searchParams.get('before_sequence') === '0' && url.searchParams.get('limit') === '1') {
+          return jsonResponse(latestEventsBody(0));
+        }
+        return jsonResponse({
+          data: [{ ...modelOutputRaw(2125, { text: 'wrong agent event' }), agent_id: AGT_B }],
+          next_after_sequence: 2125,
+          next_before_sequence: null,
+          has_more: false,
+        });
+      },
+    });
+    const agent = fakeAgent();
+    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
+    await pushFrame(fakeStream.stream(), modelOutputRaw(2125, { text: 'pending A 2125' }));
+    const timeline = timelineToolOf(harness);
+    const read = (await timeline.execute(
+      { agentId: AGT_A },
+      execWithAgent(),
+    )) as Record<string, unknown>;
+    expect((read.events as Array<Record<string, unknown>>)[0]).toMatchObject({
+      sequence: 2125,
+      agentId: AGT_B,
+    });
+    expect(harness.service.wakeBridge.status(AGT_A).acknowledgedSequence).toBeUndefined();
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    expect(deliveredText(agent.followup)).toContain('sequence 2125');
     harness.service.dispose();
     harness.dispose();
   });

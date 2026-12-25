@@ -557,13 +557,27 @@ describe('docs parity', () => {
     expect(section).toContain('Watch baseline (no historical replay)');
     expect(section).not.toMatch(/resume from the retained cursor\/ring/);
     expect(section).toContain('acknowledgedSequence = max(current, N)');
-    expect(section).toContain('drops any queued durable signal with');
     expect(section).toContain(
-      'Future durable signals at or below `acknowledgedSequence` are dropped before dedupe, rate-limit, or wake evaluation',
+      'drops **only queued durable signals whose exact sequence was delivered in that call**',
     );
-    expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 23)');
+    expect(section).toContain(
+      "Future durable signals at or below the arm's historical `baselineSequence` are dropped before dedupe, rate-limit, or wake evaluation",
+    );
+    expect(section).toContain(
+      'Watch `status`/`wait` JSON exposes `wake.baselineSequence`, `wake.acknowledgedSequence`, and `wake.includeIntermediateToolUse` when active.',
+    );
+    expect(section).toContain(
+      'carries retained buffered undelivered events for wait continuity (no wait gap)',
+    );
+    expect(section).toContain(
+      'an explicit `afterSequence` sets `explicitAfterSequence`, starts clean, discards the retained ring',
+    );
+    expect(section).toContain(
+      "On a paused rearm, omitted `notifyEvents` or `includeIntermediateToolUse` preserve the active arm's narrowed events and opt-in",
+    );
+    expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 25)');
     expect(readme).toContain(
-      '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 53)',
+      '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 59)',
     );
     expect(readme).toContain('`tests/wake-bridge-apply.test.ts` (apply `agent/disposed` adapter, 1)');
     expect(readme).toContain('`tests/permissions.test.ts` (notify gating)');
@@ -834,7 +848,12 @@ describe('docs parity', () => {
       'dsh-omnara-0.6.0.tgz',
       '120 tracked LF files',
       'pnpm-without-npm',
-      '735 tests across 26 files',
+      '744 tests across 26 files',
+      'exact delivered set',
+      'baselineSequence',
+      'explicitAfterSequence',
+      'retained buffered undelivered events',
+      'paused rearm preserves',
       'maintainer sign-off',
       'UNVERIFIED',
     ]) {
@@ -2528,7 +2547,10 @@ describe('docs parity', () => {
       expect(v060Log, `v0.6.0 plan log must mention ${required}`).toContain(required);
     }
     expect(v060Log).toMatch(/\d+\/\d+ killed, 0 survivors/);
-    expect(v060Log).toMatch(/735 tests across 26 files/i);
+    expect(v060Log).toMatch(/744 tests across 26 files/i);
+    expect(v060Log).toContain('PR #25 fresh review round 1 fixes');
+    expect(v060Log).toContain('explicitAfterSequence');
+    expect(v060Log).toContain('baselineSequence');
     expect(v060Log).not.toMatch(/__[A-Z_]+__/);
     expect(v060Log).not.toContain('HEAD_SHA');
     expect(v060Log).not.toContain('PROBE_RESULT');

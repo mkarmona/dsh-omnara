@@ -35,7 +35,7 @@ function asNumber(value) {
 export class StreamHub {
     config;
     states = new Map();
-    /** Durable cursor/ring/refresh snapshots retained after a watch stops so a restart never gaps. */
+    /** Durable cursor/ring/refresh snapshots retained after a watch stops so an implicit-baseline restart never gaps; explicit afterSequence starts clean. */
     retained = new Map();
     openStream;
     now;
@@ -165,7 +165,7 @@ export class StreamHub {
         }
         const resumeFrom = params.afterSequence ?? prior?.lastSavedSequence;
         const carryRefresh = prior?.needsAuthoritativeRefresh ?? false;
-        const carriedEvents = prior === undefined || params.afterSequence !== undefined ? [] : [...prior.events];
+        const carriedEvents = prior === undefined || params.explicitAfterSequence === true ? [] : [...prior.events];
         const state = {
             agentId: params.agentId,
             orgId: params.orgId,

@@ -1745,7 +1745,7 @@ describe('restart continuity and truncated semantics through tools', () => {
       active: true,
       lastSavedSequence: 3,
       needsAuthoritativeRefresh: true,
-      bufferedEvents: 0,
+      bufferedEvents: 2,
     });
     expect(fakeStream.stream(1).options.query).toEqual({
       stream_deltas: true,
@@ -1767,7 +1767,7 @@ describe('restart continuity and truncated semantics through tools', () => {
       needsAuthoritativeRefresh: true,
     });
     expect((waited.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
-      4,
+      3, 4,
     ]);
     harness.service.dispose();
     harness.dispose();
@@ -1846,7 +1846,7 @@ describe('restart continuity and truncated semantics through tools', () => {
     validateOutput(watch, resumed);
     expect(fakeStream.stream(1).options.query).toEqual({ stream_deltas: true, after_sequence: 0 });
     expect(fakeStream.stream(1).options.headers).toEqual({ 'Last-Event-ID': 0 });
-    expect(resumed).toMatchObject({ lastSavedSequence: 0, bufferedEvents: 0 });
+    expect(resumed).toMatchObject({ lastSavedSequence: 0, bufferedEvents: 1 });
     await watch.execute({ action: 'stop', agentId: AGT_A }, execFor());
 
     const overridden = (await watch.execute(
@@ -1862,6 +1862,57 @@ describe('restart continuity and truncated semantics through tools', () => {
     await watch.execute({ action: 'start', agentId: AGT_B }, execFor());
     expect(fakeStream.stream(3).options.query).toEqual({ stream_deltas: true, after_sequence: 0 });
     expect(fakeStream.stream(3).options.headers).toEqual({ 'Last-Event-ID': 0 });
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('carries retained undelivered buffered events across an implicit-baseline restart while explicit afterSequence starts clean', async () => {
+    const { harness, fakeStream } = createEventHarness({
+      fetchHandler: (request) => {
+        const { query } = pathAndQuery(request);
+        if (query.get('before_sequence') === '0' && query.get('limit') === '1') {
+          return jsonResponse(eventsBody([rawEvent(3, { text: 'latest 3' })], { nextAfter: 3 }));
+        }
+        return jsonResponse(eventsBody([]));
+      },
+    });
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A, afterSequence: 0 }, execFor());
+    fakeStream.stream(0).push(inputEvent(3, 'buffered undelivered 3'));
+    await flush();
+    await watch.execute({ action: 'stop', agentId: AGT_A }, execFor());
+
+    const resumed = (await watch.execute(
+      { action: 'start', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(watch, resumed);
+    expect(fakeStream.stream(1).options.query).toEqual({ stream_deltas: true, after_sequence: 3 });
+    expect(fakeStream.stream(1).options.headers).toEqual({ 'Last-Event-ID': 3 });
+    expect(resumed).toMatchObject({ lastSavedSequence: 3, bufferedEvents: 1 });
+    const waited = (await wait.execute(
+      { agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(wait, waited);
+    expect(waited).toMatchObject({ status: 'update', reason: 'saved_event' });
+    expect((waited.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      3,
+    ]);
+    expect((waited.events as Array<Record<string, unknown>>)[0]?.text).toContain(
+      'buffered undelivered 3',
+    );
+    await watch.execute({ action: 'stop', agentId: AGT_A }, execFor());
+
+    const explicit = (await watch.execute(
+      { action: 'start', agentId: AGT_A, afterSequence: 3 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(watch, explicit);
+    expect(fakeStream.stream(2).options.query).toEqual({ stream_deltas: true, after_sequence: 3 });
+    expect(fakeStream.stream(2).options.headers).toEqual({ 'Last-Event-ID': 3 });
+    expect(explicit).toMatchObject({ lastSavedSequence: 3, bufferedEvents: 0 });
     harness.service.dispose();
     harness.dispose();
   });

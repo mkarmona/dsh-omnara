@@ -45,6 +45,7 @@ function wakeStatusSchema() {
             pausedReason: { type: 'string' },
             events: { type: 'array', items: { type: 'string', enum: [...NOTIFY_EVENTS] } },
             includeIntermediateToolUse: { type: 'boolean' },
+            baselineSequence: { type: 'integer' },
             acknowledgedSequence: { type: 'integer' },
             pending: { type: 'boolean', required: true },
             wakesSent: { type: 'integer', required: true },
@@ -130,6 +131,9 @@ function wakeStatusOf(status) {
         ...(status.pausedReason !== undefined ? { pausedReason: redactSecrets(status.pausedReason) } : {}),
         ...(status.events !== undefined ? { events: status.events } : {}),
         ...(status.includeIntermediateToolUse === true ? { includeIntermediateToolUse: true } : {}),
+        ...(status.baselineSequence !== undefined
+            ? { baselineSequence: status.baselineSequence }
+            : {}),
         ...(status.acknowledgedSequence !== undefined
             ? { acknowledgedSequence: status.acknowledgedSequence }
             : {}),
@@ -146,6 +150,21 @@ export function reconcileActiveWakeArm(params) {
         return { action: 'disarm' };
     if (params.notify === 'off')
         return { action: 'unchanged' };
+    if (params.currentWake.paused) {
+        const preservedEvents = params.notifyEvents !== undefined
+            ? [...params.notifyEvents]
+            : params.currentWake.events !== undefined
+                ? [...params.currentWake.events]
+                : [...NOTIFY_EVENTS];
+        const preservedIntermediate = params.includeIntermediateToolUse !== undefined
+            ? params.includeIntermediateToolUse === true
+            : params.currentWake.includeIntermediateToolUse === true;
+        return {
+            action: 'rearm',
+            events: preservedEvents,
+            ...(preservedIntermediate ? { includeIntermediateToolUse: true } : {}),
+        };
+    }
     const requestedEvents = params.notifyEvents !== undefined ? [...params.notifyEvents] : [...NOTIFY_EVENTS];
     const currentEvents = params.currentWake.events ?? [];
     const requestedIntermediate = params.includeIntermediateToolUse === true;
@@ -153,13 +172,6 @@ export function reconcileActiveWakeArm(params) {
         requestedEvents.length === currentEvents.length &&
         requestedEvents.every((event) => currentEvents.includes(event)) &&
         (params.currentWake.includeIntermediateToolUse === true) === requestedIntermediate;
-    if (params.currentWake.paused) {
-        return {
-            action: 'rearm',
-            events: requestedEvents,
-            ...(requestedIntermediate ? { includeIntermediateToolUse: true } : {}),
-        };
-    }
     if (sameConfig)
         return { action: 'unchanged' };
     return {
@@ -457,7 +469,7 @@ export function registerWatchAgentTool(ctx, config, service) {
                         notify,
                         notifyProvided: args.notify !== undefined,
                         notifyEvents,
-                        includeIntermediateToolUse: includeIntermediate,
+                        includeIntermediateToolUse,
                         currentWake,
                     });
                     if (reconciled.action === 'disarm') {
@@ -471,6 +483,9 @@ export function registerWatchAgentTool(ctx, config, service) {
                             mode: notify,
                             events: reconciled.events ?? [...NOTIFY_EVENTS],
                             includeIntermediateToolUse: reconciled.includeIntermediateToolUse === true,
+                            ...(currentWake.baselineSequence !== undefined
+                                ? { baselineSequence: currentWake.baselineSequence }
+                                : {}),
                             ...(currentWake.acknowledgedSequence !== undefined
                                 ? { acknowledgedSequence: currentWake.acknowledgedSequence }
                                 : {}),
@@ -512,6 +527,7 @@ export function registerWatchAgentTool(ctx, config, service) {
                     projectId,
                     agentId,
                     afterSequence: resumeSequence,
+                    explicitAfterSequence: afterSequence !== undefined,
                 });
                 if (notify !== 'off' && wakeAgent !== undefined) {
                     service.wakeBridge.arm({
@@ -519,6 +535,7 @@ export function registerWatchAgentTool(ctx, config, service) {
                         mode: notify,
                         events: notifyEvents ?? [...NOTIFY_EVENTS],
                         includeIntermediateToolUse: includeIntermediate,
+                        baselineSequence: resumeSequence,
                         acknowledgedSequence: resumeSequence,
                         agent: wakeAgent,
                     });

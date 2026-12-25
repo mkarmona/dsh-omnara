@@ -34,23 +34,28 @@ not published to npm (npm publish remains manual pending explicit maintainer sig
   `off`; default false). It re-enables `model_output` wakes for `stop_reason: "tool_use"` steps
   only; `max_tokens`, missing, empty, and unknown stop reasons still never wake. `WakeStatus`
   exposes the flag only when enabled and retains `acknowledgedSequence`.
-- **Watch acknowledgement API:** `WakeBridge.acknowledgeSavedEvents(agentId, sequences)` advances the
-  active arm's `acknowledgedSequence = max(current, N)` for delivered durable events, records
-  `saved:${agentId}:${N}` in the bounded dedupe map, drops queued durable signals with
-  `sequence <= acknowledgedSequence` while preserving ephemeral `interaction`/`stream_error`
-  signals, cancels the debounce timer and resets overflow counters when pending becomes empty, and
-  is a no-op for absent arms, wrong agent IDs, or malformed sequences.
+- **Watch acknowledgement API:** `WakeBridge.acknowledgeSavedEvents(agentId, sequences)` records
+  each delivered durable sequence as `saved:${agentId}:${N}` in the bounded dedupe map, adds it to
+  a bounded exact `delivered` set (FIFO eviction at `dedupeLimit`), advances the active arm's
+  `acknowledgedSequence = max(current, N)` for status/replay bookkeeping, and drops **only queued
+  durable signals whose exact sequence was delivered in that call** while preserving unread lower
+  pending sequences and ephemeral `interaction`/`stream_error` signals; it cancels the debounce
+  timer and resets overflow counters when pending becomes empty, and is a no-op for absent arms,
+  wrong agent IDs, or malformed sequences.
 
 ### Changed
 
 - **Default watch baseline (no historical replay):** `omnara_watch_agent(action: "start")`
   without `afterSequence` resolves the agent's current latest saved-event sequence with one bounded
   `listEvents` lookup (`before_sequence: 0`, `limit: 1`, verified against the SDK contract) and uses
-  it as both the SSE resume cursor (`after_sequence`/`Last-Event-ID`) and the wake arm
-  `acknowledgedSequence`/dedupe baseline; starting a watch never replays old historical events.
-  Explicit `afterSequence` skips the lookup, overrides the cursor, and can deliberately replay. If
-  the latest lookup fails, `start` fails closed with a clear error before opening a stream or arming
-  a wake and never silently falls back to history.
+  it as the SSE resume cursor (`after_sequence`/`Last-Event-ID`) plus the wake arm's historical
+  `baselineSequence`/`acknowledgedSequence` baseline; starting a watch never replays old historical
+  events. `StreamHub.startWatch` distinguishes a caller override via `explicitAfterSequence`:
+  watch.ts passes `explicitAfterSequence: afterSequence !== undefined`, so an internally resolved
+  baseline on restart still carries retained buffered undelivered events for wait continuity (no
+  gap), while an explicit caller `afterSequence` starts clean, discards the retained ring, and can
+  deliberately replay. If the latest lookup fails, `start` fails closed with a clear error before
+  opening a stream or arming a wake and never silently falls back to history.
 - **Default `model_output` stop-reason filtering:** wake only on terminal/attention-needed stop
   reasons `end_turn`, `refusal`, `content_filter`, and `error`; `tool_use` and `max_tokens` are
   skipped by default, and missing, empty, unknown, or unexpected stop reasons never wake (strict
@@ -60,10 +65,17 @@ not published to npm (npm publish remains manual pending explicit maintainer sig
 - **Delivered-event acknowledgement hooks:** `omnara_read_timeline` (only durable events actually
   delivered in `result.events` for `events`, `turn_events`, and `event`; turns summaries alone do
   not) and `omnara_wait_for_update` (only delivered `result.events`; no acknowledgement on timeout
-  or empty events) advance the active arm's `acknowledgedSequence` for the matching `agentId`.
-  Future durable signals at or below the watermark are dropped before dedupe, rate-limit, or wake
-  evaluation. Wrong-agent, unread, dropped, limited, or cursor-only events never advance it; an
-  absent arm is a no-op.
+  or empty events) record exact delivered sequences, advance the active arm's `acknowledgedSequence`
+  and bounded `delivered` set, and drop only pending durable signals whose exact sequence was
+  delivered for the matching `agentId`; sparse single-event, backward-page, pop-front-capped
+  `turn_events`, and budget subsets keep unread lower pending wakes. Future durable signals at or
+  below the arm's historical `baselineSequence` are dropped before dedupe, rate-limit, or wake
+  evaluation; replayed delivered sequences stay suppressed by saved dedupe keys. Wrong-agent,
+  unread, dropped, limited, or cursor-only events never advance/ack; an absent arm is a no-op.
+  `WakeStatus` exposes `baselineSequence` alongside `acknowledgedSequence` and
+  `includeIntermediateToolUse`; a paused rearm preserves omitted narrowed `notifyEvents` and
+  `includeIntermediateToolUse` (while unpaused config mismatches still reject), and preserves the
+  acknowledged/baseline dedupe watermark across the pause.
 - **Docs/version:** README `Version: v0.6.0 — current release (tagged on main)` with immutable
   earlier tags `v0.5.1 @ 26e8b90`, `v0.5.0 @ e9ef0d4`, `v0.4.0 @ 1a97fdb`, `v0.3.0 @ 1c8ba53`,
   `v0.2.2 @ efe0d9f`, `v0.2.1 @ f3f63a4`, `v0.2.0 @ a4b76c7`, `v0.1.0 @ 4b00de5`; README wake
@@ -83,12 +95,15 @@ not published to npm (npm publish remains manual pending explicit maintainer sig
   (such as event `#2122`) no longer wake `dsh` mid-turn unless `includeIntermediateToolUse: true`
   explicitly opts in; `max_tokens`, missing, and unknown reasons stay suppressed.
 - **Stale duplicate wakes after already-read events:** delivering saved events through
-  `omnara_read_timeline` or `omnara_wait_for_update` now advances `acknowledgedSequence`, records
-  `saved:${agentId}:${N}` dedupe keys, drops queued durable signals at or below the watermark,
-  cancels the debounce timer when pending becomes empty (clearing overflow counters), and drops
-  replayed/future durable signals at or below the watermark before rate-limit or wake. Starting a
-  watch without `afterSequence` starts at the current latest saved-event baseline instead of
-  replaying history, so old events such as `#2122`/`#2125` cannot re-wake a fresh arm.
+  `omnara_read_timeline` or `omnara_wait_for_update` now records `saved:${agentId}:${N}` dedupe keys
+  and the exact delivered set, advances `acknowledgedSequence` for status/replay bookkeeping, drops
+  only queued durable signals whose exact delivered sequence was acknowledged, cancels the debounce
+  timer when pending becomes empty (clearing overflow counters), and suppresses historical
+  `sequence <= baselineSequence` plus replayed delivered duplicates before rate-limit or wake
+  without dropping unread sparse-view lower sequences. Starting a watch without `afterSequence`
+  starts at the current latest saved-event baseline instead of replaying history, so old events such
+  as `#2122`/`#2125` cannot re-wake a fresh arm; an implicit-baseline restart still carries retained
+  buffered undelivered events for wait continuity while explicit `afterSequence` starts clean.
 
 ### Verification
 
@@ -96,7 +111,7 @@ not published to npm (npm publish remains manual pending explicit maintainer sig
   `includeIntermediateToolUse`, changed wake filtering/wire behavior, watch baseline and
   acknowledgement behavior); patch stays reserved for changes that do not change schemas/wire
   behavior; `1.0.0` remains gated on full live checks.
-- Full suite **735 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main +
+- Full suite **744 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main +
   scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.6.0.tgz`);
   committed `dist/**` rebuilt (**120 tracked LF files**, dist-freshness green); tokens moved from
   **22,759 serialized chars → 5,698 estimated tokens** to **23,187 serialized chars → 5,805 estimated tokens** (`omnara_watch_agent` 686/2,744; family Timeline/watch/wait 1,419); descriptions unchanged **272/272** (272 chars/≤2 sentences); `locale/en.json` unchanged;

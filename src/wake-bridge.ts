@@ -85,6 +85,9 @@ export interface WakeStatus {
   pausedReason?: string;
   events?: NotifyEventKind[];
   includeIntermediateToolUse?: boolean;
+  /** Historical baseline at arm/rearm start; durable <= this never wakes. */
+  baselineSequence?: number;
+  /** Highest saved-event sequence delivered via timeline/wait acknowledgement. */
   acknowledgedSequence?: number;
   pending: boolean;
   wakesSent: number;
@@ -121,7 +124,9 @@ interface WakeArm {
   mode: ActiveNotifyMode;
   events: Set<NotifyEventKind>;
   includeIntermediateToolUse: boolean;
+  baselineSequence: number;
   acknowledgedSequence: number;
+  delivered: Set<number>;
   agent: WakeAgentTarget;
   targetAgentId: string;
   disposeSubscription?: () => void;
@@ -394,6 +399,9 @@ export class WakeBridge {
         : {}),
       events: NOTIFY_EVENTS.filter((event) => arm.events.has(event)),
       ...(arm.includeIntermediateToolUse ? { includeIntermediateToolUse: true } : {}),
+      ...(arm.baselineSequence > 0 || arm.acknowledgedSequence > 0
+        ? { baselineSequence: arm.baselineSequence }
+        : {}),
       ...(arm.acknowledgedSequence > 0
         ? { acknowledgedSequence: arm.acknowledgedSequence }
         : {}),
@@ -407,6 +415,7 @@ export class WakeBridge {
     mode: ActiveNotifyMode;
     events?: readonly NotifyEventKind[];
     includeIntermediateToolUse?: boolean;
+    baselineSequence?: number;
     acknowledgedSequence?: number;
     agent: WakeAgentTarget;
   }): WakeStatus {
@@ -416,12 +425,15 @@ export class WakeBridge {
       params.events !== undefined && params.events.length > 0 ? params.events : NOTIFY_EVENTS,
     );
     const acknowledgedSequence = safeInteger(params.acknowledgedSequence) ?? -1;
+    const baselineSequence = safeInteger(params.baselineSequence) ?? acknowledgedSequence;
     const arm: WakeArm = {
       agentId: params.agentId,
       mode: params.mode,
       events,
       includeIntermediateToolUse: params.includeIntermediateToolUse === true,
+      baselineSequence,
       acknowledgedSequence,
+      delivered: new Set<number>(),
       agent: params.agent,
       targetAgentId: String(params.agent.id),
       paused: false,
@@ -433,7 +445,10 @@ export class WakeBridge {
       seen: new Map(),
       wakesSent: 0,
     };
-    if (acknowledgedSequence > 0) {
+    if (baselineSequence > 0) {
+      this.recordSeen(arm, `saved:${params.agentId}:${baselineSequence}`);
+    }
+    if (acknowledgedSequence > 0 && acknowledgedSequence !== baselineSequence) {
       this.recordSeen(arm, `saved:${params.agentId}:${acknowledgedSequence}`);
     }
     this.arms.set(params.agentId, arm);
@@ -466,6 +481,7 @@ export class WakeBridge {
     arm.droppedEphemeralPending = 0;
     arm.oldestDroppedAfterSequence = undefined;
     arm.oldestDroppedDurableAfterSequence = undefined;
+    arm.delivered.clear();
     arm.seen.clear();
     arm.timestamps = [];
     const disposeSubscription = arm.disposeSubscription;
@@ -510,7 +526,7 @@ export class WakeBridge {
     }
     if (isDurableSignal(normalized)) {
       const sequence = safeInteger(normalized.sequence);
-      if (sequence !== undefined && sequence <= arm.acknowledgedSequence) return;
+      if (sequence !== undefined && sequence <= arm.baselineSequence) return;
     }
     const key = dedupeKeyOf(normalized);
     if (key === undefined || arm.seen.has(key)) return;
@@ -551,10 +567,13 @@ export class WakeBridge {
   }
 
   /**
-   * Advance the active arm's acknowledged saved-event watermark for events that
-   * were actually delivered to dsh (for example via omnara_read_timeline or
-   * omnara_wait_for_update). Records each sequence in the arm dedupe map and
-   * drops queued durable signals at or below the new watermark. Ephemeral
+   * Record saved-event sequences actually delivered to dsh (for example via
+   * omnara_read_timeline or omnara_wait_for_update). Advances the active arm's
+   * acknowledgedSequence watermark for status/replay bookkeeping, records each
+   * sequence in the bounded dedupe/delivered sets, and drops only queued
+   * durable signals whose exact sequence was delivered in this call. Sparse
+   * views (single event, backward page, pop-front turn_events, capped pages)
+   * therefore never suppress unread lower pending sequences. Ephemeral
    * interaction/stream_error signals are preserved. No-op when the arm is
    * absent, disposed, or has no valid sequences.
    */
@@ -563,21 +582,30 @@ export class WakeBridge {
     const arm = this.arms.get(agentId);
     if (arm === undefined) return 0;
     const valid: number[] = [];
+    const pendingDrop = new Set<number>();
     for (const value of sequences) {
       const sequence = safeInteger(value);
-      if (sequence !== undefined) valid.push(sequence);
+      if (sequence === undefined) continue;
+      valid.push(sequence);
+      pendingDrop.add(sequence);
     }
     if (valid.length === 0) return Math.max(0, arm.acknowledgedSequence);
     let next = arm.acknowledgedSequence;
     for (const sequence of valid) {
       if (sequence > next) next = sequence;
       this.recordSeen(arm, `saved:${agentId}:${sequence}`);
+      arm.delivered.add(sequence);
+      while (arm.delivered.size > this.dedupeLimit) {
+        const oldest = arm.delivered.values().next().value as number | undefined;
+        if (oldest === undefined) break;
+        arm.delivered.delete(oldest);
+      }
     }
     arm.acknowledgedSequence = next;
     const remaining = arm.pending.filter((signal) => {
       if (!isDurableSignal(signal)) return true;
       const sequence = safeInteger(signal.sequence);
-      return sequence === undefined || sequence > arm.acknowledgedSequence;
+      return sequence === undefined || !pendingDrop.has(sequence);
     });
     if (remaining.length !== arm.pending.length) {
       arm.pending = remaining;
