@@ -76,9 +76,15 @@ export interface CurrentUserResponse {
 
 export type StartDeviceAuthFn = (options: StartDeviceAuthOptions) => Promise<DeviceAuthStart>;
 export type PollDeviceAuthTokenFn = (options: PollDeviceAuthTokenOptions) => Promise<string>;
-export type GetCurrentUserFn = (options: { client: OmnaraClient }) => Promise<CurrentUserResponse>;
-const sdkGetCurrentUser: GetCurrentUserFn = async ({ client }) => {
-  const response = await omnaraSdk.getCurrentUser({ client });
+export type GetCurrentUserFn = (options: {
+  client: OmnaraClient;
+  signal?: AbortSignal;
+}) => Promise<CurrentUserResponse>;
+const sdkGetCurrentUser: GetCurrentUserFn = async ({ client, signal }) => {
+  const response = await omnaraSdk.getCurrentUser({
+    client,
+    ...(signal !== undefined ? { signal } : {}),
+  });
   return { data: response.data };
 };
 
@@ -167,10 +173,12 @@ export class DeviceLoginStore {
    */
   listPending(): PendingLoginSummary[] {
     this.purgeExpired();
-    const pending = [...this.entries.entries()].map(([loginSessionId, entry]) => ({
-      loginSessionId,
-      expiresAt: new Date(entry.expiresAt).toISOString(),
-    }));
+    const pending: PendingLoginSummary[] = [];
+    for (const [loginSessionId, entry] of this.entries) {
+      const expiresAt = new Date(entry.expiresAt);
+      if (Number.isNaN(expiresAt.getTime())) continue;
+      pending.push({ loginSessionId, expiresAt: expiresAt.toISOString() });
+    }
     pending.sort((left, right) => {
       if (left.expiresAt !== right.expiresAt) {
         return left.expiresAt < right.expiresAt ? -1 : 1;
@@ -322,6 +330,35 @@ function abortReason(signal: AbortSignal, fallback: string): unknown {
   return signal.reason ?? createAbortError(fallback);
 }
 
+/** Race work against an abort signal, always settling and removing listeners. */
+function raceWithAbort<T>(work: Promise<T>, signal: AbortSignal, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort);
+    };
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      finish();
+    };
+    const onAbort = () => {
+      settle(() => reject(abortReason(signal, message)));
+    };
+    if (signal.aborted) {
+      work.catch(() => {});
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => settle(() => resolve(value)),
+      (error) => settle(() => reject(error)),
+    );
+  });
+}
+
 function defaultTokenName(hostname: string, configured?: string): string {
   if (configured !== undefined) return configured.slice(0, MAX_TOKEN_NAME_LENGTH);
   const host = hostname.trim().length > 0 ? hostname.trim() : 'unknown-host';
@@ -400,6 +437,12 @@ export async function startLoginFlow(
   }
 
   const expiresAtMs = now() + started.expiresInSeconds * 1000;
+  const expiresAtDate = new Date(expiresAtMs);
+  if (!Number.isFinite(expiresAtMs) || Number.isNaN(expiresAtDate.getTime())) {
+    throw normalizeOmnaraError(
+      new Error('The Omnara device login returned an invalid device-login expiry.'),
+    );
+  }
   const loginSessionId = store.add({
     deviceCode: started.deviceCode,
     tokenEndpoint: started.tokenEndpoint,
@@ -413,7 +456,7 @@ export async function startLoginFlow(
     userCode: redactSecrets(started.userCode),
     verificationUri: redactSecrets(started.verificationUri),
     verificationUriComplete: redactSecrets(started.verificationUriComplete),
-    expiresAt: new Date(expiresAtMs).toISOString(),
+    expiresAt: expiresAtDate.toISOString(),
     expiresInSeconds: started.expiresInSeconds,
     intervalSeconds: started.intervalSeconds,
     writable: describeInfo.writable,
@@ -645,9 +688,17 @@ export async function pollLoginFlow(
     if (!pollController.signal.aborted) {
       try {
         const makeClient = deps.createClient ?? createClientForToken;
-        const client = makeClient(config, token, deps.fetch ? { fetch: deps.fetch } : {});
+        const profileFetch = wrapFetchWithSignal(
+          deps.fetch ?? globalThis.fetch,
+          pollController.signal,
+        );
+        const client = makeClient(config, token, { fetch: profileFetch });
         const getUser = deps.getCurrentUser ?? sdkGetCurrentUser;
-        const response = await getUser({ client });
+        const response = await raceWithAbort(
+          getUser({ client, signal: pollController.signal }),
+          pollController.signal,
+          'Omnara login profile lookup aborted',
+        );
         profile = summarizeCurrentUser(response.data);
       } catch {
         profile = {};

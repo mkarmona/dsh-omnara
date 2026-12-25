@@ -46,10 +46,12 @@ While the major version is `0`, the public surface is still settling:
   membership; not a claim of runtime verification). A plain `^0.3.0` range would exclude the very
   prerelease that was tested.
 - **Dual supported/tested range:** both the `0.2.2-rc.5` line and the `0.3.0-rc.4` line are supported;
-  the `0.2.2-rc.5` line was verified with an isolated install/typecheck/test run, and the `0.3.0-rc.4`
-  line is the dev-pin/pnpm gate (live `dsh` host activation remains UNVERIFIED). Widen or move the range
-  only after verifying the plugin against that `dsh` line; `tests/scaffold.test.ts` pins the current
-  range and its prerelease/lower-bound behavior.
+  the `0.2.2-rc.5` line was verified with an isolated install/typecheck/test run plus the maintainer's
+  live `dsh` 0.2.2-rc.5 install/activation of v0.2.2 and `/omnara login` start (device code +
+  `loginSessionId`), and the `0.3.0-rc.4` line is the dev-pin/pnpm gate (remaining full live host
+  verification, Plugin Manager UI/icon/detail, rendered tool/command cards, and `/omnara poll` live
+  rendering remain UNVERIFIED). Widen or move the range only after verifying the plugin against that
+  `dsh` line; `tests/scaffold.test.ts` pins the current range and its prerelease/lower-bound behavior.
 - **Peer and dev pin policy:** `peerDependencies` declare broad compatible ranges for both supported
   lines (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`,
   `@deepseek-ai/schemastery` `^3.19.0`, with `@deepseek-ai/dsh-commands` optional via

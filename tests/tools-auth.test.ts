@@ -224,6 +224,7 @@ describe('omnara_auth_status tool', () => {
     expect(text).toContain('omnara_login_start');
     expect(text).toContain('/omnara login → /omnara poll');
     expect(text).toContain('ask auto-denied');
+    expect(text).toContain('OMNARA_TOKEN');
     expect(text).toContain('permissionMode: allow-all');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).toContain('ctx.credentials');
@@ -262,6 +263,11 @@ describe('omnara_auth_status tool', () => {
     const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
     expect(text).toContain('user@example.test');
     expect(text).toContain('Test Org');
+    expect(text).toContain('ask auto-denied');
+    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('OMNARA_TOKEN');
+    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).toContain('ctx.credentials');
     expect(text).not.toContain(PAT);
     expect(text).not.toContain(MASKED);
   });
@@ -335,7 +341,10 @@ describe('omnara_auth_status tool', () => {
     expect(text).toMatch(/401|expired|revoked/i);
     expect(text).toContain('/omnara login → /omnara poll');
     expect(text).toContain('ask auto-denied');
+    expect(text).toContain('OMNARA_TOKEN');
+    expect(text).toContain('permissionMode: allow-all');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).toContain('ctx.credentials');
     expect(text).not.toContain(PAT);
     expect(JSON.stringify(result)).not.toContain(PAT);
   });
@@ -382,6 +391,11 @@ describe('omnara_auth_status tool', () => {
     expect(text).toContain(new Date(now + 120_000).toISOString());
     expect(text).toContain('/omnara poll');
     expect(text).toContain('omnara_login_poll');
+    expect(text).toContain('ask auto-denied');
+    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('OMNARA_TOKEN');
+    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).toContain('ctx.credentials');
     expect(text.indexOf(early)).toBeLessThan(text.indexOf(late));
     expect(text).not.toContain(DEVICE_CODE);
     expect(text).not.toContain(MASKED);
@@ -586,6 +600,8 @@ describe('omnara_login_start tool', () => {
     expect(text).toContain(`Then run /omnara poll ${id} until it reports authenticated`);
     expect(text).toContain(`omnara_login_poll with loginSessionId ${id}`);
     expect(text).toContain('ask auto-denied');
+    expect(text).toContain('OMNARA_TOKEN');
+    expect(text).toContain('permissionMode: allow-all');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).toContain('ctx.credentials');
     expect(text.indexOf('Then run /omnara poll')).toBeLessThan(
@@ -688,9 +704,35 @@ describe('omnara_login_poll tool', () => {
     expect(text).toContain(`/omnara poll ${loginSessionId}`);
     expect(text).toContain(`omnara_login_poll with loginSessionId ${loginSessionId}`);
     expect(text).toContain('ask auto-denied');
+    expect(text).toContain('OMNARA_TOKEN');
+    expect(text).toContain('permissionMode: allow-all');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).toContain('ctx.credentials');
     expect(text).not.toContain(DEVICE_CODE);
     expect(harness.service.loginStore.get(loginSessionId)?.deviceCode).toBe(DEVICE_CODE);
+  });
+
+  it('bounds a hung post-token profile lookup by maxPollWaitMs and cleans the session', async () => {
+    const config = Config({ maxPollWaitMs: 30 });
+    const deps: AuthFlowDeps = {
+      now: () => now,
+      generateId: () => 'login_hung_profile_tool',
+      pollDeviceAuthToken: async () => PAT,
+      getCurrentUser: async () => await new Promise<never>(() => {}),
+    };
+    const harness = createHarness({ config, deps });
+    const tool = harness.byName.get('omnara_login_poll')!;
+    const loginSessionId = createPending(harness.service);
+    const started = Date.now();
+    const result = await tool.execute({ loginSessionId }, execFor());
+    validateOutput(tool, result);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(result).toEqual({ status: 'authenticated', storedSource: 'file' });
+    expect(harness.service.loginStore.size).toBe(0);
+    const text = renderText(tool, { loginSessionId }, result, harness.config.maxRenderTextChars);
+    expect(text).toContain('Omnara login complete');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(DEVICE_CODE);
   });
 
   it('returns authenticated without the token and renders the signed-in user', async () => {
@@ -927,6 +969,30 @@ describe('auth tool output schemas are strict', () => {
         `pending login extra ${Object.keys(extra)[0]}`,
       ).toBeGreaterThan(0);
     }
+    for (const missing of [
+      { expiresAt: '2026-01-01T00:00:00.000Z' },
+      { loginSessionId: 'login_x' },
+    ]) {
+      expect(
+        validateJsonSchemaValue(status.output.schema, {
+          ...validStatus,
+          pendingLogins: [missing],
+        }).length,
+        `pending login missing ${missing.loginSessionId === undefined ? 'loginSessionId' : 'expiresAt'}`,
+      ).toBeGreaterThan(0);
+    }
+    expect(
+      validateJsonSchemaValue(status.output.schema, {
+        ...validStatus,
+        pendingLogins: [
+          {
+            loginSessionId: 'login_x',
+            expiresAt: '2026-01-01T00:00:00.000Z',
+            extra: 'extra-field-must-not-validate',
+          },
+        ],
+      }).length,
+    ).toBeGreaterThan(0);
 
     expect(
       validateJsonSchemaValue(start.output.schema, {

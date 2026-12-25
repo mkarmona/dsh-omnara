@@ -375,6 +375,8 @@ describe('docs parity', () => {
     expect(description).toContain('poll [loginSessionId]');
     expect(description).toMatch(/pending-login metadata/i);
     expect(description).toMatch(/ask auto-denied/i);
+    expect(description).toContain('OMNARA_TOKEN');
+    expect(description).toContain('permissionMode: allow-all');
     expect(description).toMatch(/standalone omnara CLI login is not read by dsh-omnara/i);
     expect(description).toMatch(/ctx\.credentials/);
     expect(description).not.toMatch(/Batch 5|Batch 6/i);
@@ -1605,6 +1607,37 @@ describe('docs parity', () => {
     expect(versioning).toContain('`v0.2.2` stays at `efe0d9f`');
     expect(versioning).toMatch(/0\.3\.0.*minor.*not `0\.2\.3`/s);
     expect(versioning).toContain('pre-1.0 policy is unchanged');
+    expect(authToolsSrc).toContain('SIGN_IN_HELP_LINE');
+    expect(authToolsSrc).toContain('ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all');
+  });
+
+  it('keeps live-host verification wording truthful and free of stale blanket UNVERIFIED claims', () => {
+    expect(readme).not.toMatch(/live `dsh` host activation remains UNVERIFIED/i);
+    expect(readme).not.toContain('No real Omnara API or live `dsh` host has been verified');
+    expect(readme).not.toMatch(/live `dsh` host installation\/activation,\s*live Omnara API/);
+    expect(readme).not.toMatch(/^\*\*UNVERIFIED:\*\* live `dsh plugin add`/m);
+    expect(readme).toContain('**UNVERIFIED in this development environment:**');
+    expect(readme).toContain(
+      "the maintainer's separate live 0.2.2-rc.5 install/login start is recorded under Known limits",
+    );
+    expect(readme).toContain(
+      "No real Omnara API has been verified here; the maintainer's live `dsh` install/login start is recorded above, while full live host UI/command rendering remains UNVERIFIED.",
+    );
+    expect(readme).toContain(
+      "the remaining live `dsh` host flow beyond the maintainer's v0.2.2 install/login start (Plugin Manager UI/icon/detail, rendered `/omnara poll` cards),",
+    );
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    expect(versioning).not.toMatch(/live `dsh` host activation remains UNVERIFIED/i);
+    const normalizedVersioning = versioning.replace(/\s+/gu, ' ');
+    expect(normalizedVersioning).toMatch(/maintainer's live `dsh` 0\.2\.2-rc\.5 install\/activation/i);
+    expect(normalizedVersioning).toMatch(/remaining full live host verification/i);
+    const authToolsSrc = readFileSync(join(repoRoot, 'src/tools/auth.ts'), 'utf8');
+    const localeText = readFileSync(join(repoRoot, 'locale/en.json'), 'utf8');
+    for (const source of [authToolsSrc, localeText]) {
+      expect(source).toContain('OMNARA_TOKEN');
+      expect(source).toContain('permissionMode: allow-all');
+    }
+    expect(authToolsSrc.match(/ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
   });
 
   it('pins immutable tags and the dual engines range occurrence-by-occurrence in current-release docs', () => {

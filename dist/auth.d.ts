@@ -36,6 +36,7 @@ export type StartDeviceAuthFn = (options: StartDeviceAuthOptions) => Promise<Dev
 export type PollDeviceAuthTokenFn = (options: PollDeviceAuthTokenOptions) => Promise<string>;
 export type GetCurrentUserFn = (options: {
     client: OmnaraClient;
+    signal?: AbortSignal;
 }) => Promise<CurrentUserResponse>;
 export type CreateClientFn = (config: Pick<Config, 'apiBaseUrl'>, token: string, options?: {
     fetch?: typeof fetch;

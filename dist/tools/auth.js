@@ -80,7 +80,7 @@ export function formatLoginStartText(value) {
     if (value.warning)
         lines.push(`Warning: ${value.warning}`);
     lines.push(`Then run /omnara poll ${value.loginSessionId} until it reports authenticated (or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative).`);
-    lines.push('/omnara is a UI command shortcut that works even when interactive tool approvals are disabled (ask auto-denied). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).');
+    lines.push('/omnara is a UI command shortcut that works even when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).');
     lines.push(TOKEN_REVOCATION_NOTE);
     return lines.join('\n');
 }
@@ -90,7 +90,7 @@ function renderLoginStart(value, maxChars) {
 export function formatLoginPollText(value) {
     switch (value.status) {
         case 'pending':
-            return `Omnara login is still pending. Approve it in the browser, then run /omnara poll ${value.loginSessionId} in about ${value.nextPollAfterSeconds}s (expires ${value.expiresAt}); or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative. /omnara works even when interactive tool approvals are disabled (ask auto-denied); a standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).`;
+            return `Omnara login is still pending. Approve it in the browser, then run /omnara poll ${value.loginSessionId} in about ${value.nextPollAfterSeconds}s (expires ${value.expiresAt}); or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative. /omnara works even when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all); a standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).`;
         case 'authenticated': {
             const lines = [`Omnara login complete. Credential stored (source: ${value.storedSource}).`];
             const userLine = formatUser(value.user);
