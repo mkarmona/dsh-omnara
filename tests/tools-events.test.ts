@@ -2089,7 +2089,7 @@ describe('readable single events, reasoning separation, and view event', () => {
       config: Config({
         defaultOrgId: ORG_A,
         defaultProjectId: PROJ_A,
-        maxEventTextBytes: 50,
+        maxEventTextBytes: 40,
       }),
       fetchHandler: () =>
         jsonResponse(
