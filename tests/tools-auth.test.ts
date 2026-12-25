@@ -1321,6 +1321,10 @@ describe('v0.4.0 review round 1: login approval URI safety', () => {
     'http://app.omnara.com/device?user_code=x',
     'relative/path',
     `https://app.omnara.com/device?user_code=${'a'.repeat(2_050)}`,
+    'https://app.omnara.com/device?user_code=x\u2028evil',
+    'https://app.omnara.com/device?user_code=x\u00a0evil',
+    'https://app.omnara.com/device?user_code=x\u0085evil',
+    'https://app.omnara.com/device?user_code=x\ufeffevil',
   ];
 
   it('omits Markdown and bare URI lines for unsafe URIs while keeping code and notes', async () => {
@@ -1361,4 +1365,71 @@ describe('v0.4.0 review round 1: login approval URI safety', () => {
     expect(text).not.toContain('javascript:');
     expect(lines).toContain('ABCD-EFGH');
   });
+  it('rejects newline/whitespace/script/overlong user codes and preserves login labels', async () => {
+    const unsafeCodes = [
+      'ABCD-EFGH\n[Click here](https://evil.test)',
+      'AB CD',
+      '<script>alert(1)</script>',
+      `A${'B'.repeat(64)}`,
+    ];
+    for (const userCode of unsafeCodes) {
+      const harness = createHarness({
+        deps: {
+          now: () => NOW_MS,
+          hostname: () => 'laptop',
+          startDeviceAuth: async (options) => ({
+            deviceCode: DEVICE_CODE,
+            userCode,
+            verificationUri: 'https://app.omnara.com/device',
+            verificationUriComplete: 'https://app.omnara.com/device?user_code=ABCD-EFGH',
+            expiresInSeconds: 600,
+            intervalSeconds: 5,
+            tokenEndpoint: 'https://app.omnara.com/oauth/token',
+            clientId: options.clientId,
+          }),
+        },
+      });
+      const tool = harness.byName.get('omnara_login_start')!;
+      const result = (await tool.execute({}, execFor())) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result.userCode, userCode).toBe('');
+      const serialized = JSON.stringify(result);
+      expect(serialized, userCode).not.toContain('evil.test');
+      expect(serialized, userCode).not.toContain('<script>');
+      const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+      expect(text, userCode).not.toContain('evil.test');
+      expect(text, userCode).not.toContain('<script>');
+      expect(text, userCode).not.toContain('[Click here]');
+      expect(text.split('\n'), userCode).not.toContain('[Click here](https://evil.test)');
+      expect(text, userCode).toContain('Or enter this code:');
+      expect(text, userCode).toContain('Code unavailable: the Omnara server returned an unsafe user code. Run /omnara login again.');
+      expect(text, userCode).toContain('Expires:');
+      expect(text, userCode).toContain('Then run /omnara poll');
+      expect(text, userCode).not.toContain(DEVICE_CODE);
+      expect(text, userCode).not.toContain(PAT);
+    }
+
+    const safeHarness = createHarness({
+      deps: {
+        now: () => NOW_MS,
+        hostname: () => 'laptop',
+        startDeviceAuth: async (options) => ({
+          deviceCode: DEVICE_CODE,
+          userCode: 'ABCD-EFGH',
+          verificationUri: 'https://app.omnara.com/device',
+          verificationUriComplete: 'https://app.omnara.com/device?user_code=ABCD-EFGH',
+          expiresInSeconds: 600,
+          intervalSeconds: 5,
+          tokenEndpoint: 'https://app.omnara.com/oauth/token',
+          clientId: options.clientId,
+        }),
+      },
+    });
+    const safeTool = safeHarness.byName.get('omnara_login_start')!;
+    const safeResult = await safeTool.execute({}, execFor());
+    const safeText = renderText(safeTool, {}, safeResult, safeHarness.config.maxRenderTextChars);
+    expect(safeText.split('\n')).toContain('ABCD-EFGH');
+    expect(safeText).not.toContain('Code unavailable');
+  });
+
 });

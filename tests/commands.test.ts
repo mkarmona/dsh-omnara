@@ -2157,6 +2157,10 @@ describe('v0.4.0 review round 1: login link safety, bounded /omnara use, project
       'http://app.omnara.com/device?user_code=x',
       'not a url',
       `https://app.omnara.com/device?user_code=${'a'.repeat(2_050)}`,
+      'https://app.omnara.com/device?user_code=x\u2028evil',
+      'https://app.omnara.com/device?user_code=x\u00a0evil',
+      'https://app.omnara.com/device?user_code=x\u0085evil',
+      'https://app.omnara.com/device?user_code=x\ufeffevil',
     ];
 
     it('omits Markdown/bare URI lines for unsafe verification URIs on /omnara login', async () => {
@@ -2221,6 +2225,45 @@ describe('v0.4.0 review round 1: login link safety, bounded /omnara use, project
     });
   });
 
+
+    it('rejects unsafe user codes in /omnara login output and keeps labels', async () => {
+      const unsafeCodes = [
+        'ABCD-EFGH\n[Click here](https://evil.test)',
+        'AB CD',
+        '<script>alert(1)</script>',
+        `A${'B'.repeat(64)}`,
+      ];
+      for (const userCode of unsafeCodes) {
+        const harness = createCommandHarness({
+          stored: { value: PAT, source: 'env' },
+          deps: startDeps({
+            startDeviceAuth: async (options) => ({
+              deviceCode: DEVICE_CODE,
+              userCode,
+              verificationUri: 'https://app.omnara.com/device',
+              verificationUriComplete: 'https://app.omnara.com/device?user_code=ABCD-EFGH',
+              expiresInSeconds: 600,
+              intervalSeconds: 5,
+              tokenEndpoint: 'https://app.omnara.com/oauth/token',
+              clientId: options.clientId,
+            }),
+          }),
+        });
+        const result = await harness.invoke('login');
+        expect(result.kind, userCode).toBe('success');
+        const text = result.text ?? '';
+        expect(text, userCode).not.toContain('evil.test');
+        expect(text, userCode).not.toContain('<script>');
+        expect(text, userCode).not.toContain('[Click here]');
+        expect(text.split('\n'), userCode).not.toContain('[Click here](https://evil.test)');
+        expect(text, userCode).toContain('Or enter this code:');
+        expect(text, userCode).toContain('Code unavailable: the Omnara server returned an unsafe user code. Run /omnara login again.');
+        expect(text, userCode).toContain('Expires:');
+        expect(text, userCode).toContain('Then run /omnara poll');
+        expect(text, userCode).not.toContain(DEVICE_CODE);
+        expect(text, userCode).not.toContain(PAT);
+      }
+    });
   describe('/omnara use bounded scans and partial failures', () => {
     it('reports a bounded-scan error instead of not-visible when a project listing is truncated', async () => {
       let projectCalls = 0;

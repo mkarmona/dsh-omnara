@@ -40,6 +40,18 @@ import type { ScopeStatus, SessionScope, VisibleOrg } from './tool-helpers.js';
 export const TOKEN_REVOCATION_NOTE =
   'Minted Omnara tokens do not expire automatically. Revoke them in the Omnara dashboard or with revokePersonalAccessToken.';
 
+const MAX_USER_CODE_LENGTH = 64;
+const SAFE_USER_CODE_PATTERN = /^[A-Za-z0-9-]+$/u;
+
+/** Return a safe one-line device user code or undefined when it cannot be rendered safely. */
+export function safeUserCode(code: string): string | undefined {
+  if (typeof code !== 'string') return undefined;
+  const trimmed = code.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_USER_CODE_LENGTH) return undefined;
+  if (!SAFE_USER_CODE_PATTERN.test(trimmed)) return undefined;
+  return trimmed;
+}
+
 const MAX_TOKEN_NAME_LENGTH = 64;
 
 export type AuthFlowErrorCode =
@@ -459,7 +471,7 @@ export async function startLoginFlow(
 
   const result: LoginStartResult = {
     loginSessionId,
-    userCode: redactSecrets(started.userCode),
+    userCode: safeUserCode(started.userCode) ?? '',
     verificationUri: redactSecrets(started.verificationUri),
     verificationUriComplete: redactSecrets(started.verificationUriComplete),
     expiresAt: expiresAtDate.toISOString(),

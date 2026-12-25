@@ -3,6 +3,8 @@ import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepsee
 import type { Config } from './config.js';
 import type { ScopeStatus, SessionScope } from './tool-helpers.js';
 export declare const TOKEN_REVOCATION_NOTE = "Minted Omnara tokens do not expire automatically. Revoke them in the Omnara dashboard or with revokePersonalAccessToken.";
+/** Return a safe one-line device user code or undefined when it cannot be rendered safely. */
+export declare function safeUserCode(code: string): string | undefined;
 export type AuthFlowErrorCode = 'unknown_login_session' | 'login_poll_in_flight' | 'credential_store_failed' | 'login_session_expired';
 /** Structured, secret-free failure raised by the auth flows. */
 export declare class AuthFlowError extends Error {

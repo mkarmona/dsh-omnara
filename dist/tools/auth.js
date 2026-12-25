@@ -1,6 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { normalizeOmnaraError } from '../client.js';
-import { TOKEN_REVOCATION_NOTE } from '../auth.js';
+import { TOKEN_REVOCATION_NOTE, safeUserCode } from '../auth.js';
 import { redactSecrets } from '../redact.js';
 import { presentersFor } from '../presentation.js';
 import { formatScopeSummary, renderTextBlock } from '../tool-helpers.js';
@@ -31,7 +31,7 @@ function formatUser(user) {
 }
 export const SIGN_IN_HELP_LINE = 'Sign-in help: /omnara login → approve in browser → /omnara poll (works even when interactive tool approvals are disabled because the default ask-destructive mode allows login tools). Secondary fallback: set OMNARA_TOKEN in dsh credentials (or use omnara_login_start / omnara_login_poll tools). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).';
 const MAX_APPROVAL_URI_LENGTH = 2_048;
-const UNSAFE_URI_CHARS = /[\u0000-\u0020\u007f]/u;
+const UNSAFE_URI_CHARS = /[\u0000-\u0020\u007f-\u009f\u00a0\u2028\u2029\ufeff]/u;
 /** Return a safe https approval URI or undefined when it cannot be rendered safely. */
 export function safeApprovalUri(uri) {
     if (typeof uri !== 'string' || uri.length === 0 || uri.length > MAX_APPROVAL_URI_LENGTH) {
@@ -114,7 +114,15 @@ export function formatLoginStartText(value) {
     else {
         lines.push('Fallback link unavailable: the Omnara server returned an unsafe verification URI.');
     }
-    lines.push('Or enter this code:', value.userCode, `Expires: ${value.expiresAt} (${value.expiresInSeconds}s, poll every ${value.intervalSeconds}s)`);
+    const userCode = safeUserCode(value.userCode);
+    lines.push('Or enter this code:');
+    if (userCode !== undefined) {
+        lines.push(userCode);
+    }
+    else {
+        lines.push('Code unavailable: the Omnara server returned an unsafe user code. Run /omnara login again.');
+    }
+    lines.push(`Expires: ${value.expiresAt} (${value.expiresInSeconds}s, poll every ${value.intervalSeconds}s)`);
     if (value.warning)
         lines.push(`Warning: ${value.warning}`);
     lines.push(`Then run /omnara poll ${value.loginSessionId} until it reports authenticated (or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative).`);
