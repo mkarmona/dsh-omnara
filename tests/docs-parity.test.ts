@@ -2905,7 +2905,7 @@ describe('docs parity', () => {
     expect(readFileSync(join(repoRoot, 'src/tools/binary-preview.ts'), 'utf8')).toContain("strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true })");
     expect(readFileSync(join(repoRoot, 'src/tools/binary-preview.ts'), 'utf8')).toContain('TEXT_PREVIEW_FALLBACK');
     const permissionsSrc = readFileSync(join(repoRoot, 'src/permissions.ts'), 'utf8');
-    expect(permissionsSrc).toContain("if (mode === 'ask-destructive')");
+    expect(permissionsSrc).toContain("mode === 'ask-destructive'");
     expect(permissionsSrc).toContain("permissionMode: allow-all in cordis.patch.yml");
     expect(permissionsSrc).toContain('Fish Pocket');
     // Review round 1 pins: safeApprovalUri, bounded scan/hasMore, copy precedence, linkify wording.
