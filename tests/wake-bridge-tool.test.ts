@@ -133,6 +133,9 @@ describe('watch notify defaults and argument validation', () => {
       expect(['omnara_invalid_argument', 'INVALID_ARGS'], JSON.stringify(args)).toContain(
         (caught as { code?: string }).code,
       );
+      if (Array.isArray(args.notifyEvents) && args.notifyEvents.includes('turn_error')) {
+        expect((caught as Error).message, JSON.stringify(args)).toContain('tool_result_failed');
+      }
     }
     expect(fetchRecorder.spy).not.toHaveBeenCalled();
     expect(fakeStream.open).not.toHaveBeenCalled();
@@ -195,6 +198,9 @@ describe('watch notify defaults and argument validation', () => {
     expect(props.notifyEvents?.description).toMatch(/model_output.*interaction.*tool_result_failed.*stream_error/i);
     expect(props.notifyEvents?.description).toMatch(/default model_output, interaction, and stream_error/i);
     expect(props.notifyEvents?.description).toMatch(/tool_result_failed.*opt-in/i);
+    expect(props.notifyEvents?.description).toMatch(
+      /former turn_error value was renamed to tool_result_failed/i,
+    );
     expect(tool.description).toMatch(/inject/i);
     expect(tool.description).toMatch(/never wakes an idle driver/i);
     expect(tool.description).toMatch(/By default notify wakes only on terminal model_output answers, interactions, and stream errors/i);

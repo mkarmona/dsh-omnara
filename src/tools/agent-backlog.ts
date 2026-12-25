@@ -8,7 +8,6 @@ import {
   MUTATION_TIMEOUT_MS,
   OmnaraInvalidArgumentError,
   assertNotAborted,
-  explicitId,
   nextCursorOf,
   normalizeToolError,
   nullableStringSchema,
@@ -104,7 +103,8 @@ function rejectDefined(args: unknown, fields: readonly string[], action: string)
   if (typeof args !== 'object' || args === null) return;
   for (const field of fields) {
     if ((args as Record<string, unknown>)[field] !== undefined) {
-      throw invalid(`${field} is only supported with action "${action}".`);
+      const target = action.includes(',') ? `actions "${action}"` : `action "${action}"`;
+      throw invalid(`${field} is only supported with ${target}.`);
     }
   }
 }
@@ -369,7 +369,13 @@ export function registerAgentBacklogTool(
         const signal = exec.signal !== undefined ? { signal: exec.signal } : {};
 
         if (action === 'list') {
-          rejectDefined(args, ['position', 'anchorInputId', 'cancelOpenInteractions'], 'move/promote');
+          rejectDefined(
+            args,
+            ['inputId'],
+            'move, promote, demote, or cancel',
+          );
+          rejectDefined(args, ['position', 'anchorInputId'], 'move');
+          rejectDefined(args, ['cancelOpenInteractions'], 'promote');
           const cursor = parseCursor(args.cursor);
           const limit = parsePageLimit(args.limit);
           const client = await service.resolveClient(ctx);
@@ -406,7 +412,8 @@ export function registerAgentBacklogTool(
         const inputId = requireNonBlank(args.inputId, 'inputId');
 
         if (action === 'move') {
-          rejectDefined(args, ['cancelOpenInteractions', 'cursor', 'limit'], 'promote/list');
+          rejectDefined(args, ['cancelOpenInteractions'], 'promote');
+          rejectDefined(args, ['cursor', 'limit'], 'list');
           const position = parsePosition(args.position);
           const rawAnchor = args.anchorInputId;
           let anchorInputId: string | undefined;
@@ -449,7 +456,8 @@ export function registerAgentBacklogTool(
         }
 
         if (action === 'promote') {
-          rejectDefined(args, ['position', 'anchorInputId', 'cursor', 'limit'], 'move/list');
+          rejectDefined(args, ['position', 'anchorInputId'], 'move');
+          rejectDefined(args, ['cursor', 'limit'], 'list');
           const cancelOpenInteractions = parseCancelOpenInteractions(args.cancelOpenInteractions);
           const client = await service.resolveClient(ctx);
           const { orgId, projectId } = await resolveScope(
@@ -479,7 +487,9 @@ export function registerAgentBacklogTool(
           return redactDeep(result);
         }
 
-        rejectDefined(args, ['position', 'anchorInputId', 'cancelOpenInteractions', 'cursor', 'limit'], 'move/promote/list');
+        rejectDefined(args, ['position', 'anchorInputId'], 'move');
+        rejectDefined(args, ['cancelOpenInteractions'], 'promote');
+        rejectDefined(args, ['cursor', 'limit'], 'list');
         const client = await service.resolveClient(ctx);
         const { orgId, projectId } = await resolveScope(
           client,

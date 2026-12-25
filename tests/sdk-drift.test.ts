@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as omSdk from '@omnara/sdk';
@@ -175,17 +175,23 @@ describe('v0.7.0 SDK drift guard', () => {
     expect(() => assertSdkSurface({ ...base, exports: nonCallable })).toThrow(/not callable/);
   });
 
-  it('does not use the maintainer-excluded custom tool worker surface in src', () => {
-    const files = [
-      'src/index.ts',
-      'src/service.ts',
-      'src/client.ts',
-      'src/stream-hub.ts',
-      'src/wake-bridge.ts',
-    ];
+  it('does not use the maintainer-excluded custom tool worker surface anywhere in src', () => {
+    const sourceRoot = join(repoRoot, 'src');
+    const walk = (dir: string): string[] =>
+      readdirSync(dir).flatMap((entry) => {
+        const full = join(dir, entry);
+        return statSync(full).isDirectory() ? walk(full) : [full];
+      });
+    const files = walk(sourceRoot).filter((file) => file.endsWith('.ts'));
+    expect(files.length).toBeGreaterThan(20);
+    const relativeFiles = files.map((file) => file.slice(repoRoot.length + 1));
+    expect(relativeFiles).toContain('src/tools/agent-backlog.ts');
+    expect(relativeFiles).toContain('src/tools/tokens.ts');
     for (const file of files) {
-      const source = readFileSync(join(repoRoot, file), 'utf8');
-      expect(source, file).not.toContain('createCustomToolWorker');
+      const source = readFileSync(file, 'utf8');
+      const relative = file.slice(repoRoot.length + 1);
+      expect(source, relative).not.toContain('createCustomToolWorker');
+      expect(source, relative).not.toContain('omnara_tool_calls');
     }
   });
 });

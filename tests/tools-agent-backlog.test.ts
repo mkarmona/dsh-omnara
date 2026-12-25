@@ -271,6 +271,7 @@ describe('omnara_agent_backlog tool', () => {
       { action: 'demote', agentId: AGT_A, inputId: AIN_A, cancelOpenInteractions: true },
       { action: 'demote', agentId: AGT_A },
       { action: 'cancel', agentId: AGT_A, inputId: AIN_A, limit: 5 },
+      { action: 'list', agentId: AGT_A, inputId: AIN_A },
       { action: 'list', agentId: AGT_A, position: 'front' },
       { action: 'list', agentId: AGT_A, cancelOpenInteractions: true },
       { action: 'list', agentId: AGT_A, limit: 101 },

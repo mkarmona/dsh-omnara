@@ -251,6 +251,32 @@ describe('v0.7.0 ApiError structured field preservation and redaction', () => {
     expect(rate.message).not.toContain(PAT);
   });
 
+  it('sanitizes retryAfterMs on the generic non-ApiError branch', () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -900]) {
+      const raw = Object.assign(new Error('slow down'), {
+        status: 429,
+        code: 'rate_limited',
+        retryAfterMs: bad,
+      });
+      const normalized = normalizeOmnaraError(raw) as Error & {
+        status?: number;
+        code?: string;
+        retryAfterMs?: number;
+      };
+      expect(normalized.status).toBe(429);
+      expect(normalized.code).toBe('rate_limited');
+      expect(normalized.retryAfterMs).toBeUndefined();
+    }
+    const good = Object.assign(new Error('slow down'), {
+      status: 429,
+      code: 'rate_limited',
+      retryAfterMs: 1200,
+    });
+    expect(
+      (normalizeOmnaraError(good) as Error & { retryAfterMs?: number }).retryAfterMs,
+    ).toBe(1200);
+  });
+
   it('leaves non-ApiError normalization unchanged', () => {
     const plain = normalizeOmnaraError(new Error('plain boom')) as OmnaraApiError;
     expect(plain).not.toBeInstanceOf(OmnaraApiError);

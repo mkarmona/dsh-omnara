@@ -170,8 +170,9 @@ export function normalizeOmnaraError(error) {
         if (typeof candidate.status === 'number') {
             safe.status = candidate.status;
         }
-        if (typeof candidate.retryAfterMs === 'number') {
-            safe.retryAfterMs = candidate.retryAfterMs;
+        const retryAfterMs = sanitizeRetryAfterMs(candidate.retryAfterMs);
+        if (retryAfterMs !== undefined) {
+            safe.retryAfterMs = retryAfterMs;
         }
     }
     else {

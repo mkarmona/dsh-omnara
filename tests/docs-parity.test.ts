@@ -233,8 +233,9 @@ describe('docs parity', () => {
 
   it('states the truthful live implementation status and exact 21-tool table in the README', () => {
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.7\.0 — current release \(tagged on `main`\)\.$/m,
+      /^\*\*Version:\*\* v0\.7\.0 — current release; the `v0\.7\.0` tag is created on `main` at merge \(not created on this branch\), and `v0\.6\.0` is tagged at `37a7394`\.$/m,
     );
+    expect(readme).not.toMatch(/v0\.7\.0 — current release \(tagged on `main`\)/);
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
     expect(readme).toMatch(/all planned v0\.1\.0 batches \(0–6\) are complete/);
     expect(readme).toMatch(
@@ -624,11 +625,14 @@ describe('docs parity', () => {
       new RegExp(
         '^\\*\\*Version:\\*\\* v' +
           escapedVersion +
-          ' — current release \\(tagged on `main`\\)\\.$',
+          ' — current release; the `v' +
+          escapedVersion +
+          '` tag is created on `main` at merge \\(not created on this branch\\), and `v0\\.6\\.0` is tagged at `37a7394`\\.$',
         'm',
       ),
     );
-    expect(readme).toMatch(/tagged on `main`/);
+    expect(readme).toContain('tag is created on `main` at merge');
+    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.7\.0 — current release \(tagged on `main`\)/);
     expect(readme).toContain('[`CHANGELOG.md`](CHANGELOG.md)');
     expect(readme).toContain('[`VERSIONING.md`](VERSIONING.md)');
     expect(readme).toContain('[`docs/ci/README.md`](docs/ci/README.md)');
@@ -915,17 +919,23 @@ describe('docs parity', () => {
       'out of scope',
       '23,187',
       '5,805',
+      '23,187',
+      '5,805',
       '26,997',
       '6,758',
+      '27,061',
+      '6,774',
       '539',
       '207',
       '440',
-      '755',
+      '771',
+      '3,082',
       '746',
+      '1,504',
       '137 files',
       'dsh-omnara-0.7.0.tgz',
       '128 tracked LF files',
-      '774 tests across 29 files',
+      '775 tests across 29 files',
       'pnpm-without-npm',
       'peer-clean',
       '272',
@@ -941,7 +951,7 @@ describe('docs parity', () => {
     expect(v070).toMatch(/### Fixed/);
     expect(v070).toContain('### Removed\n');
     expect(v070).toMatch(/### Verification/);
-    expect(v070).toMatch(/26,997\s+serialized chars → 6,758\s+estimated tokens/);
+    expect(v070).toMatch(/27,061\s+serialized chars → 6,774\s+estimated tokens/);
     expect(v070).not.toMatch(/verified with `0\.(?:2|3)/i);
 
     const v060 = changelog.slice(v060Start, v051Start);
@@ -2011,6 +2021,11 @@ describe('docs parity', () => {
     expect(knownLimits).toContain('`createCustomToolWorker`');
     expect(knownLimits).toMatch(/Permanently out of scope by maintainer decision/i);
     expect(knownLimits).toMatch(/Live Omnara backlog\/token\/scheduling endpoints remain UNVERIFIED/);
+    expect(readme).toContain('strict `notifyEvents` schema enum rejects it with an invalid-arguments error listing the allowed `tool_result_failed` value');
+    expect(readme).toContain('parameter description notes that the former `turn_error` value was renamed to `tool_result_failed`');
+    expect(readme).not.toMatch(/rejected with a clear allowed-list error\b/i);
+    expect(readme).toContain('tag is created on `main` at merge');
+    expect(readme).toContain('cross-action arguments (including `inputId` on `list`) are rejected');
     expect(plan).toMatch(/\*\*Permanently out of scope \(maintainer decision\):\*\* `omnara_tool_calls` \/ `createCustomToolWorker`/);
     expect(plan).toContain('Permanently out of scope');
     expect(plan).toContain('Recorded in README and this plan');
@@ -2123,8 +2138,8 @@ describe('docs parity', () => {
     expect(section).toMatch(/never reaches the model/i);
     expect(section).toMatch(/zero model tokens/i);
     expect(section).toMatch(/21 tools/i);
-    expect(section).toMatch(/26,997/);
-    expect(section).toMatch(/6,758/);
+    expect(section).toMatch(/27,061/);
+    expect(section).toMatch(/6,774/);
     expect(section).toContain('command/run');
     expect(section).toContain('command/done');
     expect(section).toContain('/omnara');
@@ -2791,12 +2806,16 @@ describe('docs parity', () => {
       'out of scope',
       '26,997',
       '6,758',
+      '27,061',
+      '6,774',
       '23,187',
       '5,805',
+      '771',
+      '1,504',
       'dsh-omnara-0.7.0.tgz',
       '137 files',
       '128 tracked LF files',
-      '774 tests across 29 files',
+      '775 tests across 29 files',
       'pnpm-without-npm',
       'peer-clean',
       'maintainer sign-off',

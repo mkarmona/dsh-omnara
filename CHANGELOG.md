@@ -87,8 +87,9 @@ media attachments, and admin surfaces are permanently out of scope by maintainer
 
 - **Wake signal rename and opt-in tool failures:** the wake kind/event `turn_error` is renamed to
   `tool_result_failed` everywhere (`NOTIFY_EVENTS`, watch parameter/schema/status/signal line/render,
-  tests, docs, pins); `notifyEvents: ["turn_error"]` is rejected with a clear allowed-list error noting
-  the rename. Default `notifyEvents` is now `model_output`, `interaction`, `stream_error` (not all four):
+  tests, docs, pins); `notifyEvents: ["turn_error"]` is rejected by the strict allowed-list schema enum
+  (its invalid-arguments error lists `tool_result_failed`) and the `notifyEvents` parameter description
+  notes that the former `turn_error` value was renamed to `tool_result_failed`. Default `notifyEvents` is now `model_output`, `interaction`, `stream_error` (not all four):
   `tool_result_failed` is opt-in only and wakes for durable `tool_result` outcomes accepted by the SDK
   `ToolCallOutcome` type: `failed`, `denied`, or `canceled` (`succeeded` never wakes), so recovered
   `web_fetch` 403/denied/canceled failures never wake by default. Terminal `model_output` stop reasons
@@ -130,6 +131,19 @@ media attachments, and admin surfaces are permanently out of scope by maintainer
   `tool_result_failed` wakes never include tool payload bodies; backlog/token outputs are bounded by
   `maxResponseBytes`.
 
+### Fixed
+
+- **PR #26 fresh review round-1 fixes:** `omnara_agent_backlog(action: "list")` now rejects move/promote-only
+  `inputId` (with accurate action-set error messages for every cross-action argument); the SDK drift guard
+  recursively scans every `src/**/*.ts` file for `createCustomToolWorker`/`omnara_tool_calls`; the
+  unreachable `turn_error` parser branch was removed in favor of strict schema rejection plus a rename note
+  in the `notifyEvents` parameter description; the dead `isWakeNotifyOptIn` helper was removed (typecheck
+  with `noUnusedLocals`/`noUnusedParameters` clean); generic non-`ApiError` `retryAfterMs` values are
+  sanitized through `sanitizeRetryAfterMs` (NaN/Infinity/negative dropped); and README release wording now
+  states the `v0.7.0` tag is created on `main` at merge (consistent with this entry's post-merge tag note).
+  Token totals recomputed from the `notifyEvents` description change: **27,061/6,774** (old 26,997/6,758;
+  `omnara_watch_agent` 771/3,082; Timeline/watch/wait 1,504).
+
 ### Removed
 
 - No tools or config options were removed. The legacy `turn_error` `notifyEvents` value is no longer
@@ -138,13 +152,13 @@ media attachments, and admin surfaces are permanently out of scope by maintainer
 
 ### Verification
 
-- Full suite **774 tests across 29 files** (new `tests/sdk-drift.test.ts`, `tests/tools-agent-backlog.test.ts`,
+- Full suite **775 tests across 29 files** (new `tests/sdk-drift.test.ts`, `tests/tools-agent-backlog.test.ts`,
   `tests/tools-tokens.test.ts`); `rm -rf dist && npm run verify` green (typecheck main + scripts clean,
   build clean, vitest, `npm pack --dry-run` **137 files**, `dsh-omnara-0.7.0.tgz`); committed `dist/**`
-  rebuilt (**128 tracked LF files**, dist-freshness green); **Total: 26,997 serialized chars → 6,758
-  estimated tokens** (old 23,187/5,805; `omnara_agent_backlog` 539/2,155, `omnara_tokens` 207/827,
-  `omnara_send_message` 440/1,759, `omnara_watch_agent` 755/3,018; family Backlog & tokens 746,
-  Projects & agents 2,352, Timeline/watch/wait 1,488); descriptions 272/272; YAML parsing existing
+  rebuilt (**128 tracked LF files**, dist-freshness green); **Total: 27,061 serialized chars → 6,774
+  estimated tokens** (old round-0 26,997/6,758; v0.6.0 23,187/5,805; `omnara_agent_backlog` 539/2,155,
+  `omnara_tokens` 207/827, `omnara_send_message` 440/1,759, `omnara_watch_agent` 771/3,082; family
+  Backlog & tokens 746, Projects & agents 2,352, Timeline/watch/wait 1,504); descriptions 272/272; YAML parsing existing
   `.github/workflows/*.yml`/docs/ci/cordis unchanged; `.github/**`, `docs/DETAIL.md`,
   `docs/superpowers/specs/**`, `docs/ci/**` untouched; no `node:fs`/`child_process`/http beyond SDK; no
   timers/streams/loopback at apply; pnpm-without-npm proof repeated on `/tmp/nonpm-bin` node+pnpm only

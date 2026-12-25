@@ -29,19 +29,19 @@ describe('Batch 5 first-turn prompt token measurement for the 21-tool surface', 
     omnara_send_message: { tokens: 440, chars: 1_759 },
     omnara_tokens: { tokens: 207, chars: 827 },
     omnara_wait_for_update: { tokens: 206, chars: 822 },
-    omnara_watch_agent: { tokens: 755, chars: 3_018 },
+    omnara_watch_agent: { tokens: 771, chars: 3_082 },
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
     Auth: 286,
     'Projects & agents': 2_352,
-    'Timeline, watch & wait': 1_488,
+    'Timeline, watch & wait': 1_504,
     'Interactions & artifact': 968,
     'Backlog & tokens': 746,
     Memory: 918,
   };
-  const EXPECTED_CHARS = 26_997;
-  const EXPECTED_TOTAL_TOKENS = 6_758;
-  const EXPECTED_TOTAL_SENTENCE = `**Total: 26,997 serialized chars → 6,758 estimated tokens**`;
+  const EXPECTED_CHARS = 27_061;
+  const EXPECTED_TOTAL_TOKENS = 6_774;
+  const EXPECTED_TOTAL_SENTENCE = `**Total: 27,061 serialized chars → 6,774 estimated tokens**`;
   const PREVIOUS_TOTAL_SENTENCE = `**Total: 23,187 serialized chars → 5,805 estimated tokens**`;
   const OLDER_TOTAL_SENTENCE = `**Total: 22,759 serialized chars → 5,698 estimated tokens**`;
 

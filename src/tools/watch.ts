@@ -139,11 +139,6 @@ function parseNotifyEvents(notifyEvents: unknown): NotifyEventKind[] | undefined
       typeof entry !== 'string' ||
       !(NOTIFY_EVENTS as readonly string[]).includes(entry)
     ) {
-      if (entry === 'turn_error') {
-        throw invalidArgument(
-          `notifyEvents value "turn_error" was renamed to "tool_result_failed"; allowed values: ${allowed}.`,
-        );
-      }
       throw invalidArgument(`notifyEvents values must be one of ${allowed}.`);
     }
     const kind = entry as NotifyEventKind;
@@ -521,7 +516,7 @@ export function registerWatchAgentTool(
         type: 'array',
         items: { type: 'string', enum: NOTIFY_EVENTS },
         description:
-          'Wake event kinds to deliver: model_output, interaction, tool_result_failed, or stream_error; default model_output, interaction, and stream_error (tool_result_failed is opt-in for failed/denied/canceled tool_result events). Start action only; requires notify other than off.',
+          'Wake event kinds to deliver: model_output, interaction, tool_result_failed, or stream_error (the former turn_error value was renamed to tool_result_failed); default model_output, interaction, and stream_error (tool_result_failed is opt-in for failed/denied/canceled tool_result events). Start action only; requires notify other than off.',
       },
       includeIntermediateToolUse: {
         type: 'boolean',

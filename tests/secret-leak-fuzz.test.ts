@@ -1211,7 +1211,6 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
           orgId: PAT_FUZZ,
           projectId: ORG_FUZZ,
           agentId: `agt-${PAT_FUZZ}`,
-          inputId: `ain-${ORG_FUZZ}`,
           cursor: DEVICE_FUZZ,
         },
         omnara_tokens: {

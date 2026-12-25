@@ -219,8 +219,9 @@ export function normalizeOmnaraError(error: unknown): Error {
     if (typeof candidate.status === 'number') {
       (safe as Error & { status?: number }).status = candidate.status;
     }
-    if (typeof candidate.retryAfterMs === 'number') {
-      (safe as Error & { retryAfterMs?: number }).retryAfterMs = candidate.retryAfterMs;
+    const retryAfterMs = sanitizeRetryAfterMs(candidate.retryAfterMs);
+    if (retryAfterMs !== undefined) {
+      (safe as Error & { retryAfterMs?: number }).retryAfterMs = retryAfterMs;
     }
   } else {
     safe.name = 'OmnaraError';

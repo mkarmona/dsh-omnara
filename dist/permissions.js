@@ -101,10 +101,6 @@ function wakeNotifyOf(args) {
         return 'off';
     return typeof notify === 'string' ? notify : 'invalid';
 }
-function isWakeNotifyOptIn(args) {
-    const notify = wakeNotifyOf(args);
-    return notify !== undefined && notify !== 'off';
-}
 /**
  * Classify one tool call for the configured permission mode. Only omnara
  * tools are policy subjects here; non-omnara tools always read as allowed and
@@ -148,7 +144,7 @@ export function isDestructiveAction(toolName, args) {
         return true;
     return isDestructiveMemoryAction(toolName, args);
 }
-function destructiveActionLabel(toolName, args) {
+function destructiveActionLabel(toolName) {
     if (toolName === 'omnara_archive_agent')
         return 'this archives the Omnara agent';
     if (toolName === 'omnara_tokens') {
@@ -200,7 +196,7 @@ export function registerPermissionGate(ctx, config) {
             };
         }
         if (destructive) {
-            const actionLabel = destructiveActionLabel(exec.name, exec.arguments);
+            const actionLabel = destructiveActionLabel(exec.name);
             return {
                 kind: 'ask',
                 reason: `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode. Destructive action: ${actionLabel}. ${DESTRUCTIVE_APPROVALS_GUIDANCE}`,
