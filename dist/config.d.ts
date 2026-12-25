@@ -1,5 +1,5 @@
 import z from '@deepseek-ai/schemastery';
-export type PermissionMode = 'ask-mutating' | 'ask-all' | 'allow-all';
+export type PermissionMode = 'ask-destructive' | 'ask-mutating' | 'ask-all' | 'allow-all';
 export interface Config {
     apiBaseUrl: string;
     issuerUrl: string;
@@ -30,7 +30,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     defaultOrgId: z<string, string, "plain">;
     defaultProjectId: z<string, string, "plain">;
     tokenName: z<string, string, "plain">;
-    permissionMode: z<"ask-mutating" | "ask-all" | "allow-all", "ask-mutating" | "ask-all" | "allow-all", "defined">;
+    permissionMode: z<"ask-destructive" | "ask-mutating" | "ask-all" | "allow-all", "ask-destructive" | "ask-mutating" | "ask-all" | "allow-all", "defined">;
     maxEventsPerRead: z<number, number, "defined">;
     maxEventTextBytes: z<number, number, "defined">;
     maxRenderTextChars: z<number, number, "defined">;
@@ -50,7 +50,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     defaultOrgId: z<string, string, "plain">;
     defaultProjectId: z<string, string, "plain">;
     tokenName: z<string, string, "plain">;
-    permissionMode: z<"ask-mutating" | "ask-all" | "allow-all", "ask-mutating" | "ask-all" | "allow-all", "defined">;
+    permissionMode: z<"ask-destructive" | "ask-mutating" | "ask-all" | "allow-all", "ask-destructive" | "ask-mutating" | "ask-all" | "allow-all", "defined">;
     maxEventsPerRead: z<number, number, "defined">;
     maxEventTextBytes: z<number, number, "defined">;
     maxRenderTextChars: z<number, number, "defined">;

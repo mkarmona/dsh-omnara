@@ -343,7 +343,7 @@ export function registerTimelineTool(ctx, config, service) {
                     throw invalidArgument('afterSequence and beforeSequence cannot be combined.');
                 }
                 const client = await service.resolveClient(ctx);
-                const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+                const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                 const signalOption = exec.signal !== undefined ? { signal: exec.signal } : {};
                 const path = { orgID: orgId, projectID: projectId, agentID: agentId };
                 let result;

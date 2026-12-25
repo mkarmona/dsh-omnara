@@ -110,6 +110,7 @@ export interface MemoryFileReadResult {
   digest?: string;
   sizeBytes?: number;
   text?: string;
+  previewFallback?: 'extension_utf8';
   truncated: boolean;
 }
 

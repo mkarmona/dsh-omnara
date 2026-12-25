@@ -222,10 +222,11 @@ describe('omnara_auth_status tool', () => {
     const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
     expect(text).toMatch(/not configured|no omnara credential/i);
     expect(text).toContain('omnara_login_start');
-    expect(text).toContain('/omnara login → /omnara poll');
+    expect(text).toContain('/omnara login → approve in browser → /omnara poll');
     expect(text).toContain('ask auto-denied');
     expect(text).toContain('OMNARA_TOKEN');
-    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(text).not.toContain('permissionMode: allow-all');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).toContain('ctx.credentials');
     expect(text).toContain('Pending logins: none');
@@ -263,17 +264,22 @@ describe('omnara_auth_status tool', () => {
     const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
     expect(text).toContain('user@example.test');
     expect(text).toContain('Test Org');
-    expect(text).toContain('ask auto-denied');
-    expect(text).toContain('permissionMode: allow-all');
-    expect(text).toContain('OMNARA_TOKEN');
-    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
-    expect(text).toContain('ctx.credentials');
+    expect(text).not.toContain('Sign-in help:');
+    expect(text).not.toContain('ask auto-denied');
+    expect(text).not.toContain('permissionMode: allow-all');
+    expect(text).not.toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).not.toContain('ctx.credentials');
     expect(text).not.toContain(PAT);
     expect(text).not.toContain(MASKED);
   });
 
   it('re-resolves the credential between auth status calls without caching the old token', async () => {
-    const { fetchImpl, requests } = createRecordingFetch(() => jsonResponse(USER_BODY));
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      if (new URL(request.url).pathname.endsWith('/projects')) {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      return jsonResponse(USER_BODY);
+    });
     const harness = createHarness({
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
@@ -284,8 +290,19 @@ describe('omnara_auth_status tool', () => {
     harness.fake.setStored({ value: 'omnara_pat_v1_SecondTokenValue987', source: 'env' });
     await tool.execute({}, execFor());
 
-    expect(requests.map((request) => request.headers.get('authorization'))).toEqual([
+    const meRequests = requests.filter((request) =>
+      new URL(request.url).pathname.endsWith('/me'),
+    );
+    expect(meRequests.map((request) => request.headers.get('authorization'))).toEqual([
       `Bearer ${PAT}`,
+      'Bearer omnara_pat_v1_SecondTokenValue987',
+    ]);
+    expect(
+      requests.map((request) => request.headers.get('authorization')),
+    ).toEqual([
+      `Bearer ${PAT}`,
+      `Bearer ${PAT}`,
+      'Bearer omnara_pat_v1_SecondTokenValue987',
       'Bearer omnara_pat_v1_SecondTokenValue987',
     ]);
     expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(2);
@@ -314,6 +331,11 @@ describe('omnara_auth_status tool', () => {
     const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
     expect(text).toMatch(/restricted|org.*key/i);
     expect(text).not.toMatch(/not logged in|logged out/i);
+    expect(text).not.toContain('Sign-in help:');
+    expect(text).not.toContain('ask auto-denied');
+    expect(text).not.toContain('permissionMode: allow-all');
+    expect(text).not.toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).not.toContain('ctx.credentials');
     expect(text).not.toContain('OrgKeySecretSentinel');
     expect(JSON.stringify(result)).not.toContain('OrgKeySecretSentinel');
   });
@@ -339,10 +361,11 @@ describe('omnara_auth_status tool', () => {
     });
     const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
     expect(text).toMatch(/401|expired|revoked/i);
-    expect(text).toContain('/omnara login → /omnara poll');
+    expect(text).toContain('/omnara login → approve in browser → /omnara poll');
     expect(text).toContain('ask auto-denied');
     expect(text).toContain('OMNARA_TOKEN');
-    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(text).not.toContain('permissionMode: allow-all');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).toContain('ctx.credentials');
     expect(text).not.toContain(PAT);
@@ -392,7 +415,8 @@ describe('omnara_auth_status tool', () => {
     expect(text).toContain('/omnara poll');
     expect(text).toContain('omnara_login_poll');
     expect(text).toContain('ask auto-denied');
-    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(text).not.toContain('permissionMode: allow-all');
     expect(text).toContain('OMNARA_TOKEN');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).toContain('ctx.credentials');
@@ -599,22 +623,29 @@ describe('omnara_login_start tool', () => {
     const lines = text.split('\n');
     const completeUri = 'https://app.omnara.com/device?user_code=ABCD-EFGH';
     const fallbackUri = 'https://app.omnara.com/device';
+    const markdownLine = `[Approve Omnara login](${completeUri})`;
+    expect(markdownLine).toBe('[Approve Omnara login](https://app.omnara.com/device?user_code=ABCD-EFGH)');
+    expect(lines).toContain(markdownLine);
+    const markdownIndex = lines.indexOf(markdownLine);
+    expect(markdownIndex).toBeGreaterThan(-1);
+    expect(lines[markdownIndex + 1]).toBe(completeUri);
     expect(lines).toContain(completeUri);
     expect(lines).toContain(fallbackUri);
-    expect(lines.filter((line) => line.includes(completeUri))).toEqual([completeUri]);
+    expect(lines.filter((line) => line.includes(completeUri))).toEqual([markdownLine, completeUri]);
     expect(lines.filter((line) => line === completeUri)).toHaveLength(1);
     expect(lines.filter((line) => line === fallbackUri)).toHaveLength(1);
     expect(lines).toContain('ABCD-EFGH');
     expect(lines.filter((line) => line === 'ABCD-EFGH')).toHaveLength(1);
-    expect(lines.some((line) => line.includes(completeUri) && line !== completeUri)).toBe(false);
-    expect(lines.some((line) => line.includes(fallbackUri) && line !== fallbackUri && line !== completeUri)).toBe(false);
-    expect(lines.some((line) => line.includes('ABCD-EFGH') && line !== completeUri && line !== 'ABCD-EFGH')).toBe(false);
+    expect(lines.some((line) => line.includes(completeUri) && line !== completeUri && line !== markdownLine)).toBe(false);
+    expect(lines.some((line) => line.includes(fallbackUri) && line !== fallbackUri && line !== completeUri && line !== markdownLine)).toBe(false);
+    expect(lines.some((line) => line.includes('ABCD-EFGH') && line !== completeUri && line !== 'ABCD-EFGH' && line !== markdownLine)).toBe(false);
     const id = (result as { loginSessionId: string }).loginSessionId;
     expect(text).toContain(`Then run /omnara poll ${id} until it reports authenticated`);
     expect(text).toContain(`omnara_login_poll with loginSessionId ${id}`);
     expect(text).toContain('ask auto-denied');
     expect(text).toContain('OMNARA_TOKEN');
-    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(text).not.toContain('permissionMode: allow-all');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).toContain('ctx.credentials');
     expect(text.indexOf('Then run /omnara poll')).toBeLessThan(
@@ -718,7 +749,8 @@ describe('omnara_login_poll tool', () => {
     expect(text).toContain(`omnara_login_poll with loginSessionId ${loginSessionId}`);
     expect(text).toContain('ask auto-denied');
     expect(text).toContain('OMNARA_TOKEN');
-    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(text).not.toContain('permissionMode: allow-all');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).toContain('ctx.credentials');
     expect(text).not.toContain(DEVICE_CODE);
@@ -1071,5 +1103,194 @@ describe('OmnaraService disposal', () => {
     expect(service.loginStore.size).toBe(1);
     service.dispose();
     expect(service.loginStore.size).toBe(0);
+  });
+});
+
+describe('v0.4.0 auth status sign-in help footer visibility', () => {
+  it('hides the sign-in help footer when authenticated and shows it when unauthenticated', async () => {
+    const unauth = createHarness();
+    const unauthTool = unauth.byName.get('omnara_auth_status')!;
+    const unauthResult = await unauthTool.execute({}, execFor());
+    const unauthText = renderText(unauthTool, {}, unauthResult, unauth.config.maxRenderTextChars);
+    expect(unauthText).toContain('Sign-in help:');
+    expect(unauthText).toContain('ask auto-denied');
+    expect(unauthText).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(unauthText).not.toContain('permissionMode: allow-all');
+    expect(unauthText).toContain('OMNARA_TOKEN');
+    expect(unauthText).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(unauthText).toContain('ctx.credentials');
+
+    const auth = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        fetch: createRecordingFetch((request) => {
+          if (new URL(request.url).pathname.endsWith('/projects')) {
+            return jsonResponse({ data: [], next_cursor: null });
+          }
+          return jsonResponse(USER_BODY);
+        }).fetchImpl,
+      },
+    });
+    const authTool = auth.byName.get('omnara_auth_status')!;
+    const authResult = (await authTool.execute({}, execFor())) as { authenticated: boolean };
+    expect(authResult.authenticated).toBe(true);
+    const authText = renderText(authTool, {}, authResult, auth.config.maxRenderTextChars);
+    expect(authText).not.toContain('Sign-in help:');
+    expect(authText).not.toContain('ask auto-denied');
+    expect(authText).not.toContain('permissionMode: allow-all');
+    expect(authText).not.toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(authText).not.toContain('ctx.credentials');
+    expect(authText).toContain('Pending logins: none');
+
+    const orgKey = createHarness({
+      stored: { value: 'omnara_org_v1_OrgKeyFooterSentinel', source: 'env' },
+      deps: {
+        fetch: createRecordingFetch(() => jsonResponse({ error: 'forbidden' }, 403)).fetchImpl,
+      },
+    });
+    const orgTool = orgKey.byName.get('omnara_auth_status')!;
+    const orgResult = (await orgTool.execute({}, execFor())) as { authenticated: boolean };
+    expect(orgResult.authenticated).toBe(true);
+    const orgText = renderText(orgTool, {}, orgResult, orgKey.config.maxRenderTextChars);
+    expect(orgText).not.toContain('Sign-in help:');
+    expect(orgText).not.toContain('ask auto-denied');
+
+    const expired = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        fetch: createRecordingFetch(() => jsonResponse({ error: 'unauthorized' }, 401)).fetchImpl,
+      },
+    });
+    const expiredTool = expired.byName.get('omnara_auth_status')!;
+    const expiredResult = (await expiredTool.execute({}, execFor())) as { authenticated: boolean };
+    expect(expiredResult.authenticated).toBe(false);
+    const expiredText = renderText(expiredTool, {}, expiredResult, expired.config.maxRenderTextChars);
+    expect(expiredText).toContain('Sign-in help:');
+    expect(expiredText).toContain('ask auto-denied');
+  });
+});
+
+describe('v0.4.0 auth status scope and session cleanup', () => {
+  const NOW_ISO = new Date(1_700_000_000_000).toISOString();
+  function projectList(items: Array<{ id: string; name: string }>) {
+    return {
+      data: items.map((item) => ({
+        id: item.id,
+        org_id: ORG_ID,
+        name: item.name,
+        created_at: NOW_ISO,
+        updated_at: NOW_ISO,
+        access: { can_read: true, can_manage: true, can_manage_access: false, can_operate: false },
+      })),
+      next_cursor: null,
+    };
+  }
+
+  it('renders active scope from session/config/auto/unset and redacts scope ids', async () => {
+    const config = Config({ defaultOrgId: ORG_ID, defaultProjectId: 'proj_default' });
+    const harness = createHarness({
+      config,
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        fetch: createRecordingFetch(() => jsonResponse(USER_BODY)).fetchImpl,
+      },
+    });
+    const tool = harness.byName.get('omnara_auth_status')!;
+    const result = (await tool.execute({}, execFor())) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result.scope).toEqual({
+      orgId: ORG_ID,
+      projectId: 'proj_default',
+      orgSource: 'config',
+      projectSource: 'config',
+    });
+    let text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toContain(
+      `Scope: org ${ORG_ID} (source: config), project proj_default (source: config).`,
+    );
+
+    harness.service.setSessionScope({ orgId: ORG_ID, projectId: 'proj_session' });
+    const sessionResult = (await tool.execute({}, execFor())) as Record<string, unknown>;
+    validateOutput(tool, sessionResult);
+    expect(sessionResult.scope).toMatchObject({
+      orgSource: 'session',
+      projectSource: 'session',
+      projectId: 'proj_session',
+    });
+    text = renderText(tool, {}, sessionResult, harness.config.maxRenderTextChars);
+    expect(text).toContain('source: session');
+
+    harness.service.clearSessionScope();
+    const autoHarness = createHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        fetch: createRecordingFetch((request) => {
+          if (new URL(request.url).pathname.endsWith('/projects')) {
+            return jsonResponse(
+              projectList([{ id: 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa', name: 'Auto project' }]),
+            );
+          }
+          return jsonResponse(USER_BODY);
+        }).fetchImpl,
+      },
+    });
+    const autoResult = (await autoHarness.byName
+      .get('omnara_auth_status')!
+      .execute({}, execFor())) as Record<string, unknown>;
+    validateOutput(autoHarness.byName.get('omnara_auth_status')!, autoResult);
+    expect(autoResult.scope).toEqual({
+      orgId: ORG_ID,
+      projectId: 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+      orgSource: 'auto',
+      projectSource: 'auto',
+    });
+  });
+
+  it('keeps the auth status schema strict for the additive scope object', () => {
+    const harness = createHarness();
+    const status = harness.byName.get('omnara_auth_status')!;
+    const valid = {
+      configured: false,
+      authenticated: false,
+      credentialRefName: 'OMNARA_TOKEN',
+      writable: true,
+      reason: 'unconfigured',
+      pendingLogins: [],
+      scope: {
+        orgId: 'org_a',
+        projectId: 'proj_a',
+        orgSource: 'session',
+        projectSource: 'session',
+      },
+    };
+    expect(validateJsonSchemaValue(status.output.schema, valid)).toEqual([]);
+    for (const badScope of [
+      { orgSource: 'session' },
+      { orgSource: 'session', projectSource: 'session', token: PAT },
+      { orgSource: 'session', projectSource: 'session', masked: 'masked-preview' },
+      { orgSource: 'bogus', projectSource: 'session' },
+      { orgSource: 'session', projectSource: 42 },
+    ]) {
+      expect(
+        validateJsonSchemaValue(status.output.schema, { ...valid, scope: badScope }).length,
+        JSON.stringify(badScope),
+      ).toBeGreaterThan(0);
+    }
+    const { scope: _omittedScope, ...withoutScope } = valid;
+    expect(validateJsonSchemaValue(status.output.schema, withoutScope)).toEqual([]);
+  });
+
+  it('clears in-memory session scope on logout tool execution', async () => {
+    const harness = createHarness({
+      stored: { value: PAT, source: 'env' },
+    });
+    harness.service.setSessionScope({ orgId: ORG_ID, projectId: 'proj_a' });
+    expect(harness.service.getSessionScope()).toEqual({ orgId: ORG_ID, projectId: 'proj_a' });
+    const tool = harness.byName.get('omnara_logout')!;
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+    expect(harness.service.getSessionScope()).toEqual({});
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toMatch(/session scope cleared/i);
   });
 });

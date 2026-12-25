@@ -32,6 +32,12 @@ function renderFileRead(value, maxChars) {
     if (value.binary) {
         lines.push('Binary content: preview omitted; metadata and digest only.');
     }
+    else if (value.previewFallback === 'extension_utf8') {
+        lines.push(value.truncated
+            ? 'Text preview (extension fallback, truncated):'
+            : 'Text preview (extension fallback):');
+        lines.push(value.text !== undefined && value.text.length > 0 ? value.text : '(empty)');
+    }
     else {
         lines.push(value.truncated ? 'Text preview (truncated):' : 'Text preview:');
         lines.push(value.text !== undefined && value.text.length > 0 ? value.text : '(empty)');
@@ -62,7 +68,7 @@ function fileSummarySchema() {
 export function registerMemoryFileTool(ctx, config, service) {
     const filesTool = defineTool({
         name: 'omnara_memory_files',
-        description: 'Lists, reads, writes, or deletes UTF-8 text files in an Omnara memory store entirely in memory with no local filesystem I/O. Reads return bounded UTF-8 text previews, or metadata and digest only for binary files; file lists are paginated with cursor and limit. Writes above 10,485,760 bytes (10 MiB) are refused before any API call; deleting a file is destructive and permanently removes it, and mutations ask for approval in ask-mutating mode.',
+        description: 'Lists, reads, writes, or deletes UTF-8 text files in an Omnara memory store entirely in memory with no local filesystem I/O. Reads return bounded UTF-8 text previews, or metadata and digest only for binary files; file lists are paginated with cursor and limit. Writes above 10,485,760 bytes (10 MiB) are refused before any API call; deleting a file is destructive and permanently removes it and asks for approval in the default ask-destructive mode; other mutations ask in ask-mutating mode.',
         parameters: {
             action: {
                 type: 'string',
@@ -136,6 +142,7 @@ export function registerMemoryFileTool(ctx, config, service) {
                             digest: { type: 'string' },
                             sizeBytes: { type: 'integer' },
                             text: { type: 'string' },
+                            previewFallback: { type: 'string', enum: ['extension_utf8'] },
                             truncated: { type: 'boolean', required: true },
                         },
                     },
@@ -193,7 +200,7 @@ export function registerMemoryFileTool(ctx, config, service) {
                     const cursor = parseCursor(args.cursor);
                     const limit = parsePageLimit(args.limit);
                     const client = await service.resolveClient(ctx);
-                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                     const response = await omnaraSdk.listMemoryFiles({
                         client,
                         path: { orgID: orgId, projectID: projectId, memoryStoreID: memoryStoreId },
@@ -224,7 +231,7 @@ export function registerMemoryFileTool(ctx, config, service) {
                     }
                     const path = parseRequiredPath(args.path);
                     const client = await service.resolveClient(ctx);
-                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                     const contentResponse = (await omnaraSdk.downloadMemoryFile({
                         client,
                         path: { orgID: orgId, projectID: projectId, memoryStoreID: memoryStoreId },
@@ -247,6 +254,7 @@ export function registerMemoryFileTool(ctx, config, service) {
                             memoryStoreId: redactSecrets(memoryStoreId),
                             path: boundString(path, METADATA_TEXT_MAX_BYTES),
                         },
+                        filenameHint: path,
                         useBlobTypeFallback: true,
                         failOnDecodeError: 'Memory file content could not be decoded as UTF-8 text.',
                     });
@@ -278,7 +286,7 @@ export function registerMemoryFileTool(ctx, config, service) {
                         throw invalid(`content is ${encoded.length} UTF-8 bytes, which exceeds the memory file limit of ${MAX_MEMORY_FILE_BYTES} bytes (${FILE_SIZE_LIMIT_LABEL}); shorten it before writing.`);
                     }
                     const client = await service.resolveClient(ctx);
-                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                     const response = await omnaraSdk.writeMemoryFile({
                         client,
                         path: { orgID: orgId, projectID: projectId, memoryStoreID: memoryStoreId },
@@ -311,7 +319,7 @@ export function registerMemoryFileTool(ctx, config, service) {
                     throw invalid('expectedDigest is required for delete; read the file first to obtain its current digest.');
                 }
                 const client = await service.resolveClient(ctx);
-                const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+                const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                 await omnaraSdk.deleteMemoryFile({
                     client,
                     path: { orgID: orgId, projectID: projectId, memoryStoreID: memoryStoreId },

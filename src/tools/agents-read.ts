@@ -155,7 +155,7 @@ export function registerAgentReadTools(
         const cursor = parseCursor(args.cursor);
         const limit = parsePageLimit(args.limit);
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const signal = exec.signal !== undefined ? { signal: exec.signal } : {};
         const pagination = paginationQuery(cursor, limit);
 
@@ -303,7 +303,7 @@ export function registerAgentReadTools(
         validateScopeArgs(args);
         const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const signal = exec.signal !== undefined ? { signal: exec.signal } : {};
         const path = { orgID: orgId, projectID: projectId, agentID: agentId };
         const response = await omnaraSdk.getAgent({ client, path, ...signal });

@@ -18,6 +18,7 @@ import {
   POOL_A,
   PROFILE_A,
   PROJ_A,
+  PROJ_B,
   PROJ_DEFAULT,
   UPDATED,
   createHarness,
@@ -764,7 +765,9 @@ describe('omnara_list_resources tool', () => {
   });
 
   it('requires a project ID for profiles and machines and reports a typed actionable error', async () => {
-    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({ data: [], next_cursor: null }));
+    const { fetchImpl, spy, requests } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
     for (const resource of ['agent_profiles', 'machines'] as const) {
       const harness = createProjectHarness({
         config: Config({ defaultOrgId: ORG_A }),
@@ -788,7 +791,11 @@ describe('omnara_list_resources tool', () => {
       expect(message).toMatch(/omnara_list_projects/);
       expect(message).not.toContain(PAT);
     }
-    expect(spy).not.toHaveBeenCalled();
+    // Auto-selection probes the org's visible projects before failing with zero visible.
+    expect(spy).toHaveBeenCalledTimes(2);
+    for (const request of requests) {
+      expect(pathAndQuery(request).pathname).toBe(`/v1/orgs/${ORG_A}/projects`);
+    }
   });
 
   it('rejects unknown resource kinds and out-of-range limits before calling the API', async () => {
@@ -1164,5 +1171,289 @@ describe('project discovery input validation and error-code hygiene', () => {
       });
       expect((caught as Error).message, code).not.toContain(PAT);
     }
+  });
+});
+
+describe('v0.4.0 scope precedence and sole-org/sole-project auto-selection', () => {
+  function projectList(items: Array<{ id: string; name: string }>, next: string | null = null) {
+    return {
+      data: items.map((item) => ({
+        id: item.id,
+        org_id: ORG_A,
+        name: item.name,
+        created_at: CREATED,
+        updated_at: UPDATED,
+        access: { can_read: true, can_manage: true, can_manage_access: false, can_operate: false },
+      })),
+      next_cursor: next,
+    };
+  }
+
+  it('auto-selects the sole visible organization and sole visible project', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname === '/v1/me') {
+        return jsonResponse(currentUser([{ id: ORG_A, name: 'Alpha Org', role: 'owner' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agent-profiles`) {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createProjectHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_resources')!;
+    const result = await tool.execute({ resource: 'agent_profiles' }, execFor());
+    expect(result).toMatchObject({ resource: 'agent_profiles', orgId: ORG_A, projectId: PROJ_A });
+    expect(requests.map((request) => pathAndQuery(request).pathname)).toEqual([
+      '/v1/me',
+      `/v1/orgs/${ORG_A}/projects`,
+      `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agent-profiles`,
+    ]);
+  });
+
+  it('uses explicit tool arg > session default > config default > auto', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.includes('/agent-profiles')) {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_DEFAULT, defaultProjectId: PROJ_DEFAULT }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_resources')!;
+
+    expect(
+      await tool.execute({ resource: 'agent_profiles' }, execFor()),
+    ).toMatchObject({ orgId: ORG_DEFAULT, projectId: PROJ_DEFAULT });
+
+    harness.service.setSessionScope({ orgId: ORG_A, projectId: PROJ_A });
+    expect(
+      await tool.execute({ resource: 'agent_profiles' }, execFor()),
+    ).toMatchObject({ orgId: ORG_A, projectId: PROJ_A });
+
+    expect(
+      await tool.execute(
+        { resource: 'agent_profiles', orgId: ORG_B, projectId: PROJ_B },
+        execFor(),
+      ),
+    ).toMatchObject({ orgId: ORG_B, projectId: PROJ_B });
+
+    expect(requests.map((request) => pathAndQuery(request).pathname)).toEqual([
+      `/v1/orgs/${ORG_DEFAULT}/projects/${PROJ_DEFAULT}/agent-profiles`,
+      `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agent-profiles`,
+      `/v1/orgs/${ORG_B}/projects/${PROJ_B}/agent-profiles`,
+    ]);
+  });
+
+  it('auto-selects the sole visible project after config/session org without a project default', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname === `/v1/orgs/${ORG_DEFAULT}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Only project' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_DEFAULT}/projects/${PROJ_A}/agent-profiles`) {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_DEFAULT }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.byName
+      .get('omnara_list_resources')!
+      .execute({ resource: 'agent_profiles', projectId: PROJ_A }, execFor());
+    expect(result).toMatchObject({ projectId: PROJ_A });
+    expect(requests).toHaveLength(1);
+
+    const auto = await harness.byName
+      .get('omnara_list_resources')!
+      .execute({ resource: 'agent_profiles' }, execFor());
+    expect(auto).toMatchObject({ orgId: ORG_DEFAULT, projectId: PROJ_A });
+    expect(requests.map((request) => pathAndQuery(request).pathname)).toEqual([
+      `/v1/orgs/${ORG_DEFAULT}/projects/${PROJ_A}/agent-profiles`,
+      `/v1/orgs/${ORG_DEFAULT}/projects`,
+      `/v1/orgs/${ORG_DEFAULT}/projects/${PROJ_A}/agent-profiles`,
+    ]);
+  });
+
+  it('never guesses when multiple organizations are visible and lists id/name pairs', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname === '/v1/me') {
+        return jsonResponse(
+          currentUser([
+            { id: ORG_A, name: 'Alpha Org', role: 'owner' },
+            { id: ORG_B, name: 'Beta Org', role: 'member' },
+          ]),
+        );
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createProjectHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    let caught: unknown;
+    try {
+      await harness.byName
+        .get('omnara_list_resources')!
+        .execute({ resource: 'machine_pools' }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    const message = (caught as Error).message;
+    expect(caught).toMatchObject({ name: 'OmnaraMissingIdError', code: 'omnara_missing_org_id' });
+    expect(message).toContain(ORG_A);
+    expect(message).toContain('Alpha Org');
+    expect(message).toContain(ORG_B);
+    expect(message).toContain('Beta Org');
+    expect(message).toMatch(/orgId/);
+    expect(message).toMatch(/defaultOrgId/);
+    expect(message).toMatch(/never guessed|ambiguous|multiple/i);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('never guesses when multiple projects are visible and lists id/name pairs (paged)', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      if (pathname === `/v1/orgs/${ORG_DEFAULT}/projects`) {
+        if (query.get('cursor') === null) {
+          return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }], 'cur_p2'));
+        }
+        expect(query.get('cursor')).toBe('cur_p2');
+        return jsonResponse(projectList([{ id: PROJ_B, name: 'Beta project' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_DEFAULT }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    let caught: unknown;
+    try {
+      await harness.byName
+        .get('omnara_list_resources')!
+        .execute({ resource: 'agent_profiles' }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    const message = (caught as Error).message;
+    expect(caught).toMatchObject({
+      name: 'OmnaraMissingIdError',
+      code: 'omnara_missing_project_id',
+    });
+    expect(message).toContain(PROJ_A);
+    expect(message).toContain('Alpha project');
+    expect(message).toContain(PROJ_B);
+    expect(message).toContain('Beta project');
+    expect(message).toMatch(/projectId/);
+    expect(message).toMatch(/defaultProjectId/);
+    expect(message).toMatch(/never guessed|multiple/i);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('reports a clear missing-project error when no projects are visible', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname === `/v1/orgs/${ORG_DEFAULT}/projects`) {
+        return jsonResponse(projectList([]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_DEFAULT }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    let caught: unknown;
+    try {
+      await harness.byName
+        .get('omnara_list_resources')!
+        .execute({ resource: 'agent_profiles' }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      name: 'OmnaraMissingIdError',
+      code: 'omnara_missing_project_id',
+    });
+    const message = (caught as Error).message;
+    expect(message).toMatch(/no projects are visible/i);
+    expect(message).toMatch(/projectId/);
+    expect(message).toMatch(/defaultProjectId/);
+    expect(message).toMatch(/omnara_list_projects|\/omnara projects/);
+  });
+
+  it('requires explicit orgId/defaultOrgId when /me returns 403 for an org key', async () => {
+    const orgKey = 'omnara_org_v1_OrgKey403Sentinel';
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname === '/v1/me') {
+        return jsonResponse({ error: 'forbidden', error_description: 'org keys cannot access /me' }, 403);
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createProjectHarness({
+      stored: { value: orgKey, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    let caught: unknown;
+    try {
+      await harness.byName
+        .get('omnara_list_resources')!
+        .execute({ resource: 'machine_pools' }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ name: 'OmnaraMissingIdError', code: 'omnara_missing_org_id' });
+    const message = (caught as Error).message;
+    expect(message).toMatch(/403/);
+    expect(message).toMatch(/organization API key|org.*key/i);
+    expect(message).toMatch(/orgId/);
+    expect(message).toMatch(/defaultOrgId/);
+    expect(message).toMatch(/cordis\.patch\.yml/);
+    expect(message).toMatch(/\/omnara projects|\/omnara use/);
+    expect(message).not.toContain(orgKey);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('works with an org-key credential plus defaultOrgId by auto-selecting a sole visible project', async () => {
+    const orgKey = 'omnara_org_v1_OrgKey403Sentinel2';
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Solo project' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agent-profiles`) {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_A }),
+      stored: { value: orgKey, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.byName
+      .get('omnara_list_resources')!
+      .execute({ resource: 'agent_profiles' }, execFor());
+    expect(result).toMatchObject({ orgId: ORG_A, projectId: PROJ_A });
+    expect(requests.map((request) => pathAndQuery(request).pathname)).toEqual([
+      `/v1/orgs/${ORG_A}/projects`,
+      `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agent-profiles`,
+    ]);
   });
 });

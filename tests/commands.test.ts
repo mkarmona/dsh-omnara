@@ -16,8 +16,11 @@ import {
   AGT_A,
   AGT_B,
   ORG_A,
+  ORG_B,
   PAT,
   PAT2,
+  PROJ_A,
+  PROJ_B,
   createRecordingFetch,
   jsonResponse,
 } from './helpers/omnara-tools.js';
@@ -130,12 +133,14 @@ describe('optional /omnara command registration', () => {
     expect(definition.description).toMatch(/status/i);
     expect(definition.description).toMatch(/login/i);
     expect(definition.description).toMatch(/poll/i);
+    expect(definition.description).toMatch(/projects/i);
+    expect(definition.description).toMatch(/scope|use/i);
     expect(definition.description).toMatch(/logout/i);
     expect(definition.description).toMatch(/watch/i);
     for (const word of ['ctx.', 'sdk.', 'CommandRuntime', 'dsh-commands']) {
       expect(definition.description).not.toContain(word);
     }
-    expect(definition.input?.hint).toBe('status | login | poll [loginSessionId] | logout | watches');
+    expect(definition.input?.hint).toBe('status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | logout | watches');
     expect(definition.input?.hint).toMatch(/status/);
     expect(definition.input?.hint).toMatch(/login/);
     expect(definition.input?.hint).toMatch(/poll \[loginSessionId\]/);
@@ -160,7 +165,7 @@ describe('optional /omnara command registration', () => {
     expect(register).toHaveBeenCalledTimes(1);
     const definition = register.mock.calls[0]?.[0];
     expect(definition?.name).toBe('omnara');
-    expect(definition?.input?.hint).toBe('status | login | poll [loginSessionId] | logout | watches');
+    expect(definition?.input?.hint).toBe('status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | logout | watches');
     dispose();
     expect(unregister).toHaveBeenCalledTimes(1);
   });
@@ -358,11 +363,17 @@ describe('/omnara subcommand parsing', () => {
       expect(text).toContain('status');
       expect(text).toContain('login');
       expect(text).toContain('poll [loginSessionId]');
+      expect(text).toContain('projects');
+      expect(text).toContain('use <projectId> [orgId]');
+      expect(text).toContain('use clear');
       expect(text).toContain('logout');
       expect(text).toContain('watches');
-      expect(text).toContain('/omnara login → /omnara poll');
+      expect(text).toContain('/omnara login → approve in browser →');
+      expect(text).toContain('/omnara poll');
       expect(text).toContain('ask auto-denied');
-      expect(text).toContain('permissionMode: allow-all');
+      expect(text).toContain('/omnara login → approve in browser → /omnara poll');
+      expect(text).toContain('OMNARA_TOKEN');
+      expect(text).toMatch(/archive\/delete.*permissionMode: allow-all/i);
       expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
       expect(text).toContain('ctx.credentials');
       expect(text).not.toContain(PAT);
@@ -382,6 +393,8 @@ describe('/omnara subcommand parsing', () => {
       expect(text).toMatch(/usage/i);
       expect(text).toMatch(/status/i);
       expect(text).toMatch(/login/i);
+      expect(text).toMatch(/projects/i);
+      expect(text).toMatch(/use/i);
       expect(text).toMatch(/logout/i);
       expect(text).toMatch(/watches/i);
     },
@@ -409,7 +422,8 @@ describe('/omnara status', () => {
     expect(result.text ?? '').toContain('Pending logins: none');
     expect(result.text ?? '').toContain('/omnara login → /omnara poll');
     expect(result.text ?? '').toContain('ask auto-denied');
-    expect(result.text ?? '').toContain('permissionMode: allow-all');
+    expect(result.text ?? '').toContain('/omnara login → approve in browser → /omnara poll');
+    expect(result.text ?? '').not.toContain('permissionMode: allow-all');
     expect(result.text ?? '').toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(result.text ?? '').toContain('ctx.credentials');
     expect(result.text ?? '').not.toContain(MASKED);
@@ -437,7 +451,8 @@ describe('/omnara status', () => {
     expect(text).toContain(new Date(NOW + 60_000).toISOString());
     expect(text).toContain('/omnara poll');
     expect(text).toContain('ask auto-denied');
-    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(text).not.toContain('permissionMode: allow-all');
     expect(text).toContain('OMNARA_TOKEN');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).toContain('ctx.credentials');
@@ -462,11 +477,11 @@ describe('/omnara status', () => {
     expect(text).toMatch(/authenticated/i);
     expect(text).toContain('user@example.test');
     expect(text).toContain('Test Org (owner)');
-    expect(text).toContain('ask auto-denied');
-    expect(text).toContain('permissionMode: allow-all');
-    expect(text).toContain('OMNARA_TOKEN');
-    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
-    expect(text).toContain('ctx.credentials');
+    expect(text).not.toContain('Sign-in help:');
+    expect(text).not.toContain('ask auto-denied');
+    expect(text).not.toContain('permissionMode: allow-all');
+    expect(text).not.toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).not.toContain('ctx.credentials');
     expect(text).not.toContain(PAT);
     expect(text).not.toContain(PAT.slice(0, 12));
     expect(text).not.toContain(MASKED);
@@ -507,6 +522,8 @@ describe('/omnara status', () => {
     expect(result.kind).toBe('success');
     const text = result.text ?? '';
     expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain('Sign-in help:');
+    expect(text).not.toContain('ask auto-denied');
     expect(text).not.toContain(PAT);
     expect(text).not.toContain(MASKED);
   });
@@ -586,16 +603,22 @@ describe('/omnara login', () => {
     const lines = text.split('\n');
     const completeUri = 'https://app.omnara.com/device?user_code=ABCD-EFGH';
     const fallbackUri = 'https://app.omnara.com/device';
+    const markdownLine = `[Approve Omnara login](${completeUri})`;
+    expect(markdownLine).toBe('[Approve Omnara login](https://app.omnara.com/device?user_code=ABCD-EFGH)');
+    expect(lines).toContain(markdownLine);
+    const markdownIndex = lines.indexOf(markdownLine);
+    expect(markdownIndex).toBeGreaterThan(-1);
+    expect(lines[markdownIndex + 1]).toBe(completeUri);
     expect(lines).toContain(completeUri);
     expect(lines).toContain(fallbackUri);
-    expect(lines.filter((line) => line.includes(completeUri))).toEqual([completeUri]);
+    expect(lines.filter((line) => line.includes(completeUri))).toEqual([markdownLine, completeUri]);
     expect(lines.filter((line) => line === completeUri)).toHaveLength(1);
     expect(lines.filter((line) => line === fallbackUri)).toHaveLength(1);
     expect(lines).toContain('ABCD-EFGH');
     expect(lines.filter((line) => line === 'ABCD-EFGH')).toHaveLength(1);
-    expect(lines.some((line) => line.includes(completeUri) && line !== completeUri)).toBe(false);
-    expect(lines.some((line) => line.includes(fallbackUri) && line !== fallbackUri && line !== completeUri)).toBe(false);
-    expect(lines.some((line) => line.includes('ABCD-EFGH') && line !== completeUri && line !== 'ABCD-EFGH')).toBe(false);
+    expect(lines.some((line) => line.includes(completeUri) && line !== completeUri && line !== markdownLine)).toBe(false);
+    expect(lines.some((line) => line.includes(fallbackUri) && line !== fallbackUri && line !== completeUri && line !== markdownLine)).toBe(false);
+    expect(lines.some((line) => line.includes('ABCD-EFGH') && line !== completeUri && line !== 'ABCD-EFGH' && line !== markdownLine)).toBe(false);
     const expiresLine = lines.find((line) => line.includes(new Date(NOW + 600_000).toISOString()));
     expect(expiresLine).toBeDefined();
     expect(text).toContain('login_cmd');
@@ -603,7 +626,8 @@ describe('/omnara login', () => {
     expect(text).toContain('omnara_login_poll');
     expect(text).toContain('ask auto-denied');
     expect(text).toContain('OMNARA_TOKEN');
-    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(text).not.toContain('permissionMode: allow-all');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).toContain('ctx.credentials');
     expect(text).not.toContain(DEVICE_CODE);
@@ -778,7 +802,8 @@ describe('/omnara poll', () => {
     expect(text).toContain('omnara_login_poll');
     expect(text).toContain('ask auto-denied');
     expect(text).toContain('OMNARA_TOKEN');
-    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(text).not.toContain('permissionMode: allow-all');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).toContain('ctx.credentials');
     expect(text).not.toContain(DEVICE_CODE);
@@ -939,7 +964,8 @@ describe('/omnara poll', () => {
     expect(text).toContain('/omnara login');
     expect(text).toContain('ask auto-denied');
     expect(text).toContain('OMNARA_TOKEN');
-    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(text).not.toContain('permissionMode: allow-all');
     expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).toContain('ctx.credentials');
     expect(text).not.toContain(DEVICE_CODE);
@@ -1518,5 +1544,581 @@ describe('real CommandRuntime contract', () => {
     dispose();
     expect(runtime.find(agent, 'omnara')).toBeUndefined();
     expect(runtime.list(agent).some((descriptor) => descriptor.name === 'omnara')).toBe(false);
+  });
+});
+
+
+describe('v0.4.0 /omnara projects command', () => {
+  const NOW_ISO = new Date(NOW).toISOString();
+  function projectList(items: Array<{ id: string; name: string }>, next: string | null = null) {
+    return {
+      data: items.map((item) => ({
+        id: item.id,
+        org_id: ORG_A,
+        name: item.name,
+        created_at: NOW_ISO,
+        updated_at: NOW_ISO,
+        access: { can_read: true, can_manage: true, can_manage_access: false, can_operate: false },
+      })),
+      next_cursor: next,
+    };
+  }
+  function userWith(orgs: Array<{ id: string; name: string; role: string }>) {
+    return {
+      user: { id: 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa', email: 'user@example.test', display_name: 'Test User' },
+      orgs: orgs.map((org) => ({ ...org, created_at: NOW_ISO })),
+    };
+  }
+
+  it('requires authentication with a clear sign-in hint and makes no request', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse(userWith([])));
+    const harness = createCommandHarness({ deps: { fetch: fetchImpl } });
+    const result = await harness.invoke('projects');
+    expect(result.kind).toBe('error');
+    const text = result.text ?? '';
+    expect(text).toMatch(/No Omnara credential/i);
+    expect(text).toContain('/omnara login');
+    expect(text).toContain('/omnara poll');
+    expect(text).not.toContain(MASKED);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('lists visible orgs/projects and marks active defaults from config, session, and auto', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(userWith([{ id: ORG_A, name: 'Test Org', role: 'owner' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(
+          projectList([
+            { id: PROJ_A, name: 'Alpha project' },
+            { id: PROJ_B, name: 'Beta project' },
+          ]),
+        );
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+
+    const autoHarness = createCommandHarness({
+      config: Config({}),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    // One org + two projects: org source auto, project is ambiguous/unset.
+    const autoResult = await autoHarness.invoke('projects');
+    expect(autoResult.kind).toBe('success');
+    let text = autoResult.text ?? '';
+    expect(text).toContain(`Scope: org ${ORG_A} (source: auto), project unset (source: unset).`);
+    expect(text).toContain(`- ${ORG_A} (Test Org) [active org: auto]`);
+    expect(text).toContain(`- ${PROJ_A} (Alpha project)`);
+    expect(text).toContain(`- ${PROJ_B} (Beta project)`);
+    expect(text).not.toContain('[active project:');
+
+    const configHarness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_B }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const configResult = await configHarness.invoke('projects');
+    text = configResult.text ?? '';
+    expect(text).toContain(`Scope: org ${ORG_A} (source: config), project ${PROJ_B} (source: config).`);
+    expect(text).toContain(`- ${ORG_A} (Test Org) [active org: config]`);
+    expect(text).toContain(`- ${PROJ_B} (Beta project) [active project: config]`);
+
+    configHarness.service.setSessionScope({ orgId: ORG_A, projectId: PROJ_A });
+    const sessionResult = await configHarness.invoke('projects');
+    text = sessionResult.text ?? '';
+    expect(text).toContain(`Scope: org ${ORG_A} (source: session), project ${PROJ_A} (source: session).`);
+    expect(text).toContain(`- ${PROJ_A} (Alpha project) [active project: session]`);
+    expect(text).not.toContain('[active project: config]');
+    expect(requests.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('marks auto-selected project when the sole visible org has one project', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(userWith([{ id: ORG_A, name: 'Test Org', role: 'owner' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke('projects');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain(`Scope: org ${ORG_A} (source: auto), project ${PROJ_A} (source: auto).`);
+    expect(text).toContain(`[active org: auto]`);
+    expect(text).toContain(`- ${PROJ_A} (Alpha project) [active project: auto]`);
+  });
+
+  it('handles generated project lists beyond one page with a bounded note', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname, searchParams } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(userWith([{ id: ORG_A, name: 'Test Org', role: 'owner' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        expect(searchParams.get('limit')).toBe('100');
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }], 'more'));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke('projects');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('more projects available');
+    expect(text).toContain('Scope: org');
+  });
+
+  it('handles /me 403 org keys cleanly and uses an active configured org when present', async () => {
+    const orgKey = 'omnara_org_v1_OrgKeyProjectsSentinel';
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse({ error: 'forbidden' }, 403);
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const noOrg = createCommandHarness({
+      stored: { value: orgKey, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const noOrgResult = await noOrg.invoke('projects');
+    expect(noOrgResult.kind).toBe('success');
+    const noOrgText = noOrgResult.text ?? '';
+    expect(noOrgText).toMatch(/403/);
+    expect(noOrgText).toMatch(/organization API key|restricted principal/i);
+    expect(noOrgText).toContain('Scope: org unset (source: unset), project unset (source: unset).');
+    expect(noOrgText).toContain('defaultOrgId');
+    expect(noOrgText).toContain('/omnara use');
+    expect(noOrgText).not.toContain(orgKey);
+
+    const withOrg = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A }),
+      stored: { value: orgKey, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const withOrgResult = await withOrg.invoke('projects');
+    expect(withOrgResult.kind).toBe('success');
+    const withOrgText = withOrgResult.text ?? '';
+    expect(withOrgText).toContain(
+      `Scope: org ${ORG_A} (source: config), project ${PROJ_A} (source: auto).`,
+    );
+    expect(withOrgText).toContain(`- ${PROJ_A} (Alpha project) [active project: auto]`);
+    expect(withOrgText).not.toContain(orgKey);
+  });
+
+  it('redacts mocked secrets and keeps output bounded', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(
+          userWith([{ id: ORG_A, name: `Org ${PAT}`, role: 'owner' }]),
+        );
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: `Project ${PAT}` }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, maxRenderTextChars: 120 }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke('projects');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text.length).toBeLessThanOrEqual(120);
+    expect(text).toContain('[truncated]');
+    expect(text).not.toContain(PAT);
+    expect(harness.fake.spies.set).not.toHaveBeenCalled();
+    expect(harness.fake.spies.unset).not.toHaveBeenCalled();
+  });
+});
+
+describe('v0.4.0 /omnara use session scope command', () => {
+  const NOW_ISO = new Date(NOW).toISOString();
+  function projectList(items: Array<{ id: string; name: string }>) {
+    return {
+      data: items.map((item) => ({
+        id: item.id,
+        org_id: ORG_A,
+        name: item.name,
+        created_at: NOW_ISO,
+        updated_at: NOW_ISO,
+        access: { can_read: true, can_manage: true, can_manage_access: false, can_operate: false },
+      })),
+      next_cursor: null,
+    };
+  }
+  function userWith(orgs: Array<{ id: string; name: string; role: string }>) {
+    return {
+      user: { id: 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa', email: 'user@example.test', display_name: 'Test User' },
+      orgs: orgs.map((org) => ({ ...org, created_at: NOW_ISO })),
+    };
+  }
+
+  it('validates explicit project/org live and saves in-memory session defaults across turns', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(userWith([{ id: ORG_A, name: 'Test Org', role: 'owner' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke(`use ${PROJ_A} ${ORG_A}`);
+    expect(result.kind).toBe('success');
+    expect(harness.service.getSessionScope()).toEqual({ orgId: ORG_A, projectId: PROJ_A });
+    const text = result.text ?? '';
+    expect(text).toContain(ORG_A);
+    expect(text).toContain(PROJ_A);
+    expect(text).toContain('source: session');
+    expect(text).toContain('cordis.patch.yml');
+    expect(text).not.toContain(PAT);
+    expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+      '/v1/me',
+      `/v1/orgs/${ORG_A}/projects`,
+    ]);
+    expect(harness.fake.spies.set).not.toHaveBeenCalled();
+    expect(harness.fake.spies.unset).not.toHaveBeenCalled();
+
+    // Persists across turns/commands on the same host session.
+    const projectsResult = await harness.invoke('projects');
+    expect(projectsResult.text ?? '').toContain(
+      `Scope: org ${ORG_A} (source: session), project ${PROJ_A} (source: session).`,
+    );
+    expect(harness.service.getSessionScope()).toEqual({ orgId: ORG_A, projectId: PROJ_A });
+
+    const clear = await harness.invoke('use clear');
+    expect(clear.kind).toBe('success');
+    expect(clear.text ?? '').toMatch(/cleared/i);
+    expect(harness.service.getSessionScope()).toEqual({});
+  });
+
+  it('resolves org from the active default, sole visible org, or a bounded matching-project scan', async () => {
+    // Active config org (org-key 403 still validates project live).
+    const orgKey = 'omnara_org_v1_OrgKeyUseSentinel';
+    const configFetch = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') return jsonResponse({ error: 'forbidden' }, 403);
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const activeHarness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A }),
+      stored: { value: orgKey, source: 'env' },
+      deps: { fetch: configFetch.fetchImpl },
+    });
+    const activeResult = await activeHarness.invoke(`use ${PROJ_A}`);
+    expect(activeResult.kind).toBe('success');
+    expect(activeHarness.service.getSessionScope()).toEqual({ orgId: ORG_A, projectId: PROJ_A });
+    expect(activeResult.text ?? '').not.toContain(orgKey);
+
+    // Sole visible org.
+    const soleFetch = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(userWith([{ id: ORG_A, name: 'Solo Org', role: 'owner' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const soleHarness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: soleFetch.fetchImpl },
+    });
+    expect((await soleHarness.invoke(`use ${PROJ_A}`)).kind).toBe('success');
+    expect(soleHarness.service.getSessionScope()).toEqual({ orgId: ORG_A, projectId: PROJ_A });
+
+    // Multiple visible orgs: scan projects and choose the one matching the project.
+    const scanFetch = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(
+          userWith([
+            { id: ORG_A, name: 'Alpha Org', role: 'owner' },
+            { id: ORG_B, name: 'Beta Org', role: 'owner' },
+          ]),
+        );
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_B}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_B, name: 'Beta project' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const scanHarness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: scanFetch.fetchImpl },
+    });
+    const scanResult = await scanHarness.invoke(`use ${PROJ_B}`);
+    expect(scanResult.kind).toBe('success');
+    expect(scanHarness.service.getSessionScope()).toEqual({ orgId: ORG_B, projectId: PROJ_B });
+  });
+
+  it('rejects invalid, unknown, and ambiguous IDs with no state change and no secret echo', async () => {
+    const fetchSpy = vi.fn(async () => jsonResponse({}));
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchSpy as never },
+    });
+    harness.service.setSessionScope({ orgId: ORG_A, projectId: PROJ_A });
+
+    for (const raw of [
+      'use',
+      'use clear extra',
+      `use ${PROJ_A} ${ORG_A} extra`,
+      `use ${PAT}`,
+      `use ${PROJ_A} ${PAT}`,
+      'use bad!id',
+    ]) {
+      const result = await harness.invoke(raw);
+      expect(result.kind, raw).toBe('error');
+      expect(result.text ?? '', raw).not.toContain(PAT);
+      expect(harness.service.getSessionScope(), raw).toEqual({
+        orgId: ORG_A,
+        projectId: PROJ_A,
+      });
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Explicit org not visible to /me.
+    const notVisible = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(userWith([{ id: ORG_A, name: 'Alpha Org', role: 'owner' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const visibleHarness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: notVisible.fetchImpl },
+    });
+    const unknownOrg = await visibleHarness.invoke(`use ${PROJ_A} ${ORG_B}`);
+    expect(unknownOrg.kind).toBe('error');
+    expect(unknownOrg.text ?? '').toMatch(/not visible/i);
+    expect(visibleHarness.service.getSessionScope()).toEqual({});
+    expect(notVisible.requests.map((request) => new URL(request.url).pathname)).toEqual(['/v1/me']);
+
+    // Project not visible in the resolved org.
+    const missingProject = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(userWith([{ id: ORG_A, name: 'Alpha Org', role: 'owner' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const missingHarness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: missingProject.fetchImpl },
+    });
+    const unknownProject = await missingHarness.invoke(`use ${PROJ_B} ${ORG_A}`);
+    expect(unknownProject.kind).toBe('error');
+    expect(unknownProject.text ?? '').toMatch(/not visible/i);
+    expect(missingHarness.service.getSessionScope()).toEqual({});
+
+    // Project visible in multiple orgs during scan is ambiguous.
+    const ambiguous = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(
+          userWith([
+            { id: ORG_A, name: 'Alpha Org', role: 'owner' },
+            { id: ORG_B, name: 'Beta Org', role: 'owner' },
+          ]),
+        );
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects` || pathname === `/v1/orgs/${ORG_B}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Shared project' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const ambiguousHarness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: ambiguous.fetchImpl },
+    });
+    const ambiguousResult = await ambiguousHarness.invoke(`use ${PROJ_A}`);
+    expect(ambiguousResult.kind).toBe('error');
+    const ambiguousText = ambiguousResult.text ?? '';
+    expect(ambiguousText).toMatch(/multiple organizations/i);
+    expect(ambiguousText).toContain(ORG_A);
+    expect(ambiguousText).toContain(ORG_B);
+    expect(ambiguousHarness.service.getSessionScope()).toEqual({});
+  });
+
+  it('requires explicit/default org for org-key credentials when /me is 403', async () => {
+    const orgKey = 'omnara_org_v1_OrgKeyUseNoOrg';
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') return jsonResponse({ error: 'forbidden' }, 403);
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createCommandHarness({
+      stored: { value: orgKey, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke(`use ${PROJ_A}`);
+    expect(result.kind).toBe('error');
+    const text = result.text ?? '';
+    expect(text).toMatch(/403/);
+    expect(text).toMatch(/organization API key|org.*key/i);
+    expect(text).toContain('/omnara use');
+    expect(text).toContain('defaultOrgId');
+    expect(text).not.toContain(orgKey);
+    expect(harness.service.getSessionScope()).toEqual({});
+    expect(requests.map((request) => new URL(request.url).pathname)).toEqual(['/v1/me']);
+  });
+
+  it('honors abort signals without saving state', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const controller = new AbortController();
+    controller.abort();
+    const result = await harness.invoke(`use ${PROJ_A} ${ORG_A}`, controller.signal);
+    expect(result.kind).toBe('error');
+    expect(result.text ?? '').toMatch(/abort/i);
+    expect(harness.service.getSessionScope()).toEqual({});
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('clears in-memory session scope on /omnara logout', async () => {
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(userWith([{ id: ORG_A, name: 'Test Org', role: 'owner' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    expect((await harness.invoke(`use ${PROJ_A} ${ORG_A}`)).kind).toBe('success');
+    expect(harness.service.getSessionScope()).toEqual({ orgId: ORG_A, projectId: PROJ_A });
+    const logout = await harness.invoke('logout');
+    expect(logout.kind).toBe('success');
+    expect(logout.text ?? '').toMatch(/session scope cleared/i);
+    expect(harness.service.getSessionScope()).toEqual({});
+  });
+});
+
+describe('v0.4.0 /omnara status scope source', () => {
+  const NOW_ISO = new Date(NOW).toISOString();
+  function projectList(items: Array<{ id: string; name: string }>) {
+    return {
+      data: items.map((item) => ({
+        id: item.id,
+        org_id: ORG_A,
+        name: item.name,
+        created_at: NOW_ISO,
+        updated_at: NOW_ISO,
+        access: { can_read: true, can_manage: true, can_manage_access: false, can_operate: false },
+      })),
+      next_cursor: null,
+    };
+  }
+  function userWith(orgs: Array<{ id: string; name: string; role: string }>) {
+    return {
+      user: { id: 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa', email: 'user@example.test', display_name: 'Test User' },
+      orgs: orgs.map((org) => ({ ...org, created_at: NOW_ISO })),
+    };
+  }
+
+  it('prints scope source session/config/auto/unset and degrades gracefully on lookup failure', async () => {
+    let failProjects = false;
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/me') {
+        return jsonResponse(userWith([{ id: ORG_A, name: 'Test Org', role: 'owner' }]));
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        if (failProjects) return jsonResponse({ error: 'boom' }, 500);
+        return jsonResponse(projectList([{ id: PROJ_A, name: 'Alpha project' }]));
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const autoHarness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const auto = await autoHarness.invoke('status');
+    expect(auto.kind).toBe('success');
+    expect(auto.text ?? '').toContain(
+      `Scope: org ${ORG_A} (source: auto), project ${PROJ_A} (source: auto).`,
+    );
+
+    const sessionHarness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_B }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    sessionHarness.service.setSessionScope({ orgId: ORG_B, projectId: PROJ_B });
+    const session = await sessionHarness.invoke('status');
+    expect(session.kind).toBe('success');
+    expect(session.text ?? '').toContain(
+      `Scope: org ${ORG_B} (source: session), project ${PROJ_B} (source: session).`,
+    );
+
+    const configHarness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const config = await configHarness.invoke('status');
+    expect(config.kind).toBe('success');
+    expect(config.text ?? '').toContain(
+      `Scope: org ${ORG_A} (source: config), project ${PROJ_A} (source: auto).`,
+    );
+
+    failProjects = true;
+    const degraded = await configHarness.invoke('status');
+    expect(degraded.kind).toBe('success');
+    expect(degraded.text ?? '').toContain(
+      `Scope: org ${ORG_A} (source: config), project unset (source: unset).`,
+    );
+
+    const unauth = createCommandHarness();
+    const unauthResult = await unauth.invoke('status');
+    expect(unauthResult.kind).toBe('success');
+    expect(unauthResult.text ?? '').toContain(
+      'Scope: org unset (source: unset), project unset (source: unset).',
+    );
   });
 });

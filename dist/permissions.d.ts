@@ -9,6 +9,8 @@ export type PermissionDecision = 'allow' | 'ask';
 export declare function classifyPermission(toolName: string, args: unknown, mode: PermissionMode): PermissionDecision;
 /** True when a memory delete action needs an explicit destructive warning. */
 export declare function isDestructiveMemoryAction(toolName: string, args: unknown): boolean;
+/** True for destructive/immediately consequential actions (archive or permanent delete). */
+export declare function isDestructiveAction(toolName: string, args: unknown): boolean;
 /**
  * Register the `tools/pre-execute` waterfall gate. Non-omnara calls pass
  * through unchanged; Omnara calls either delegate as allowed or return an

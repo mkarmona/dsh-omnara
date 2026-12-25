@@ -17,12 +17,16 @@ export declare function capTextReadResult<T extends {
     text?: string;
     truncated: boolean;
 }>(result: T, maxBytes: number): T;
+export declare const TEXT_PREVIEW_FALLBACK: "extension_utf8";
+export type PreviewFallback = typeof TEXT_PREVIEW_FALLBACK;
+export declare function hasTextExtension(value: string | undefined): boolean;
 export interface BlobReadFields {
     binary: boolean;
     contentType?: string;
     digest?: string;
     sizeBytes?: number;
     text?: string;
+    previewFallback?: 'extension_utf8';
     truncated: boolean;
 }
 export interface ReadBlobPreviewOptions<T extends BlobReadFields> {
@@ -47,6 +51,8 @@ export interface ReadBlobPreviewOptions<T extends BlobReadFields> {
     decodeStructured?: boolean;
     /** Throw this message when text-like content cannot be decoded (memory behavior). */
     failOnDecodeError?: string;
+    /** Path or filename used only to detect known text extensions for an octet-stream UTF-8 fallback. */
+    filenameHint?: string;
 }
 /**
  * Shared blob-read pipeline for artifact and memory file reads: classify the

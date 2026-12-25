@@ -3,7 +3,7 @@ import { normalizeOmnaraError } from '../client.js';
 import { TOKEN_REVOCATION_NOTE } from '../auth.js';
 import { redactSecrets } from '../redact.js';
 import { presentersFor } from '../presentation.js';
-import { renderTextBlock } from '../tool-helpers.js';
+import { formatScopeSummary, renderTextBlock } from '../tool-helpers.js';
 const AUTH_STATUS_TIMEOUT_MS = 15_000;
 const LOGIN_START_TIMEOUT_MS = 20_000;
 const LOGOUT_TIMEOUT_MS = 15_000;
@@ -29,7 +29,7 @@ function formatUser(user) {
         return undefined;
     return `Signed in as ${user.displayName} <${user.email}>`;
 }
-export const SIGN_IN_HELP_LINE = 'Sign-in help: /omnara login → /omnara poll works when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).';
+export const SIGN_IN_HELP_LINE = 'Sign-in help: /omnara login → approve in browser → /omnara poll (works even when interactive tool approvals are disabled because the default ask-destructive mode allows login tools). Secondary fallback: set OMNARA_TOKEN in dsh credentials (or use omnara_login_start / omnara_login_poll tools). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).';
 export function formatPendingLoginsText(pending) {
     const entries = pending ?? [];
     if (entries.length === 0)
@@ -62,8 +62,11 @@ export function formatAuthStatusText(value) {
         if (value.message)
             lines.push(value.message);
     }
+    lines.push(formatScopeSummary(value.scope));
     lines.push(formatPendingLoginsText(value.pendingLogins));
-    lines.push(SIGN_IN_HELP_LINE);
+    if (!value.authenticated) {
+        lines.push(SIGN_IN_HELP_LINE);
+    }
     return lines.join('\n');
 }
 function renderAuthStatus(value, maxChars) {
@@ -72,7 +75,7 @@ function renderAuthStatus(value, maxChars) {
 export function formatLoginStartText(value) {
     const lines = [
         'Approve this Omnara login in a browser:',
-        'Open this link (single tap):',
+        `[Approve Omnara login](${value.verificationUriComplete})`,
         value.verificationUriComplete,
         'Fallback link:',
         value.verificationUri,
@@ -83,7 +86,7 @@ export function formatLoginStartText(value) {
     if (value.warning)
         lines.push(`Warning: ${value.warning}`);
     lines.push(`Then run /omnara poll ${value.loginSessionId} until it reports authenticated (or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative).`);
-    lines.push('/omnara is a UI command shortcut that works even when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).');
+    lines.push('Sign-in flow: /omnara login → approve in browser → /omnara poll works even when interactive tool approvals are disabled (ask auto-denied) because the default ask-destructive mode allows login tools; secondary fallback: set OMNARA_TOKEN in dsh credentials. A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).');
     lines.push(TOKEN_REVOCATION_NOTE);
     return lines.join('\n');
 }
@@ -93,7 +96,7 @@ function renderLoginStart(value, maxChars) {
 export function formatLoginPollText(value) {
     switch (value.status) {
         case 'pending':
-            return `Omnara login is still pending. Approve it in the browser, then run /omnara poll ${value.loginSessionId} in about ${value.nextPollAfterSeconds}s (expires ${value.expiresAt}); or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative. /omnara works even when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all); a standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).`;
+            return `Omnara login is still pending. Approve it in the browser, then run /omnara poll ${value.loginSessionId} in about ${value.nextPollAfterSeconds}s (expires ${value.expiresAt}); or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative. /omnara login → approve in browser → /omnara poll works even when interactive tool approvals are disabled (ask auto-denied) because the default ask-destructive mode allows login tools; secondary fallback: set OMNARA_TOKEN in dsh credentials. A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).`;
         case 'authenticated': {
             const lines = [`Omnara login complete. Credential stored (source: ${value.storedSource}).`];
             const userLine = formatUser(value.user);
@@ -117,7 +120,7 @@ function renderLoginPoll(value, maxChars) {
     return renderBlock(formatLoginPollText(value), maxChars);
 }
 export function formatLogoutText(value) {
-    return `${value.note}\nPending logins cleared: ${value.pendingLoginsCleared}.`;
+    return `${value.note}\nPending logins cleared: ${value.pendingLoginsCleared}.\nIn-memory session scope cleared.`;
 }
 function renderLogout(value, maxChars) {
     return renderBlock(formatLogoutText(value), maxChars);
@@ -177,6 +180,24 @@ export function registerAuthTools(ctx, config, service) {
                     message: { type: 'string' },
                     user: userValueSchema(),
                     orgs: orgListValueSchema(),
+                    scope: {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                            orgId: { type: 'string' },
+                            projectId: { type: 'string' },
+                            orgSource: {
+                                type: 'string',
+                                enum: ['session', 'config', 'auto', 'unset'],
+                                required: true,
+                            },
+                            projectSource: {
+                                type: 'string',
+                                enum: ['session', 'config', 'auto', 'unset'],
+                                required: true,
+                            },
+                        },
+                    },
                     pendingLogins: {
                         type: 'array',
                         required: true,

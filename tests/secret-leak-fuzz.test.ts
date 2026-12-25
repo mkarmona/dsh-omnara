@@ -789,7 +789,7 @@ describe('Batch 5 secret-leak fuzz: interactions, artifact, and memory', () => {
       expect(String(textRead.text)).toContain('[REDACTED]');
       expect(JSON.stringify(textRead)).toContain('[REDACTED]');
 
-      metadata = artifactFixture({ content_type: 'application/octet-stream', digest: undefined });
+      metadata = artifactFixture({ content_type: 'application/octet-stream', digest: undefined, filename: 'blob.bin' });
       const binaryRead = (await executeAndAssertClean(ctx.harness, 'omnara_artifact', {
         action: 'read',
         agentId: AGT,
@@ -933,7 +933,7 @@ describe('Batch 5 secret-leak fuzz: interactions, artifact, and memory', () => {
       const binaryRead = (await executeAndAssertClean(ctx.harness, 'omnara_memory_files', {
         action: 'read',
         memoryStoreId: MST,
-        path: 'notes.txt',
+        path: 'notes.bin',
       })) as Record<string, unknown>;
       expect(binaryRead).toMatchObject({ binary: true, truncated: false });
       expect('text' in binaryRead).toBe(false);

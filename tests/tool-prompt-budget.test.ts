@@ -22,8 +22,8 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     omnara_login_poll: { tokens: 104, chars: 414 },
     omnara_login_start: { tokens: 54, chars: 215 },
     omnara_logout: { tokens: 52, chars: 205 },
-    omnara_memory_files: { tokens: 441, chars: 1_764 },
-    omnara_memory_stores: { tokens: 406, chars: 1_624 },
+    omnara_memory_files: { tokens: 453, chars: 1_811 },
+    omnara_memory_stores: { tokens: 419, chars: 1_675 },
     omnara_read_timeline: { tokens: 403, chars: 1_611 },
     omnara_send_message: { tokens: 266, chars: 1_063 },
     omnara_wait_for_update: { tokens: 206, chars: 822 },
@@ -34,11 +34,11 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     'Projects & agents': 2_017,
     'Timeline, watch & wait': 1_166,
     'Interactions & artifact': 923,
-    Memory: 847,
+    Memory: 872,
   };
-  const EXPECTED_CHARS = 20_929;
-  const EXPECTED_TOTAL_TOKENS = 5_239;
-  const EXPECTED_TOTAL_SENTENCE = `**Total: 20,929 serialized chars → 5,239 estimated tokens**`;
+  const EXPECTED_CHARS = 21_027;
+  const EXPECTED_TOTAL_TOKENS = 5_264;
+  const EXPECTED_TOTAL_SENTENCE = `**Total: 21,027 serialized chars → 5,264 estimated tokens**`;
 
   it('projects model-facing schemas with projectToolSchema and pins the recorded README/plan total exactly', async () => {
     const mounted = await mountPluginWithCordis({
@@ -118,11 +118,19 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     const batch6Log = plan.slice(batch6LogStart, finalLogStart);
     const batch6Totals = batch6Log.match(totalSentencePattern) ?? [];
     expect(batch6Totals).toEqual(['Total: 20,845 serialized chars → 5,218 estimated tokens']);
-    const finalLog = plan.slice(finalLogStart);
-    expect(finalLog).toContain(EXPECTED_TOTAL_SENTENCE);
-    const finalTotals = finalLog.match(totalSentencePattern) ?? [];
-    expect(finalTotals.length).toBeGreaterThan(0);
-    for (const sentence of finalTotals) {
+    const v040LogStart = plan.indexOf('### v0.4.0 Minor Release — ');
+    expect(v040LogStart).toBeGreaterThan(finalLogStart);
+    const historicalFinalLog = plan.slice(finalLogStart, v040LogStart);
+    const historicalTotals = historicalFinalLog.match(totalSentencePattern) ?? [];
+    expect(historicalTotals.length).toBeGreaterThan(0);
+    for (const sentence of historicalTotals) {
+      expect(sentence).toBe('Total: 20,929 serialized chars → 5,239 estimated tokens');
+    }
+    const v040Log = plan.slice(v040LogStart);
+    expect(v040Log).toContain(EXPECTED_TOTAL_SENTENCE);
+    const v040Totals = v040Log.match(totalSentencePattern) ?? [];
+    expect(v040Totals.length).toBeGreaterThan(0);
+    for (const sentence of v040Totals) {
       expect(sentence).toBe(expectedPlainTotal);
     }
 

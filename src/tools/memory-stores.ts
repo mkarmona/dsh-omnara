@@ -107,7 +107,7 @@ export function registerMemoryStoreTool(
   const storesTool = defineTool({
     name: 'omnara_memory_stores',
     description:
-      'Lists, reads, creates, updates, or deletes Omnara memory stores for an organization or project. Store lists are paginated with cursor and limit. Deleting a store is destructive and permanently removes it; mutations ask for approval in ask-mutating mode.',
+      'Lists, reads, creates, updates, or deletes Omnara memory stores for an organization or project. Store lists are paginated with cursor and limit. Deleting a store is destructive and permanently removes it and asks for approval in the default ask-destructive mode; other mutations ask in ask-mutating mode.',
     parameters: {
       action: {
         type: 'string',
@@ -258,7 +258,7 @@ export function registerMemoryStoreTool(
           const cursor = parseCursor(args.cursor);
           const limit = parsePageLimit(args.limit);
           const client = await service.resolveClient(ctx);
-          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
           const response = await omnaraSdk.listMemoryStores({
             client,
             path: { orgID: orgId, projectID: projectId },
@@ -296,6 +296,7 @@ export function registerMemoryStoreTool(
           const orgId = await resolveOrgId({
             client,
             config,
+            session: service.getSessionScope(),
             ...(args.orgId !== undefined ? { orgId: args.orgId } : {}),
             ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
           });
@@ -333,7 +334,7 @@ export function registerMemoryStoreTool(
             throw invalid('memoryStoreId is required for get.');
           }
           const client = await service.resolveClient(ctx);
-          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
           const response = await omnaraSdk.getMemoryStore({
             client,
             path: { orgID: orgId, projectID: projectId, memoryStoreID: memoryStoreId },
@@ -360,7 +361,7 @@ export function registerMemoryStoreTool(
           const description = parseDescription(args.description);
           const agentAccess = parseAccess(args.agentAccess);
           const client = await service.resolveClient(ctx);
-          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
           const response = await omnaraSdk.createMemoryStore({
             client,
             path: { orgID: orgId, projectID: projectId },
@@ -398,7 +399,7 @@ export function registerMemoryStoreTool(
             throw invalid('update requires at least one of description or agentAccess.');
           }
           const client = await service.resolveClient(ctx);
-          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
           const response = await omnaraSdk.updateMemoryStore({
             client,
             path: { orgID: orgId, projectID: projectId, memoryStoreID: memoryStoreId },
@@ -429,7 +430,7 @@ export function registerMemoryStoreTool(
           throw invalid('memoryStoreId is required for delete.');
         }
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         await omnaraSdk.deleteMemoryStore({
           client,
           path: { orgID: orgId, projectID: projectId, memoryStoreID: memoryStoreId },

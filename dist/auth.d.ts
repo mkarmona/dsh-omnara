@@ -1,6 +1,7 @@
 import type { DeviceAuthStart, OmnaraClient, PollDeviceAuthTokenOptions, StartDeviceAuthOptions } from '@omnara/sdk';
 import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials';
 import type { Config } from './config.js';
+import type { ScopeStatus, SessionScope } from './tool-helpers.js';
 export declare const TOKEN_REVOCATION_NOTE = "Minted Omnara tokens do not expire automatically. Revoke them in the Omnara dashboard or with revokePersonalAccessToken.";
 export type AuthFlowErrorCode = 'unknown_login_session' | 'login_poll_in_flight' | 'credential_store_failed' | 'login_session_expired';
 /** Structured, secret-free failure raised by the auth flows. */
@@ -147,6 +148,7 @@ export interface AuthStatusResult {
     message?: string;
     user?: AuthUserSummary;
     orgs?: AuthOrgSummary[];
+    scope?: ScopeStatus;
     pendingLogins: PendingLoginSummary[];
 }
 export interface LogoutResult {
@@ -178,6 +180,7 @@ export declare function pollLoginFlow(ctx: AuthContext, config: Config, store: D
 export declare function checkAuthStatus(ctx: AuthContext, config: Config, options?: AuthFlowDeps & {
     signal?: AbortSignal;
     pendingLogins?: () => PendingLoginSummary[];
+    sessionScope?: () => SessionScope;
 }): Promise<AuthStatusResult>;
 /**
  * Remove the host-stored credential and clear every pending device login.

@@ -105,7 +105,7 @@ export function registerAgentLifecycleTools(
         validateScopeArgs(args);
         const profile = explicitId(args.profile, 'profile') ?? args.profile;
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const idempotencyKey = resolveIdempotencyKey(args.idempotencyKey, () =>
           service.nextIdempotencyKey(),
         );
@@ -221,7 +221,7 @@ export function registerAgentLifecycleTools(
         validateScopeArgs(args);
         const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const idempotencyKey = resolveIdempotencyKey(args.idempotencyKey, () =>
           service.nextIdempotencyKey(),
         );
@@ -325,7 +325,7 @@ export function registerAgentLifecycleTools(
         const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
         const inputId = explicitId(args.inputId, 'inputId');
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const signal = exec.signal !== undefined ? { signal: exec.signal } : {};
 
         if (inputId !== undefined) {
@@ -425,7 +425,7 @@ export function registerAgentLifecycleTools(
         validateScopeArgs(args);
         const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const response = await omnaraSdk.archiveAgent({
           client,
           path: { orgID: orgId, projectID: projectId, agentID: agentId },

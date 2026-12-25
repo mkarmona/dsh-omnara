@@ -579,7 +579,7 @@ export function registerInteractionTools(ctx, config, service) {
                         throw invalid('limit is only supported for list.');
                     const answers = parseAnswers(args.answers);
                     const client = await service.resolveClient(ctx);
-                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                     const response = await omnaraSdk.resolveAgentInteraction({
                         client,
                         path: {
@@ -617,7 +617,7 @@ export function registerInteractionTools(ctx, config, service) {
                     if (interactionId !== undefined)
                         throw invalid('interactionId is only supported for resolve.');
                     const client = await service.resolveClient(ctx);
-                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                     const response = await omnaraSdk.listAgentInteractions({
                         client,
                         path: { orgID: orgId, projectID: projectId, agentID: agentId },
@@ -648,7 +648,7 @@ export function registerInteractionTools(ctx, config, service) {
                 if (interactionId !== undefined)
                     throw invalid('interactionId is only supported for resolve.');
                 const client = await service.resolveClient(ctx);
-                const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+                const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                 const response = await omnaraSdk.listProjectInteractions({
                     client,
                     path: { orgID: orgId, projectID: projectId },

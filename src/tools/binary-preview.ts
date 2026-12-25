@@ -75,6 +75,71 @@ export function capTextReadResult<T extends { text?: string; truncated: boolean 
 }
 
 const textDecoder = new TextDecoder();
+const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+const textEncoder = new TextEncoder();
+
+export const TEXT_PREVIEW_FALLBACK = 'extension_utf8' as const;
+export type PreviewFallback = typeof TEXT_PREVIEW_FALLBACK;
+
+const TEXT_EXTENSIONS = [
+  '.md',
+  '.txt',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.ts',
+  '.js',
+  '.mjs',
+  '.py',
+  '.csv',
+  '.tsv',
+  '.xml',
+  '.toml',
+  '.html',
+  '.css',
+  '.sh',
+  '.sql',
+] as const;
+
+export function hasTextExtension(value: string | undefined): boolean {
+  if (typeof value !== 'string') return false;
+  const normalized = value.trim().toLowerCase();
+  if (normalized.length === 0) return false;
+  return TEXT_EXTENSIONS.some((extension) => normalized.endsWith(extension));
+}
+
+async function rawBytesOf(data: unknown): Promise<Uint8Array | undefined> {
+  if (typeof data === 'string') return textEncoder.encode(data);
+  if (data instanceof Blob) {
+    try {
+      return new Uint8Array(await data.arrayBuffer());
+    } catch {
+      return undefined;
+    }
+  }
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength);
+  }
+  return undefined;
+}
+
+/**
+ * Decode bytes as strict UTF-8 only when NUL-free; any binary marker or invalid
+ * sequence returns undefined so the caller keeps metadata-only output.
+ */
+async function decodeStrictUtf8Text(data: unknown): Promise<string | undefined> {
+  const bytes = await rawBytesOf(data);
+  if (bytes === undefined) return undefined;
+  for (const byte of bytes) {
+    if (byte === 0) return undefined;
+  }
+  try {
+    return strictUtf8Decoder.decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
 
 function sizeOfData(data: unknown): number | undefined {
   if (typeof data === 'string') return utf8ByteLength(data);
@@ -119,6 +184,7 @@ export interface BlobReadFields {
   digest?: string;
   sizeBytes?: number;
   text?: string;
+  previewFallback?: 'extension_utf8';
   truncated: boolean;
 }
 
@@ -144,6 +210,8 @@ export interface ReadBlobPreviewOptions<T extends BlobReadFields> {
   decodeStructured?: boolean;
   /** Throw this message when text-like content cannot be decoded (memory behavior). */
   failOnDecodeError?: string;
+  /** Path or filename used only to detect known text extensions for an octet-stream UTF-8 fallback. */
+  filenameHint?: string;
 }
 
 /**
@@ -184,6 +252,22 @@ export async function readBlobPreview<T extends BlobReadFields>(
   };
 
   if (!textLike) {
+    const baseType = baseContentType(effectiveContentType);
+    const octetOrEmpty = baseType === undefined || baseType === 'application/octet-stream';
+    if (octetOrEmpty && hasTextExtension(options.filenameHint)) {
+      const fallbackText = await decodeStrictUtf8Text(options.data);
+      if (fallbackText !== undefined) {
+        const limited = truncateToBytes(redactSecrets(fallbackText), options.maxEventTextBytes);
+        const result = {
+          ...common,
+          binary: false,
+          text: limited.text,
+          previewFallback: TEXT_PREVIEW_FALLBACK,
+          truncated: limited.truncated,
+        } as T;
+        return redactDeep(capTextReadResult(result, options.maxResponseBytes));
+      }
+    }
     return redactDeep({ ...common, binary: true, truncated: false } as T);
   }
 

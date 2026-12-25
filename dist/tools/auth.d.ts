@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Config } from '../config.js';
 import type { AuthStatusResult, LoginPollResult, LoginStartResult, LogoutResult, PendingLoginSummary } from '../auth.js';
 import type { OmnaraService } from '../service.js';
-export declare const SIGN_IN_HELP_LINE = "Sign-in help: /omnara login \u2192 /omnara poll works when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).";
+export declare const SIGN_IN_HELP_LINE = "Sign-in help: /omnara login \u2192 approve in browser \u2192 /omnara poll (works even when interactive tool approvals are disabled because the default ask-destructive mode allows login tools). Secondary fallback: set OMNARA_TOKEN in dsh credentials (or use omnara_login_start / omnara_login_poll tools). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).";
 export declare function formatPendingLoginsText(pending: readonly PendingLoginSummary[] | undefined): string;
 export declare function formatAuthStatusText(value: AuthStatusResult): string;
 export declare function formatLoginStartText(value: LoginStartResult): string;

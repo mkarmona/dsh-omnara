@@ -552,7 +552,7 @@ export function registerWatchAgentTool(
         }
         hub.ensureCapacity(agentId);
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const started = hub.startWatch({
           client,
           orgId,

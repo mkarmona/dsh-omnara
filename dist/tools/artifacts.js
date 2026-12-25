@@ -129,6 +129,12 @@ function renderRead(value, maxChars) {
     if (value.binary) {
         lines.push('Binary content: preview omitted; metadata and digest only.');
     }
+    else if (value.previewFallback === 'extension_utf8') {
+        lines.push(value.truncated
+            ? 'Text preview (extension fallback, truncated):'
+            : 'Text preview (extension fallback):');
+        lines.push(value.text !== undefined && value.text.length > 0 ? value.text : '(empty)');
+    }
     else {
         lines.push(value.truncated ? 'Text preview (truncated):' : 'Text preview:');
         lines.push(value.text !== undefined && value.text.length > 0 ? value.text : '(empty)');
@@ -239,6 +245,7 @@ export function registerArtifactTools(ctx, config, service) {
                             ...metadataProperties(),
                             binary: { type: 'boolean', required: true },
                             text: { type: 'string' },
+                            previewFallback: { type: 'string', enum: ['extension_utf8'] },
                             truncated: { type: 'boolean', required: true },
                         },
                     },
@@ -303,7 +310,7 @@ export function registerArtifactTools(ctx, config, service) {
                     const requiredAgentId = requireId(agentId, 'agentId');
                     const requiredArtifactId = requireId(artifactId, 'artifactId');
                     const client = await service.resolveClient(ctx);
-                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                     const path = {
                         orgID: orgId,
                         projectID: projectId,
@@ -353,6 +360,7 @@ export function registerArtifactTools(ctx, config, service) {
                         ...(metadata.sizeBytes !== undefined
                             ? { preferredSizeBytes: metadata.sizeBytes }
                             : {}),
+                        ...(metadata.filename !== undefined ? { filenameHint: metadata.filename } : {}),
                         fallbackToDataSize: false,
                         decodeStructured: true,
                     });
@@ -367,7 +375,7 @@ export function registerArtifactTools(ctx, config, service) {
                 }
                 const limit = parseScanLimit(args.limit, config.maxEventsPerRead);
                 const client = await service.resolveClient(ctx);
-                const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+                const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                 const response = await omnaraSdk.listEvents({
                     client,
                     path: { orgID: orgId, projectID: projectId, agentID: requiredAgentId },

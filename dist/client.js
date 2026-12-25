@@ -1,7 +1,7 @@
 import { ApiError, bearerToken, createOmnaraClient } from '@omnara/sdk';
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import { redactSecrets } from './redact.js';
-export const APPROVALS_DISABLED_HINT = 'If interactive tool approvals are disabled (ask auto-denied), use /omnara login → /omnara poll, or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all.';
+export const APPROVALS_DISABLED_HINT = 'If interactive tool approvals are disabled (ask auto-denied), use /omnara login → approve in browser → /omnara poll (the default ask-destructive mode allows login tools). Secondary fallback: set OMNARA_TOKEN in dsh credentials.';
 export const CLI_LOGIN_NOTE = 'A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).';
 /** Concise, accurate sign-in guidance shared by auth errors and UI copy. */
 export function omnaraSignInHint() {
@@ -50,6 +50,17 @@ export function boundErrorText(text, maxChars = MAX_ERROR_TEXT_CHARS) {
     if (maxChars <= ERROR_TRUNCATION_MARKER.length)
         return redacted.slice(0, maxChars);
     return `${redacted.slice(0, maxChars - ERROR_TRUNCATION_MARKER.length)}${ERROR_TRUNCATION_MARKER}`;
+}
+/** Extract a safe HTTP status from an upstream/SDK error without trusting its shape. */
+export function errorStatus(error) {
+    if (error instanceof OmnaraApiError)
+        return error.status;
+    if (typeof error === 'object' && error !== null && 'status' in error) {
+        const status = error.status;
+        if (typeof status === 'number')
+            return status;
+    }
+    return undefined;
 }
 /** Keep only a short identifier-shaped upstream error code; mask anything else. */
 export function sanitizeErrorCode(code) {

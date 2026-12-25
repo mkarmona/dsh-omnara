@@ -307,6 +307,7 @@ export function registerProjectTools(
         const orgId = await resolveOrgId({
           client,
           config,
+            session: service.getSessionScope(),
           ...(args.orgId !== undefined ? { orgId: args.orgId } : {}),
           ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
         });
@@ -497,6 +498,7 @@ export function registerProjectTools(
           const orgId = await resolveOrgId({
             client,
             config,
+            session: service.getSessionScope(),
             ...(args.orgId !== undefined ? { orgId: args.orgId } : {}),
             ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
           });
@@ -515,7 +517,7 @@ export function registerProjectTools(
           return redactDeep(result);
         }
 
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         if (args.resource === 'agent_profiles') {
           const response = await omnaraSdk.listAgentProfiles({
             client,

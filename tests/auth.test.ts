@@ -167,7 +167,9 @@ describe('client factory and credential resolution', () => {
     }
     expect((caught as Error).message).toContain('/omnara login → /omnara poll');
     expect((caught as Error).message).toContain('ask auto-denied');
-    expect((caught as Error).message).toContain('permissionMode: allow-all');
+    expect((caught as Error).message).toContain('/omnara login → approve in browser → /omnara poll');
+    expect((caught as Error).message).toContain('Secondary fallback: set OMNARA_TOKEN in dsh credentials');
+    expect((caught as Error).message).not.toContain('permissionMode: allow-all');
     expect((caught as Error).message).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect((caught as Error).message).toContain('ctx.credentials');
   });
@@ -1199,7 +1201,9 @@ describe('checkAuthStatus', () => {
     expect(result.pendingLogins).toEqual([]);
     expect(result.message).toContain('/omnara login → /omnara poll');
     expect(result.message).toContain('ask auto-denied');
-    expect(result.message).toContain('permissionMode: allow-all');
+    expect(result.message).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(result.message).toContain('Secondary fallback: set OMNARA_TOKEN in dsh credentials');
+    expect(result.message).not.toContain('permissionMode: allow-all');
     expect(result.message).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(result.message).toContain('ctx.credentials');
   });
@@ -1287,14 +1291,20 @@ describe('checkAuthStatus', () => {
       masked: 'omnara_pat_v1_super_secret_masked_preview',
     });
     const config = Config({});
-    const { fetchImpl, requests } = createRecordingFetch(() => jsonResponse(USER_BODY));
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      if (new URL(request.url).pathname.endsWith('/projects')) {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      return jsonResponse(USER_BODY);
+    });
 
     const result = await checkAuthStatus(fake.ctx, config, { fetch: fetchImpl });
 
     expect(fake.spies.describe).toHaveBeenCalledWith(credentialRef('OMNARA_TOKEN'));
     expect(fake.spies.resolve).toHaveBeenCalledWith(credentialRef('OMNARA_TOKEN'));
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(2);
     expect(requests[0]?.headers.get('authorization')).toBe(`Bearer ${PAT}`);
+    expect(requests[1]?.headers.get('authorization')).toBe(`Bearer ${PAT}`);
     expect(result).toMatchObject({
       configured: true,
       authenticated: true,
@@ -1304,6 +1314,7 @@ describe('checkAuthStatus', () => {
       principalKind: 'user',
       user: { id: USER_ID, email: 'user@example.test', displayName: 'Test User' },
       orgs: [{ id: ORG_ID, name: 'Test Org', role: 'owner' }],
+      scope: { orgId: ORG_ID, orgSource: 'auto', projectSource: 'unset' },
     });
     expect('masked' in result).toBe(false);
     const serialized = JSON.stringify(result);
