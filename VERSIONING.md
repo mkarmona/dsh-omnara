@@ -59,7 +59,7 @@ keeps listing what is unverified.
 
 - **Never publish to npm without explicit maintainer sign-off.** No automation, agent, or CI workflow in
   this repository runs `npm publish`; publishing is a manual maintainer action after sign-off.
-- Before publishing, run `npm run verify` (typecheck + tests + build + `npm pack --dry-run`) and inspect the
+- Before publishing, run `npm run verify` (typecheck + build + tests + `npm pack --dry-run`) and inspect the
   pack list. The `files` whitelist in `package.json` must pack only runtime/metadata files: no tests, no
   helpers, no `docs/superpowers/`, no `docs/ci/`, no secrets, and no repo-only policy docs such as
   `VERSIONING.md`. `CHANGELOG.md`, `README.md`, `LICENSE`, `docs/DETAIL.md`, and `docs/preview.svg` are

@@ -689,13 +689,30 @@ describe('docs parity', () => {
       ).toBeUndefined();
     }
     expect(pkg.scripts?.build).toBe('tsc -p tsconfig.build.json');
-    expect(pkg.scripts?.pretest).toBe('npm run build');
-    expect(pkg.scripts?.verify).toContain('npm run build');
-    expect(pkg.scripts?.verify).toContain('npm pack --dry-run');
+    expect(
+      pkg.scripts?.pretest,
+      'package.json must not define pretest (it mutated committed dist on every npm test)',
+    ).toBeUndefined();
+    const verifyScript = pkg.scripts?.verify ?? '';
+    expect(verifyScript).toContain('npm run build');
+    expect(verifyScript).toContain('npm pack --dry-run');
+    expect(
+      verifyScript.indexOf('npm run build'),
+      'verify must build before running tests so rm -rf dist && npm run verify works without pretest',
+    ).toBeLessThan(verifyScript.indexOf('npm test'));
     expect(existsSync(join(repoRoot, 'tests/dist-freshness.test.ts'))).toBe(true);
+    expect(existsSync(join(repoRoot, '.gitattributes'))).toBe(true);
+    const gitattributes = readFileSync(join(repoRoot, '.gitattributes'), 'utf8');
+    expect(gitattributes).toMatch(/^\* text=auto eol=lf$/m);
+    expect(gitattributes).toMatch(/^dist\/\*\* text eol=lf$/m);
+    expect(gitattributes).toMatch(/^\*\.js\.map binary$/m);
+    const buildTsconfig = JSON.parse(
+      readFileSync(join(repoRoot, 'tsconfig.build.json'), 'utf8'),
+    ) as { compilerOptions?: { newLine?: string } };
+    expect(buildTsconfig.compilerOptions?.newLine).toBe('lf');
     const gitignore = readFileSync(join(repoRoot, '.gitignore'), 'utf8');
     expect(gitignore, '.gitignore must not ignore dist/').not.toMatch(/^\s*dist\/?\s*$/m);
-    expect(gitignore).toMatch(/^\.dist-check\/?$/m);
+    expect(gitignore).toMatch(/^\.dist-check\*\/$/m);
     expect(gitignore).toMatch(/^node_modules\/$/m);
     expect(gitignore).toMatch(/^coverage\/$/m);
     expect(gitignore).toMatch(/^\*\.tgz$/m);
@@ -704,18 +721,19 @@ describe('docs parity', () => {
       readme.indexOf('## Manual live-smoke script'),
     );
     expect(devSection).toContain('tests/dist-freshness.test.ts');
-    expect(devSection).toContain('tsc -p tsconfig.build.json --outDir .dist-check');
+    expect(devSection).toContain('tsc -p tsconfig.build.json --outDir .dist-check-${process.pid}');
     expect(devSection).toContain('git ls-files dist');
     expect(devSection).toContain('HEAD:dist');
     expect(devSection).toMatch(/no npm\/build step/i);
     expect(devSection).toMatch(/commit `dist\/` with the source change/i);
-    expect(devSection).toMatch(/skipped gracefully/i);
+    expect(devSection).toContain('does not rebuild or mutate committed `dist/`');
+    expect(devSection).not.toMatch(/pretest/i);
+    expect(devSection).toMatch(/LF line endings/i);
+    expect(devSection).toMatch(/skip gracefully only when git is unavailable or the directory is not a git repository/i);
+    expect(devSection).toMatch(/other git errors fail loudly/i);
     const freshness = readFileSync(join(repoRoot, 'tests/dist-freshness.test.ts'), 'utf8');
-    expect(freshness).toContain("'-p', 'tsconfig.build.json'");
-    expect(freshness).toContain("'--outDir', '.dist-check'");
-    expect(freshness).toContain("'check-ignore'");
-    expect(freshness).toContain("'ls-files'");
-    expect(freshness).toContain("'diff'");
+    expect(freshness).toContain("'tsconfig.build.json'");
+    expect(freshness).toContain("'--outDir'");
 
     const v021LogStart = plan.indexOf('### v0.2.1 Patch Release — ');
     expect(v021LogStart).toBeGreaterThan(plan.indexOf('### Batch 9 — PR #13'));
@@ -728,7 +746,8 @@ describe('docs parity', () => {
     expect(v021Log).toContain('dist/');
     expect(v021Log).toContain('prepack');
     expect(v021Log).toContain('tests/dist-freshness.test.ts');
-    expect(v021Log).toContain('570 tests across 26 files');
+    expect(v021Log).toContain('573 tests across 26 files');
+    expect(v021Log).toContain('Review round 1 fixes');
     expect(v021Log).toContain('dsh-omnara-0.2.1.tgz');
     expect(v021Log).toContain('129 files');
     expect(v021Log).toContain('20,929');

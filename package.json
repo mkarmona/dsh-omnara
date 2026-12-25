@@ -38,11 +38,10 @@
     "dsh": "^0.3.0-rc.4"
   },
   "scripts": {
-    "pretest": "npm run build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json",
     "build": "tsc -p tsconfig.build.json",
-    "verify": "npm run typecheck && npm test && npm run build && npm pack --dry-run"
+    "verify": "npm run typecheck && npm run build && npm test && npm pack --dry-run"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",

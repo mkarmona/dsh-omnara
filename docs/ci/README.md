@@ -20,7 +20,7 @@ GitHub Actions.
 ## `proposed-ci.yml` → `.github/workflows/ci.yml`
 
 - **Triggers:** `push` to `main` and every `pull_request`.
-- **Gate:** `npm ci` then `npm run verify` (typecheck + vitest + build + `npm pack --dry-run`) — the same
+- **Gate:** `npm ci` then `npm run verify` (typecheck + build + vitest + `npm pack --dry-run`) — the same
   gate used locally, run from the repository root (`working-directory: .`).
 - **Matrix:** Node 22 and Node 24 on `ubuntu-latest` (`fail-fast: false`) to match `engines.node` (`>=22`).
 - **Least privilege:** `permissions: { contents: read }` at workflow level; no write scopes, no secrets.
