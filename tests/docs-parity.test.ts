@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import semver from 'semver';
 import { parse as parseYaml } from 'yaml';
 
 const repoRoot = join(import.meta.dirname, '..');
@@ -58,6 +59,93 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
   omnara_watch_agent: 'status: allow / start/stop: ask',
 };
 
+
+const CURRENT_DSH_RANGE = '^0.2.2-rc.5 || ^0.3.0-rc.4';
+const IMMUTABLE_TAG_SHAS = {
+  'v0.2.1': 'f3f63a4',
+  'v0.2.0': 'a4b76c7',
+  'v0.1.0': '4b00de5',
+} as const;
+const KNOWN_DOC_SHAS = new Set<string>([...Object.values(IMMUTABLE_TAG_SHAS), 'dcc2a6e', 'ed8cab3']);
+
+function logicalLines(text: string): string[] {
+  const lines: string[] = [];
+  for (const raw of text.split(/\r?\n/u)) {
+    if (raw.trim() === '') {
+      lines.push('');
+      continue;
+    }
+    if (/^\s/u.test(raw) && lines.length > 0 && lines[lines.length - 1] !== '') {
+      lines[lines.length - 1] = `${lines[lines.length - 1]} ${raw.trim()}`;
+    } else {
+      lines.push(raw);
+    }
+  }
+  return lines;
+}
+
+function assertImmutableTagPins(label: string, text: string): void {
+  let pinLines = 0;
+  for (const line of logicalLines(text)) {
+    const isTagPinLine =
+      /\bimmutable\b/i.test(line) ||
+      (/\bannotated\b/i.test(line) && !/annotated git tag named `v<version>`/i.test(line));
+    if (!isTagPinLine) continue;
+    for (const [tag, sha] of Object.entries(IMMUTABLE_TAG_SHAS)) {
+      if (!line.includes(tag)) continue;
+      expect(line, `${label} immutable line pinning ${tag} must include ${sha}`).toContain(sha);
+    }
+    for (const match of line.matchAll(/`([0-9a-f]{7})`/gu)) {
+      expect(
+        [...KNOWN_DOC_SHAS],
+        `${label} immutable line contains unexpected SHA ${match[1]}`,
+      ).toContain(match[1]);
+    }
+    pinLines += 1;
+  }
+  expect(pinLines, `${label} must contain immutable tag pin lines`).toBeGreaterThan(0);
+}
+
+function assertDualRangePolicy(
+  label: string,
+  text: string,
+  expectedDualCount?: number,
+  options: { allowHistoricalSingleRanges?: boolean } = {},
+): void {
+  let dualCount = 0;
+  for (const line of logicalLines(text)) {
+    for (const match of line.matchAll(/`([^`\n]*)`/gu)) {
+      const token = match[1] ?? '';
+      if (!token.includes('^') || !token.includes('||')) continue;
+      const range =
+        /(\^[^\s"`]+(?:\s+\|\|\s+\^[^\s"`]+)+)/u.exec(token)?.[1] ?? token;
+      expect(range, `${label} dual-range token must equal ${CURRENT_DSH_RANGE}`).toBe(
+        CURRENT_DSH_RANGE,
+      );
+      if (range === CURRENT_DSH_RANGE) dualCount += 1;
+    }
+    if (!options.allowHistoricalSingleRanges) {
+      for (const match of line.matchAll(/`(\^[^`\n]*)`/gu)) {
+        const token = match[1] ?? '';
+        if (token === CURRENT_DSH_RANGE) continue;
+        if (token === '^4.1.0' || token === '^3.19.0') continue;
+        if (token === '^0.3.0' && /plain `\^0\.3\.0` range would exclude/.test(line)) continue;
+        throw new Error(`${label} contains unexpected/stale caret range token: ${token}`);
+      }
+      if (line.includes('engines.dsh') && line.includes('^0.3.0-rc.4') && !line.includes('||')) {
+        throw new Error(`${label} contains stale single-range engines.dsh claim: ${line}`);
+      }
+      if (line.includes('engines.dsh') && line.includes('^0.2.2-rc.5') && !line.includes('||')) {
+        throw new Error(`${label} contains stale single-range engines.dsh claim: ${line}`);
+      }
+    }
+  }
+  expect(dualCount, `${label} current dual-range occurrences`).toBeGreaterThan(0);
+  if (expectedDualCount !== undefined) {
+    expect(dualCount, `${label} current dual-range occurrence count`).toBe(expectedDualCount);
+  }
+}
+
 function readmeRow(name: string): string {
   return (
     readme
@@ -84,13 +172,33 @@ describe('docs parity', () => {
       readme.indexOf('## Install (use in dsh)'),
       readme.indexOf('## Development install'),
     );
-    expect(installSection).toMatch(/\*\*v0\.2\.1\*\*[^\n]*current release/i);
+    expect(installSection).toMatch(/\*\*v0\.2\.2\*\*[^\n]*current release/i);
+    expect(installSection).toContain('annotated tag `v0.2.1` at `f3f63a4`');
     expect(installSection).toContain('annotated tag `v0.2.0` at `a4b76c7`');
     expect(installSection).toContain('`v0.1.0` remains an immutable earlier tag at `4b00de5`');
     expect(installSection).toContain('As of v0.2.1, git and local installs ship the built `dist/` output');
     expect(installSection).toMatch(/no npm or build step/i);
     expect(installSection).toMatch(/hosts that have `pnpm` and `node` but no `npm`/i);
     expect(installSection).toMatch(/published to npm yet/i);
+    expect(installSection).toContain(
+      'supports the dsh `0.2.2-rc.5` and `0.3.0-rc.4` lines through `engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`) and host peer ranges (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`, `@deepseek-ai/schemastery` `^3.19.0`)',
+    );
+    expect(installSection).toContain(
+      'The range accepts `0.2.2-rc.5`/`0.2.2`/later `0.2.x` and `0.3.0-rc.4`/`0.3.0-rc.5`/`0.3.0`/later `0.3.x` (semver-verified in tests).',
+    );
+    expect(installSection).toContain(
+      '**Actual verification:** an isolated install/typecheck/test run against `dsh-*@0.2.2-rc.5` (with cordis 4.1.0/schemastery 3.19.0) plus the `0.3.0-rc.4` dev-pin/pnpm gate (both the `0.2.2-rc.5` and `0.3.0-rc.4` pnpm consumers are peer-clean); live `dsh` host activation remains UNVERIFIED.',
+    );
+    expect(installSection).toMatch(/Development pins stay on the tested `0\.3\.0-rc\.4` line/i);
+    expect(installSection).not.toMatch(/verified with `0\.(?:2|3)/i);
+    expect(installSection).not.toMatch(/0\.2\.2-rc\.6|0\.2\.3|0\.3\.1/);
+    for (const version of ['0.2.2-rc.5', '0.2.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.3.0']) {
+      expect(
+        semver.satisfies(version, CURRENT_DSH_RANGE),
+        `README compatibility note lists accepted version ${version}`,
+      ).toBe(true);
+    }
+    expect(installSection).toMatch(/live `dsh` host activation remains UNVERIFIED/i);
     expect(installSection).not.toMatch(/first release \(\*\*v0\.1\.0\*\*\)/i);
     expect(installSection).not.toMatch(/first release/i);
     expect(installSection).not.toMatch(/created immediately after this release PR merges/i);
@@ -98,7 +206,7 @@ describe('docs parity', () => {
 
   it('states the truthful live implementation status and exact 19-tool table in the README', () => {
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.2\.1 — current release \(tagged on `main`\)\.$/m,
+      /^\*\*Version:\*\* v0\.2\.2 — current release \(tagged on `main`\)\.$/m,
     );
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
     expect(readme).toMatch(/all planned v0\.1\.0 batches \(0–6\) are complete/);
@@ -115,8 +223,10 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Batch 7 .*merged on `main` in PR #11/);
     expect(readme).toMatch(/Batch 8 .*merged on `main` in PR #12/);
     expect(readme).toMatch(/Batch 9 .*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/);
-    expect(readme).toMatch(/\*\*v0\.2\.1\*\* is the current release/);
-    expect(readme).toMatch(/\*\*v0\.2\.0\*\* at `a4b76c7` and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/);
+    expect(readme).toMatch(/\*\*v0\.2\.2\*\* is the current release/);
+    expect(readme).toMatch(
+      /\*\*v0\.2\.1\*\* at `f3f63a4`, \*\*v0\.2\.0\*\* at `a4b76c7`, and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/,
+    );
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
     expect(readme).not.toMatch(/not yet released or tagged/i);
     expect(readme).not.toMatch(/implemented in (?:this PR|PR #8|PR #12)/i);
@@ -452,11 +562,11 @@ describe('docs parity', () => {
     expect(readme).toContain('`tests/permissions.test.ts` (notify gating)');
   });
 
-  it('pins README version, changelog/versioning/staged-CI pointers, and v0.2.1 release wording', () => {
+  it('pins README version, changelog/versioning/staged-CI pointers, and v0.2.2 release wording', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
-    expect(pkg.version).toBe('0.2.1');
+    expect(pkg.version).toBe('0.2.2');
     const escapedVersion = (pkg.version ?? '').replace(/\./g, '\\.');
     expect(readme).toMatch(
       new RegExp(
@@ -475,21 +585,27 @@ describe('docs parity', () => {
     expect(readme).toMatch(/staged (?:CI\/release )?workflow templates/i);
     expect(readme).toMatch(/all planned batches \(v0\.1\.0 Batches 0–6 and v0\.2\.0 Batches 7–9\) are complete/);
     expect(readme).toMatch(/`v0\.1\.0` remains an immutable earlier tag at `4b00de5`/);
+    expect(readme).toContain('annotated tag `v0.2.1` at `f3f63a4`');
+    expect(readme).toMatch(/v0\.2\.1` remains an immutable earlier release/);
     expect(readme).toContain('annotated tag `v0.2.0` at `a4b76c7`');
     expect(readme).toMatch(/v0\.2\.0` remains an immutable earlier release/);
     expect(readme).toMatch(
       /Batch 9 \([^\n]*\) is merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
     );
     expect(readme).toMatch(/v0\.2\.1 is a patch release fixing git-hosted installs on hosts without `npm`/);
+    expect(readme).toMatch(/v0\.2\.2 is a compatibility patch for dsh/i);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.1\.0/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.2\.0/);
+    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.2\.1/);
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
     expect(readme).not.toMatch(/not yet released or tagged/i);
   });
 
-  it('keeps package-lock.json version and dsh-commands pins in sync with package.json', () => {
+  it('keeps package-lock.json version, engines, peers, meta, and dev pins in sync with package.json', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
+      engines?: Record<string, string>;
+      dependencies?: Record<string, string>;
       peerDependencies?: Record<string, string>;
       peerDependenciesMeta?: Record<string, { optional?: boolean }>;
       devDependencies?: Record<string, string>;
@@ -500,25 +616,60 @@ describe('docs parity', () => {
         string,
         {
           version?: string;
+          engines?: Record<string, string>;
+          dependencies?: Record<string, string>;
           devDependencies?: Record<string, string>;
           peerDependencies?: Record<string, string>;
           peerDependenciesMeta?: Record<string, { optional?: boolean }>;
         }
       >;
     };
-    expect(pkg.version).toBe('0.2.1');
+    expect(pkg.version).toBe('0.2.2');
     expect(lock.version).toBe(pkg.version);
-    expect(lock.packages?.['']?.version).toBe(pkg.version);
-    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('^0.3.0-rc.4');
-    expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
-    expect(pkg.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
-    expect(lock.packages?.['']?.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('^0.3.0-rc.4');
-    expect(lock.packages?.['']?.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
-    expect(lock.packages?.['']?.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    const root = lock.packages?.[''] ?? {};
+    expect(root.version).toBe(pkg.version);
+
+    const expectedPeers = {
+      '@deepseek-ai/cordis': '^4.1.0',
+      '@deepseek-ai/dsh-agent': '^0.2.2-rc.5 || ^0.3.0-rc.4',
+      '@deepseek-ai/dsh-commands': '^0.2.2-rc.5 || ^0.3.0-rc.4',
+      '@deepseek-ai/dsh-credentials': '^0.2.2-rc.5 || ^0.3.0-rc.4',
+      '@deepseek-ai/dsh-llm': '^0.2.2-rc.5 || ^0.3.0-rc.4',
+      '@deepseek-ai/dsh-tools': '^0.2.2-rc.5 || ^0.3.0-rc.4',
+      '@deepseek-ai/schemastery': '^3.19.0',
+    };
+    expect(pkg.peerDependencies).toEqual(expectedPeers);
+    expect(root.peerDependencies).toEqual(expectedPeers);
+    const expectedPeerMeta = { '@deepseek-ai/dsh-commands': { optional: true } };
+    expect(pkg.peerDependenciesMeta).toEqual(expectedPeerMeta);
+    expect(root.peerDependenciesMeta).toEqual(expectedPeerMeta);
+    expect(pkg.engines).toEqual({ node: '>=22', dsh: '^0.2.2-rc.5 || ^0.3.0-rc.4' });
+    expect(root.engines).toEqual(pkg.engines);
+    expect(pkg.dependencies).toEqual({ '@omnara/sdk': '0.1.67' });
+    expect(root.dependencies).toEqual(pkg.dependencies);
+
+    const expectedDevPins = {
+      '@deepseek-ai/cordis': '~4.2.1',
+      '@deepseek-ai/dsh-agent': '0.3.0-rc.4',
+      '@deepseek-ai/dsh-commands': '0.3.0-rc.4',
+      '@deepseek-ai/dsh-credentials': '0.3.0-rc.4',
+      '@deepseek-ai/dsh-llm': '0.3.0-rc.4',
+      '@deepseek-ai/dsh-tools': '0.3.0-rc.4',
+      '@deepseek-ai/schemastery': '~3.20.1',
+    };
+    for (const [name, pin] of Object.entries(expectedDevPins)) {
+      expect(pkg.devDependencies?.[name], `${name} dev pin`).toBe(pin);
+      expect(root.devDependencies?.[name], `${name} lock dev pin`).toBe(pin);
+    }
+    expect(root.devDependencies).toEqual(pkg.devDependencies);
+    expect(root.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('^0.2.2-rc.5 || ^0.3.0-rc.4');
+    expect(root.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
     expect(lock.packages?.['node_modules/@deepseek-ai/dsh-commands']?.version).toBe('0.3.0-rc.4');
+    expect(lock.packages?.['node_modules/@deepseek-ai/cordis']?.version).toBe('4.2.1');
+    expect(lock.packages?.['node_modules/@deepseek-ai/schemastery']?.version).toBe('3.20.1');
   });
 
-  it('declares top-level icon, standard metadata, optional commands peer, and widened host peer ranges', () => {
+  it('declares top-level icon, standard metadata, optional commands peer, and dual-line host peer ranges', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       icon?: string;
       exports?: Record<string, unknown>;
@@ -555,18 +706,20 @@ describe('docs parity', () => {
       '@deepseek-ai/dsh-llm',
       '@deepseek-ai/dsh-tools',
     ]) {
-      expect(pkg.peerDependencies?.[name], `${name} peer range`).toBe('^0.3.0-rc.4');
+      expect(pkg.peerDependencies?.[name], `${name} peer range`).toBe(
+        '^0.2.2-rc.5 || ^0.3.0-rc.4',
+      );
       expect(pkg.devDependencies?.[name], `${name} dev pin stays exact`).toBe('0.3.0-rc.4');
     }
-    expect(pkg.peerDependencies?.['@deepseek-ai/cordis']).toBe('~4.2.1');
-    expect(pkg.peerDependencies?.['@deepseek-ai/schemastery']).toBe('~3.20.1');
+    expect(pkg.peerDependencies?.['@deepseek-ai/cordis']).toBe('^4.1.0');
+    expect(pkg.peerDependencies?.['@deepseek-ai/schemastery']).toBe('^3.19.0');
     expect(pkg.devDependencies?.['@deepseek-ai/cordis']).toBe('~4.2.1');
     expect(pkg.devDependencies?.['@deepseek-ai/schemastery']).toBe('~3.20.1');
     expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
-    expect(pkg.engines?.dsh).toBe('^0.3.0-rc.4');
+    expect(pkg.engines?.dsh).toBe('^0.2.2-rc.5 || ^0.3.0-rc.4');
   });
 
-  it('records the released 0.2.1, 0.2.0, and 0.1.0 entries in CHANGELOG.md', () => {
+  it('records the released 0.2.2, 0.2.1, 0.2.0, and 0.1.0 entries in CHANGELOG.md', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
@@ -576,28 +729,72 @@ describe('docs parity', () => {
     expect(changelog).toContain('## [Unreleased]');
     const releasedHeading = /^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - (\d{4}-\d{2}-\d{2})$/gm;
     const released = [...changelog.matchAll(releasedHeading)];
-    expect(released.length).toBe(3);
+    expect(released.length).toBe(4);
     expect(released[0]?.[1]).toBe(pkg.version);
-    expect(released[0]?.[1]).toBe('0.2.1');
+    expect(released[0]?.[1]).toBe('0.2.2');
     expect(released[0]?.[2]).toBe('2026-12-25');
-    expect(released[1]?.[1]).toBe('0.2.0');
+    expect(released[1]?.[1]).toBe('0.2.1');
     expect(released[1]?.[2]).toBe('2026-12-25');
-    expect(released[2]?.[1]).toBe('0.1.0');
+    expect(released[2]?.[1]).toBe('0.2.0');
     expect(released[2]?.[2]).toBe('2026-12-25');
+    expect(released[3]?.[1]).toBe('0.1.0');
+    expect(released[3]?.[2]).toBe('2026-12-25');
     const unreleasedStart = changelog.indexOf('## [Unreleased]');
+    const v022Start = changelog.indexOf('## [0.2.2]');
     const v021Start = changelog.indexOf('## [0.2.1]');
     const v020Start = changelog.indexOf('## [0.2.0]');
     const v010Start = changelog.indexOf('## [0.1.0]');
     expect(unreleasedStart).toBeGreaterThan(0);
-    expect(v021Start).toBeGreaterThan(unreleasedStart);
+    expect(v022Start).toBeGreaterThan(unreleasedStart);
+    expect(v021Start).toBeGreaterThan(v022Start);
     expect(v020Start).toBeGreaterThan(v021Start);
     expect(v010Start).toBeGreaterThan(v020Start);
 
-    const unreleased = changelog.slice(unreleasedStart, v021Start);
+    const unreleased = changelog.slice(unreleasedStart, v022Start);
     expect(unreleased).toMatch(/future/i);
+    expect(unreleased).toMatch(/v0\.2\.2[^\n]*current release/);
     expect(unreleased).not.toMatch(/Batch [789]/);
+    expect(unreleased).not.toMatch(/^## \[0\.2\.2\]/m);
     expect(unreleased).not.toMatch(/^## \[0\.2\.1\]/m);
     expect(unreleased).not.toMatch(/^## \[0\.2\.0\]/m);
+
+    const v022 = changelog.slice(v022Start, v021Start);
+    for (const required of [
+      'v0.2.2',
+      '0.2.2-rc.5',
+      '^0.2.2-rc.5 || ^0.3.0-rc.4',
+      'engines.dsh',
+      '^4.1.0',
+      '^3.19.0',
+      'peer',
+      'Development pins',
+      '0.3.0-rc.4',
+      'typecheck',
+      '529 tests across 24 files',
+      'pnpm peers check',
+      'peer-clean',
+      'pnpm',
+      'maintainer sign-off',
+      '129 files',
+      'dsh-omnara-0.2.2.tgz',
+      '20,929',
+      '5,239',
+      'release notes below are unchanged',
+    ]) {
+      expect(v022, `0.2.2 entry must mention ${required}`).toContain(required);
+    }
+    expect(v022).toContain('f3f63a4');
+    expect(v022).toContain('a4b76c7');
+    expect(v022).toContain('4b00de5');
+    expect(v022).toContain(
+      'widen `engines.dsh` to the dual prerelease-aware range `^0.2.2-rc.5 || ^0.3.0-rc.4`',
+    );
+    expect(v022).toContain('`@deepseek-ai/cordis` `^4.1.0`');
+    expect(v022).toContain('`@deepseek-ai/schemastery` `^3.19.0`');
+    expect(v022).toContain(
+      '`engines.dsh` `^0.2.2-rc.5 || ^0.3.0-rc.4` accepts `0.2.2-rc.5`/`0.2.2`/later `0.2.x` and `0.3.0-rc.4`/`0.3.0-rc.5`/`0.3.0`/later `0.3.x`; runtime verification was an isolated `0.2.2-rc.5` install plus the `0.3.0-rc.4` dev-pin/pnpm gate (live host activation remains UNVERIFIED).',
+    );
+    expect(v022).not.toMatch(/verified with `0\.(?:2|3)/i);
 
     const v021 = changelog.slice(v021Start, v020Start);
     for (const required of [
@@ -779,7 +976,10 @@ describe('docs parity', () => {
     expect(versioning).toContain('4b00de5');
     expect(versioning).toMatch(/never (?:moved|deleted|re-?tagged|rewritten)/i);
     expect(versioning).toContain('engines.dsh');
-    expect(versioning).toContain('^0.3.0-rc.4');
+    expect(versioning).toContain('^0.2.2-rc.5 || ^0.3.0-rc.4');
+    expect(versioning).toContain('0.2.2-rc.5');
+    expect(versioning).toMatch(/peerDependencies/);
+    expect(versioning).toMatch(/devDependencies/);
     expect(versioning).toMatch(/prerelease/i);
     expect(versioning).toMatch(/lower bound/i);
     expect(versioning).toMatch(/1\.0\.0/);
@@ -1147,11 +1347,12 @@ describe('docs parity', () => {
     expect(statusLine).toMatch(
       /Batch 9[^\n]*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
     );
-    expect(statusLine).toContain('**v0.2.1** is the current release');
+    expect(statusLine).toContain('**v0.2.2** is the current release');
     expect(statusLine).toContain(
-      '**v0.2.0** at `a4b76c7` and **v0.1.0** at `4b00de5` remain immutable earlier tags',
+      '**v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags',
     );
     expect(statusLine).toMatch(/v0\.2\.1[^\n]*patch release commits the built `dist\/` output/);
+    expect(statusLine).toMatch(/v0\.2\.2[^\n]*compatibility patch/);
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
     expect(readme).not.toMatch(/not yet released or tagged/i);
     expect(readme).toMatch(/\[Unreleased\]/);
@@ -1166,7 +1367,9 @@ describe('docs parity', () => {
       peerDependenciesMeta?: Record<string, { optional?: boolean }>;
       devDependencies?: Record<string, string>;
     };
-    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('^0.3.0-rc.4');
+    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe(
+      '^0.2.2-rc.5 || ^0.3.0-rc.4',
+    );
     expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
     expect(pkg.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
     const heading = '## `/omnara` command (optional, UI-only)';
@@ -1209,4 +1412,144 @@ describe('docs parity', () => {
     expect(knownLimits).toMatch(/129 files/);
   });
 
+
+  it('records the v0.2.2 compatibility patch log, current/previous tag pins, and dual-range policy', () => {
+    const v022LogStart = plan.indexOf('### v0.2.2 Patch Release — ');
+    expect(v022LogStart).toBeGreaterThan(plan.indexOf('### v0.2.1 Patch Release — '));
+    const v022Log = plan.slice(v022LogStart);
+    expect(v022Log).toContain('fix/v0.2.2-dsh-0.2.2-compat');
+    expect(v022Log).toContain('Root cause');
+    expect(v022Log).toContain('Plugin dsh-omnara@0.2.1 is incompatible with dsh 0.2.2-rc.5');
+    expect(v022Log).toContain('^0.2.2-rc.5 || ^0.3.0-rc.4');
+    expect(v022Log).toContain('@deepseek-ai/cordis@4.1.0');
+    expect(v022Log).toContain('@deepseek-ai/schemastery@3.19.0');
+    expect(v022Log).toContain('0.2.2-rc.5');
+    expect(v022Log).toContain('529 tests across 24 files');
+    expect(v022Log).toContain('575 tests across 26 files');
+    expect(v022Log).toContain('pnpm peers check');
+    expect(v022Log).toMatch(/pnpm-without-npm/i);
+    expect(v022Log).toContain('dsh-omnara-0.2.2.tgz');
+    expect(v022Log).toContain('129 files');
+    expect(v022Log).toContain('20,929');
+    expect(v022Log).toContain('5,239');
+    expect(v022Log).toMatch(/probes/i);
+    expect(v022Log).toContain('f3f63a4');
+    expect(v022Log).toContain('a4b76c7');
+    expect(v022Log).toContain('4b00de5');
+    expect(v022Log).toMatch(/tag pending controller/i);
+    expect(v022Log).toMatch(/npm publish[^\n]*manual[^\n]*maintainer sign-off/i);
+    expect(v022Log).toContain('Round 1 code-quality review fixes');
+    expect(v022Log).toContain('577 tests across 26 files');
+    expect(v022Log).toContain('Q1');
+    expect(v022Log).toContain('Q2');
+    expect(v022Log).toContain('Round 2 spec-review fix (S1)');
+    expect(v022Log).toContain('semver range membership');
+
+    const roadmap = plan.slice(plan.indexOf('## v0.2.0 Roadmap'), plan.indexOf('## Verified Deltas'));
+    expect(roadmap).toContain('**v0.2.2** is the current release');
+    expect(roadmap).toMatch(
+      /\*\*v0\.2\.1\*\* at `f3f63a4`, \*\*v0\.2\.0\*\* at `a4b76c7`, and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/,
+    );
+    expect(roadmap).toMatch(/^\| \*\*Batch 9\*\* .*merged on `main` in PR #13 \(`a4b76c7`\); tagged `v0\.2\.0`\*\* \|$/m);
+
+    expect(readme).toMatch(/dsh compatibility \(v0\.2\.2\)/i);
+    expect(readme).toMatch(/semver-verified in tests/i);
+    expect(readme).toContain('**Actual verification:**');
+    expect(readme).toMatch(/peer-clean/i);
+    expect(readme).toMatch(/live `dsh` host activation remains UNVERIFIED/i);
+    expect(readme).not.toMatch(/verified with `0\.(?:2|3)/i);
+
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    expect(versioning).toContain('^0.2.2-rc.5 || ^0.3.0-rc.4');
+    expect(versioning).toMatch(/dual/i);
+    expect(versioning).toMatch(/peerDependencies/);
+    expect(versioning).toMatch(/devDependencies/);
+    expect(versioning).toContain('0.3.0-rc.4');
+    expect(versioning).toContain('^4.1.0');
+    expect(versioning).toContain('^3.19.0');
+    expect(versioning).toContain('f3f63a4');
+    expect(versioning).toMatch(/\(range\s+membership; not a claim of runtime verification\)/);
+    expect(versioning).toMatch(/isolated install\/typecheck\/test run/i);
+    expect(versioning).toMatch(/dev-pin\/pnpm gate/i);
+    expect(versioning).not.toMatch(/verified with `0\.(?:2|3)/i);
+  });
+
+  it('pins immutable tags and the dual engines range occurrence-by-occurrence in current-release docs', () => {
+    assertImmutableTagPins('README.md', readme);
+    assertDualRangePolicy('README.md', readme, 5);
+
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    assertImmutableTagPins('VERSIONING.md', versioning);
+    assertDualRangePolicy('VERSIONING.md', versioning, 3);
+
+    const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
+    const currentChangelog = changelog.slice(
+      changelog.indexOf('## [Unreleased]'),
+      changelog.indexOf('## [0.2.1]'),
+    );
+    assertDualRangePolicy('CHANGELOG.md current entries', currentChangelog, 3, {
+      allowHistoricalSingleRanges: true,
+    });
+
+    const v022LogStart = plan.indexOf('### v0.2.2 Patch Release — ');
+    expect(v022LogStart).toBeGreaterThan(plan.indexOf('### v0.2.1 Patch Release — '));
+    const v022Log = plan.slice(v022LogStart);
+    assertDualRangePolicy('v0.2.2 plan log', v022Log, undefined, {
+      allowHistoricalSingleRanges: true,
+    });
+
+    expect(`${readme}\n${currentChangelog}`).not.toMatch(/verified with `0\.(?:2|3)/i);
+  });
+
+  it('executes the VERSIONING engines.dsh accept/reject list against package.json engines.dsh', () => {
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      engines?: Record<string, string>;
+    };
+    const engineRange = pkg.engines?.dsh;
+    expect(engineRange).toBe(CURRENT_DSH_RANGE);
+
+    const normalized = versioning.replace(/\s+/gu, ' ');
+    expect(normalized).toContain('(range membership; not a claim of runtime verification)');
+    const match = /The current dual range `([^`]+)` accepts (.+?), and rejects (.+?)\. A plain/u.exec(
+      normalized,
+    );
+    expect(match, 'VERSIONING accept/reject sentence must exist').not.toBeNull();
+    if (match === null) return;
+    const statedRange = match[1] as string;
+    const acceptsClause = match[2] as string;
+    const rejectsClause = match[3] as string;
+    expect(statedRange).toBe(engineRange);
+
+    const versionsIn = (clause: string): string[] =>
+      [...clause.matchAll(/\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/gu)].map(
+        (m) => m[1] as string,
+      );
+    const accepts = versionsIn(acceptsClause);
+    const rejects = versionsIn(rejectsClause);
+    expect(accepts).toEqual([
+      '0.2.2-rc.5',
+      '0.2.2-rc.6',
+      '0.2.2',
+      '0.2.3',
+      '0.3.0-rc.4',
+      '0.3.0-rc.5',
+      '0.3.0',
+      '0.3.1',
+    ]);
+    expect(rejects).toEqual([
+      '0.2.0',
+      '0.2.1',
+      '0.2.2-rc.4',
+      '0.3.0-rc.3',
+      '0.4.0-alpha.1',
+      '0.4.0',
+    ]);
+    for (const version of accepts) {
+      expect(semver.satisfies(version, engineRange as string), `accepts ${version}`).toBe(true);
+    }
+    for (const version of rejects) {
+      expect(semver.satisfies(version, engineRange as string), `rejects ${version}`).toBe(false);
+    }
+  });
 });

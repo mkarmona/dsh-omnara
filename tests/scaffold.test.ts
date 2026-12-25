@@ -9,14 +9,17 @@ import { parse as parseYaml } from 'yaml';
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as Record<string, any>;
 
+const DSH_PEER_RANGE = '^0.2.2-rc.5 || ^0.3.0-rc.4';
+const DSH_ACCEPTED_VERSIONS = ['0.2.2-rc.5', '0.2.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.3.0'] as const;
+const DSH_REJECTED_VERSIONS = ['0.2.0', '0.4.0-alpha.1', '0.4.0'] as const;
 const HOST_SHARED_PEERS = [
-  ['@deepseek-ai/cordis', '~4.2.1', '~4.2.1'],
-  ['@deepseek-ai/dsh-agent', '^0.3.0-rc.4', '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-commands', '^0.3.0-rc.4', '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-llm', '^0.3.0-rc.4', '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-tools', '^0.3.0-rc.4', '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-credentials', '^0.3.0-rc.4', '0.3.0-rc.4'],
-  ['@deepseek-ai/schemastery', '~3.20.1', '~3.20.1'],
+  ['@deepseek-ai/cordis', '^4.1.0', '~4.2.1'],
+  ['@deepseek-ai/dsh-agent', DSH_PEER_RANGE, '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-commands', DSH_PEER_RANGE, '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-llm', DSH_PEER_RANGE, '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-tools', DSH_PEER_RANGE, '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-credentials', DSH_PEER_RANGE, '0.3.0-rc.4'],
+  ['@deepseek-ai/schemastery', '^3.19.0', '~3.20.1'],
 ] as const;
 
 function ensureDist(): void {
@@ -107,21 +110,25 @@ describe('batch 0 bundle manifest', () => {
     expect(pkg.name).toBe('dsh-omnara');
     expect(pkg.type).toBe('module');
     expect(semver.valid(pkg.version)).not.toBeNull();
+    expect(pkg.version).toBe('0.2.2');
     expect(pkg.dsh).toEqual({ bundle: { patch: './cordis.patch.yml' } });
     expect(pkg.main).toBe('./dist/index.js');
     expect(pkg.types).toBe('./dist/index.d.ts');
   });
 
   it('declares a prerelease-aware engines.dsh range and Node >= 22', () => {
-    expect(pkg.engines?.dsh).toBe('^0.3.0-rc.4');
+    expect(pkg.engines?.dsh).toBe('^0.2.2-rc.5 || ^0.3.0-rc.4');
     const dshRange = pkg.engines.dsh as string;
     expect(semver.validRange(dshRange)).not.toBeNull();
-    expect(semver.satisfies('0.3.0-rc.4', dshRange)).toBe(true);
-    expect(semver.satisfies('0.3.0-rc.5', dshRange)).toBe(true);
-    expect(semver.satisfies('0.3.0', dshRange)).toBe(true);
+    for (const accepted of DSH_ACCEPTED_VERSIONS) {
+      expect(semver.satisfies(accepted, dshRange), `engines.dsh accepts ${accepted}`).toBe(true);
+    }
+    for (const rejected of DSH_REJECTED_VERSIONS) {
+      expect(semver.satisfies(rejected, dshRange), `engines.dsh rejects ${rejected}`).toBe(false);
+    }
     expect(semver.satisfies('0.3.1', dshRange)).toBe(true);
-    expect(semver.satisfies('0.4.0-alpha.1', dshRange)).toBe(false);
-    expect(semver.satisfies('0.2.9', dshRange)).toBe(false);
+    expect(semver.satisfies('0.2.1', dshRange)).toBe(false);
+    expect(semver.satisfies('0.2.2-rc.4', dshRange)).toBe(false);
 
     expect(typeof pkg.engines?.node).toBe('string');
     const nodeRange = pkg.engines.node as string;
@@ -138,6 +145,27 @@ describe('batch 0 bundle manifest', () => {
       expect(pkg.devDependencies?.[name], `${name} devDependency`).toBe(devRange);
       expect(pkg.dependencies?.[name], `${name} must not be a runtime dependency`).toBeUndefined();
     }
+    for (const name of [
+      '@deepseek-ai/dsh-agent',
+      '@deepseek-ai/dsh-commands',
+      '@deepseek-ai/dsh-llm',
+      '@deepseek-ai/dsh-tools',
+      '@deepseek-ai/dsh-credentials',
+    ]) {
+      const peerRange = pkg.peerDependencies?.[name] as string;
+      for (const accepted of DSH_ACCEPTED_VERSIONS) {
+        expect(semver.satisfies(accepted, peerRange), `${name} peer accepts ${accepted}`).toBe(true);
+      }
+      for (const rejected of DSH_REJECTED_VERSIONS) {
+        expect(semver.satisfies(rejected, peerRange), `${name} peer rejects ${rejected}`).toBe(false);
+      }
+    }
+    expect(semver.satisfies('4.1.0', pkg.peerDependencies?.['@deepseek-ai/cordis'])).toBe(true);
+    expect(semver.satisfies('4.2.1', pkg.peerDependencies?.['@deepseek-ai/cordis'])).toBe(true);
+    expect(semver.satisfies('4.0.0', pkg.peerDependencies?.['@deepseek-ai/cordis'])).toBe(false);
+    expect(semver.satisfies('3.19.0', pkg.peerDependencies?.['@deepseek-ai/schemastery'])).toBe(true);
+    expect(semver.satisfies('3.20.1', pkg.peerDependencies?.['@deepseek-ai/schemastery'])).toBe(true);
+    expect(semver.satisfies('3.18.0', pkg.peerDependencies?.['@deepseek-ai/schemastery'])).toBe(false);
     expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']).toEqual({ optional: true });
   });
 
