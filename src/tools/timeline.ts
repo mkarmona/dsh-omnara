@@ -7,10 +7,12 @@ import { redactSecrets } from '../redact.js';
 import {
   READ_TIMEOUT_MS,
   OmnaraInvalidArgumentError,
+  OmnaraNotFoundError,
   assertNotAborted,
   explicitId,
   normalizeToolError,
   redactDeep,
+  renderFullTextBlock,
   renderTextBlock,
   resolveScope,
   validateScopeArgs,
@@ -21,8 +23,8 @@ import type { TimelineEvent } from '../event-projection.js';
 import { shortenEventText, trimToBudget } from '../response-budget.js';
 import { presentersFor } from '../presentation.js';
 
-const TIMELINE_VIEWS = ['events', 'turns', 'turn_events'] as const;
-const MAX_EVENTS_HARD_MAX = 200;
+const TIMELINE_VIEWS = ['events', 'turns', 'turn_events', 'event'] as const;
+const MAX_EVENTS_HARD_MAX = 500;
 const RENDER_EVENT_PREVIEW_CHARS = 400;
 
 type TimelineView = (typeof TIMELINE_VIEWS)[number];
@@ -90,7 +92,15 @@ function parseView(view: unknown): TimelineView {
   if (typeof view === 'string' && (TIMELINE_VIEWS as readonly string[]).includes(view)) {
     return view as TimelineView;
   }
-  throw invalidArgument('view must be one of events, turns, or turn_events.');
+  throw invalidArgument('view must be one of events, turns, turn_events, or event.');
+}
+
+function parseIncludeReasoning(value: unknown): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== 'boolean') {
+    throw invalidArgument('includeReasoning must be a boolean.');
+  }
+  return value;
 }
 
 function nullableIntegerSchema() {
@@ -110,6 +120,7 @@ export function timelineEventSchema() {
       turnSequence: { type: 'integer' },
       createdAt: { type: 'string', required: true },
       text: { type: 'string', required: true },
+      reasoning: { type: 'string' },
       truncated: { type: 'boolean', required: true },
       artifactId: { type: 'string' },
       blockCount: { type: 'integer', required: true },
@@ -143,12 +154,51 @@ export function previewLine(text: string, maxChars = RENDER_EVENT_PREVIEW_CHARS)
   return `${single.slice(0, maxChars)}...`;
 }
 
-/** Render one timeline event as a bounded bullet line shared by timeline and wait views. */
+/** Crisp pointer from a compact multi-event row/overview to the full-event view. */
+export function fullEventHint(sequence: number): string {
+  return `Read full event with omnara_read_timeline(view: "event", sequence: ${sequence})`;
+}
+
+export function compactPreviewShortened(text: string): boolean {
+  const normalized = text.replace(/\s+/gu, ' ').trim();
+  return normalized.length > RENDER_EVENT_PREVIEW_CHARS || previewLine(text).length < normalized.length;
+}
+
+/** Render one compact timeline event bullet for multi-event lists and wait summaries. */
 export function renderEventLine(event: TimelineEvent): string {
-  const parts = [`#${event.sequence}`, `[${event.eventKind}]`, previewLine(event.text)];
+  const parts = [`#${event.sequence}`, `[${event.eventKind}]`];
+  if (event.text.length > 0) parts.push(previewLine(event.text));
   if (event.truncated) parts.push('[truncated]');
   if (event.artifactId !== undefined) parts.push(`artifact ${event.artifactId}`);
-  return `- ${parts.join(' ')}`;
+  let line = `- ${parts.join(' ')}`;
+  if (event.truncated || compactPreviewShortened(event.text)) {
+    line += ` ${fullEventHint(event.sequence)}`;
+  }
+  if (event.reasoning !== undefined) {
+    line += `\n  Reasoning (internal scratchpad): ${previewLine(event.reasoning)}`;
+  }
+  return line;
+}
+
+/**
+ * Render one full event preserving real newlines/Markdown. Used for the event
+ * view and single-event reads (limit 1 / single settled wait); bounded only by
+ * the projected maxEventTextBytes safety ceiling, never by the compact 400-char
+ * preview or the multi-item maxRenderTextChars list budget.
+ */
+export function renderSingleEvent(event: TimelineEvent): string {
+  const title = [`#${event.sequence}`, `[${event.eventKind}]`];
+  if (event.artifactId !== undefined) title.push(`artifact ${event.artifactId}`);
+  const lines = [`- ${title.join(' ')}`];
+  const answer = redactSecrets(event.text);
+  lines.push(answer.length > 0 ? answer : '(no answer text)');
+  if (event.reasoning !== undefined && event.reasoning.length > 0) {
+    lines.push('Reasoning (internal scratchpad):', redactSecrets(event.reasoning));
+  }
+  if (event.truncated) {
+    lines.push('[truncated] Event text truncated to the per-event byte limit.');
+  }
+  return lines.join('\n');
 }
 
 export function renderTimeline(value: TimelineReadResult, maxChars: number): RenderBlock[] {
@@ -161,8 +211,14 @@ export function renderTimeline(value: TimelineReadResult, maxChars: number): Ren
     if (turns.length === 0) lines.push('No turns found.');
     for (const turn of turns) {
       const preview = turn.latestEvent?.text ?? turn.latestSemanticEvent?.text;
-      const suffix =
-        preview !== undefined && preview.trim().length > 0 ? `: ${previewLine(preview)}` : '';
+      let suffix = '';
+      if (preview !== undefined && preview.trim().length > 0) {
+        suffix = `: ${previewLine(preview)}`;
+        if (compactPreviewShortened(preview)) {
+          const sequence = turn.latestEvent?.sequence ?? turn.latestSemanticEvent?.sequence;
+          if (sequence !== undefined) suffix += ` ${fullEventHint(sequence)}`;
+        }
+      }
       lines.push(
         `- Turn ${turn.id} (#${turn.turnSequence}, ${turn.eventCount} event(s))${suffix}`,
       );
@@ -189,11 +245,20 @@ export function renderTimeline(value: TimelineReadResult, maxChars: number): Ren
     `Timeline for agent ${value.agentId} in project ${value.projectId} [${value.view}] (${value.events.length} event(s)):`,
   );
   if (value.events.length === 0) lines.push('No saved events found.');
-  for (const event of value.events) {
-    lines.push(renderEventLine(event));
+  const singleFull = value.view === 'event' || value.events.length === 1;
+  if (singleFull) {
+    for (const event of value.events) lines.push(renderSingleEvent(event));
+  } else {
+    for (const event of value.events) {
+      lines.push(renderEventLine(event));
+    }
   }
   if (value.truncated) {
-    lines.push('Output truncated; narrow the read with limit or a sequence cursor.');
+    lines.push(
+      value.view === 'event'
+        ? 'Output truncated by maxResponseBytes.'
+        : 'Output truncated; narrow the read with limit or a sequence cursor.',
+    );
   }
   if (value.events.some((event) => event.truncated)) {
     lines.push('Event text truncated to the per-event byte limit.');
@@ -208,7 +273,9 @@ export function renderTimeline(value: TimelineReadResult, maxChars: number): Ren
       `Older events: call omnara_read_timeline with beforeSequence ${value.nextBeforeSequence} (nextBeforeSequence).`,
     );
   }
-  return renderTextBlock(lines.join('\n'), maxChars);
+  return singleFull
+    ? renderFullTextBlock(lines.join('\n'))
+    : renderTextBlock(lines.join('\n'), maxChars);
 }
 
 function capTurnsResult(result: TimelineReadResult, maxBytes: number): TimelineReadResult {
@@ -256,6 +323,48 @@ export function capTimelineResult(
   context: { afterSequence?: number; beforeSequence?: number },
 ): TimelineReadResult {
   if (jsonByteLength(result) <= maxBytes) return result;
+  if (result.view === 'event') {
+    let events = [...result.events];
+    while (events.length > 0 && jsonByteLength({ ...result, events, truncated: true }) > maxBytes) {
+      const event = events[0];
+      if (event === undefined) break;
+      let updated = event;
+      let shortened = false;
+      if (updated.text.length > 0) {
+        const overflow = jsonByteLength({ ...result, events: [updated], truncated: true }) - maxBytes;
+        const currentBytes = utf8ByteLength(updated.text);
+        const target = Math.max(0, currentBytes - Math.max(overflow, 1));
+        const next = shortenEventText(updated, target);
+        if (utf8ByteLength(next.text) < currentBytes) {
+          updated = next;
+          shortened = true;
+        }
+      }
+      if (!shortened && updated.reasoning !== undefined && updated.reasoning.length > 0) {
+        const overflow = jsonByteLength({ ...result, events: [updated], truncated: true }) - maxBytes;
+        const currentBytes = utf8ByteLength(updated.reasoning);
+        const target = Math.max(0, currentBytes - Math.max(overflow, 1));
+        const nextReasoning = shortenEventText(
+          { ...updated, text: updated.reasoning },
+          target,
+        );
+        if (utf8ByteLength(nextReasoning.text) < currentBytes) {
+          updated = { ...updated, reasoning: nextReasoning.text };
+          shortened = true;
+        } else {
+          const { reasoning: _dropped, ...rest } = updated;
+          updated = rest;
+          shortened = true;
+        }
+      }
+      if (!shortened) {
+        events = [];
+        break;
+      }
+      events = [updated];
+    }
+    return { ...result, events, truncated: true };
+  }
   if (result.view === 'turns') return capTurnsResult(result, maxBytes);
   if (result.view === 'events') {
     const kept = trimToBudget(result.events, {
@@ -336,7 +445,17 @@ export function registerTimelineTool(
         type: 'string',
         enum: TIMELINE_VIEWS,
         description:
-          'Timeline view: events (default), turns for turn summaries, or turn_events for one turn (requires turnId).',
+          'Timeline view: events (default), turns for turn summaries, turn_events for one turn (requires turnId), or event for one full durable event (requires sequence).',
+      },
+      sequence: {
+        type: 'integer',
+        description:
+          'Saved-event sequence to read in full. Required for the event view; rejected for other views.',
+      },
+      includeReasoning: {
+        type: 'boolean',
+        description:
+          'Include internal reasoning blocks as a separate labeled reasoning field/block; default false omits scratchpad text so it never replaces answer text.',
       },
       afterSequence: {
         type: 'integer',
@@ -406,27 +525,53 @@ export function registerTimelineTool(
           args.beforeTurnSequence,
           'beforeTurnSequence',
         );
+        const sequence = parseNonNegativeSequence(args.sequence, 'sequence');
+        const includeReasoning = parseIncludeReasoning(args.includeReasoning);
         const turnId =
           view === 'turn_events'
             ? requireId(args.turnId, 'turnId')
             : explicitId(args.turnId, 'turnId');
         const limit = parseTimelineLimit(args.limit, config.maxEventsPerRead);
-        if (view !== 'events' && afterSequence !== undefined) {
-          throw invalidArgument('afterSequence is only supported with the events view.');
+        if (view === 'event') {
+          if (sequence === undefined) {
+            throw invalidArgument('sequence is required for the event view.');
+          }
+          if (args.afterSequence !== undefined) {
+            throw invalidArgument('afterSequence is not supported with the event view.');
+          }
+          if (args.beforeSequence !== undefined) {
+            throw invalidArgument('beforeSequence is not supported with the event view.');
+          }
+          if (args.beforeTurnSequence !== undefined) {
+            throw invalidArgument('beforeTurnSequence is not supported with the event view.');
+          }
+          if (args.turnId !== undefined) {
+            throw invalidArgument('turnId is not supported with the event view.');
+          }
+          if (args.limit !== undefined) {
+            throw invalidArgument('limit is not supported with the event view.');
+          }
+        } else if (sequence !== undefined) {
+          throw invalidArgument('sequence is only supported with the event view.');
         }
-        if (view === 'turns' && beforeSequence !== undefined) {
-          throw invalidArgument(
-            'beforeSequence is only supported with the events and turn_events views.',
-          );
-        }
-        if (view !== 'turns' && beforeTurnSequence !== undefined) {
-          throw invalidArgument('beforeTurnSequence is only supported with the turns view.');
-        }
-        if (view !== 'turn_events' && turnId !== undefined) {
-          throw invalidArgument('turnId is only supported with the turn_events view.');
-        }
-        if (afterSequence !== undefined && beforeSequence !== undefined) {
-          throw invalidArgument('afterSequence and beforeSequence cannot be combined.');
+        if (view !== 'event') {
+          if (view !== 'events' && afterSequence !== undefined) {
+            throw invalidArgument('afterSequence is only supported with the events view.');
+          }
+          if (view === 'turns' && beforeSequence !== undefined) {
+            throw invalidArgument(
+              'beforeSequence is only supported with the events and turn_events views.',
+            );
+          }
+          if (view !== 'turns' && beforeTurnSequence !== undefined) {
+            throw invalidArgument('beforeTurnSequence is only supported with the turns view.');
+          }
+          if (view !== 'turn_events' && turnId !== undefined) {
+            throw invalidArgument('turnId is only supported with the turn_events view.');
+          }
+          if (afterSequence !== undefined && beforeSequence !== undefined) {
+            throw invalidArgument('afterSequence and beforeSequence cannot be combined.');
+          }
         }
 
         const client = await service.resolveClient(ctx);
@@ -435,7 +580,39 @@ export function registerTimelineTool(
         const path = { orgID: orgId, projectID: projectId, agentID: agentId };
         let result: TimelineReadResult;
 
-        if (view === 'events') {
+        if (view === 'event') {
+          const targetSequence = sequence as number;
+          const response = await omnaraSdk.listEvents({
+            client,
+            path,
+            query:
+              targetSequence === 0
+                ? { before_sequence: 1, limit: 1 }
+                : { after_sequence: targetSequence - 1, limit: 1 },
+            ...signalOption,
+          });
+          const rawEvents = response.data.data ?? [];
+          const match = rawEvents.find(
+            (event) => (event as { sequence?: number }).sequence === targetSequence,
+          );
+          if (match === undefined) {
+            throw new OmnaraNotFoundError(
+              `Event #${targetSequence} was not found in the saved timeline for agent ${agentId}; call omnara_read_timeline with view "events" to list available sequences.`,
+            );
+          }
+          const event = projectAgentEvent(match, config.maxEventTextBytes, {
+            includeReasoning,
+          });
+          result = {
+            view,
+            orgId: redactSecrets(orgId),
+            projectId: redactSecrets(projectId),
+            agentId: redactSecrets(agentId),
+            events: [event],
+            hasMore: false,
+            truncated: event.truncated,
+          };
+        } else if (view === 'events') {
           const response = await omnaraSdk.listEvents({
             client,
             path,
@@ -449,7 +626,7 @@ export function registerTimelineTool(
           const rawEvents = response.data.data ?? [];
           const events = rawEvents
             .slice(0, config.maxEventsPerRead)
-            .map((event) => projectAgentEvent(event, config.maxEventTextBytes));
+            .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
           const limited = rawEvents.length > events.length;
           const nextBefore = response.data.next_before_sequence;
           result = {
@@ -481,11 +658,15 @@ export function registerTimelineTool(
             .map((turn) => {
               const latestEvent =
                 turn.latest_event !== undefined
-                  ? projectAgentEvent(turn.latest_event, config.maxEventTextBytes)
+                  ? projectAgentEvent(turn.latest_event, config.maxEventTextBytes, {
+                      includeReasoning,
+                    })
                   : undefined;
               const latestSemanticEvent =
                 turn.latest_semantic_event !== undefined
-                  ? projectAgentEvent(turn.latest_semantic_event, config.maxEventTextBytes)
+                  ? projectAgentEvent(turn.latest_semantic_event, config.maxEventTextBytes, {
+                      includeReasoning,
+                    })
                   : undefined;
               return {
                 id: redactSecrets(turn.id),
@@ -529,7 +710,7 @@ export function registerTimelineTool(
           const rawEvents = response.data.data ?? [];
           const events = rawEvents
             .slice(0, config.maxEventsPerRead)
-            .map((event) => projectAgentEvent(event, config.maxEventTextBytes));
+            .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
           const limited = rawEvents.length > events.length;
           const nextBefore = response.data.next_before_sequence ?? null;
           result = {

@@ -1384,3 +1384,27 @@ describe('reconcileActiveWakeArm', () => {
 afterEach(() => {
   clearEphemeralSecrets();
 });
+
+describe('wake summary answer-only projection', () => {
+  it('wakes with the real answer text when a model_output event has reasoning before text', async () => {
+    const { harness, fakeStream, clock } = createWakeHarness();
+    const agent = fakeAgent();
+    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
+    await pushFrame(fakeStream.stream(), {
+      ...modelOutputRaw(5),
+      content_blocks: [
+        { type: 'reasoning', text: 'WAKE SCRATCHPAD MUST NOT APPEAR' },
+        { type: 'text', text: 'WAKE FINAL ANSWER line 1\nline 2' },
+      ],
+    });
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('Summary: WAKE FINAL ANSWER line 1\nline 2');
+    expect(text).not.toContain('WAKE SCRATCHPAD');
+    expect(text).not.toContain('reasoning');
+    harness.service.dispose();
+    harness.dispose();
+  });
+});

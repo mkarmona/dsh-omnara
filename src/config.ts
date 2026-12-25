@@ -69,7 +69,7 @@ export const Config = z.object({
       z.const('allow-all'),
     ])
     .default('ask-destructive'),
-  maxEventsPerRead: z.number().min(1).max(200).step(1).default(50),
+  maxEventsPerRead: z.number().min(1).max(500).step(1).default(50),
   maxEventTextBytes: z.number().min(1).step(1).default(65_536),
   maxRenderTextChars: z.number().min(1).step(1).default(4_096),
   maxResponseBytes: z.number().min(1).step(1).default(131_072),

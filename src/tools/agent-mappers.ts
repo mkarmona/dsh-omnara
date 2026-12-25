@@ -255,12 +255,18 @@ export function renderGetAgent(value: GetAgentResult, maxChars: number): RenderB
   return renderTextBlock(lines.join('\n'), maxChars);
 }
 
+function watchNextStepLine(agentId: string): string {
+  const id = redactSecrets(agentId);
+  return `Next: call omnara_watch_agent(action: "start", agentId: "${id}", notify: "followup") to wake on reply, or omnara_wait_for_update if watching — do not sleep/poll with bash.`;
+}
+
 export function renderLaunchAgent(value: LaunchAgentResult, maxChars: number): RenderBlock[] {
   const lines = [
     `${value.replayed ? 'Replayed' : 'Launched'} agent ${value.agentName} (${value.agentId}) in project ${value.projectId}.`,
   ];
   if (value.inputId !== undefined) lines.push(`Initial input: ${value.inputId}`);
   lines.push(`Retry key: ${value.idempotencyKey}`);
+  lines.push(watchNextStepLine(value.agentId));
   return renderTextBlock(lines.join('\n'), maxChars);
 }
 
@@ -270,6 +276,7 @@ export function renderSendMessage(value: SendMessageResult, maxChars: number): R
     [
       `Message ${outcome} for agent ${value.agentId}: input ${value.inputId} (${value.inputState}, ${value.deliveryMode}).`,
       `Retry key: ${value.idempotencyKey}`,
+      watchNextStepLine(value.agentId),
     ].join('\n'),
     maxChars,
   );

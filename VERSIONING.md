@@ -25,7 +25,13 @@ While the major version is `0`, the public surface is still settling:
   source), changes the tool output schema (`previewFallback` on artifact/memory read results and additive
   `scope` on `omnara_auth_status`), and changes wire behavior (sole-org/sole-project auto-selection, session
   scope defaults, and the new default `permissionMode: ask-destructive`); a patch release stays reserved
-  for changes that do not change schemas or wire behavior.
+  for changes that do not change schemas or wire behavior. Likewise `0.5.0` is a **minor** release (not `0.4.1`) because it adds/changes tool inputs and output schemas (`view: "event"`, required `sequence`,
+  optional `includeReasoning`, optional `reasoning`, additive interactions omitted counts
+  `omittedContext`/`omittedQuestions`/`omittedOptions`/`omittedAnswers`), changes rendered text (full
+  single-event renders bounded by `maxEventTextBytes`, compact multi-event previews with full-event
+  hints, watch/wait next-step guidance) and wire behavior (reasoning separated from answer `text` in
+  event projection and wait/wake summaries, `maxEventsPerRead` hard cap `500`, `30,000 ms` read/mutation
+  tool timeouts), so it is **`0.5.0`**; `1.0.0` still waits on the full live checks listed below.
 - `package.json` and `package-lock.json` move together; dependency pins only change when verified.
 
 ## Tags are immutable annotated tags
@@ -34,8 +40,9 @@ While the major version is `0`, the public surface is still settling:
   commit on `main` by the maintainer after the release PR merges.
 - Published tags are **immutable**: `v0.1.0` stays at commit `4b00de5` (the `v0.1.0` release merge on
   `main`, "Merge pull request #10 from mkarmona/fix/residuals-release"); `v0.2.0` stays at `a4b76c7`,
-  `v0.2.1` stays at `f3f63a4`, `v0.2.2` stays at `efe0d9f`, and `v0.3.0` stays at `1c8ba53` (the `v0.3.0`
-  release merge on `main`, tag object `198d1a21b89e66c77c2aeed094f239a0c8dc88f8`). Tags are never moved,
+  `v0.2.1` stays at `f3f63a4`, `v0.2.2` stays at `efe0d9f`, `v0.3.0` stays at `1c8ba53` (the `v0.3.0`
+  release merge on `main`, tag object `198d1a21b89e66c77c2aeed094f239a0c8dc88f8`), and `v0.4.0` stays at `1a97fdb` (the
+  `v0.4.0` release merge on `main`, tag object `b6ee3d4485b2c43065f4880d5d54cde3eb5b9bd2`). Tags are never moved,
   deleted, retagged, or rewritten — a fix ships as a new version with a new tag.
 - Do not force-push or rewrite history that a tag points at.
 

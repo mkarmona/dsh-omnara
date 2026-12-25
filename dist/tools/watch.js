@@ -1,9 +1,9 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { redactSecrets } from '../redact.js';
-import { READ_TIMEOUT_MS, assertNotAborted, normalizeToolError, redactDeep, renderTextBlock, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
+import { READ_TIMEOUT_MS, assertNotAborted, normalizeToolError, redactDeep, renderFullTextBlock, renderTextBlock, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
 import { MAX_WAIT_TIMEOUT_MS } from '../stream-hub.js';
 import { NOTIFY_EVENTS, NOTIFY_MODES, isWakeAgentTarget, } from '../wake-bridge.js';
-import { invalidArgument, parseNonNegativeSequence, renderEventLine, requireId, timelineEventSchema, } from './timeline.js';
+import { invalidArgument, parseNonNegativeSequence, renderEventLine, renderSingleEvent, requireId, timelineEventSchema, } from './timeline.js';
 import { presentersFor } from '../presentation.js';
 const WATCH_ACTIONS = ['start', 'status', 'stop'];
 const WATCH_STATUSES = [
@@ -205,10 +205,17 @@ function renderWait(value, maxChars) {
         appendWaitWakeLines(lines, value.wake);
         return renderTextBlock(lines.join('\n'), maxChars);
     }
+    const singleEvent = value.events.length === 1;
     if (value.events.length > 0) {
         lines.push(`Update for agent ${value.agentId}: ${value.events.length} saved event(s) (${value.reason}).`);
-        for (const event of value.events) {
-            lines.push(renderEventLine(event));
+        if (singleEvent) {
+            for (const event of value.events)
+                lines.push(renderSingleEvent(event));
+        }
+        else {
+            for (const event of value.events) {
+                lines.push(renderEventLine(event));
+            }
         }
     }
     else {
@@ -231,7 +238,9 @@ function renderWait(value, maxChars) {
         lines.push('No active watch remains; start one with omnara_watch_agent action "start" or read saved events with omnara_read_timeline.');
     }
     appendWaitWakeLines(lines, value.wake);
-    return renderTextBlock(lines.join('\n'), maxChars);
+    return singleEvent
+        ? renderFullTextBlock(lines.join('\n'))
+        : renderTextBlock(lines.join('\n'), maxChars);
 }
 function pushWakeStatusLines(lines, wake, detailed = false) {
     if (wake.paused) {

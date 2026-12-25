@@ -1,8 +1,8 @@
 import { sdk as omnaraSdk } from '@omnara/sdk';
 import { MAX_ERROR_TEXT_CHARS, boundErrorText, errorStatus, normalizeOmnaraError, omnaraSignInHint, OmnaraApiError, sanitizeErrorCode, } from './client.js';
 import { redactSecrets } from './redact.js';
-export const READ_TIMEOUT_MS = 15_000;
-export const MUTATION_TIMEOUT_MS = 20_000;
+export const READ_TIMEOUT_MS = 30_000;
+export const MUTATION_TIMEOUT_MS = 30_000;
 export const PAGE_LIMIT_MIN = 1;
 export const PAGE_LIMIT_MAX = 100;
 export const MAX_CURSOR_LENGTH = 1_024;
@@ -26,6 +26,13 @@ function truncateRender(text, maxChars) {
 /** Redact a complete text block and bound it by the configured render budget. */
 export function renderTextBlock(text, maxChars) {
     return [{ type: 'text', text: truncateRender(redactSecrets(text), maxChars) }];
+}
+/**
+ * Redact a complete text block without the compact list render budget. Used
+ * only for single-event full reads whose safety ceiling is maxEventTextBytes.
+ */
+export function renderFullTextBlock(text) {
+    return [{ type: 'text', text: redactSecrets(text) }];
 }
 /**
  * Recursively mask secrets in every string value while preserving shape. Used
@@ -63,13 +70,23 @@ export class OmnaraInvalidArgumentError extends Error {
         this.name = 'OmnaraInvalidArgumentError';
     }
 }
+/** Typed failure when a requested saved record (for example one event) does not exist. */
+export class OmnaraNotFoundError extends Error {
+    code = 'omnara_not_found';
+    constructor(message) {
+        super(redactSecrets(message));
+        this.name = 'OmnaraNotFoundError';
+    }
+}
 /**
  * Normalize any upstream, transport, or validation failure into a safe error.
  * Conflict responses get an actionable suffix while keeping status, code, and
  * redacted server detail.
  */
 export function normalizeToolError(error, conflictHint) {
-    if (error instanceof OmnaraMissingIdError || error instanceof OmnaraInvalidArgumentError) {
+    if (error instanceof OmnaraMissingIdError ||
+        error instanceof OmnaraInvalidArgumentError ||
+        error instanceof OmnaraNotFoundError) {
         return error;
     }
     const normalized = normalizeOmnaraError(error);

@@ -12,12 +12,25 @@ export interface TimelineEvent {
     turnSequence?: number;
     createdAt: string;
     text: string;
+    /** Optional redacted, byte-bounded internal reasoning (only with includeReasoning). */
+    reasoning?: string;
     truncated: boolean;
     artifactId?: string;
     blockCount: number;
     toolCallId?: string;
     toolOutcome?: string;
     inputKind?: string;
+}
+export interface ProjectBlocksOptions {
+    /** Include `reasoning` content blocks separately instead of omitting them. Default false. */
+    includeReasoning?: boolean;
+}
+export interface ProjectedBlocks {
+    text: string;
+    reasoning?: string;
+    truncated: boolean;
+    artifactId?: string;
+    blockCount: number;
 }
 /** Incrementally accumulated, byte-bounded ephemeral delta preview state. */
 export interface DeltaPreviewBuffer {
@@ -43,15 +56,16 @@ export declare function truncateToBytes(text: string, maxBytes: number): {
  * previews are never emitted or persisted.
  */
 export declare function appendDeltaPreview(existing: DeltaPreviewBuffer | undefined, delta: string, maxBytes: number): DeltaPreviewBuffer;
-/** Project raw content blocks into bounded, redacted event text. */
-export declare function projectBlocks(blocks: unknown, maxEventTextBytes: number): {
-    text: string;
-    truncated: boolean;
-    artifactId?: string;
-    blockCount: number;
-};
+/**
+ * Project raw content blocks into bounded, redacted event text. Answer text
+ * (and `error` blocks) come first with real newlines preserved; `reasoning`
+ * scratchpad content blocks are omitted by default and only returned in the
+ * separate `reasoning` field when `includeReasoning` is true, so internal
+ * reasoning can never crowd out or masquerade as the answer.
+ */
+export declare function projectBlocks(blocks: unknown, maxEventTextBytes: number, options?: ProjectBlocksOptions): ProjectedBlocks;
 /** Project one durable saved event into a bounded, redacted timeline entry. */
-export declare function projectAgentEvent(raw: unknown, maxEventTextBytes: number): TimelineEvent;
+export declare function projectAgentEvent(raw: unknown, maxEventTextBytes: number, options?: ProjectBlocksOptions): TimelineEvent;
 /** One media_ref artifact reference found in a durable timeline event. */
 export interface ArtifactReference {
     artifactId: string;

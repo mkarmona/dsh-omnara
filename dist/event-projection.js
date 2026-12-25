@@ -93,20 +93,34 @@ export function appendDeltaPreview(existing, delta, maxBytes) {
         truncated: limited.truncated,
     };
 }
-/** Project raw content blocks into bounded, redacted event text. */
-export function projectBlocks(blocks, maxEventTextBytes) {
+/**
+ * Project raw content blocks into bounded, redacted event text. Answer text
+ * (and `error` blocks) come first with real newlines preserved; `reasoning`
+ * scratchpad content blocks are omitted by default and only returned in the
+ * separate `reasoning` field when `includeReasoning` is true, so internal
+ * reasoning can never crowd out or masquerade as the answer.
+ */
+export function projectBlocks(blocks, maxEventTextBytes, options = {}) {
     const list = Array.isArray(blocks) ? blocks : [];
-    const parts = [];
+    const answerParts = [];
+    const otherParts = [];
+    const reasoningParts = [];
     let artifactId;
     for (const item of list) {
         const block = asRecord(item);
         if (block === undefined)
             continue;
         const type = asString(block.type);
-        if (type === 'text' || type === 'reasoning' || type === 'error') {
+        if (type === 'text' || type === 'error') {
             const text = asString(block.text);
             if (text !== undefined)
-                parts.push(redactSecrets(text));
+                answerParts.push(redactSecrets(text));
+            continue;
+        }
+        if (type === 'reasoning') {
+            const text = asString(block.text);
+            if (text !== undefined)
+                reasoningParts.push(redactSecrets(text));
             continue;
         }
         if (type === 'media_ref') {
@@ -114,7 +128,7 @@ export function projectBlocks(blocks, maxEventTextBytes) {
             if (id !== undefined) {
                 const safeId = redactSecrets(id);
                 artifactId ??= safeId;
-                parts.push(`[artifact ${safeId}]`);
+                otherParts.push(`[artifact ${safeId}]`);
             }
             continue;
         }
@@ -130,7 +144,7 @@ export function projectBlocks(blocks, maxEventTextBytes) {
             }
             const call = `[tool call ${name}${id !== undefined ? ` (${redactSecrets(id)})` : ''}]`;
             const safeInput = redactSecrets(inputText);
-            parts.push(safeInput.length > 0 ? `${call} ${safeInput}` : call);
+            otherParts.push(safeInput.length > 0 ? `${call} ${safeInput}` : call);
             continue;
         }
         if (type === 'structured_data') {
@@ -141,21 +155,31 @@ export function projectBlocks(blocks, maxEventTextBytes) {
             catch {
                 valueText = '[structured data]';
             }
-            parts.push(redactSecrets(valueText));
+            otherParts.push(redactSecrets(valueText));
             continue;
         }
-        parts.push('[unsupported content block]');
+        otherParts.push('[unsupported content block]');
     }
-    const limited = truncateToBytes(parts.join('\n'), maxEventTextBytes);
+    const mainParts = [...answerParts, ...otherParts];
+    const limited = truncateToBytes(mainParts.join('\n'), maxEventTextBytes);
+    let reasoning;
+    let reasoningTruncated = false;
+    if (options.includeReasoning === true && reasoningParts.length > 0) {
+        const reasoningLimited = truncateToBytes(reasoningParts.join('\n'), maxEventTextBytes);
+        if (reasoningLimited.text.length > 0)
+            reasoning = reasoningLimited.text;
+        reasoningTruncated = reasoningLimited.truncated;
+    }
     return {
         text: limited.text,
-        truncated: limited.truncated,
+        ...(reasoning !== undefined ? { reasoning } : {}),
+        truncated: limited.truncated || reasoningTruncated,
         ...(artifactId !== undefined ? { artifactId } : {}),
         blockCount: list.length,
     };
 }
 /** Project one durable saved event into a bounded, redacted timeline entry. */
-export function projectAgentEvent(raw, maxEventTextBytes) {
+export function projectAgentEvent(raw, maxEventTextBytes, options = {}) {
     const event = asRecord(raw) ?? {};
     const rawKind = asString(event.event_kind) ?? 'context_checkpoint';
     const eventKind = EVENT_KINDS.includes(rawKind)
@@ -166,7 +190,7 @@ export function projectAgentEvent(raw, maxEventTextBytes) {
         const summary = asString(event.summary);
         blocks = summary !== undefined ? [{ type: 'text', text: summary }] : [];
     }
-    const projected = projectBlocks(blocks, maxEventTextBytes);
+    const projected = projectBlocks(blocks, maxEventTextBytes, options);
     const sequence = asNumber(event.sequence) ?? 0;
     const rawId = asString(event.id);
     const rawTurnId = asString(event.turn_id);
@@ -181,6 +205,7 @@ export function projectAgentEvent(raw, maxEventTextBytes) {
         agentId: redactSecrets(asString(event.agent_id) ?? ''),
         createdAt: redactSecrets(asString(event.created_at) ?? ''),
         text: projected.text,
+        ...(projected.reasoning !== undefined ? { reasoning: projected.reasoning } : {}),
         truncated: projected.truncated,
         blockCount: projected.blockCount,
         ...(rawTurnId !== undefined ? { turnId: redactSecrets(rawTurnId) } : {}),

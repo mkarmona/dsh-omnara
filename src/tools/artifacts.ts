@@ -29,7 +29,7 @@ import {
 import type { RenderBlock } from '../tool-helpers.js';
 
 const ARTIFACT_ACTIONS = ['get', 'read', 'list_from_timeline'] as const;
-const MAX_EVENTS_HARD_MAX = 200;
+const MAX_EVENTS_HARD_MAX = 500;
 
 type ArtifactAction = (typeof ARTIFACT_ACTIONS)[number];
 

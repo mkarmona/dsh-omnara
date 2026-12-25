@@ -45,12 +45,20 @@ interface InteractionQuestionSummary {
   prompt: string;
   multiple?: boolean;
   options: Array<{ label: string; allowsText?: boolean }>;
+  omittedOptions?: number;
 }
 
 interface InteractionFormSummary {
   title: string;
   context?: Array<{ label: string; value: string }>;
+  omittedContext?: number;
   questions: InteractionQuestionSummary[];
+  omittedQuestions?: number;
+}
+
+interface InteractionResolutionSummary {
+  answers: InteractionAnswerSummary[];
+  omittedAnswers?: number;
 }
 
 interface InteractionSummary {
@@ -65,7 +73,7 @@ interface InteractionSummary {
   interactionKind: InteractionKind;
   state: InteractionState;
   request: InteractionFormSummary;
-  resolution?: { answers: InteractionAnswerSummary[] };
+  resolution?: InteractionResolutionSummary;
   resolvedByInputId?: string;
   resolvedByActorId?: string;
   createdAt: string;
@@ -137,6 +145,10 @@ function mapAnswer(raw: unknown, maxBytes: number): InteractionAnswerSummary | u
 function mapForm(raw: unknown, maxBytes: number): InteractionFormSummary {
   const form = isRecord(raw) ? raw : {};
   const rawContext = Array.isArray(form.context) ? form.context : [];
+  const omittedContext =
+    rawContext.length > MAX_FORM_CONTEXT_ITEMS
+      ? rawContext.length - MAX_FORM_CONTEXT_ITEMS
+      : undefined;
   const context = rawContext
     .slice(0, MAX_FORM_CONTEXT_ITEMS)
     .flatMap((item) => {
@@ -147,11 +159,19 @@ function mapForm(raw: unknown, maxBytes: number): InteractionFormSummary {
       return [{ label: boundText(label, maxBytes), value: boundText(value, maxBytes) }];
     });
   const rawQuestions = Array.isArray(form.questions) ? form.questions : [];
+  const omittedQuestions =
+    rawQuestions.length > MAX_FORM_QUESTIONS
+      ? rawQuestions.length - MAX_FORM_QUESTIONS
+      : undefined;
   const questions = rawQuestions
     .slice(0, MAX_FORM_QUESTIONS)
     .flatMap((item): InteractionQuestionSummary[] => {
       if (!isRecord(item)) return [];
       const rawOptions = Array.isArray(item.options) ? item.options : [];
+      const omittedOptions =
+        rawOptions.length > MAX_FORM_OPTIONS
+          ? rawOptions.length - MAX_FORM_OPTIONS
+          : undefined;
       const options = rawOptions.slice(0, MAX_FORM_OPTIONS).flatMap((option) => {
         if (!isRecord(option)) return [];
         const label = asString(option.label);
@@ -168,26 +188,34 @@ function mapForm(raw: unknown, maxBytes: number): InteractionFormSummary {
           prompt: boundText(asString(item.prompt) ?? '', maxBytes),
           ...(typeof item.multiple === 'boolean' ? { multiple: item.multiple } : {}),
           options,
+          ...(omittedOptions !== undefined ? { omittedOptions } : {}),
         },
       ];
     });
   return {
     title: boundText(asString(form.title) ?? '', maxBytes),
     ...(context.length > 0 ? { context } : {}),
+    ...(omittedContext !== undefined ? { omittedContext } : {}),
     questions,
+    ...(omittedQuestions !== undefined ? { omittedQuestions } : {}),
   };
 }
 
 function mapResolution(
   raw: unknown,
   maxBytes: number,
-): { answers: InteractionAnswerSummary[] } | undefined {
+): InteractionResolutionSummary | undefined {
   if (!isRecord(raw) || !Array.isArray(raw.answers)) return undefined;
+  const omittedAnswers =
+    raw.answers.length > MAX_FORM_QUESTIONS
+      ? raw.answers.length - MAX_FORM_QUESTIONS
+      : undefined;
   return {
     answers: raw.answers
       .slice(0, MAX_FORM_QUESTIONS)
       .map((item) => mapAnswer(item, maxBytes))
       .filter((item): item is InteractionAnswerSummary => item !== undefined),
+    ...(omittedAnswers !== undefined ? { omittedAnswers } : {}),
   };
 }
 
@@ -371,6 +399,8 @@ function interactionSummarySchema() {
               },
             },
           },
+          omittedContext: { type: 'integer' },
+          omittedQuestions: { type: 'integer' },
           questions: {
             type: 'array',
             required: true,
@@ -392,6 +422,7 @@ function interactionSummarySchema() {
                     },
                   },
                 },
+                omittedOptions: { type: 'integer' },
               },
             },
           },
@@ -402,6 +433,7 @@ function interactionSummarySchema() {
         additionalProperties: false,
         properties: {
           answers: { type: 'array', required: true, items: answerSchema() },
+          omittedAnswers: { type: 'integer' },
         },
       },
       resolvedByInputId: { type: 'string' },
@@ -425,6 +457,9 @@ function renderList(value: InteractionListResult, maxChars: number): RenderBlock
     lines.push(
       `- [${interaction.state}] ${interaction.interactionKind} ${interaction.id} for ${interaction.agentId}${title}`,
     );
+    if (interaction.request.omittedContext !== undefined) {
+      lines.push(`  (${interaction.request.omittedContext} more context items omitted)`);
+    }
     if (interaction.state === 'open') {
       const question = interaction.request.questions[0];
       if (question !== undefined) {
@@ -432,7 +467,16 @@ function renderList(value: InteractionListResult, maxChars: number): RenderBlock
           .map((option, optionIndex) => `${optionIndex}=${option.label}`)
           .join(' | ');
         lines.push(`  Q: ${question.prompt} [${options}]`);
+        if (question.omittedOptions !== undefined) {
+          lines.push(`  (${question.omittedOptions} more options omitted)`);
+        }
       }
+    }
+    if (interaction.request.omittedQuestions !== undefined) {
+      lines.push(`  (${interaction.request.omittedQuestions} more questions omitted)`);
+    }
+    if (interaction.resolution?.omittedAnswers !== undefined) {
+      lines.push(`  (${interaction.resolution.omittedAnswers} more answers omitted)`);
     }
   }
   if (value.truncated) {
@@ -450,7 +494,23 @@ function renderResolve(value: InteractionResolveResult, maxChars: number): Rende
     `Resolved Omnara interaction ${value.interactionId} (${interaction.state}) for agent ${value.agentId}.`,
     `Form: ${interaction.request.title || interaction.interactionKind}`,
   ];
+  if (interaction.request.omittedContext !== undefined) {
+    lines.push(`(${interaction.request.omittedContext} more context items omitted)`);
+  }
+  if (interaction.request.omittedQuestions !== undefined) {
+    lines.push(`(${interaction.request.omittedQuestions} more questions omitted)`);
+  }
+  const omittedOptions = interaction.request.questions.reduce(
+    (total, question) => total + (question.omittedOptions ?? 0),
+    0,
+  );
+  if (omittedOptions > 0) {
+    lines.push(`(${omittedOptions} more options omitted)`);
+  }
   if (interaction.resolution !== undefined) {
+    if (interaction.resolution.omittedAnswers !== undefined) {
+      lines.push(`(${interaction.resolution.omittedAnswers} more answers omitted)`);
+    }
     interaction.resolution.answers.forEach((answer, answerIndex) => {
       const question =
         interaction.request.questions[answerIndex] ??

@@ -4,7 +4,7 @@ import type { OmnaraService } from '../service.js';
 import { OmnaraInvalidArgumentError } from '../tool-helpers.js';
 import type { RenderBlock } from '../tool-helpers.js';
 import type { TimelineEvent } from '../event-projection.js';
-declare const TIMELINE_VIEWS: readonly ["events", "turns", "turn_events"];
+declare const TIMELINE_VIEWS: readonly ["events", "turns", "turn_events", "event"];
 type TimelineView = (typeof TIMELINE_VIEWS)[number];
 export interface TimelineTurnSummary {
     id: string;
@@ -67,6 +67,9 @@ export declare function timelineEventSchema(): {
             readonly type: "string";
             readonly required: true;
         };
+        readonly reasoning: {
+            readonly type: "string";
+        };
         readonly truncated: {
             readonly type: "boolean";
             readonly required: true;
@@ -90,8 +93,18 @@ export declare function timelineEventSchema(): {
     };
 };
 export declare function previewLine(text: string, maxChars?: number): string;
-/** Render one timeline event as a bounded bullet line shared by timeline and wait views. */
+/** Crisp pointer from a compact multi-event row/overview to the full-event view. */
+export declare function fullEventHint(sequence: number): string;
+export declare function compactPreviewShortened(text: string): boolean;
+/** Render one compact timeline event bullet for multi-event lists and wait summaries. */
 export declare function renderEventLine(event: TimelineEvent): string;
+/**
+ * Render one full event preserving real newlines/Markdown. Used for the event
+ * view and single-event reads (limit 1 / single settled wait); bounded only by
+ * the projected maxEventTextBytes safety ceiling, never by the compact 400-char
+ * preview or the multi-item maxRenderTextChars list budget.
+ */
+export declare function renderSingleEvent(event: TimelineEvent): string;
 export declare function renderTimeline(value: TimelineReadResult, maxChars: number): RenderBlock[];
 export declare function capTimelineResult(result: TimelineReadResult, maxBytes: number, context: {
     afterSequence?: number;
