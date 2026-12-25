@@ -1,7 +1,8 @@
 {
   "name": "dsh-omnara",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DeepSeek Harness (dsh) Cordis plugin bundle wrapping @omnara/sdk for authenticated, permission-gated, streaming management of Omnara agents",
+  "icon": "icon.svg",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -37,21 +38,24 @@
     "dsh": "^0.3.0-rc.4"
   },
   "scripts": {
-    "pretest": "npm run build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json",
     "build": "tsc -p tsconfig.build.json",
-    "prepack": "npm run build",
-    "verify": "npm run typecheck && npm test && npm run build && npm pack --dry-run"
+    "verify": "npm run typecheck && npm run build && npm test && npm pack --dry-run"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-commands": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-credentials": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-agent": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-commands": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-credentials": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.4",
     "@deepseek-ai/schemastery": "~3.20.1"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-commands": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@omnara/sdk": "0.1.67"
@@ -71,5 +75,21 @@
     "vitest": "5.1.2",
     "yaml": "^2.9.1"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mkarmona/dsh-omnara.git"
+  },
+  "homepage": "https://github.com/mkarmona/dsh-omnara#readme",
+  "bugs": {
+    "url": "https://github.com/mkarmona/dsh-omnara/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "plugin",
+    "omnara",
+    "agents"
+  ],
   "license": "MIT"
 }

@@ -84,9 +84,12 @@ describe('docs parity', () => {
       readme.indexOf('## Install (use in dsh)'),
       readme.indexOf('## Development install'),
     );
-    expect(installSection).toMatch(/\*\*v0\.2\.0\*\*[^\n]*current release/i);
+    expect(installSection).toMatch(/\*\*v0\.2\.1\*\*[^\n]*current release/i);
     expect(installSection).toContain('annotated tag `v0.2.0` at `a4b76c7`');
     expect(installSection).toContain('`v0.1.0` remains an immutable earlier tag at `4b00de5`');
+    expect(installSection).toContain('As of v0.2.1, git and local installs ship the built `dist/` output');
+    expect(installSection).toMatch(/no npm or build step/i);
+    expect(installSection).toMatch(/hosts that have `pnpm` and `node` but no `npm`/i);
     expect(installSection).toMatch(/published to npm yet/i);
     expect(installSection).not.toMatch(/first release \(\*\*v0\.1\.0\*\*\)/i);
     expect(installSection).not.toMatch(/first release/i);
@@ -95,7 +98,7 @@ describe('docs parity', () => {
 
   it('states the truthful live implementation status and exact 19-tool table in the README', () => {
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.2\.0 — current release \(tagged on `main`\)\.$/m,
+      /^\*\*Version:\*\* v0\.2\.1 — current release \(tagged on `main`\)\.$/m,
     );
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
     expect(readme).toMatch(/all planned v0\.1\.0 batches \(0–6\) are complete/);
@@ -112,8 +115,8 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Batch 7 .*merged on `main` in PR #11/);
     expect(readme).toMatch(/Batch 8 .*merged on `main` in PR #12/);
     expect(readme).toMatch(/Batch 9 .*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/);
-    expect(readme).toMatch(/\*\*v0\.2\.0\*\* is the current release/);
-    expect(readme).toMatch(/`v0\.1\.0` remains an immutable earlier tag/);
+    expect(readme).toMatch(/\*\*v0\.2\.1\*\* is the current release/);
+    expect(readme).toMatch(/\*\*v0\.2\.0\*\* at `a4b76c7` and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/);
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
     expect(readme).not.toMatch(/not yet released or tagged/i);
     expect(readme).not.toMatch(/implemented in (?:this PR|PR #8|PR #12)/i);
@@ -449,11 +452,11 @@ describe('docs parity', () => {
     expect(readme).toContain('`tests/permissions.test.ts` (notify gating)');
   });
 
-  it('pins README version, changelog/versioning/staged-CI pointers, and v0.2.0 release wording', () => {
+  it('pins README version, changelog/versioning/staged-CI pointers, and v0.2.1 release wording', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
-    expect(pkg.version).toBe('0.2.0');
+    expect(pkg.version).toBe('0.2.1');
     const escapedVersion = (pkg.version ?? '').replace(/\./g, '\\.');
     expect(readme).toMatch(
       new RegExp(
@@ -473,10 +476,13 @@ describe('docs parity', () => {
     expect(readme).toMatch(/all planned batches \(v0\.1\.0 Batches 0–6 and v0\.2\.0 Batches 7–9\) are complete/);
     expect(readme).toMatch(/`v0\.1\.0` remains an immutable earlier tag at `4b00de5`/);
     expect(readme).toContain('annotated tag `v0.2.0` at `a4b76c7`');
+    expect(readme).toMatch(/v0\.2\.0` remains an immutable earlier release/);
     expect(readme).toMatch(
       /Batch 9 \([^\n]*\) is merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
     );
+    expect(readme).toMatch(/v0\.2\.1 is a patch release fixing git-hosted installs on hosts without `npm`/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.1\.0/);
+    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.2\.0/);
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
     expect(readme).not.toMatch(/not yet released or tagged/i);
   });
@@ -485,6 +491,7 @@ describe('docs parity', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
       peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
       devDependencies?: Record<string, string>;
     };
     const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
@@ -495,20 +502,71 @@ describe('docs parity', () => {
           version?: string;
           devDependencies?: Record<string, string>;
           peerDependencies?: Record<string, string>;
+          peerDependenciesMeta?: Record<string, { optional?: boolean }>;
         }
       >;
     };
-    expect(pkg.version).toBe('0.2.0');
+    expect(pkg.version).toBe('0.2.1');
     expect(lock.version).toBe(pkg.version);
     expect(lock.packages?.['']?.version).toBe(pkg.version);
-    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('^0.3.0-rc.4');
+    expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
     expect(pkg.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
-    expect(lock.packages?.['']?.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(lock.packages?.['']?.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('^0.3.0-rc.4');
+    expect(lock.packages?.['']?.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
     expect(lock.packages?.['']?.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
     expect(lock.packages?.['node_modules/@deepseek-ai/dsh-commands']?.version).toBe('0.3.0-rc.4');
   });
 
-  it('records the released 0.2.0 and 0.1.0 entries in CHANGELOG.md', () => {
+  it('declares top-level icon, standard metadata, optional commands peer, and widened host peer ranges', () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      icon?: string;
+      exports?: Record<string, unknown>;
+      repository?: unknown;
+      homepage?: string;
+      bugs?: unknown;
+      keywords?: unknown;
+      engines?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+      devDependencies?: Record<string, string>;
+    };
+    expect(pkg.icon).toBe('icon.svg');
+    expect(pkg.exports?.['./icon']).toBe('./icon.svg');
+    expect(existsSync(join(repoRoot, 'icon.svg'))).toBe(true);
+    expect(pkg.repository).toEqual({
+      type: 'git',
+      url: 'git+https://github.com/mkarmona/dsh-omnara.git',
+    });
+    expect(pkg.homepage).toBe('https://github.com/mkarmona/dsh-omnara#readme');
+    expect(pkg.bugs).toEqual({ url: 'https://github.com/mkarmona/dsh-omnara/issues' });
+    expect(pkg.keywords).toEqual([
+      'deepseek-harness',
+      'dsh',
+      'cordis',
+      'plugin',
+      'omnara',
+      'agents',
+    ]);
+    for (const name of [
+      '@deepseek-ai/dsh-agent',
+      '@deepseek-ai/dsh-commands',
+      '@deepseek-ai/dsh-credentials',
+      '@deepseek-ai/dsh-llm',
+      '@deepseek-ai/dsh-tools',
+    ]) {
+      expect(pkg.peerDependencies?.[name], `${name} peer range`).toBe('^0.3.0-rc.4');
+      expect(pkg.devDependencies?.[name], `${name} dev pin stays exact`).toBe('0.3.0-rc.4');
+    }
+    expect(pkg.peerDependencies?.['@deepseek-ai/cordis']).toBe('~4.2.1');
+    expect(pkg.peerDependencies?.['@deepseek-ai/schemastery']).toBe('~3.20.1');
+    expect(pkg.devDependencies?.['@deepseek-ai/cordis']).toBe('~4.2.1');
+    expect(pkg.devDependencies?.['@deepseek-ai/schemastery']).toBe('~3.20.1');
+    expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
+    expect(pkg.engines?.dsh).toBe('^0.3.0-rc.4');
+  });
+
+  it('records the released 0.2.1, 0.2.0, and 0.1.0 entries in CHANGELOG.md', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
@@ -518,23 +576,56 @@ describe('docs parity', () => {
     expect(changelog).toContain('## [Unreleased]');
     const releasedHeading = /^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - (\d{4}-\d{2}-\d{2})$/gm;
     const released = [...changelog.matchAll(releasedHeading)];
-    expect(released.length).toBe(2);
+    expect(released.length).toBe(3);
     expect(released[0]?.[1]).toBe(pkg.version);
-    expect(released[0]?.[1]).toBe('0.2.0');
+    expect(released[0]?.[1]).toBe('0.2.1');
     expect(released[0]?.[2]).toBe('2026-12-25');
-    expect(released[1]?.[1]).toBe('0.1.0');
+    expect(released[1]?.[1]).toBe('0.2.0');
     expect(released[1]?.[2]).toBe('2026-12-25');
+    expect(released[2]?.[1]).toBe('0.1.0');
+    expect(released[2]?.[2]).toBe('2026-12-25');
     const unreleasedStart = changelog.indexOf('## [Unreleased]');
+    const v021Start = changelog.indexOf('## [0.2.1]');
     const v020Start = changelog.indexOf('## [0.2.0]');
     const v010Start = changelog.indexOf('## [0.1.0]');
     expect(unreleasedStart).toBeGreaterThan(0);
-    expect(v020Start).toBeGreaterThan(unreleasedStart);
+    expect(v021Start).toBeGreaterThan(unreleasedStart);
+    expect(v020Start).toBeGreaterThan(v021Start);
     expect(v010Start).toBeGreaterThan(v020Start);
 
-    const unreleased = changelog.slice(unreleasedStart, v020Start);
+    const unreleased = changelog.slice(unreleasedStart, v021Start);
     expect(unreleased).toMatch(/future/i);
     expect(unreleased).not.toMatch(/Batch [789]/);
+    expect(unreleased).not.toMatch(/^## \[0\.2\.1\]/m);
     expect(unreleased).not.toMatch(/^## \[0\.2\.0\]/m);
+
+    const v021 = changelog.slice(v021Start, v020Start);
+    for (const required of [
+      'v0.2.1',
+      'npm: command not found',
+      'ERR_PNPM_PREPARE_PACKAGE',
+      'dist/',
+      'prepack',
+      'prepare',
+      'postinstall',
+      'preinstall',
+      'tests/dist-freshness.test.ts',
+      'git ls-files dist',
+      'HEAD:dist',
+      'pnpm',
+      'icon.svg',
+      'repository',
+      'peerDependenciesMeta',
+      '^0.3.0-rc.4',
+      'maintainer sign-off',
+      '129 files',
+      'dsh-omnara-0.2.1.tgz',
+      '20,929',
+      '5,239',
+      'release notes below are unchanged',
+    ]) {
+      expect(v021, `0.2.1 entry must mention ${required}`).toContain(required);
+    }
 
     const v020 = changelog.slice(v020Start, v010Start);
     for (const required of [
@@ -585,6 +676,97 @@ describe('docs parity', () => {
     ]) {
       expect(releasedNotes, `0.1.0 entry must mention ${required}`).toContain(required);
     }
+  });
+
+  it('pins no install-time lifecycle scripts, committed dist freshness checks, v0.2.1 git-install notes, and the plan patch log', () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      scripts?: Record<string, string>;
+    };
+    for (const hook of ['prepack', 'prepare', 'postinstall', 'preinstall']) {
+      expect(
+        pkg.scripts?.[hook],
+        `package.json must not define the ${hook} lifecycle script`,
+      ).toBeUndefined();
+    }
+    expect(pkg.scripts?.build).toBe('tsc -p tsconfig.build.json');
+    expect(
+      pkg.scripts?.pretest,
+      'package.json must not define pretest (it mutated committed dist on every npm test)',
+    ).toBeUndefined();
+    const verifyScript = pkg.scripts?.verify ?? '';
+    expect(verifyScript).toContain('npm run build');
+    expect(verifyScript).toContain('npm pack --dry-run');
+    expect(
+      verifyScript.indexOf('npm run build'),
+      'verify must build before running tests so rm -rf dist && npm run verify works without pretest',
+    ).toBeLessThan(verifyScript.indexOf('npm test'));
+    expect(existsSync(join(repoRoot, 'tests/dist-freshness.test.ts'))).toBe(true);
+    expect(existsSync(join(repoRoot, '.gitattributes'))).toBe(true);
+    const gitattributes = readFileSync(join(repoRoot, '.gitattributes'), 'utf8');
+    expect(gitattributes).toMatch(/^\* text=auto eol=lf$/m);
+    expect(gitattributes).toMatch(/^dist\/\*\* text eol=lf$/m);
+    expect(gitattributes).toMatch(/^\*\.js\.map binary$/m);
+    const buildTsconfig = JSON.parse(
+      readFileSync(join(repoRoot, 'tsconfig.build.json'), 'utf8'),
+    ) as { compilerOptions?: { newLine?: string } };
+    expect(buildTsconfig.compilerOptions?.newLine).toBe('lf');
+    const gitignore = readFileSync(join(repoRoot, '.gitignore'), 'utf8');
+    expect(gitignore, '.gitignore must not ignore dist/').not.toMatch(/^\s*dist\/?\s*$/m);
+    expect(gitignore).toMatch(/^\.dist-check\*\/$/m);
+    expect(gitignore).toMatch(/^node_modules\/$/m);
+    expect(gitignore).toMatch(/^coverage\/$/m);
+    expect(gitignore).toMatch(/^\*\.tgz$/m);
+    const devSection = readme.slice(
+      readme.indexOf('## Development install'),
+      readme.indexOf('## Manual live-smoke script'),
+    );
+    expect(devSection).toContain('tests/dist-freshness.test.ts');
+    expect(devSection).toContain('tsc -p tsconfig.build.json --outDir .dist-check-${process.pid}');
+    expect(devSection).toContain('git ls-files dist');
+    expect(devSection).toContain('HEAD:dist');
+    expect(devSection).toMatch(/no npm\/build step/i);
+    expect(devSection).toMatch(/commit `dist\/` with the source change/i);
+    expect(devSection).toContain('does not rebuild or mutate committed `dist/`');
+    expect(devSection).not.toMatch(/pretest/i);
+    expect(devSection).toMatch(/LF line endings/i);
+    expect(devSection).toMatch(
+      /skip gracefully only when git is unavailable, the directory is not a git repository, or a vendored\/extracted copy has no `\.git` of its own/i,
+    );
+    expect(devSection).toMatch(/sits inside a parent repository/i);
+    expect(devSection).toMatch(/other git errors fail loudly/i);
+    const freshness = readFileSync(join(repoRoot, 'tests/dist-freshness.test.ts'), 'utf8');
+    expect(freshness).toContain("'tsconfig.build.json'");
+    expect(freshness).toContain("'--outDir'");
+
+    const v021LogStart = plan.indexOf('### v0.2.1 Patch Release — ');
+    expect(v021LogStart).toBeGreaterThan(plan.indexOf('### Batch 9 — PR #13'));
+    const v021Log = plan.slice(v021LogStart);
+    expect(v021Log).toContain('fix/v0.2.1-git-install');
+    expect(v021Log).toContain('Root cause');
+    expect(v021Log).toContain('npm: command not found');
+    expect(v021Log).toContain('ERR_PNPM_PREPARE_PACKAGE');
+    expect(v021Log).toContain('ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED');
+    expect(v021Log).toContain('dist/');
+    expect(v021Log).toContain('prepack');
+    expect(v021Log).toContain('tests/dist-freshness.test.ts');
+    expect(v021Log).toContain('574 tests across 26 files');
+    expect(v021Log).toContain('Review round 1 fixes');
+    expect(v021Log).toContain('Review round 1 verification & probes');
+    expect(v021Log).toContain('Review round 2 fix (Q6');
+    expect(v021Log).toContain('dubious ownership');
+    expect(v021Log).toContain('7/7 killed');
+    expect(v021Log).toContain('14/14 killed');
+    expect(v021Log).toContain('dsh-omnara-0.2.1.tgz');
+    expect(v021Log).toContain('129 files');
+    expect(v021Log).toContain('20,929');
+    expect(v021Log).toContain('5,239');
+    expect(v021Log).toMatch(/probes/i);
+    expect(v021Log).toContain('14/14 killed');
+    expect(v021Log).toContain('4b00de5');
+    expect(v021Log).toContain('a4b76c7');
+    expect(v021Log).toMatch(/tag pending controller/i);
+    expect(v021Log).toMatch(/npm publish[^\n]*manual[^\n]*maintainer sign-off/i);
+    expect(v021Log).toMatch(/after-fix proof/i);
   });
 
   it('keeps the VERSIONING.md policy: immutable tags, engines.dsh rule, 1.0.0 gate, npm sign-off, staged CI', () => {
@@ -965,7 +1147,11 @@ describe('docs parity', () => {
     expect(statusLine).toMatch(
       /Batch 9[^\n]*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
     );
-    expect(statusLine).toContain('**v0.2.0** is the current release');
+    expect(statusLine).toContain('**v0.2.1** is the current release');
+    expect(statusLine).toContain(
+      '**v0.2.0** at `a4b76c7` and **v0.1.0** at `4b00de5` remain immutable earlier tags',
+    );
+    expect(statusLine).toMatch(/v0\.2\.1[^\n]*patch release commits the built `dist\/` output/);
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
     expect(readme).not.toMatch(/not yet released or tagged/i);
     expect(readme).toMatch(/\[Unreleased\]/);
@@ -977,9 +1163,11 @@ describe('docs parity', () => {
     expect(existsSync(join(repoRoot, 'tests/commands.test.ts'))).toBe(true);
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
       devDependencies?: Record<string, string>;
     };
-    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('^0.3.0-rc.4');
+    expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
     expect(pkg.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
     const heading = '## `/omnara` command (optional, UI-only)';
     expect(readme).toContain(heading);

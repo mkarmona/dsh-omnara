@@ -10,13 +10,13 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as Record<string, any>;
 
 const HOST_SHARED_PEERS = [
-  ['@deepseek-ai/cordis', '~4.2.1'],
-  ['@deepseek-ai/dsh-agent', '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-commands', '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-llm', '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-tools', '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-credentials', '0.3.0-rc.4'],
-  ['@deepseek-ai/schemastery', '~3.20.1'],
+  ['@deepseek-ai/cordis', '~4.2.1', '~4.2.1'],
+  ['@deepseek-ai/dsh-agent', '^0.3.0-rc.4', '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-commands', '^0.3.0-rc.4', '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-llm', '^0.3.0-rc.4', '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-tools', '^0.3.0-rc.4', '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-credentials', '^0.3.0-rc.4', '0.3.0-rc.4'],
+  ['@deepseek-ai/schemastery', '~3.20.1', '~3.20.1'],
 ] as const;
 
 function ensureDist(): void {
@@ -133,11 +133,31 @@ describe('batch 0 bundle manifest', () => {
   it('keeps the SDK runtime dependency separate from host-shared peers', () => {
     expect(pkg.dependencies?.['@omnara/sdk']).toBe('0.1.67');
 
-    for (const [name, range] of HOST_SHARED_PEERS) {
-      expect(pkg.peerDependencies?.[name], `${name} peerDependency`).toBe(range);
-      expect(pkg.devDependencies?.[name], `${name} devDependency`).toBe(range);
+    for (const [name, peerRange, devRange] of HOST_SHARED_PEERS) {
+      expect(pkg.peerDependencies?.[name], `${name} peerDependency`).toBe(peerRange);
+      expect(pkg.devDependencies?.[name], `${name} devDependency`).toBe(devRange);
       expect(pkg.dependencies?.[name], `${name} must not be a runtime dependency`).toBeUndefined();
     }
+    expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']).toEqual({ optional: true });
+  });
+
+  it('declares top-level icon and standard repository metadata', () => {
+    expect(pkg.icon).toBe('icon.svg');
+    expect(existsSync(join(repoRoot, pkg.icon as string))).toBe(true);
+    expect(pkg.repository).toEqual({
+      type: 'git',
+      url: 'git+https://github.com/mkarmona/dsh-omnara.git',
+    });
+    expect(pkg.homepage).toBe('https://github.com/mkarmona/dsh-omnara#readme');
+    expect(pkg.bugs).toEqual({ url: 'https://github.com/mkarmona/dsh-omnara/issues' });
+    expect(pkg.keywords).toEqual([
+      'deepseek-harness',
+      'dsh',
+      'cordis',
+      'plugin',
+      'omnara',
+      'agents',
+    ]);
   });
 
   it('defines real test, typecheck, and build scripts', () => {

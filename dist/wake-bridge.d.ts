@@ -1,0 +1,127 @@
+import type { ContextFormed, UserMessage } from '@deepseek-ai/dsh-llm';
+import type { Agent } from '@deepseek-ai/dsh-agent';
+declare module '@deepseek-ai/dsh-llm' {
+    interface MessageSourceMap {
+        /** Opt-in host-side reactive wake message injected by the Omnara plugin. */
+        'omnara-wake': {
+            kind: 'omnara-wake';
+        } & ContextFormed;
+    }
+}
+export declare const NOTIFY_MODES: readonly ["off", "inject", "followup", "steer"];
+export type NotifyMode = (typeof NOTIFY_MODES)[number];
+export type ActiveNotifyMode = Exclude<NotifyMode, 'off'>;
+export declare const NOTIFY_EVENTS: readonly ["model_output", "interaction", "turn_error", "stream_error"];
+export type NotifyEventKind = (typeof NOTIFY_EVENTS)[number];
+export declare const WAKE_DEDUPE_LIMIT = 512;
+export declare const MAX_WAKE_SNIPPET_CHARS = 200;
+export declare const MAX_PENDING_SIGNALS = 64;
+export declare const WAKE_RATE_WINDOW_MS = 3600000;
+export declare const WAKE_UNTRUSTED_TAG = "[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]";
+declare const WAKE_TARGET_METHODS: readonly ["inject", "followup", "steer"];
+/** Structural dsh agent target: the subset of `Agent` the wake bridge calls. */
+export type WakeAgentTarget = Pick<Agent, typeof WAKE_TARGET_METHODS[number]> & {
+    readonly id: string;
+};
+/** Why the wake bridge is considering a host-side agent turn. */
+export interface WakeSignal {
+    agentId: string;
+    kind: NotifyEventKind;
+    /** Durable saved-event sequence for saved events; absent for ephemeral signals. */
+    sequence?: number;
+    /** Exclusive timeline cursor that reads the event detail via omnara_read_timeline. */
+    afterSequence: number;
+    /** Bounded untrusted summary snippet (redacted again before delivery). */
+    summary?: string;
+    stopReason?: string;
+    toolCallId?: string;
+    outcome?: string;
+    interactionId?: string;
+    interactionState?: string;
+}
+export interface WakeStatus {
+    mode: NotifyMode;
+    paused: boolean;
+    pausedReason?: string;
+    events?: NotifyEventKind[];
+    pending: boolean;
+    wakesSent: number;
+}
+export interface WakeBridgeConfig {
+    notifyDebounceMs: number;
+    maxAutoWakesPerHour: number;
+    maxRenderTextChars: number;
+}
+export interface WakeMessageInput {
+    text: string;
+    agentId: string;
+    mode: ActiveNotifyMode;
+}
+export type WakeMessageFactory = (input: WakeMessageInput) => UserMessage;
+export interface WakeBridgeTimers {
+    setTimeout?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
+    clearTimeout?: (handle: ReturnType<typeof setTimeout>) => void;
+    now?: () => number;
+}
+export interface WakeBridgeDeps extends WakeBridgeTimers {
+    createMessage?: WakeMessageFactory;
+    dedupeLimit?: number;
+    subscribeAgentDisposed?: (listener: (disposedAgentId: string) => void) => () => void;
+}
+/** Metadata for wake signals dropped before delivery (pending cap overflow). */
+export interface WakeBatchOverflow {
+    dropped: number;
+    oldestDroppedAfterSequence?: number;
+    /** Durable saved-event portion of `dropped` (`model_output`/`turn_error`). */
+    droppedDurable?: number;
+    /** Ephemeral portion of `dropped` (`interaction`/`stream_error`). */
+    droppedEphemeral?: number;
+    /** Oldest hidden durable saved-event cursor among dropped signals. */
+    oldestDroppedDurableAfterSequence?: number;
+}
+/**
+ * Deterministic, redacted, bounded wake message content tagged as untrusted
+ * external data. When the batch hides events (pending cap or line budget), an
+ * explicit overflow line carries the oldest hidden `afterSequence` cursor so
+ * the model can replay every hidden event through `omnara_read_timeline`
+ * instead of receiving a mid-line truncation.
+ */
+export declare function buildWakeMessageText(agentId: string, signals: readonly WakeSignal[], maxChars: number, overflow?: WakeBatchOverflow): string;
+/** True when a value is a dsh agent target with wake methods the bridge can call. */
+export declare function isWakeAgentTarget(value: unknown): value is WakeAgentTarget;
+/**
+ * Opt-in host-side reactive wake bridge. It is constructed idle (zero timers,
+ * zero listeners) and only arms on an explicit `omnara_watch_agent` `start`
+ * with `notify !== "off"`. Signals are filtered, deduped, trailing-debounced,
+ * and rate-capped per arm before one bounded untrusted-data message is routed
+ * to the in-process dsh Host agent loop via inject/followup/steer. Every timer,
+ * listener, and target reference is cleared on disarm/stop/dispose.
+ */
+export declare class WakeBridge {
+    private readonly config;
+    private readonly arms;
+    private readonly createMessage;
+    private readonly dedupeLimit;
+    private readonly subscribeAgentDisposed;
+    private readonly now;
+    private readonly scheduleTimeout;
+    private readonly cancelTimeout;
+    private disposed;
+    constructor(config: WakeBridgeConfig, deps?: WakeBridgeDeps);
+    status(agentId: string): WakeStatus;
+    arm(params: {
+        agentId: string;
+        mode: ActiveNotifyMode;
+        events?: readonly NotifyEventKind[];
+        agent: WakeAgentTarget;
+    }): WakeStatus;
+    disarm(agentId: string): void;
+    disarmAll(): void;
+    dispose(): void;
+    handleSignal(signal: WakeSignal): void;
+    private ensureRateBudget;
+    private flushArm;
+    private pauseArm;
+}
+export {};
+//# sourceMappingURL=wake-bridge.d.ts.map

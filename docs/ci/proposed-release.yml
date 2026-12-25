@@ -37,7 +37,7 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Verify (typecheck + tests + build + pack dry-run)
+      - name: Verify (typecheck + build + tests + pack dry-run)
         run: npm run verify
       - name: Pack dry-run
         run: npm pack --dry-run
