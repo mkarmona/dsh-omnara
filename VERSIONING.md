@@ -37,9 +37,10 @@ While the major version is `0`, the public surface is still settling:
 - **dsh-doc prerelease-lower-bound rule:** when the plugin is verified against a `dsh` prerelease, the
   `engines.dsh` range MUST include that tested prerelease as its **lower bound** so that semver range
   matching accepts the tested prerelease and later compatible releases. The current dual range
-  `^0.2.2-rc.5 || ^0.3.0-rc.4` accepts `0.2.2-rc.5`, `0.2.2`, `0.3.0-rc.4`, `0.3.0-rc.5`, `0.3.0`, and
-  `0.3.1`, and rejects `0.2.0`, `0.4.0-alpha.1`, and `0.4.0`. A plain `^0.3.0` range would exclude the
-  very prerelease that was tested.
+  `^0.2.2-rc.5 || ^0.3.0-rc.4` accepts `0.2.2-rc.5`, `0.2.2-rc.6`, `0.2.2`, `0.2.3`,
+  `0.3.0-rc.4`, `0.3.0-rc.5`, `0.3.0`, `0.3.1`, and later compatible `0.2.x`/`0.3.x` releases, and
+  rejects `0.2.0`, `0.2.1`, `0.2.2-rc.4`, `0.3.0-rc.3`, `0.4.0-alpha.1`, and `0.4.0`. A plain
+  `^0.3.0` range would exclude the very prerelease that was tested.
 - **Dual supported/tested range:** both the `0.2.2-rc.5` line and the `0.3.0-rc.4` line are supported
   and tested (the `0.2.2-rc.5` line was verified against an isolated install). Widen or move the range
   only after verifying the plugin against that `dsh` line; `tests/scaffold.test.ts` pins the current

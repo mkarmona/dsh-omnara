@@ -12,7 +12,7 @@ No unreleased changes yet. Future work is tracked here; `v0.2.2` is the current 
 
 ## [0.2.2] - 2026-12-25
 
-Compatibility patch for `dsh` `0.2.2-rc.5`/`0.2.2` alongside the tested `0.3.0-rc.4` line. Tagged `v0.2.2` on `main` (the `v0.2.1` tag at `f3f63a4`, `v0.2.0` tag at `a4b76c7`, and `v0.1.0` tag at `4b00de5` remain immutable); not yet published to npm (npm publish remains manual pending explicit maintainer sign-off).
+Compatibility patch for the `dsh` `0.2.2-rc.5` and `0.3.0-rc.4` lines (verified with `0.2.2-rc.5`/`0.2.2` and `0.3.0-rc.4`/`0.3.0-rc.5`/`0.3.0`; the range also accepts later `0.2.x`/`0.3.x` releases). Tagged `v0.2.2` on `main` (the `v0.2.1` tag at `f3f63a4`, `v0.2.0` tag at `a4b76c7`, and `v0.1.0` tag at `4b00de5` remain immutable); not yet published to npm (npm publish remains manual pending explicit maintainer sign-off).
 
 ### Fixed
 
@@ -22,7 +22,7 @@ Compatibility patch for `dsh` `0.2.2-rc.5`/`0.2.2` alongside the tested `0.3.0-r
 
 - **Compatibility check (`0.2.2-rc.5`):** an isolated `/tmp` copy installed `@deepseek-ai/dsh-{agent,commands,credentials,llm,tools}@0.2.2-rc.5`, `@deepseek-ai/cordis@4.1.0`, and `@deepseek-ai/schemastery@3.19.0`; `npm run typecheck` passed cleanly (`tsc --noEmit` and `tsconfig.scripts.json`) and the API/behavior suite passed **529 tests across 24 files** with no source or API changes required (`npm test` in that copy had only the 4 expected stale version/range pin failures in `tests/docs-parity.test.ts`/`tests/scaffold.test.ts`; 570 passed otherwise).
 - **pnpm peer-clean installs:** a packed `dsh-omnara-0.2.2.tgz` consumer on the `0.2.2-rc.5` line (`cordis@4.1.0`, `schemastery@3.19.0`, `dsh-*@0.2.2-rc.5`) and a consumer on the `0.3.0-rc.4` line (`cordis@4.2.1`, `schemastery@3.20.1`, `dsh-*@0.3.0-rc.4`) both installed cleanly with `pnpm` and zero peer warnings/errors in `pnpm peers check`; the `pnpm` install with `npm` and `tsc` absent from `PATH` succeeded with no prepare/build scripts and `import('dsh-omnara')` exported `Config`, `apply`, `inject`, and `name`.
-- Full suite: **575 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main + scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.2.2.tgz`); `dist/**` stays 120 tracked LF files and `src/` is unchanged. First-turn model-facing token totals unchanged at **20,929 serialized chars → 5,239 estimated tokens** (19 tools); `v0.2.1`, `v0.2.0`, and `v0.1.0` release notes below are unchanged.
+- Full suite: **577 tests across 26 files** (including occurrence-aware immutable-tag/dual-range docs pins and executable VERSIONING accept/reject checks); `rm -rf dist && npm run verify` green (typecheck main + scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.2.2.tgz`); `dist/**` stays 120 tracked LF files and `src/` is unchanged. First-turn model-facing token totals unchanged at **20,929 serialized chars → 5,239 estimated tokens** (19 tools); `v0.2.1`, `v0.2.0`, and `v0.1.0` release notes below are unchanged.
 
 ## [0.2.1] - 2026-12-25
 

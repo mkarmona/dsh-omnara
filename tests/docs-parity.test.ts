@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import semver from 'semver';
 import { parse as parseYaml } from 'yaml';
 
 const repoRoot = join(import.meta.dirname, '..');
@@ -58,6 +59,93 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
   omnara_watch_agent: 'status: allow / start/stop: ask',
 };
 
+
+const CURRENT_DSH_RANGE = '^0.2.2-rc.5 || ^0.3.0-rc.4';
+const IMMUTABLE_TAG_SHAS = {
+  'v0.2.1': 'f3f63a4',
+  'v0.2.0': 'a4b76c7',
+  'v0.1.0': '4b00de5',
+} as const;
+const KNOWN_DOC_SHAS = new Set<string>([...Object.values(IMMUTABLE_TAG_SHAS), 'dcc2a6e', 'ed8cab3']);
+
+function logicalLines(text: string): string[] {
+  const lines: string[] = [];
+  for (const raw of text.split(/\r?\n/u)) {
+    if (raw.trim() === '') {
+      lines.push('');
+      continue;
+    }
+    if (/^\s/u.test(raw) && lines.length > 0 && lines[lines.length - 1] !== '') {
+      lines[lines.length - 1] = `${lines[lines.length - 1]} ${raw.trim()}`;
+    } else {
+      lines.push(raw);
+    }
+  }
+  return lines;
+}
+
+function assertImmutableTagPins(label: string, text: string): void {
+  let pinLines = 0;
+  for (const line of logicalLines(text)) {
+    const isTagPinLine =
+      /\bimmutable\b/i.test(line) ||
+      (/\bannotated\b/i.test(line) && !/annotated git tag named `v<version>`/i.test(line));
+    if (!isTagPinLine) continue;
+    for (const [tag, sha] of Object.entries(IMMUTABLE_TAG_SHAS)) {
+      if (!line.includes(tag)) continue;
+      expect(line, `${label} immutable line pinning ${tag} must include ${sha}`).toContain(sha);
+    }
+    for (const match of line.matchAll(/`([0-9a-f]{7})`/gu)) {
+      expect(
+        [...KNOWN_DOC_SHAS],
+        `${label} immutable line contains unexpected SHA ${match[1]}`,
+      ).toContain(match[1]);
+    }
+    pinLines += 1;
+  }
+  expect(pinLines, `${label} must contain immutable tag pin lines`).toBeGreaterThan(0);
+}
+
+function assertDualRangePolicy(
+  label: string,
+  text: string,
+  expectedDualCount?: number,
+  options: { allowHistoricalSingleRanges?: boolean } = {},
+): void {
+  let dualCount = 0;
+  for (const line of logicalLines(text)) {
+    for (const match of line.matchAll(/`([^`\n]*)`/gu)) {
+      const token = match[1] ?? '';
+      if (!token.includes('^') || !token.includes('||')) continue;
+      const range =
+        /(\^[^\s"`]+(?:\s+\|\|\s+\^[^\s"`]+)+)/u.exec(token)?.[1] ?? token;
+      expect(range, `${label} dual-range token must equal ${CURRENT_DSH_RANGE}`).toBe(
+        CURRENT_DSH_RANGE,
+      );
+      if (range === CURRENT_DSH_RANGE) dualCount += 1;
+    }
+    if (!options.allowHistoricalSingleRanges) {
+      for (const match of line.matchAll(/`(\^[^`\n]*)`/gu)) {
+        const token = match[1] ?? '';
+        if (token === CURRENT_DSH_RANGE) continue;
+        if (token === '^4.1.0' || token === '^3.19.0') continue;
+        if (token === '^0.3.0' && /plain `\^0\.3\.0` range would exclude/.test(line)) continue;
+        throw new Error(`${label} contains unexpected/stale caret range token: ${token}`);
+      }
+      if (line.includes('engines.dsh') && line.includes('^0.3.0-rc.4') && !line.includes('||')) {
+        throw new Error(`${label} contains stale single-range engines.dsh claim: ${line}`);
+      }
+      if (line.includes('engines.dsh') && line.includes('^0.2.2-rc.5') && !line.includes('||')) {
+        throw new Error(`${label} contains stale single-range engines.dsh claim: ${line}`);
+      }
+    }
+  }
+  expect(dualCount, `${label} current dual-range occurrences`).toBeGreaterThan(0);
+  if (expectedDualCount !== undefined) {
+    expect(dualCount, `${label} current dual-range occurrence count`).toBe(expectedDualCount);
+  }
+}
+
 function readmeRow(name: string): string {
   return (
     readme
@@ -92,10 +180,24 @@ describe('docs parity', () => {
     expect(installSection).toMatch(/no npm or build step/i);
     expect(installSection).toMatch(/hosts that have `pnpm` and `node` but no `npm`/i);
     expect(installSection).toMatch(/published to npm yet/i);
-    expect(installSection).toMatch(
-      /supports both the dsh `0\.2\.2-rc\.5` line \(`0\.2\.2-rc\.5`, `0\.2\.2`\) and the `0\.3\.0-rc\.4` line \(`0\.3\.0-rc\.4`, `0\.3\.0-rc\.5`, `0\.3\.0`\)/,
+    expect(installSection).toContain(
+      'supports the dsh `0.2.2-rc.5` line (verified with `0.2.2-rc.5` and `0.2.2`; the range also accepts later `0.2.x` releases such as `0.2.2-rc.6` and `0.2.3`) and the `0.3.0-rc.4` line (verified with `0.3.0-rc.4`, `0.3.0-rc.5`, and `0.3.0`; the range also accepts `0.3.1` and later `0.3.x` releases) through `engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`)',
     );
-    expect(installSection).toContain('`engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`)');
+    for (const version of [
+      '0.2.2-rc.5',
+      '0.2.2',
+      '0.2.2-rc.6',
+      '0.2.3',
+      '0.3.0-rc.4',
+      '0.3.0-rc.5',
+      '0.3.0',
+      '0.3.1',
+    ]) {
+      expect(
+        semver.satisfies(version, CURRENT_DSH_RANGE),
+        `README compatibility note lists accepted version ${version}`,
+      ).toBe(true);
+    }
     expect(installSection).toMatch(/development pins stay on the tested `0\.3\.0-rc\.4` line/);
     expect(installSection).toMatch(/live `dsh` `0\.2\.2-rc\.5` host activation remains UNVERIFIED/i);
     expect(installSection).not.toMatch(/first release \(\*\*v0\.1\.0\*\*\)/i);
@@ -1333,6 +1435,10 @@ describe('docs parity', () => {
     expect(v022Log).toContain('4b00de5');
     expect(v022Log).toMatch(/tag pending controller/i);
     expect(v022Log).toMatch(/npm publish[^\n]*manual[^\n]*maintainer sign-off/i);
+    expect(v022Log).toContain('Round 1 code-quality review fixes');
+    expect(v022Log).toContain('577 tests across 26 files');
+    expect(v022Log).toContain('Q1');
+    expect(v022Log).toContain('Q2');
 
     const roadmap = plan.slice(plan.indexOf('## v0.2.0 Roadmap'), plan.indexOf('## Verified Deltas'));
     expect(roadmap).toContain('**v0.2.2** is the current release');
@@ -1355,5 +1461,81 @@ describe('docs parity', () => {
     expect(versioning).toContain('^4.1.0');
     expect(versioning).toContain('^3.19.0');
     expect(versioning).toContain('f3f63a4');
+  });
+
+  it('pins immutable tags and the dual engines range occurrence-by-occurrence in current-release docs', () => {
+    assertImmutableTagPins('README.md', readme);
+    assertDualRangePolicy('README.md', readme, 5);
+
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    assertImmutableTagPins('VERSIONING.md', versioning);
+    assertDualRangePolicy('VERSIONING.md', versioning, 3);
+
+    const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
+    const currentChangelog = changelog.slice(
+      changelog.indexOf('## [Unreleased]'),
+      changelog.indexOf('## [0.2.1]'),
+    );
+    assertDualRangePolicy('CHANGELOG.md current entries', currentChangelog, 2, {
+      allowHistoricalSingleRanges: true,
+    });
+
+    const v022LogStart = plan.indexOf('### v0.2.2 Patch Release — ');
+    expect(v022LogStart).toBeGreaterThan(plan.indexOf('### v0.2.1 Patch Release — '));
+    const v022Log = plan.slice(v022LogStart);
+    assertDualRangePolicy('v0.2.2 plan log', v022Log, undefined, {
+      allowHistoricalSingleRanges: true,
+    });
+  });
+
+  it('executes the VERSIONING engines.dsh accept/reject list against package.json engines.dsh', () => {
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      engines?: Record<string, string>;
+    };
+    const engineRange = pkg.engines?.dsh;
+    expect(engineRange).toBe(CURRENT_DSH_RANGE);
+
+    const normalized = versioning.replace(/\s+/gu, ' ');
+    const match = /The current dual range `([^`]+)` accepts (.+?), and rejects (.+?)\. A plain/u.exec(
+      normalized,
+    );
+    expect(match, 'VERSIONING accept/reject sentence must exist').not.toBeNull();
+    if (match === null) return;
+    const statedRange = match[1] as string;
+    const acceptsClause = match[2] as string;
+    const rejectsClause = match[3] as string;
+    expect(statedRange).toBe(engineRange);
+
+    const versionsIn = (clause: string): string[] =>
+      [...clause.matchAll(/\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/gu)].map(
+        (m) => m[1] as string,
+      );
+    const accepts = versionsIn(acceptsClause);
+    const rejects = versionsIn(rejectsClause);
+    expect(accepts).toEqual([
+      '0.2.2-rc.5',
+      '0.2.2-rc.6',
+      '0.2.2',
+      '0.2.3',
+      '0.3.0-rc.4',
+      '0.3.0-rc.5',
+      '0.3.0',
+      '0.3.1',
+    ]);
+    expect(rejects).toEqual([
+      '0.2.0',
+      '0.2.1',
+      '0.2.2-rc.4',
+      '0.3.0-rc.3',
+      '0.4.0-alpha.1',
+      '0.4.0',
+    ]);
+    for (const version of accepts) {
+      expect(semver.satisfies(version, engineRange as string), `accepts ${version}`).toBe(true);
+    }
+    for (const version of rejects) {
+      expect(semver.satisfies(version, engineRange as string), `rejects ${version}`).toBe(false);
+    }
   });
 });
