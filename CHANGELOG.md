@@ -8,7 +8,21 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.2.0` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.2.1` is the current release.
+
+## [0.2.1] - 2026-12-25
+
+Patch release fixing git-hosted installs on hosts that have `pnpm` and `node` but no `npm`. Tagged `v0.2.1` on `main` (the `v0.2.0` tag at `a4b76c7` and the `v0.1.0` tag at `4b00de5` remain immutable); not yet published to npm (npm publish remains manual pending explicit maintainer sign-off).
+
+### Fixed
+
+- **Git-hosted installs without `npm`:** commit the built `dist/**` output to git (remove `dist/` from `.gitignore`) and remove the `"prepack": "npm run build"` script from `package.json`. Previously a git-hosted install such as `dsh plugin --profile web add github:mkarmona/dsh-omnara` via pnpm had no built JS and pnpm's git-hosted prepare hook ran `npm install`, failing with `npm: command not found` (`ERR_PNPM_PREPARE_PACKAGE`) on hosts without `npm` (or hitting pnpm's `allowBuilds` gate even when `npm` exists). Git, local-path, and packed-tarball installs now ship runnable `dist/` and run no npm, tsc, or build step; `package.json` has no `prepack`, `prepare`, `postinstall`, or `preinstall` script.
+- **Dist freshness guard:** add `tests/dist-freshness.test.ts`, which compiles `src/` fresh with `tsc -p tsconfig.build.json --outDir .dist-check` (temporary, gitignored), compares file list and bytes against working-tree `dist/`, asserts `dist/` is not git-ignored and every fresh-build file is tracked (`git ls-files dist`), and when `.git` exists verifies working-tree `dist/` equals `HEAD:dist` with no untracked files so stale committed `dist/` fails `npm run verify`. Git-only checks skip gracefully in an extracted tarball, where working-tree freshness is still required.
+- **Package metadata polish:** add top-level `"icon": "icon.svg"` alongside the `./icon` export, add `repository`, `homepage`, `bugs`, and `keywords`, mark `@deepseek-ai/dsh-commands` as an optional peer (`peerDependenciesMeta`), and widen host `@deepseek-ai/dsh-*` peer ranges to `^0.3.0-rc.4` (dev pins stay exact `0.3.0-rc.4`; `engines.dsh` stays `^0.3.0-rc.4`; no dependency drift).
+
+### Verification
+
+- Full suite: **570 tests across 26 files** (including 2 new `tests/dist-freshness.test.ts` tests and updated docs-parity/scaffold pins); `npm run verify` green (typecheck main + `scripts/live-smoke.mjs`, build, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.2.1.tgz`). Git-hosted, local-git, and packed-tarball installs were exercised with **pnpm 12.30.1 on Node 24.24.0 with `npm` absent from `PATH`**; install succeeded with zero npm/tsc/prepare/build script execution. First-turn model-facing token totals unchanged at **20,929 serialized chars → 5,239 estimated tokens**; `v0.2.0` release notes below are unchanged.
 
 ## [0.2.0] - 2026-12-25
 
