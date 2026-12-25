@@ -177,12 +177,15 @@ describe('batch 0 bundle manifest', () => {
       'docs',
       'icon.svg',
       'README.md',
+      'CHANGELOG.md',
       'LICENSE',
     ];
     for (const entry of requiredFiles) {
       expect(pkg.files, `files includes ${entry}`).toContain(entry);
     }
     expect(pkg.files, 'files excludes internal docs/superpowers').toContain('!docs/superpowers');
+    expect(pkg.files, 'files excludes repo-only staged CI templates').toContain('!docs/ci');
+    expect(pkg.files, 'VERSIONING.md is repo-only policy').not.toContain('VERSIONING.md');
     expect(pkg.license).toBe('MIT');
     expect(existsSync(join(repoRoot, 'LICENSE'))).toBe(true);
   });
@@ -205,6 +208,7 @@ describe('batch 0 bundle manifest', () => {
       'locale/en.json',
       'docs/DETAIL.md',
       'docs/preview.svg',
+      'CHANGELOG.md',
       'icon.svg',
       'README.md',
       'LICENSE',
@@ -223,6 +227,12 @@ describe('batch 0 bundle manifest', () => {
       expect(packedPath, `tests must not be packed: ${packedPath}`).not.toMatch(/^(tests?|coverage)\//);
       expect(packedPath, `internal docs must not be packed: ${packedPath}`).not.toMatch(
         /^docs\/superpowers\//,
+      );
+      expect(packedPath, `staged CI templates must not be packed: ${packedPath}`).not.toMatch(
+        /^docs\/ci\//,
+      );
+      expect(packedPath, `repo-only policy docs must not be packed: ${packedPath}`).not.toBe(
+        'VERSIONING.md',
       );
       expect(packedPath, `secrets must not be packed: ${packedPath}`).not.toMatch(
         /\.env|\.pem$|\.key$|\.tgz$/,

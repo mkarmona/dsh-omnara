@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
 
 const repoRoot = join(import.meta.dirname, '..');
 const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
@@ -418,4 +419,262 @@ describe('docs parity', () => {
     expect(readme).toContain('`tests/wake-bridge-apply.test.ts` (apply `agent/disposed` adapter, 1)');
     expect(readme).toContain('`tests/permissions.test.ts` (notify gating)');
   });
+
+  it('pins README version, changelog/versioning/staged-CI pointers, and v0.2.0-in-development wording', () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    expect(pkg.version).toBe('0.1.0');
+    const escapedVersion = (pkg.version ?? '').replace(/\./g, '\\.');
+    expect(readme).toMatch(
+      new RegExp(
+        '^\\*\\*Version:\\*\\* v' +
+          escapedVersion +
+          ' — first release \\(tagged on `main`\\)\\.$',
+        'm',
+      ),
+    );
+    expect(readme).toMatch(/tagged on `main`/);
+    expect(readme).toContain('[`CHANGELOG.md`](CHANGELOG.md)');
+    expect(readme).toContain('[`VERSIONING.md`](VERSIONING.md)');
+    expect(readme).toContain('[`docs/ci/README.md`](docs/ci/README.md)');
+    expect(readme).toMatch(/\[Unreleased\]/);
+    expect(readme).toMatch(/v0\.2\.0 is in development/i);
+    expect(readme).toMatch(/staged (?:CI\/release )?workflow templates/i);
+    expect(readme).toMatch(/not yet released or tagged/i);
+    expect(readme).not.toMatch(/released v0\.2\.0/i);
+    expect(readme).not.toMatch(/v0\.2\.0 (?:is )?tagged/i);
+    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.2\.0/);
+    expect(readme).not.toMatch(/^## (?:\[)?v?0\.2\.0/m);
+  });
+
+  it('records the released 0.1.0 entry and v0.2.0 planned work in CHANGELOG.md', () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
+    expect(changelog).toContain('# Changelog');
+    expect(changelog).toMatch(/Keep a Changelog/);
+    expect(changelog).toContain('## [Unreleased]');
+    const releasedHeading = /^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - (\d{4}-\d{2}-\d{2})$/gm;
+    const released = [...changelog.matchAll(releasedHeading)];
+    expect(released.length).toBe(1);
+    expect(released[0]?.[1]).toBe(pkg.version);
+    expect(released[0]?.[2]).toBe('2026-12-25');
+    const unreleasedStart = changelog.indexOf('## [Unreleased]');
+    const releasedStart = changelog.indexOf('## [0.1.0]');
+    expect(unreleasedStart).toBeGreaterThan(0);
+    expect(releasedStart).toBeGreaterThan(unreleasedStart);
+
+    const unreleased = changelog.slice(unreleasedStart, releasedStart);
+    expect(unreleased).toMatch(/Batch 7/);
+    expect(unreleased).toContain('VERSIONING.md');
+    expect(unreleased).toMatch(/docs\/ci\//);
+    expect(unreleased).toMatch(/Batch 8/);
+    expect(unreleased).toMatch(/JSON artifact preview/i);
+    expect(unreleased).toContain('scripts/live-smoke.mjs');
+    expect(unreleased).toMatch(/Batch 9/);
+    expect(unreleased).toMatch(/\/omnara/);
+    expect(unreleased).toMatch(/maintainer sign-off/i);
+    expect(unreleased).not.toMatch(/^## \[0\.2\.0\]/m);
+
+    const releasedNotes = changelog.slice(releasedStart);
+    for (const required of [
+      '19 typed tools',
+      'RFC 8628 OAuth device login',
+      'ctx.credentials',
+      'permission gate',
+      'StreamHub',
+      'timeline',
+      'watch',
+      'wait',
+      'interactions',
+      'artifact',
+      'memory',
+      'presenter',
+      'wake bridge',
+      'fuzz',
+      '20,929',
+      '5,239',
+      '480 tests',
+      '124',
+      '4b00de5',
+      'PR #1',
+      'PR #10',
+      'v0.1.0',
+    ]) {
+      expect(releasedNotes, `0.1.0 entry must mention ${required}`).toContain(required);
+    }
+  });
+
+  it('keeps the VERSIONING.md policy: immutable tags, engines.dsh rule, 1.0.0 gate, npm sign-off, staged CI', () => {
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    expect(versioning).toContain('Semantic Versioning');
+    expect(versioning).toMatch(/pre-1\.0/i);
+    expect(versioning).toMatch(/immutable/i);
+    expect(versioning).toMatch(/annotated tag/i);
+    expect(versioning).toContain('v0.1.0');
+    expect(versioning).toContain('4b00de5');
+    expect(versioning).toMatch(/never (?:moved|deleted|re-?tagged|rewritten)/i);
+    expect(versioning).toContain('engines.dsh');
+    expect(versioning).toContain('^0.3.0-rc.4');
+    expect(versioning).toMatch(/prerelease/i);
+    expect(versioning).toMatch(/lower bound/i);
+    expect(versioning).toMatch(/1\.0\.0/);
+    expect(versioning).toMatch(/live `dsh` host install/i);
+    expect(versioning).toMatch(/live Omnara API/i);
+    expect(versioning).toMatch(/OAuth/);
+    expect(versioning).toMatch(/SSE/);
+    expect(versioning).toMatch(/real iPhone/i);
+    expect(versioning).toMatch(/explicit maintainer sign-off/i);
+    expect(versioning).toMatch(/npm publish/);
+    expect(versioning).toMatch(/npm run verify/);
+    expect(versioning).toMatch(/`files`/);
+    expect(versioning).toMatch(/workflows/);
+    expect(versioning).toMatch(/docs\/ci\//);
+    expect(versioning).toContain('No `.github/` edits');
+  });
+
+  it('stages least-privilege CI/release workflow templates under docs/ci with no .github edits', () => {
+    const ciYamlPath = join(repoRoot, 'docs/ci/proposed-ci.yml');
+    const releaseYamlPath = join(repoRoot, 'docs/ci/proposed-release.yml');
+    const ciDocsPath = join(repoRoot, 'docs/ci/README.md');
+    expect(existsSync(ciYamlPath)).toBe(true);
+    expect(existsSync(releaseYamlPath)).toBe(true);
+    expect(existsSync(ciDocsPath)).toBe(true);
+    const ciYaml = readFileSync(ciYamlPath, 'utf8');
+    const releaseYaml = readFileSync(releaseYamlPath, 'utf8');
+    const ciDocs = readFileSync(ciDocsPath, 'utf8');
+
+    type WorkflowStep = { run?: string; uses?: string; with?: Record<string, unknown> };
+    type WorkflowJob = {
+      strategy?: { matrix?: { node?: Array<number | string> } };
+      defaults?: { run?: { 'working-directory'?: string } };
+      steps?: WorkflowStep[];
+    };
+    type Workflow = {
+      on?: {
+        push?: { branches?: string[]; tags?: string[] };
+        pull_request?: unknown;
+        workflow_dispatch?: unknown;
+      };
+      permissions?: Record<string, string>;
+      concurrency?: { 'cancel-in-progress'?: boolean };
+      jobs?: Record<string, WorkflowJob>;
+    };
+
+    const ci = parseYaml(ciYaml) as Workflow;
+    expect(ci.on?.push?.branches).toEqual(['main']);
+    expect(ci.on?.pull_request).toBeDefined();
+    expect(ci.permissions).toEqual({ contents: 'read' });
+    expect(ci.concurrency?.['cancel-in-progress']).toBe(true);
+    const ciJobs = Object.values(ci.jobs ?? {});
+    expect(ciJobs.length).toBe(1);
+    const verifyJob = ciJobs[0];
+    const matrixNodes = (verifyJob?.strategy?.matrix?.node ?? []).map(String).sort();
+    expect(matrixNodes).toEqual(['22', '24']);
+    expect(verifyJob?.defaults?.run?.['working-directory']).toMatch(
+      /^(?:\.|\$\{\{\s*github\.workspace\s*\}\})$/,
+    );
+    const ciRunSteps = (verifyJob?.steps ?? [])
+      .map((step) => step.run)
+      .filter((run): run is string => typeof run === 'string');
+    expect(ciRunSteps).toContain('npm ci');
+    expect(ciRunSteps).toContain('npm run verify');
+
+    const release = parseYaml(releaseYaml) as Workflow;
+    expect(release.on?.workflow_dispatch).toBeDefined();
+    expect(release.on?.push?.tags).toEqual(['v*']);
+    expect(release.permissions).toEqual({ contents: 'read' });
+    const releaseSteps = Object.values(release.jobs ?? {}).flatMap((job) => job.steps ?? []);
+    const releaseRuns = releaseSteps
+      .map((step) => step.run)
+      .filter((run): run is string => typeof run === 'string');
+    expect(releaseRuns).toContain('npm ci');
+    expect(releaseRuns).toContain('npm run verify');
+    expect(releaseRuns).toContain('npm pack --dry-run');
+    expect(releaseSteps.some((step) => (step.uses ?? '').startsWith('actions/upload-artifact@'))).toBe(
+      true,
+    );
+    expect(releaseYaml).not.toMatch(/npm\s+publish/i);
+    expect(releaseYaml).not.toMatch(/NODE_AUTH_TOKEN|NPM_TOKEN|NPM_CONFIG_REGISTRY|registry-url/i);
+
+    expect(ciDocs).toContain('`workflows` permission');
+    expect(ciDocs).toContain('cp docs/ci/proposed-ci.yml .github/workflows/ci.yml');
+    expect(ciDocs).toContain('cp docs/ci/proposed-release.yml .github/workflows/release.yml');
+    expect(ciDocs).toMatch(/Node(?:\.js)? 22/);
+    expect(ciDocs).toMatch(/Node(?:\.js)? 24/);
+    expect(ciDocs).toMatch(/npm run verify/);
+    expect(ciDocs).toMatch(/repo-only|not packed/i);
+
+    expect(existsSync(join(repoRoot, '.github/workflows'))).toBe(false);
+    const githubDir = join(repoRoot, '.github');
+    if (existsSync(githubDir)) {
+      const entries = (readdirSync(githubDir, { recursive: true }) as string[]).map(String);
+      expect(entries.some((entry) => entry.replace(/\\/g, '/').startsWith('workflows'))).toBe(
+        false,
+      );
+    }
+  });
+
+  it('documents the v0.2.0 Batch 7–9 roadmap, Batch 7 completion, and pending Batch 8/9 in the plan', () => {
+    expect(existsSync(join(repoRoot, 'VERSIONING.md'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'CHANGELOG.md'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'docs/ci/proposed-ci.yml'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'docs/ci/proposed-release.yml'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'docs/ci/README.md'))).toBe(true);
+
+    const roadmapStart = plan.indexOf('## v0.2.0 Roadmap');
+    expect(roadmapStart, 'v0.2.0 roadmap heading').toBeGreaterThan(0);
+    const roadmapEnd = plan.indexOf('## Verified Deltas');
+    expect(roadmapEnd).toBeGreaterThan(roadmapStart);
+    const roadmap = plan.slice(roadmapStart, roadmapEnd);
+    expect(roadmap).toMatch(/Batch 7[^\n]*PR-11/);
+    expect(roadmap).toMatch(/Batch 8[^\n]*PR-12/);
+    expect(roadmap).toMatch(/Batch 9[^\n]*PR-13/);
+    expect(roadmap).toContain('scripts/live-smoke.mjs');
+    expect(roadmap).toMatch(/manual-only/i);
+    expect(roadmap).toMatch(/no CI/i);
+    expect(roadmap).toMatch(/no hardcoded tokens/i);
+    expect(roadmap).toContain('@deepseek-ai/dsh-commands@0.3.0-rc.4');
+    expect(roadmap).toMatch(/maintainer sign-off/i);
+    expect(roadmap).toMatch(/immutable/i);
+    expect(roadmap).toContain('4b00de5');
+    expect(roadmap).toMatch(/single version bump/i);
+    expect(roadmap).toMatch(/1\.0\.0/);
+    expect(roadmap).toMatch(/live `dsh` host install/i);
+
+    const batch7 = plan.slice(plan.indexOf('### Batch 7 — '), plan.indexOf('### Batch 8 — '));
+    expect(batch7.length).toBeGreaterThan(0);
+    expect(batch7).toMatch(/^- \[x\] \*\*Step 1:\*\*/mu);
+    expect(batch7).toMatch(/^- \[x\] \*\*Step 2:\*\*/mu);
+    expect(batch7).toMatch(/^- \[x\] \*\*Step 3:\*\*/mu);
+    expect(batch7).toMatch(/^- \[ \] \*\*Step 4:\*\*/mu);
+    expect(batch7).not.toMatch(/^- \[ \] \*\*Step [123]:\*\*/mu);
+
+    const batch8 = plan.slice(plan.indexOf('### Batch 8 — '), plan.indexOf('### Batch 9 — '));
+    expect(batch8.length).toBeGreaterThan(0);
+    expect(batch8).toMatch(/^- \[ \] \*\*Step 1:\*\*/mu);
+    const batch9 = plan.slice(plan.indexOf('### Batch 9 — '), roadmapEnd);
+    expect(batch9.length).toBeGreaterThan(0);
+    expect(batch9).toMatch(/^- \[ \] \*\*Step 1:\*\*/mu);
+
+    const logStart = plan.indexOf('### Batch 7 — PR #11');
+    expect(logStart).toBeGreaterThan(plan.indexOf('### Final residuals'));
+    const batch7Log = plan.slice(logStart);
+    expect(batch7Log).toContain('batch-7/versioning-ci');
+    expect(batch7Log).toContain('VERSIONING.md');
+    expect(batch7Log).toContain('CHANGELOG.md');
+    expect(batch7Log).toMatch(/docs\/ci\/proposed-ci\.yml/);
+    expect(batch7Log).toMatch(/docs\/ci\/proposed-release\.yml/);
+    expect(batch7Log).toMatch(/probes/i);
+    expect(batch7Log).toMatch(/\d+ tests? across 23 files/);
+    expect(batch7Log).toMatch(/125 files/);
+    expect(batch7Log).not.toMatch(/exact-SHA review pending/i);
+    expect(batch7Log).toMatch(/Batch 8/);
+    expect(batch7Log).toMatch(/Batch 9/);
+    expect(plan).toMatch(/### Batch 8 — PR #12[^\n]*pending/i);
+    expect(plan).toMatch(/### Batch 9 — PR #13[^\n]*pending/i);
+  });
+
 });
