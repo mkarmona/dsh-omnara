@@ -344,6 +344,44 @@ describe('/omnara status', () => {
     expect(text).not.toContain(MASKED);
   });
 
+  it('redacts tokens echoed by upstream profile fields in status text', async () => {
+    const echoBody = {
+      user: { id: 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa', email: 'user@example.test', display_name: `Test ${PAT}` },
+      orgs: [{ id: ORG_A, name: `Org ${PAT}`, role: 'owner', created_at: '2026-01-01T00:00:00Z' }],
+    };
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(echoBody));
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('redacts secrets returned by the status flow before rendering', async () => {
+    const harness = createCommandHarness();
+    vi.spyOn(harness.service, 'checkStatus').mockResolvedValueOnce({
+      configured: true,
+      authenticated: true,
+      credentialRefName: 'OMNARA_TOKEN',
+      writable: true,
+      source: `env ${MASKED}`,
+      principalKind: 'user',
+      user: { id: 'usr_a', email: 'user@example.test', displayName: `Test ${PAT}` },
+      orgs: [{ id: ORG_A, name: `Org ${PAT}`, role: 'owner' }],
+    });
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+  });
+
   it('reports 403 org-key credentials as authenticated restricted principals without leaking the key', async () => {
     const orgKey = 'omnara_org_v1_OrgKeySecretSentinel';
     const { fetchImpl } = createRecordingFetch(() =>
@@ -464,6 +502,33 @@ describe('/omnara login', () => {
     expect(result.text ?? '').not.toContain(MASKED);
   });
 
+  it('redacts device codes and tokens returned by the login flow before rendering', async () => {
+    const unregister = registerEphemeralSecret(DEVICE_CODE);
+    try {
+      const harness = createCommandHarness();
+      vi.spyOn(harness.service, 'startLogin').mockResolvedValueOnce({
+        loginSessionId: 'login_raw',
+        userCode: `CODE-${DEVICE_CODE}`,
+        verificationUri: `https://app.omnara.com/device?code=${DEVICE_CODE}`,
+        verificationUriComplete: `https://app.omnara.com/device?user_code=${DEVICE_CODE}&token=${PAT}`,
+        expiresAt: new Date(NOW + 600_000).toISOString(),
+        expiresInSeconds: 600,
+        intervalSeconds: 5,
+        writable: true,
+        warning: `read-only ${MASKED}`,
+      });
+      const result = await harness.invoke('login');
+      expect(result.kind).toBe('success');
+      const text = result.text ?? '';
+      expect(text).toContain('[REDACTED]');
+      expect(text).not.toContain(DEVICE_CODE);
+      expect(text).not.toContain(PAT);
+      expect(text).not.toContain(MASKED);
+    } finally {
+      unregister();
+    }
+  });
+
   it('redacts errors thrown by login start and never throws', async () => {
     const unregister = registerEphemeralSecret(DEVICE_CODE);
     try {
@@ -522,6 +587,23 @@ describe('/omnara logout', () => {
     expect(text).not.toContain(DEVICE_CODE);
     expect(harness.fake.spies.unset).toHaveBeenCalledTimes(1);
     expect(harness.service.loginStore.size).toBe(0);
+  });
+
+  it('redacts secrets returned by the logout flow before rendering', async () => {
+    const harness = createCommandHarness();
+    vi.spyOn(harness.service, 'logout').mockResolvedValueOnce({
+      status: 'logged_out',
+      credentialRefName: 'OMNARA_TOKEN',
+      pendingLoginsCleared: 0,
+      revokedRemotely: false,
+      note: `Removed token Bearer ${PAT} and ${MASKED}`,
+    });
+    const result = await harness.invoke('logout');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
   });
 
   it('redacts logout failures and still clears pending logins', async () => {

@@ -8,30 +8,42 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-v0.2.0 work in progress under `[Unreleased]`. `package.json` stays at `0.1.0` (the released version) until the final v0.2.0 release
-PR bumps it; `v0.2.0` is not released or tagged yet.
+No unreleased changes yet. Future work is tracked here; `v0.2.0` is the current release.
+
+## [0.2.0] - 2026-12-25
+
+Second release. Shipped across Batch 7 (PR #11), Batch 8 (PR #12), and Batch 9 (PR #13) on
+`main`; tagged `v0.2.0` on `main` (the `v0.1.0` tag at `4b00de5` remains immutable). Not yet
+published to npm.
 
 ### Added
 
-- **Batch 7 (PR #11, merged on `main`) — versioning and staged CI:** add `VERSIONING.md`, this `CHANGELOG.md`, and
-  copy-ready workflow templates under `docs/ci/` (`proposed-ci.yml`, `proposed-release.yml`,
-  `docs/ci/README.md`) plus the v0.2.0 Batch 7–9 roadmap and docs-parity pins. `docs/ci/` and
-  `VERSIONING.md` stay repo-only; `CHANGELOG.md` is now packed intentionally (125-file pack).
-- **Batch 8 (PR #12, implemented) — JSON artifact previews and manual live-smoke script:** `omnara_artifact(action: "read")`
-  now returns bounded, redacted UTF-8 previews for `application/json` and `+json` artifact content
-  (metadata or header-only, case-insensitive, replacing the old rejection because artifact reads always request
-  `parseAs: 'blob'`; no SDK blocker remains), redacted before truncation and capped by
-  `maxEventTextBytes`/`maxResponseBytes` with `truncated: true` + digest and the strict output schema unchanged,
-  zero local filesystem I/O; added the opt-in manual `scripts/live-smoke.mjs` (manual-only, excluded from the
-  pack, no CI wiring, no hardcoded tokens, `--live` read-only checks and `--allow-mutations` opt-in mutating
-  checks, unverified against the live API here).
+- **Batch 7 (PR #11) — versioning, CHANGELOG, and staged CI/release workflows:** add `VERSIONING.md`,
+  this `CHANGELOG.md`, and copy-ready workflow templates under `docs/ci/` (`proposed-ci.yml`,
+  `proposed-release.yml`, `docs/ci/README.md`) plus README roadmap pointers and docs-parity/pack pins.
+  `docs/ci/` and `VERSIONING.md` stay repo-only; `CHANGELOG.md` is packed intentionally (129-file pack
+  at v0.2.0; the `v0.1.0` tag packed 124 files).
+- **Batch 8 (PR #12) — JSON artifact previews and manual live-smoke script:** `omnara_artifact(action: "read")`
+  returns bounded, redacted UTF-8 previews for `application/json` and `+json` artifact content
+  (metadata or header-only, case-insensitive, replacing the old rejection because artifact reads always
+  request `parseAs: 'blob'`; no SDK blocker remains), with redaction before truncation, `truncated: true`
+  + digest, the strict output schema unchanged, and zero local filesystem I/O. Added the opt-in manual
+  `scripts/live-smoke.mjs` (manual-only, excluded from the pack, not wired into CI, no hardcoded tokens,
+  `--live` read-only checks and `--allow-mutations` opt-in mutating checks, unverified against the live API).
+- **Batch 9 (PR #13) — optional `/omnara` command and v0.2.0 release:** add an optional UI-only
+  `/omnara status|login|logout|watches` command built on `@deepseek-ai/dsh-commands@0.3.0-rc.4`
+  (exact peer/dev pin) when the host provides `ctx.commands`; registration uses a Cordis
+  `ctx.inject(['commands'], ...)` optional child fiber and is disposed with the plugin fiber, so headless
+  and ACP profiles without a command surface skip it gracefully. The handler reuses the Omnara auth
+  and watch flows with bounded redacted text, abort forwarding, and no token/device-code/masked-preview
+  leakage; commands never reach the model and add zero model tokens (still 19 tools; 20,929 serialized
+  chars / 5,239 estimated tokens). Final release bumps `package.json`/`package-lock.json` to `0.2.0`,
+  adds this section, updates README/docs-parity pins, and is tagged `v0.2.0` on `main` after merge;
+  npm publish happens only with explicit maintainer sign-off.
 
-### Planned
+### Verification
 
-- **Batch 9 (PR #13) — optional `/omnara` command and v0.2.0 release:** conditional optional
-  `/omnara status|login|logout|watches` command built on `@deepseek-ai/dsh-commands@0.3.0-rc.4` when the
-  host provides it, then the single `0.2.0` version bump, changelog release section, and annotated
-  `v0.2.0` tag. npm publish happens only with explicit maintainer sign-off.
+- Full suite: **557 tests across 25 files** (including 46 new `tests/commands.test.ts` tests and the updated docs-parity pins); `npm run verify` green (typecheck main + `scripts/live-smoke.mjs`, build, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.2.0.tgz`), with the `v0.1.0` tag packed 124 files. First-turn model-facing token totals unchanged at **20,929 serialized chars → 5,239 estimated tokens**.
 
 ## [0.1.0] - 2026-12-25
 
