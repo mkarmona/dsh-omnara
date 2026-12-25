@@ -146,7 +146,7 @@ export function renderSingleEvent(event) {
         lines.push('Reasoning (internal scratchpad):', redactSecrets(event.reasoning));
     }
     if (event.truncated) {
-        lines.push('[truncated] Event text truncated to the per-event byte limit.');
+        lines.push('[truncated] Event content truncated to fit the per-event or response byte limit.');
     }
     return lines.join('\n');
 }
@@ -177,7 +177,7 @@ export function renderTimeline(value, maxChars) {
             lines.push('Output truncated; request a smaller limit or use beforeTurnSequence.');
         }
         if (turns.some((turn) => turn.latestEvent?.truncated === true || turn.latestSemanticEvent?.truncated === true)) {
-            lines.push('Event text truncated to the per-event byte limit.');
+            lines.push('Event content truncated to fit the per-event or response byte limit.');
         }
         if (value.nextBeforeTurnSequence !== undefined && value.nextBeforeTurnSequence !== null) {
             lines.push(`More turns: call omnara_read_timeline with view "turns" and beforeTurnSequence ${value.nextBeforeTurnSequence} (nextBeforeTurnSequence).`);
@@ -185,9 +185,10 @@ export function renderTimeline(value, maxChars) {
         return renderTextBlock(lines.join('\n'), maxChars);
     }
     lines.push(`Timeline for agent ${value.agentId} in project ${value.projectId} [${value.view}] (${value.events.length} event(s)):`);
+    const noFit = value.events.length === 0 && (value.truncated || value.hasMore);
     if (value.events.length === 0) {
-        lines.push(value.truncated || value.hasMore
-            ? 'No events fit within maxResponseBytes; raise maxResponseBytes or retry with the cursor.'
+        lines.push(noFit
+            ? 'No events fit within maxResponseBytes; raise maxResponseBytes to read them.'
             : 'No saved events found.');
     }
     const singleFull = value.view === 'event' || value.events.length === 1;
@@ -206,13 +207,15 @@ export function renderTimeline(value, maxChars) {
             : 'Output truncated; narrow the read with limit or a sequence cursor.');
     }
     if (value.events.some((event) => event.truncated)) {
-        lines.push('Event text truncated to the per-event byte limit.');
+        lines.push('Event content truncated to fit the per-event or response byte limit.');
     }
-    if (value.nextAfterSequence !== undefined && value.hasMore) {
-        lines.push(`More results: call omnara_read_timeline with afterSequence ${value.nextAfterSequence} (nextAfterSequence).`);
-    }
-    if (value.nextBeforeSequence !== undefined && value.nextBeforeSequence !== null) {
-        lines.push(`Older events: call omnara_read_timeline with beforeSequence ${value.nextBeforeSequence} (nextBeforeSequence).`);
+    if (!noFit) {
+        if (value.nextAfterSequence !== undefined && value.hasMore) {
+            lines.push(`More results: call omnara_read_timeline with afterSequence ${value.nextAfterSequence} (nextAfterSequence).`);
+        }
+        if (value.nextBeforeSequence !== undefined && value.nextBeforeSequence !== null) {
+            lines.push(`Older events: call omnara_read_timeline with beforeSequence ${value.nextBeforeSequence} (nextBeforeSequence).`);
+        }
     }
     return singleFull
         ? renderFullTextBlock(lines.join('\n'))
@@ -359,10 +362,12 @@ export function capTimelineResult(result, maxBytes, context) {
         shrinkBeforeDrop,
     });
     const firstKept = kept[0]?.sequence;
-    const nextBeforeSequence = firstKept ??
-        (result.events.length > 0
-            ? Math.max(0, (result.events[0]?.sequence ?? 1) - 1)
-            : (context.beforeSequence ?? null));
+    const retryBefore = context.beforeSequence !== undefined
+        ? context.beforeSequence
+        : result.events.length > 0
+            ? Math.max(0, (result.events[result.events.length - 1]?.sequence ?? 0) + 1)
+            : null;
+    const nextBeforeSequence = firstKept ?? retryBefore;
     return {
         ...result,
         events: kept,

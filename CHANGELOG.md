@@ -49,6 +49,7 @@ maintainer sign-off).
   context items, questions, options, or answers expose additive `omittedContext`/`omittedQuestions`/
   `omittedOptions`/`omittedAnswers` counts and `(N more ... omitted)` render markers.
 - **Review round 1 budget/cursor honesty fixes:** `capTimelineResult` and `trimToBudget` now fit/trim supplemental `reasoning` first (dropping it before touching answer `text`), binary-search actual canonical JSON bytes (escape-heavy `\u0001`/newline text no longer wipes the answer), mark `truncated: true` whenever answer or reasoning is cut, preserve non-stale forward/backward cursors when items are dropped, keep reasoning-heavy events/turn_events/turns instead of returning empty pages, and preserve the server `nextBeforeTurnSequence` when all turns drop; `capResolveResult` preserves/increments `omittedAnswers`/`omittedContext`/`omittedQuestions`/`omittedOptions` while trimming; interaction renders report total hidden context/question/answer counts and emit option markers for resolved/canceled rows; string previews/render caps/wake snippets slice on code-point boundaries (no lone surrogates); `view: "event"` returns an error instead of an empty page when `maxResponseBytes` cannot fit one event. Durable watch ring/delta retention is capped at `RETAINED_EVENT_CAP = 200` (`min(maxEventsPerRead, 200)`), keeping reads up to 500 page size without multiplying per-watch memory.
+- **Review round 2 backward-cursor and render honesty fixes:** when `maxResponseBytes` drops every event on a backward (`beforeSequence`/`turn_events`) page, `nextBeforeSequence` now retries the same window (`context.beforeSequence` when explicit, `lastSequence + 1` for a newest-page read with no `beforeSequence`, `null` stays `null`) instead of falling below the dropped page and skipping it; forward all-dropped `afterSequence` behavior is unchanged (`firstDropped.sequence - 1`). No-fit event renders (`events: []` with `truncated`/`hasMore`) now say `No events fit within maxResponseBytes; raise maxResponseBytes to read them.` and suppress the no-progress `More results:`/`Older events:` cursor hints (hints remain when events render). Truncation footers are neutral about which limit applied (`[truncated] Event content truncated to fit the per-event or response byte limit.` for single events; `Event content truncated to fit the per-event or response byte limit.` for lists/turns; `Output truncated by maxResponseBytes.` stays budget-specific).
 - **Watch/wait instead of bash sleep/polling:** `omnara_launch_agent` and `omnara_send_message`
   renders now print `Next: call omnara_watch_agent(action: "start", agentId: "<id>", notify:
   "followup") to wake on reply, or omnara_wait_for_update if watching — do not sleep/poll with bash.`
@@ -94,7 +95,7 @@ maintainer sign-off).
 
 ### Verification
 
-- Full suite **708 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main +
+- Full suite **712 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main +
   scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.5.0.tgz`);
   committed `dist/**` rebuilt (**120 tracked LF files**, dist-freshness green); tokens **22,759
   chars / 5,698 estimated tokens**; descriptions 272 chars/2 sentences.

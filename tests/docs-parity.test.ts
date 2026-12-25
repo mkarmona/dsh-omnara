@@ -799,6 +799,9 @@ describe('docs parity', () => {
       'peer-clean',
       'UNVERIFIED',
       'maintainer sign-off',
+      'Review round 2 backward-cursor and render honesty fixes',
+      'No events fit within maxResponseBytes; raise maxResponseBytes to read them.',
+      'Event content truncated to fit the per-event or response byte limit.',
     ]) {
       expect(v050, `0.5.0 entry must mention ${required}`).toContain(required);
     }
@@ -1999,7 +2002,12 @@ describe('docs parity', () => {
     }
     expect(v050Log).toContain('Review round 1 fixes');
     expect(v050Log).toContain('RETAINED_EVENT_CAP = 200');
-    expect(v050Log).toContain('708 across 26 files');
+    expect(v050Log).toContain('Review round 2 fixes');
+    expect(v050Log).toContain('712 across 26 files');
+    expect(v050Log).toContain('No events fit within maxResponseBytes; raise maxResponseBytes to read them.');
+    expect(v050Log).toContain(
+      'Event content truncated to fit the per-event or response byte limit.',
+    );
     expect(v050Log).not.toMatch(/__[A-Z_]+__/);
 
     // CHANGELOG changed default + new features + linkify/footer + concise descriptions.
@@ -2089,6 +2097,12 @@ describe('docs parity', () => {
     expect(readme).toContain('min(maxEventsPerRead, 200)');
     expect(readme).toContain('22,759');
     expect(readme).toContain('5,698');
+    expect(readme).toContain(
+      'No events fit within maxResponseBytes; raise maxResponseBytes to read them.',
+    );
+    expect(readme).toContain(
+      'Event content truncated to fit the per-event or response byte limit.',
+    );
 
     // Source pins for footer visibility and linkify copy.
     const authToolsSrc = readFileSync(join(repoRoot, 'src/tools/auth.ts'), 'utf8');

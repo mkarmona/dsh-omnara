@@ -5,7 +5,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
 import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import { registerEventTools } from '../src/tools/events.js';
-import { capTimelineResult, previewLine } from '../src/tools/timeline.js';
+import { capTimelineResult, previewLine, renderTimeline } from '../src/tools/timeline.js';
 import type { TimelineReadResult } from '../src/tools/timeline.js';
 import type { TimelineEvent } from '../src/event-projection.js';
 import { renderTextBlock } from '../src/tool-helpers.js';
@@ -718,8 +718,7 @@ describe('omnara_read_timeline', () => {
     expect(result.truncated).toBe(false);
     const rendered = renderText(tool, { agentId: AGT_A }, result, config.maxRenderTextChars);
     expect(rendered).toMatch(/truncated/i);
-    expect(rendered).toContain('Event text truncated');
-    expect(rendered).toContain('[truncated]');
+    expect(rendered).toContain('[truncated] Event content truncated to fit the per-event or response byte limit.');
     expect(rendered).not.toContain('Output truncated');
     harness.dispose();
   });
@@ -749,7 +748,7 @@ describe('omnara_read_timeline', () => {
     const rendered = renderText(tool, { agentId: AGT_A }, result, harnessConfig.maxRenderTextChars);
     expect(rendered).toMatch(/truncated/i);
     expect(rendered).toContain('Output truncated');
-    expect(rendered).not.toContain('Event text truncated');
+    expect(rendered).not.toContain('Event content truncated');
     harness.dispose();
   });
 
@@ -2071,8 +2070,7 @@ describe('readable single events, reasoning separation, and view event', () => {
     expect(Buffer.byteLength(String(cappedEvent.text), 'utf8')).toBeLessThanOrEqual(64);
     expect(() => new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(String(cappedEvent.text)))).not.toThrow();
     const cappedRender = renderBlocks(tool, { agentId: AGT_A, view: 'event', sequence: 6 }, capped);
-    expect(cappedRender).toContain('[truncated]');
-    expect(cappedRender).toContain('Event text truncated');
+    expect(cappedRender).toContain('[truncated] Event content truncated to fit the per-event or response byte limit.');
 
     const redacted = (await tool.execute(
       { agentId: AGT_A, view: 'event', sequence: 7 },
@@ -2499,7 +2497,7 @@ describe('v0.5.0 review round 1 budget, schema, and render fixes', () => {
       { beforeSequence: 10 },
     );
     expect(backwards.events).toEqual([]);
-    expect(backwards.nextBeforeSequence).toBe(4);
+    expect(backwards.nextBeforeSequence).toBe(10);
   });
 
   it('shrink-reasons turns with huge reasoning-only latest events and preserves cursors/render', async () => {
@@ -2772,5 +2770,240 @@ describe('v0.5.0 review round 1 budget, schema, and render fixes', () => {
     expect(block.type).toBe('text');
     expect(hasLoneSurrogate(block.text)).toBe(false);
     expect(block.text.length).toBeLessThanOrEqual(10);
+  });
+});
+
+
+describe('v0.5.0 review round 2 backward cursor and no-fit render fixes', () => {
+  const timelineEvent = (sequence: number, truncated = false): TimelineEvent => ({
+    id: `evt_${sequence}`,
+    sequence,
+    eventKind: 'model_output',
+    agentId: AGT_A,
+    createdAt: CREATED,
+    text: `event-${sequence}-${'x'.repeat(500)}`,
+    truncated,
+    blockCount: 1,
+  });
+
+  const renderTimelineText = (value: TimelineReadResult, maxChars = 4_096): string =>
+    renderTimeline(value, maxChars)
+      .map((block) => block.text)
+      .join('\n');
+
+  it('retries the same backward window when maxResponseBytes drops a full page', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 300,
+      maxEventsPerRead: 20,
+    });
+    const allSequences = [1, 2, 3, 5, 6, 7];
+    const pagesReturned: number[][] = [];
+    const { harness, fetchRecorder } = createEventHarness({
+      config,
+      fetchHandler: (request) => {
+        const { query } = pathAndQuery(request);
+        const before = query.get('before_sequence');
+        const bound = before === null ? Number.POSITIVE_INFINITY : Number(before);
+        const page = allSequences.filter((sequence) => sequence < bound).slice(-3);
+        pagesReturned.push(page);
+        return jsonResponse({
+          data: page.map((sequence) =>
+            rawEvent(sequence, {
+              eventKind: 'model_output',
+              text: `page-${sequence}-${'p'.repeat(160)}`,
+            }),
+          ),
+          next_before_sequence: page[0] === undefined ? null : page[0] - 1,
+        });
+      },
+    });
+    const tool = timelineEvents(harness);
+    const first = (await tool.execute(
+      {
+        agentId: AGT_A,
+        view: 'turn_events',
+        turnId: TRN_A,
+        beforeSequence: 10,
+        limit: 20,
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, first);
+    expect(first.events).toEqual([]);
+    expect(first.nextBeforeSequence).toBe(10);
+    expect(first.hasMore).toBe(true);
+    expect(first.truncated).toBe(true);
+    expect(pagesReturned[0]).toEqual([5, 6, 7]);
+    expect(pathAndQuery(fetchRecorder.requests[0]!).query.get('before_sequence')).toBe('10');
+
+    const retried = (await tool.execute(
+      {
+        agentId: AGT_A,
+        view: 'turn_events',
+        turnId: TRN_A,
+        beforeSequence: first.nextBeforeSequence,
+        limit: 20,
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, retried);
+    expect(fetchRecorder.requests).toHaveLength(2);
+    expect(pathAndQuery(fetchRecorder.requests[1]!).query.get('before_sequence')).toBe('10');
+    expect(pagesReturned[1]).toEqual([5, 6, 7]);
+    expect(retried.nextBeforeSequence).toBe(10);
+    harness.dispose();
+  });
+
+  it('advertises last+1 for a dropped newest backward page and null for an empty newest page', () => {
+    const base: TimelineReadResult = {
+      view: 'turn_events',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [11, 12, 13, 14, 15, 16].map((sequence) => timelineEvent(sequence)),
+      nextBeforeSequence: 10,
+      hasMore: false,
+      truncated: false,
+    };
+    const droppedNewest = capTimelineResult(base, 1, {});
+    expect(droppedNewest.events).toEqual([]);
+    expect(droppedNewest.nextBeforeSequence).toBe(17);
+    const refetched = base.events
+      .filter((event) => event.sequence < (droppedNewest.nextBeforeSequence as number))
+      .map((event) => event.sequence);
+    expect(refetched).toEqual([11, 12, 13, 14, 15, 16]);
+
+    const emptyNewest = capTimelineResult(
+      { ...base, events: [], nextBeforeSequence: null, hasMore: true, truncated: true },
+      1,
+      {},
+    );
+    expect(emptyNewest.events).toEqual([]);
+    expect(emptyNewest.nextBeforeSequence).toBeNull();
+  });
+
+  it('omits no-progress cursor hints from no-fit event renders and keeps them when events render', () => {
+    const base = {
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [] as TimelineEvent[],
+      hasMore: true,
+      truncated: true,
+    };
+    const noFitForward: TimelineReadResult = {
+      ...base,
+      view: 'events',
+      nextAfterSequence: 9,
+      nextBeforeSequence: null,
+    };
+    const forwardText = renderTimelineText(noFitForward);
+    expect(forwardText).toContain(
+      'No events fit within maxResponseBytes; raise maxResponseBytes to read them.',
+    );
+    expect(forwardText).not.toContain('retry with the cursor');
+    expect(forwardText).not.toContain('More results:');
+    expect(forwardText).not.toContain('Older events:');
+
+    const noFitBackward: TimelineReadResult = {
+      ...base,
+      view: 'turn_events',
+      nextAfterSequence: undefined,
+      nextBeforeSequence: 10,
+    };
+    const backwardText = renderTimelineText(noFitBackward);
+    expect(backwardText).toContain(
+      'No events fit within maxResponseBytes; raise maxResponseBytes to read them.',
+    );
+    expect(backwardText).not.toContain('More results:');
+    expect(backwardText).not.toContain('Older events:');
+
+    const forwardWithEvents: TimelineReadResult = {
+      ...base,
+      view: 'events',
+      events: [timelineEvent(10), timelineEvent(11)],
+      nextAfterSequence: 11,
+      nextBeforeSequence: null,
+      hasMore: true,
+      truncated: false,
+    };
+    const forwardRendered = renderTimelineText(forwardWithEvents);
+    expect(forwardRendered).toContain(
+      'More results: call omnara_read_timeline with afterSequence 11 (nextAfterSequence).',
+    );
+
+    const backwardWithEvents: TimelineReadResult = {
+      ...base,
+      view: 'turn_events',
+      events: [timelineEvent(10), timelineEvent(11)],
+      nextAfterSequence: undefined,
+      nextBeforeSequence: 10,
+      hasMore: true,
+      truncated: false,
+    };
+    const backwardRendered = renderTimelineText(backwardWithEvents);
+    expect(backwardRendered).toContain(
+      'Older events: call omnara_read_timeline with beforeSequence 10 (nextBeforeSequence).',
+    );
+  });
+
+  it('uses neutral content-truncation wording for single-event, list, and turns renders', () => {
+    const truncated = timelineEvent(12, true);
+    const singleText = renderTimelineText({
+      view: 'event',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [truncated],
+      hasMore: false,
+      truncated: true,
+    });
+    expect(singleText).toContain(
+      '[truncated] Event content truncated to fit the per-event or response byte limit.',
+    );
+    expect(singleText).toContain('Output truncated by maxResponseBytes.');
+    expect(singleText).not.toContain('Event text truncated');
+
+    const listText = renderTimelineText({
+      view: 'events',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [timelineEvent(10), truncated],
+      hasMore: false,
+      truncated: true,
+    });
+    expect(listText).toContain(
+      'Event content truncated to fit the per-event or response byte limit.',
+    );
+    expect(listText).not.toContain('Event text truncated');
+
+    const turnsText = renderTimelineText({
+      view: 'turns',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [],
+      turns: [
+        {
+          id: TRN_A,
+          turnSequence: 1,
+          eventCount: 1,
+          startedAt: CREATED,
+          updatedAt: UPDATED,
+          openingEventCount: 0,
+          latestEvent: truncated,
+        },
+      ],
+      nextBeforeTurnSequence: null,
+      hasMore: false,
+      truncated: false,
+    });
+    expect(turnsText).toContain(
+      'Event content truncated to fit the per-event or response byte limit.',
+    );
+    expect(turnsText).not.toContain('Event text truncated');
   });
 });
