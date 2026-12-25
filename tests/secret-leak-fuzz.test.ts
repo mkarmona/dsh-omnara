@@ -581,6 +581,17 @@ describe('Batch 5 secret-leak fuzz: timeline, watch, wait, and SSE', () => {
       try {
         ctx.setHandler((request, init) => {
           const path = new URL(request.url).pathname;
+          if (
+            path === `/v1/orgs/${ORG}/projects/${PROJ}/agents/${AGT}/events` &&
+            new URL(request.url).searchParams.get('before_sequence') === '0'
+          ) {
+            return jsonResponse({
+              data: [],
+              next_after_sequence: 0,
+              next_before_sequence: null,
+              has_more: false,
+            });
+          }
           if (path === `/v1/orgs/${ORG}/projects/${PROJ}/agents/${AGT}/events/stream`) {
             return sseResponse([sseFrame(modelOutputEvent(1, `Stream ${ALL_SECRET_TEXT}`))], {
               signal: init?.signal ?? null,
@@ -618,6 +629,17 @@ describe('Batch 5 secret-leak fuzz: timeline, watch, wait, and SSE', () => {
       try {
         ctx.setHandler((request) => {
           const path = new URL(request.url).pathname;
+          if (
+            path === `/v1/orgs/${ORG}/projects/${PROJ}/agents/${AGT}/events` &&
+            new URL(request.url).searchParams.get('before_sequence') === '0'
+          ) {
+            return jsonResponse({
+              data: [],
+              next_after_sequence: 0,
+              next_before_sequence: null,
+              has_more: false,
+            });
+          }
           if (path === `/v1/orgs/${ORG}/projects/${PROJ}/agents/${AGT}/events/stream`) {
             return sseResponse(
               [
@@ -665,6 +687,17 @@ describe('Batch 5 secret-leak fuzz: timeline, watch, wait, and SSE', () => {
       try {
         ctx.setHandler((request) => {
           const path = new URL(request.url).pathname;
+          if (
+            path === `/v1/orgs/${ORG}/projects/${PROJ}/agents/${AGT}/events` &&
+            new URL(request.url).searchParams.get('before_sequence') === '0'
+          ) {
+            return jsonResponse({
+              data: [],
+              next_after_sequence: 0,
+              next_before_sequence: null,
+              has_more: false,
+            });
+          }
           if (path === `/v1/orgs/${ORG}/projects/${PROJ}/agents/${AGT}/events/stream`) {
             return sseResponse(
               [

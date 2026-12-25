@@ -399,3 +399,388 @@ describe('v0.5.0 review round 1 boundary safety', () => {
     bridge.dispose();
   });
 });
+
+describe('v0.6.0 stop-reason filtering, opt-in intermediate wakes, and acknowledgement watermarks', () => {
+  it('wakes only on terminal model_output stop reasons by default and drops missing or unknown reasons', () => {
+    const { bridge } = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    let sequence = 1;
+    for (const stopReason of ['tool_use', 'max_tokens', '', 'weird_new_reason']) {
+      bridge.handleSignal(
+        signalOf({ sequence, afterSequence: sequence - 1, stopReason }),
+      );
+      sequence += 1;
+    }
+    const missing = signalOf({ sequence, afterSequence: sequence - 1 });
+    delete (missing as { stopReason?: string }).stopReason;
+    bridge.handleSignal(missing);
+    sequence += 1;
+    bridge.handleSignal({
+      ...signalOf({ sequence, afterSequence: sequence - 1 }),
+      stopReason: undefined as never,
+    });
+    sequence += 1;
+    expect(agent.followup).not.toHaveBeenCalled();
+
+    for (const stopReason of ['end_turn', 'refusal', 'content_filter', 'error']) {
+      bridge.handleSignal(
+        signalOf({
+          sequence,
+          afterSequence: sequence - 1,
+          stopReason,
+          summary: `answer ${stopReason}`,
+        }),
+      );
+      sequence += 1;
+    }
+    expect(agent.followup).toHaveBeenCalledTimes(4);
+    for (const [index, stopReason] of ['end_turn', 'refusal', 'content_filter', 'error'].entries()) {
+      const text = deliveredText(agent.followup, index);
+      expect(text.split('\n')[0]).toBe('[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]');
+      expect(text).toContain(`stop_reason ${stopReason}`);
+    }
+    bridge.dispose();
+  });
+
+  it('keeps interaction, turn_error, and stream_error wakes immediate without a model stop reason', () => {
+    const { bridge } = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.handleSignal(
+      signalOf({
+        kind: 'interaction',
+        sequence: undefined,
+        afterSequence: 1,
+        stopReason: undefined,
+        interactionId: INT_A,
+        interactionState: 'open',
+      }),
+    );
+    bridge.handleSignal(
+      signalOf({
+        kind: 'turn_error',
+        sequence: 2,
+        afterSequence: 1,
+        stopReason: undefined,
+        outcome: 'failed',
+      }),
+    );
+    bridge.handleSignal(
+      signalOf({
+        kind: 'stream_error',
+        sequence: undefined,
+        afterSequence: 2,
+        stopReason: undefined,
+        summary: 'stream failed',
+      }),
+    );
+    expect(agent.followup).toHaveBeenCalledTimes(3);
+    for (let index = 0; index < 3; index += 1) {
+      expect(deliveredText(agent.followup, index).split('\n')[0]).toBe(
+        '[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]',
+      );
+    }
+    bridge.dispose();
+  });
+
+  it('re-enables only tool_use model_output wakes when includeIntermediateToolUse is opted in', () => {
+    const { bridge } = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
+    const agent = fakeAgent();
+    const status = bridge.arm({
+      agentId: AGT_A,
+      mode: 'followup',
+      events: ALL_EVENTS,
+      agent,
+      includeIntermediateToolUse: true,
+    });
+    expect(status.includeIntermediateToolUse).toBe(true);
+    bridge.handleSignal(
+      signalOf({ sequence: 1, afterSequence: 0, stopReason: 'tool_use', summary: 'tool step' }),
+    );
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text.split('\n')[0]).toBe('[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]');
+    expect(text).toContain('stop_reason tool_use');
+    bridge.handleSignal(
+      signalOf({ sequence: 2, afterSequence: 1, stopReason: 'max_tokens' }),
+    );
+    bridge.handleSignal(
+      signalOf({ sequence: 3, afterSequence: 2, stopReason: '' }),
+    );
+    const missing = signalOf({ sequence: 4, afterSequence: 3 });
+    delete (missing as { stopReason?: string }).stopReason;
+    bridge.handleSignal(missing);
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    bridge.handleSignal(
+      signalOf({ sequence: 5, afterSequence: 4, stopReason: 'end_turn' }),
+    );
+    expect(agent.followup).toHaveBeenCalledTimes(2);
+    bridge.dispose();
+  });
+
+  it('drops future durable signals at or below the arm baseline before dedupe, rate limit, or wake', () => {
+    const { bridge } = directBridge({
+      debounceMs: 0,
+      cap: 1,
+      maxRenderTextChars: 4_096,
+    });
+    const agent = fakeAgent();
+    bridge.arm({
+      agentId: AGT_A,
+      mode: 'followup',
+      events: ALL_EVENTS,
+      agent,
+      acknowledgedSequence: 2125,
+    });
+    bridge.handleSignal(signalOf({ sequence: 2122, afterSequence: 2121 }));
+    bridge.handleSignal(signalOf({ sequence: 2125, afterSequence: 2124 }));
+    expect(agent.followup).not.toHaveBeenCalled();
+    expect(bridge.status(AGT_A)).toMatchObject({
+      paused: false,
+      acknowledgedSequence: 2125,
+    });
+    const internal = bridge as unknown as {
+      arms: Map<string, { seen: Map<string, true> }>;
+    };
+    expect(internal.arms.get(AGT_A)?.seen.has(`saved:${AGT_A}:2125`)).toBe(true);
+    bridge.handleSignal(signalOf({ sequence: 2126, afterSequence: 2125 }));
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    expect(deliveredText(agent.followup)).toContain('sequence 2126');
+    bridge.dispose();
+  });
+
+  it('acknowledges delivered saved sequences, drops only pending durable <= ack, and clears timer/overflow when empty', () => {
+    const { bridge, clock } = directBridge({
+      debounceMs: 500,
+      maxRenderTextChars: 100_000,
+    });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.handleSignal(signalOf({ sequence: 2122, afterSequence: 2121 }));
+    bridge.handleSignal(signalOf({ sequence: 2125, afterSequence: 2124 }));
+    bridge.handleSignal(
+      signalOf({
+        kind: 'interaction',
+        sequence: undefined,
+        afterSequence: 2125,
+        interactionId: INT_A,
+        interactionState: 'open',
+      }),
+    );
+    bridge.handleSignal(signalOf({ sequence: 2126, afterSequence: 2125 }));
+    expect(clock.pending()).toBe(1);
+    expect(bridge.acknowledgeSavedEvents(AGT_A, [2122, 2125])).toBe(2125);
+    expect(bridge.status(AGT_A)).toMatchObject({
+      pending: true,
+      acknowledgedSequence: 2125,
+    });
+    clock.advance(500);
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('sequence 2126');
+    expect(text).not.toContain('sequence 2122');
+    expect(text).not.toContain('sequence 2125');
+    expect(text).toContain(INT_A);
+    expect(bridge.acknowledgeSavedEvents(AGT_A, [2122])).toBe(2125);
+    expect(bridge.acknowledgeSavedEvents(AGT_A, [2127])).toBe(2127);
+    const internal = bridge as unknown as {
+      arms: Map<string, { seen: Map<string, true> }>;
+    };
+    const seen = internal.arms.get(AGT_A)?.seen;
+    expect(seen?.has(`saved:${AGT_A}:2122`)).toBe(true);
+    expect(seen?.has(`saved:${AGT_A}:2125`)).toBe(true);
+    expect(seen?.has(`saved:${AGT_A}:2126`)).toBe(true);
+    expect(seen?.has(`saved:${AGT_A}:2127`)).toBe(true);
+    bridge.dispose();
+  });
+
+  it('cancels the debounce timer and resets overflow counters when acknowledgement empties pending', () => {
+    const { bridge, clock } = directBridge({
+      debounceMs: 500,
+      maxRenderTextChars: 100_000,
+    });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.handleSignal(signalOf({ sequence: 2122, afterSequence: 2121 }));
+    bridge.handleSignal(signalOf({ sequence: 2125, afterSequence: 2124 }));
+    expect(clock.pending()).toBe(1);
+    expect(bridge.acknowledgeSavedEvents(AGT_A, [2122, 2125])).toBe(2125);
+    expect(clock.pending()).toBe(0);
+    expect(bridge.status(AGT_A)).toMatchObject({ pending: false });
+    clock.advance(5_000);
+    expect(agent.followup).not.toHaveBeenCalled();
+
+    const deliveredOverflowBatch: number[] = [];
+    for (let sequence = 3001; sequence <= 3070; sequence += 1) {
+      deliveredOverflowBatch.push(sequence);
+      bridge.handleSignal(signalOf({ sequence, afterSequence: sequence - 1 }));
+    }
+    expect(clock.pending()).toBe(1);
+    expect(bridge.acknowledgeSavedEvents(AGT_A, deliveredOverflowBatch)).toBe(3070);
+    expect(clock.pending()).toBe(0);
+    bridge.handleSignal(signalOf({ sequence: 3071, afterSequence: 3070, summary: 'fresh' }));
+    expect(clock.pending()).toBe(1);
+    clock.advance(500);
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('Events: 1');
+    expect(text).not.toContain('hidden events not shown');
+    bridge.dispose();
+  });
+
+  it('drops only exact delivered pending signals, keeps unread lower sequences, and suppresses baseline/replayed durable signals', () => {
+    const { bridge, clock } = directBridge({
+      debounceMs: 500,
+      maxRenderTextChars: 4_096,
+    });
+    const agent = fakeAgent();
+    bridge.arm({
+      agentId: AGT_A,
+      mode: 'followup',
+      events: ALL_EVENTS,
+      agent,
+      acknowledgedSequence: 2100,
+    });
+    bridge.handleSignal(signalOf({ sequence: 2122, afterSequence: 2121 }));
+    bridge.handleSignal(signalOf({ sequence: 2125, afterSequence: 2124 }));
+    expect(bridge.acknowledgeSavedEvents(AGT_A, [2125])).toBe(2125);
+    expect(bridge.status(AGT_A)).toMatchObject({
+      acknowledgedSequence: 2125,
+      baselineSequence: 2100,
+      pending: true,
+    });
+    // A fresh unread sequence between baseline and the sparse acknowledged
+    // watermark still wakes; only historical <= baseline and deduped
+    // already-delivered sequences are suppressed.
+    bridge.handleSignal(signalOf({ sequence: 2123, afterSequence: 2122 }));
+    bridge.handleSignal(signalOf({ sequence: 2125, afterSequence: 2124 }));
+    bridge.handleSignal(signalOf({ sequence: 2100, afterSequence: 2099 }));
+    const internal = bridge as unknown as {
+      arms: Map<string, { delivered: Set<number> }>;
+    };
+    expect(internal.arms.get(AGT_A)?.delivered.has(2125)).toBe(true);
+    clock.advance(500);
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('sequence 2122');
+    expect(text).toContain('sequence 2123');
+    expect(text).not.toContain('sequence 2125');
+    expect(text).not.toContain('sequence 2100');
+    bridge.dispose();
+  });
+
+  it('bounds the exact delivered set with FIFO eviction at dedupeLimit', () => {
+    const { bridge } = directBridge({ debounceMs: 0, dedupeLimit: 2 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.acknowledgeSavedEvents(AGT_A, [1, 2, 3]);
+    const internal = bridge as unknown as {
+      arms: Map<string, { delivered: Set<number> }>;
+    };
+    expect([...(internal.arms.get(AGT_A)?.delivered ?? [])]).toEqual([2, 3]);
+    bridge.dispose();
+  });
+
+  it('carries bounded delivered sequences across rearm and suppresses replayed intermediate delivered signals', () => {
+    const { bridge } = directBridge({
+      debounceMs: 0,
+      dedupeLimit: 2,
+      maxRenderTextChars: 4_096,
+    });
+    const agent = fakeAgent();
+    bridge.arm({
+      agentId: AGT_A,
+      mode: 'followup',
+      events: ALL_EVENTS,
+      agent,
+      baselineSequence: 0,
+    });
+    bridge.acknowledgeSavedEvents(AGT_A, [2122, 2124, 2125]);
+    expect(bridge.status(AGT_A)).toMatchObject({
+      baselineSequence: 0,
+      acknowledgedSequence: 2125,
+    });
+    const rearmed = bridge.arm({
+      agentId: AGT_A,
+      mode: 'followup',
+      events: ALL_EVENTS,
+      agent,
+      baselineSequence: 0,
+      acknowledgedSequence: 2125,
+    });
+    expect(rearmed).toMatchObject({
+      baselineSequence: 0,
+      acknowledgedSequence: 2125,
+    });
+    const internal = bridge as unknown as {
+      arms: Map<string, { delivered: Set<number>; seen: Map<string, true> }>;
+    };
+    const arm = internal.arms.get(AGT_A);
+    expect([...(arm?.delivered ?? [])]).toEqual([2124, 2125]);
+    expect(arm?.seen.has(`saved:${AGT_A}:2124`)).toBe(true);
+    expect(arm?.seen.has(`saved:${AGT_A}:2125`)).toBe(true);
+    bridge.handleSignal(signalOf({ agentId: AGT_A, sequence: 2124, afterSequence: 2123 }));
+    bridge.handleSignal(signalOf({ agentId: AGT_A, sequence: 2125, afterSequence: 2124 }));
+    expect(agent.followup).not.toHaveBeenCalled();
+    bridge.handleSignal(signalOf({ agentId: AGT_A, sequence: 2126, afterSequence: 2125 }));
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    expect(deliveredText(agent.followup)).toContain('sequence 2126');
+    // Rebuilt-arm carry-over also bounds FIFO delivery memory at dedupeLimit.
+    internal.arms.get(AGT_A)?.delivered.add(999);
+    bridge.arm({
+      agentId: AGT_A,
+      mode: 'followup',
+      events: ALL_EVENTS,
+      agent,
+      baselineSequence: 0,
+      acknowledgedSequence: 2125,
+    });
+    expect([...(internal.arms.get(AGT_A)?.delivered ?? [])]).toEqual([2125, 999]);
+    bridge.dispose();
+  });
+
+  it('reads the exact delivered set to suppress replayed sequences even after saved dedupe key eviction', () => {
+    const { bridge, clock } = directBridge({
+      debounceMs: 500,
+      dedupeLimit: 2,
+      maxRenderTextChars: 4_096,
+    });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.acknowledgeSavedEvents(AGT_A, [2124]);
+    bridge.handleSignal(signalOf({ sequence: 1, afterSequence: 0 }));
+    bridge.handleSignal(signalOf({ sequence: 2, afterSequence: 1 }));
+    const internal = bridge as unknown as {
+      arms: Map<string, { delivered: Set<number>; seen: Map<string, true> }>;
+    };
+    const arm = internal.arms.get(AGT_A);
+    expect(arm?.delivered.has(2124)).toBe(true);
+    expect(arm?.seen.has(`saved:${AGT_A}:2124`)).toBe(false);
+    bridge.handleSignal(signalOf({ sequence: 2124, afterSequence: 2123 }));
+    clock.advance(500);
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('sequence 1');
+    expect(text).toContain('sequence 2');
+    expect(text).not.toContain('sequence 2124');
+    bridge.dispose();
+  });
+
+  it('is a no-op for wrong agents or absent arms and ignores malformed acknowledged sequences', () => {
+    const { bridge, clock } = directBridge({ debounceMs: 500 });
+    const agent = fakeAgent();
+    expect(bridge.acknowledgeSavedEvents(AGT_A, [2122])).toBe(0);
+    expect(clock.pending()).toBe(0);
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.handleSignal(signalOf({ sequence: 2122, afterSequence: 2121 }));
+    expect(bridge.acknowledgeSavedEvents(AGT_B, [2122])).toBe(0);
+    expect(bridge.acknowledgeSavedEvents(AGT_A, [-1, Number.NaN, 1.5])).toBe(0);
+    expect(bridge.status(AGT_A).acknowledgedSequence).toBeUndefined();
+    expect(bridge.status(AGT_A).pending).toBe(true);
+    clock.advance(500);
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    expect(deliveredText(agent.followup)).toContain('sequence 2122');
+    bridge.dispose();
+  });
+});

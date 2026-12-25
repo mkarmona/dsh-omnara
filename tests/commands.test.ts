@@ -1254,6 +1254,7 @@ describe('/omnara watches', () => {
       sequence: 1,
       afterSequence: 0,
       summary: `summary ${PAT}`,
+      stopReason: 'end_turn',
     });
 
     const entries = harness.service.listWatches();

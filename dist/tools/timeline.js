@@ -150,6 +150,19 @@ export function renderSingleEvent(event) {
     }
     return lines.join('\n');
 }
+/** Durable saved-event sequences actually delivered for the requested agent. */
+export function deliveredSavedSequences(events, agentId) {
+    const safeAgentId = redactSecrets(agentId);
+    const sequences = [];
+    for (const event of events) {
+        if (event.agentId !== agentId && event.agentId !== safeAgentId)
+            continue;
+        if (!Number.isSafeInteger(event.sequence) || event.sequence < 0)
+            continue;
+        sequences.push(event.sequence);
+    }
+    return sequences;
+}
 export function renderTimeline(value, maxChars) {
     const lines = [];
     if (value.view === 'turns') {
@@ -694,6 +707,10 @@ export function registerTimelineTool(ctx, config, service) {
                 if (view === 'event' &&
                     (capped.events.length !== 1 || capped.events[0]?.sequence !== sequence)) {
                     throw invalidArgument(`maxResponseBytes is too small to fit event #${sequence}; raise maxResponseBytes.`);
+                }
+                const delivered = deliveredSavedSequences(capped.events, agentId);
+                if (delivered.length > 0) {
+                    service.wakeBridge.acknowledgeSavedEvents(agentId, delivered);
                 }
                 return redactDeep(capped);
             }

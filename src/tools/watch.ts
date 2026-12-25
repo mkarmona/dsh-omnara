@@ -1,5 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool } from '@deepseek-ai/dsh-tools';
+import { sdk as omnaraSdk } from '@omnara/sdk';
+import type { OmnaraClient } from '@omnara/sdk';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
@@ -29,6 +31,7 @@ import type {
   WakeStatus,
 } from '../wake-bridge.js';
 import {
+  deliveredSavedSequences,
   invalidArgument,
   parseNonNegativeSequence,
   renderEventLine,
@@ -100,6 +103,9 @@ function wakeStatusSchema() {
       paused: { type: 'boolean', required: true },
       pausedReason: { type: 'string' },
       events: { type: 'array', items: { type: 'string', enum: [...NOTIFY_EVENTS] } },
+      includeIntermediateToolUse: { type: 'boolean' },
+      baselineSequence: { type: 'integer' },
+      acknowledgedSequence: { type: 'integer' },
       pending: { type: 'boolean', required: true },
       wakesSent: { type: 'integer', required: true },
     },
@@ -143,6 +149,45 @@ function parseNotifyEvents(notifyEvents: unknown): NotifyEventKind[] | undefined
   return NOTIFY_EVENTS.filter((event) => selected.has(event));
 }
 
+function parseIncludeIntermediateToolUse(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') {
+    throw invalidArgument('includeIntermediateToolUse must be a boolean.');
+  }
+  return value;
+}
+
+async function resolveLatestSavedSequence(params: {
+  client: OmnaraClient;
+  orgId: string;
+  projectId: string;
+  agentId: string;
+  signal?: AbortSignal;
+}): Promise<number> {
+  const response = await omnaraSdk.listEvents({
+    client: params.client,
+    path: { orgID: params.orgId, projectID: params.projectId, agentID: params.agentId },
+    query: { before_sequence: 0, limit: 1 },
+    ...(params.signal !== undefined ? { signal: params.signal } : {}),
+  });
+  const payload = response.data as { data?: unknown } | undefined;
+  const raw = Array.isArray(payload?.data) ? payload.data : [];
+  let latest = 0;
+  for (const item of raw) {
+    if (item === null || typeof item !== 'object') continue;
+    const sequence = (item as { sequence?: unknown }).sequence;
+    if (
+      typeof sequence === 'number' &&
+      Number.isSafeInteger(sequence) &&
+      sequence >= 0 &&
+      sequence > latest
+    ) {
+      latest = sequence;
+    }
+  }
+  return latest;
+}
+
 function requireWakeAgent(agent: unknown, mode: ActiveNotifyMode): WakeAgentTarget {
   if (!isWakeAgentTarget(agent)) {
     throw invalidArgument(
@@ -158,6 +203,13 @@ function wakeStatusOf(status: WakeStatus): WakeStatus {
     paused: status.paused,
     ...(status.pausedReason !== undefined ? { pausedReason: redactSecrets(status.pausedReason) } : {}),
     ...(status.events !== undefined ? { events: status.events } : {}),
+    ...(status.includeIntermediateToolUse === true ? { includeIntermediateToolUse: true } : {}),
+    ...(status.baselineSequence !== undefined
+      ? { baselineSequence: status.baselineSequence }
+      : {}),
+    ...(status.acknowledgedSequence !== undefined
+      ? { acknowledgedSequence: status.acknowledgedSequence }
+      : {}),
     pending: status.pending,
     wakesSent: status.wakesSent,
   };
@@ -168,6 +220,7 @@ export type ActiveWakeReconcileAction = 'disarm' | 'rearm' | 'unchanged' | 'reje
 export interface ActiveWakeReconcileResult {
   action: ActiveWakeReconcileAction;
   events?: NotifyEventKind[];
+  includeIntermediateToolUse?: boolean;
   reason?: string;
 }
 
@@ -180,18 +233,37 @@ export function reconcileActiveWakeArm(params: {
   notify: NotifyMode;
   notifyProvided: boolean;
   notifyEvents: readonly NotifyEventKind[] | undefined;
+  includeIntermediateToolUse?: boolean;
   currentWake: WakeStatus;
 }): ActiveWakeReconcileResult {
   if (params.notifyProvided && params.notify === 'off') return { action: 'disarm' };
   if (params.notify === 'off') return { action: 'unchanged' };
+  if (params.currentWake.paused) {
+    const preservedEvents =
+      params.notifyEvents !== undefined
+        ? [...params.notifyEvents]
+        : params.currentWake.events !== undefined
+          ? [...params.currentWake.events]
+          : [...NOTIFY_EVENTS];
+    const preservedIntermediate =
+      params.includeIntermediateToolUse !== undefined
+        ? params.includeIntermediateToolUse === true
+        : params.currentWake.includeIntermediateToolUse === true;
+    return {
+      action: 'rearm',
+      events: preservedEvents,
+      ...(preservedIntermediate ? { includeIntermediateToolUse: true } : {}),
+    };
+  }
   const requestedEvents =
     params.notifyEvents !== undefined ? [...params.notifyEvents] : [...NOTIFY_EVENTS];
   const currentEvents = params.currentWake.events ?? [];
+  const requestedIntermediate = params.includeIntermediateToolUse === true;
   const sameConfig =
     params.currentWake.mode === params.notify &&
     requestedEvents.length === currentEvents.length &&
-    requestedEvents.every((event) => currentEvents.includes(event));
-  if (params.currentWake.paused) return { action: 'rearm', events: requestedEvents };
+    requestedEvents.every((event) => currentEvents.includes(event)) &&
+    (params.currentWake.includeIntermediateToolUse === true) === requestedIntermediate;
   if (sameConfig) return { action: 'unchanged' };
   return {
     action: 'reject',
@@ -349,8 +421,15 @@ function pushWakeStatusLines(lines: string[], wake: WakeStatus, detailed = false
   if (wake.mode === 'off') return;
   if (detailed) {
     const events = wake.events?.join(', ') ?? NOTIFY_EVENTS.join(', ');
+    const acknowledged =
+      wake.acknowledgedSequence !== undefined
+        ? `; acknowledgedSequence ${wake.acknowledgedSequence}`
+        : '';
+    const intermediate = wake.includeIntermediateToolUse
+      ? '; includeIntermediateToolUse'
+      : '';
     lines.push(
-      `Wake bridge: ${wake.mode} (events: ${events}; wakes sent: ${wake.wakesSent}${wake.pending ? '; debounce pending' : ''}).`,
+      `Wake bridge: ${wake.mode} (events: ${events}; wakes sent: ${wake.wakesSent}${acknowledged}${intermediate}${wake.pending ? '; debounce pending' : ''}).`,
     );
   } else {
     lines.push(`Wake bridge: ${wake.mode} (wakes sent: ${wake.wakesSent}).`);
@@ -398,7 +477,7 @@ export function registerWatchAgentTool(
     name: 'omnara_watch_agent',
     ...presentersFor('omnara_watch_agent', config.maxRenderTextChars),
     description:
-      'Start, inspect, or stop a host-side live event watch for one agent. A watch delivers saved events and tool-call or interaction updates to omnara_wait_for_update and is bounded by the configured active-stream and idle limits. Start can opt in to delivering meaningful Omnara events to the calling dsh agent in-process: followup or steer wakes an idle agent, while inject only queues silent context for a running agent and never wakes an idle driver.',
+      'Start, inspect, or stop a host-side live event watch for one agent. A watch delivers saved events and tool-call or interaction updates to omnara_wait_for_update and is bounded by the configured active-stream and idle limits. Start can opt in to delivering meaningful Omnara events to the calling dsh agent in-process: followup or steer wakes an idle agent, while inject only queues silent context for a running agent and never wakes an idle driver. model_output wakes only on terminal stop reasons unless includeIntermediateToolUse opts into tool_use steps.',
     parameters: {
       action: {
         type: 'string',
@@ -424,7 +503,7 @@ export function registerWatchAgentTool(
       afterSequence: {
         type: 'integer',
         description:
-          'Saved-event sequence cursor to resume from when starting a watch; omit to resume from the retained cursor/ring when present (else stream only future events), pass an explicit value to override. Start action only.',
+          'Saved-event sequence cursor to resume from when starting a watch; omit to start at the current latest saved-event sequence (one bounded listEvents lookup, never replaying historical events), or pass an explicit value to override and deliberately replay. Start action only.',
       },
       notify: {
         type: 'string',
@@ -437,6 +516,11 @@ export function registerWatchAgentTool(
         items: { type: 'string', enum: NOTIFY_EVENTS },
         description:
           'Wake event kinds to deliver: model_output, interaction, turn_error, or stream_error; default all four. Start action only; requires notify other than off.',
+      },
+      includeIntermediateToolUse: {
+        type: 'boolean',
+        description:
+          'Also wake on intermediate model_output stop_reason "tool_use" steps; default false. max_tokens, missing, and unknown stop reasons never wake. Start action only; requires notify other than off.',
       },
     },
     timeoutMs: READ_TIMEOUT_MS,
@@ -488,6 +572,11 @@ export function registerWatchAgentTool(
         if (action !== 'start' && args.notifyEvents !== undefined) {
           throw invalidArgument('notifyEvents is only supported with action "start".');
         }
+        if (action !== 'start' && args.includeIntermediateToolUse !== undefined) {
+          throw invalidArgument(
+            'includeIntermediateToolUse is only supported with action "start".',
+          );
+        }
         const hub = service.streamHub;
         if (action === 'status') {
           const status = hub.status(agentId);
@@ -515,9 +604,18 @@ export function registerWatchAgentTool(
         }
         const notify = parseNotify(args.notify);
         const notifyEvents = parseNotifyEvents(args.notifyEvents);
+        const includeIntermediateToolUse = parseIncludeIntermediateToolUse(
+          args.includeIntermediateToolUse,
+        );
         if (notifyEvents !== undefined && notify === 'off') {
           throw invalidArgument('notifyEvents requires notify "inject", "followup", or "steer".');
         }
+        if (includeIntermediateToolUse !== undefined && notify === 'off') {
+          throw invalidArgument(
+            'includeIntermediateToolUse requires notify "inject", "followup", or "steer".',
+          );
+        }
+        const includeIntermediate = includeIntermediateToolUse === true;
         const wakeAgent =
           notify === 'off' ? undefined : requireWakeAgent(exec.agent, notify);
         const current = hub.status(agentId);
@@ -528,6 +626,7 @@ export function registerWatchAgentTool(
             notify,
             notifyProvided: args.notify !== undefined,
             notifyEvents,
+            includeIntermediateToolUse,
             currentWake,
           });
           if (reconciled.action === 'disarm') {
@@ -541,6 +640,14 @@ export function registerWatchAgentTool(
               agentId,
               mode: notify,
               events: reconciled.events ?? [...NOTIFY_EVENTS],
+              includeIntermediateToolUse:
+                reconciled.includeIntermediateToolUse === true,
+              ...(currentWake.baselineSequence !== undefined
+                ? { baselineSequence: currentWake.baselineSequence }
+                : {}),
+              ...(currentWake.acknowledgedSequence !== undefined
+                ? { acknowledgedSequence: currentWake.acknowledgedSequence }
+                : {}),
               agent: wakeAgent,
             });
           } else if (reconciled.action === 'reject') {
@@ -562,18 +669,41 @@ export function registerWatchAgentTool(
         hub.ensureCapacity(agentId);
         const client = await service.resolveClient(ctx);
         const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
+        let resumeSequence = afterSequence;
+        if (resumeSequence === undefined) {
+          try {
+            resumeSequence = await resolveLatestSavedSequence({
+              client,
+              orgId,
+              projectId,
+              agentId,
+              ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
+            });
+          } catch (error) {
+            if (exec.signal?.aborted === true) assertNotAborted(exec.signal);
+            if (error instanceof Error && error.name === 'AbortError') throw error;
+            const detail = normalizeToolError(error);
+            throw new Error(
+              `Could not read the latest saved event sequence for agent ${agentId} before starting the watch; no watch was started and historical events will not be replayed. Pass afterSequence explicitly to start without this lookup, or retry. ${detail.message}`,
+            );
+          }
+        }
         const started = hub.startWatch({
           client,
           orgId,
           projectId,
           agentId,
-          ...(afterSequence !== undefined ? { afterSequence } : {}),
+          afterSequence: resumeSequence,
+          explicitAfterSequence: afterSequence !== undefined,
         });
         if (notify !== 'off' && wakeAgent !== undefined) {
           service.wakeBridge.arm({
             agentId,
             mode: notify,
             events: notifyEvents ?? [...NOTIFY_EVENTS],
+            includeIntermediateToolUse: includeIntermediate,
+            baselineSequence: resumeSequence,
+            acknowledgedSequence: resumeSequence,
             agent: wakeAgent,
           });
         }
@@ -671,6 +801,12 @@ export function registerWaitForUpdateTool(
           timeoutMs,
           ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
         });
+        if (result.events.length > 0) {
+          const delivered = deliveredSavedSequences(result.events, agentId);
+          if (delivered.length > 0) {
+            service.wakeBridge.acknowledgeSavedEvents(agentId, delivered);
+          }
+        }
         return redactDeep({ ...result, wake: service.wakeBridge.status(agentId) });
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') throw error;

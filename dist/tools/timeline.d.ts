@@ -105,6 +105,8 @@ export declare function renderEventLine(event: TimelineEvent): string;
  * preview or the multi-item maxRenderTextChars list budget.
  */
 export declare function renderSingleEvent(event: TimelineEvent): string;
+/** Durable saved-event sequences actually delivered for the requested agent. */
+export declare function deliveredSavedSequences(events: readonly TimelineEvent[], agentId: string): number[];
 export declare function renderTimeline(value: TimelineReadResult, maxChars: number): RenderBlock[];
 export declare function capTimelineResult(result: TimelineReadResult, maxBytes: number, context: {
     afterSequence?: number;

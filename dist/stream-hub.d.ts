@@ -93,7 +93,7 @@ export type StreamHubConfig = Pick<Config, 'maxEventsPerRead' | 'maxEventTextByt
 export declare class StreamHub {
     private readonly config;
     private readonly states;
-    /** Durable cursor/ring/refresh snapshots retained after a watch stops so a restart never gaps. */
+    /** Durable cursor/ring/refresh snapshots retained after a watch stops so an implicit-baseline restart never gaps; explicit afterSequence starts clean. */
     private readonly retained;
     private readonly openStream;
     private readonly now;
@@ -127,6 +127,8 @@ export declare class StreamHub {
         projectId: string;
         agentId: string;
         afterSequence?: number;
+        /** Caller-supplied override: true discards the retained ring and starts clean. */
+        explicitAfterSequence?: boolean;
     }): StartWatchResult;
     stopWatch(agentId: string): StopWatchResult;
     waitForUpdate(params: {

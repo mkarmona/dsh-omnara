@@ -55,7 +55,9 @@ function startAgent(hub: StreamHub, agentId = AGT_A, afterSequence?: number) {
     orgId: ORG_A,
     projectId: PROJ_A,
     agentId,
-    ...(afterSequence !== undefined ? { afterSequence } : {}),
+    ...(afterSequence !== undefined
+      ? { afterSequence, explicitAfterSequence: true }
+      : {}),
   });
 }
 
