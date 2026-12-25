@@ -46,7 +46,7 @@ function formatUser(user: AuthUserSummary | undefined): string | undefined {
   return `Signed in as ${user.displayName} <${user.email}>`;
 }
 
-function renderAuthStatus(value: AuthStatusResult, maxChars: number): RenderBlock[] {
+export function formatAuthStatusText(value: AuthStatusResult): string {
   const lines: string[] = [
     `Credential: ${value.credentialRefName} (writable: ${String(value.writable)}${value.source ? `, source: ${value.source}` : ''})`,
   ];
@@ -63,10 +63,14 @@ function renderAuthStatus(value: AuthStatusResult, maxChars: number): RenderBloc
     lines.push('Omnara: not authenticated.');
     if (value.message) lines.push(value.message);
   }
-  return renderBlock(lines.join('\n'), maxChars);
+  return lines.join('\n');
 }
 
-function renderLoginStart(value: LoginStartResult, maxChars: number): RenderBlock[] {
+function renderAuthStatus(value: AuthStatusResult, maxChars: number): RenderBlock[] {
+  return renderBlock(formatAuthStatusText(value), maxChars);
+}
+
+export function formatLoginStartText(value: LoginStartResult): string {
   const lines = [
     'Approve this Omnara login in a browser:',
     `Code: ${value.userCode}`,
@@ -79,7 +83,11 @@ function renderLoginStart(value: LoginStartResult, maxChars: number): RenderBloc
     `Then call omnara_login_poll with loginSessionId ${value.loginSessionId} until it reports authenticated.`,
   );
   lines.push(TOKEN_REVOCATION_NOTE);
-  return renderBlock(lines.join('\n'), maxChars);
+  return lines.join('\n');
+}
+
+function renderLoginStart(value: LoginStartResult, maxChars: number): RenderBlock[] {
+  return renderBlock(formatLoginStartText(value), maxChars);
 }
 
 function renderLoginPoll(value: LoginPollResult, maxChars: number): RenderBlock[] {
@@ -107,11 +115,12 @@ function renderLoginPoll(value: LoginPollResult, maxChars: number): RenderBlock[
   }
 }
 
+export function formatLogoutText(value: LogoutResult): string {
+  return `${value.note}\nPending logins cleared: ${value.pendingLoginsCleared}.`;
+}
+
 function renderLogout(value: LogoutResult, maxChars: number): RenderBlock[] {
-  return renderBlock(
-    `${value.note}\nPending logins cleared: ${value.pendingLoginsCleared}.`,
-    maxChars,
-  );
+  return renderBlock(formatLogoutText(value), maxChars);
 }
 
 function userValueSchema() {

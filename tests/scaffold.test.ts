@@ -12,6 +12,7 @@ const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as 
 const HOST_SHARED_PEERS = [
   ['@deepseek-ai/cordis', '~4.2.1'],
   ['@deepseek-ai/dsh-agent', '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-commands', '0.3.0-rc.4'],
   ['@deepseek-ai/dsh-llm', '0.3.0-rc.4'],
   ['@deepseek-ai/dsh-tools', '0.3.0-rc.4'],
   ['@deepseek-ai/dsh-credentials', '0.3.0-rc.4'],
