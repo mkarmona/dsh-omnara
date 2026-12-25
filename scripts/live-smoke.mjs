@@ -19,6 +19,12 @@ const OMNARA_TOKEN_PATTERN = /omnara_(?:pat|org)_v1_[A-Za-z0-9._~+=\/%-]+/gi;
 const BEARER_PATTERN = /\bBearer\s+(?:"[^"]*"|'[^']*'|["']?[^\s"',;)\[\]\\}<>]+)/gi;
 const ephemeralSecrets = new Set();
 
+/** @typedef {{ help: boolean, dryRun: boolean, live: boolean, allowMutations: boolean }} Flags */
+/** @typedef {{ flags: Flags, unknown: string[] }} ParsedArgs */
+
+/**
+ * @param {unknown} value
+ */
 function registerSecret(value) {
   if (typeof value !== 'string' || value.trim().length === 0) return;
   ephemeralSecrets.add(value);
@@ -26,7 +32,11 @@ function registerSecret(value) {
   if (encoded !== value) ephemeralSecrets.add(encoded);
 }
 
-/** Mask bearer tokens, Omnara PAT/org keys, and the runtime API key. */
+/**
+ * Mask bearer tokens, Omnara PAT/org keys, and the runtime API key.
+ * @param {unknown} value
+ * @returns {string}
+ */
 function redact(value) {
   let result = typeof value === 'string' ? value : String(value ?? '');
   result = result.replace(BEARER_PATTERN, `Bearer ${REDACTION_MASK}`);
@@ -49,6 +59,10 @@ function err(line = '') {
   process.stderr.write(`${redact(line)}\n`);
 }
 
+/**
+ * @param {string[]} argv
+ * @returns {ParsedArgs}
+ */
 function parseArgs(argv) {
   const flags = { help: false, dryRun: false, live: false, allowMutations: false };
   const unknown = [];
@@ -76,8 +90,9 @@ function printChecklist() {
   out('      Prints redacted PASS/FAIL/SKIP lines and exits nonzero on failure.');
   out('  --live --allow-mutations');
   out('      Also run the opt-in mutating smoke checks. WARNING: these calls spend model tokens');
-  out('      and change account state; the script archives any agent it launches and');
-  out('      deletes any memory store/file it creates, even on failure.');
+  out('      and change account state; cleanup runs in try/finally blocks: the script archives any agent it launches');
+  out('      and deletes the memory store it creates plus the test file');
+  out('      when the API returns a digest. Cleanup failures are reported; Ctrl-C/interrupt may bypass cleanup.');
   out('');
   out('Environment:');
   out('  OMNARA_API_KEY        Required for --live. Auth token or org API key; read from the');
@@ -105,10 +120,10 @@ function printChecklist() {
   out('  Opt-in mutating (--live --allow-mutations; warnings printed first):');
   out('    7. launch: createAgent from OMNARA_PROFILE_ID (spends model tokens when it runs).');
   out('    8. send: createAgentInput message to the launched agent (spends model tokens).');
-  out('    9. archive: archiveAgent cleanup for the launched agent (also runs in finally).');
+  out('    9. archive: archiveAgent cleanup for the launched agent (also runs in try/finally).');
   out('   10. memory_create/memory_update: create a uniquely named test store, then update it.');
   out('   11. memory_write/memory_read/memory_delete: write, read, and delete a test file, then');
-  out('       delete the test store (cleanup runs in finally blocks).');
+  out('       delete the test store (cleanup runs in try/finally blocks; Ctrl-C may bypass cleanup).');
   out('  Host/dsh manual steps (guided only; the script never runs these or edits credentials):');
   out('    - watch/wait: use omnara_watch_agent and omnara_wait_for_update in a dsh session to');
   out('      verify live SSE watch/wait behavior.');
@@ -122,15 +137,22 @@ function printChecklist() {
   out('    output and errors redact auth tokens, Omnara PAT/org keys, and the API key itself.');
   out('  - Never writes local files or credentials; API calls happen only when --live is passed.');
   out('  - Default/dry-run modes make zero network calls; --live without OMNARA_API_KEY exits nonzero.');
+  out('  - cleanup failures are reported as non-fatal FAIL lines with manual cleanup hints.');
   out('');
   out('Cleanup guidance:');
-  out('  - Under --allow-mutations the script archives any agent it launches and deletes any memory');
-  out('    store it creates in finally blocks; verify nothing remains with omnara_list_agents and');
-  out('    omnara_memory_stores, and check for stray live-smoke test artifacts.');
+  out('  - Under --allow-mutations cleanup runs in try/finally blocks: the script archives any agent it');
+  out('    launches and deletes the memory store it creates plus the test file when the API returns a');
+  out('    digest; cleanup failures are reported with manual cleanup hints.');
+  out('  - Ctrl-C/interrupt may bypass finally cleanup; verify nothing remains with omnara_list_agents');
+  out('    and omnara_memory_stores, and delete any leftover agent/store/file manually.');
   out('  - Use a test organization/project and a least-privilege token; revoke tokens in the Omnara');
   out('    dashboard when finished.');
 }
 
+/**
+ * @param {unknown} raw
+ * @returns {{ ok: true, url: string } | { ok: false, error: string }}
+ */
 function resolveApiBaseUrl(raw) {
   const value = typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : DEFAULT_API_URL;
   let url;
@@ -158,32 +180,59 @@ function resolveApiBaseUrl(raw) {
   return { ok: true, url: url.toString().replace(/\/$/u, '') };
 }
 
+/**
+ * @param {unknown} error
+ * @returns {string}
+ */
 function formatError(error) {
   if (error !== null && typeof error === 'object') {
-    const name = typeof error.name === 'string' && error.name.length > 0 ? error.name : 'Error';
-    const status = typeof error.status === 'number' ? ` status=${error.status}` : '';
-    const code = typeof error.code === 'string' && error.code.length > 0 ? ` code=${error.code}` : '';
-    const message = typeof error.message === 'string' ? error.message : String(error);
+    const candidate = /** @type {{ name?: unknown; status?: unknown; code?: unknown; message?: unknown }} */ (
+      error
+    );
+    const name =
+      typeof candidate.name === 'string' && candidate.name.length > 0 ? candidate.name : 'Error';
+    const status = typeof candidate.status === 'number' ? ` status=${candidate.status}` : '';
+    const code =
+      typeof candidate.code === 'string' && candidate.code.length > 0
+        ? ` code=${candidate.code}`
+        : '';
+    const message =
+      typeof candidate.message === 'string' ? candidate.message : String(candidate.message);
     return redact(`${name}${status}${code}: ${message}`);
   }
   return redact(String(error));
 }
 
+/**
+ * @param {Record<string, string | undefined>} env
+ * @param {string} name
+ * @returns {string | undefined}
+ */
 function envString(env, name) {
   const value = env[name];
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }
 
+/**
+ * @param {import('@omnara/sdk').OmnaraClient} client
+ * @param {typeof import('@omnara/sdk').sdk} sdk
+ * @param {Record<string, string | undefined>} env
+ * @param {boolean} allowMutations
+ * @returns {Promise<number>}
+ */
 async function runLive(client, sdk, env, allowMutations) {
   const stats = { passed: 0, failed: 0, skipped: 0 };
+  /** @param {string} step @param {string} [detail] */
   const pass = (step, detail) => {
     stats.passed += 1;
     out(`PASS ${step}${detail ? ` — ${detail}` : ''}`);
   };
+  /** @param {string} step @param {string} [detail] */
   const fail = (step, detail) => {
     stats.failed += 1;
     out(`FAIL ${step}${detail ? ` — ${detail}` : ''}`);
   };
+  /** @param {string} step @param {string} [detail] */
   const skip = (step, detail) => {
     stats.skipped += 1;
     out(`SKIP ${step}${detail ? ` — ${detail}` : ''}`);
@@ -210,6 +259,7 @@ async function runLive(client, sdk, env, allowMutations) {
     fail('auth_status', formatError(error));
   }
 
+  /** @type {import('@omnara/sdk').VisibleProject[]} */
   let projects = [];
   if (orgId === undefined) {
     skip('list_projects', 'set OMNARA_ORG_ID (no single organization was inferred from /me)');
@@ -336,43 +386,50 @@ async function runLive(client, sdk, env, allowMutations) {
       } else {
         let launchedAgentId;
         try {
-          const response = await sdk.createAgent({
-            client,
-            path: { orgID: orgId, projectID: projectId },
-            body: { profile: profileId, name: 'dsh-omnara live smoke' },
-            headers: { 'Idempotency-Key': `live-smoke-launch-${Date.now()}-${crypto.randomUUID()}` },
-          });
-          launchedAgentId = response.data?.agent?.id;
-          if (typeof launchedAgentId !== 'string' || launchedAgentId.length === 0) {
-            throw new Error('launch response did not include an agent id');
-          }
-          pass('launch', `agentId=${launchedAgentId}`);
-        } catch (error) {
-          fail('launch', formatError(error));
-        }
-        if (launchedAgentId !== undefined) {
-          const message =
-            envString(env, 'OMNARA_SMOKE_MESSAGE') ??
-            'dsh-omnara manual live smoke: no action needed.';
           try {
-            const response = await sdk.createAgentInput({
+            const response = await sdk.createAgent({
               client,
-              path: { orgID: orgId, projectID: projectId, agentID: launchedAgentId },
-              body: { content_blocks: [{ type: 'text', text: message }] },
-              headers: { 'Idempotency-Key': `live-smoke-send-${Date.now()}-${crypto.randomUUID()}` },
+              path: { orgID: orgId, projectID: projectId },
+              body: { profile: profileId, name: 'dsh-omnara live smoke' },
+              headers: { 'Idempotency-Key': `live-smoke-launch-${Date.now()}-${crypto.randomUUID()}` },
             });
-            pass('send', `inputId=${response.data?.agent_input?.id ?? 'unknown'}`);
+            launchedAgentId = response.data?.agent?.id;
+            if (typeof launchedAgentId !== 'string' || launchedAgentId.length === 0) {
+              throw new Error('launch response did not include an agent id');
+            }
+            pass('launch', `agentId=${launchedAgentId}`);
           } catch (error) {
-            fail('send', formatError(error));
+            fail('launch', formatError(error));
           }
-          try {
-            await sdk.archiveAgent({
-              client,
-              path: { orgID: orgId, projectID: projectId, agentID: launchedAgentId },
-            });
-            pass('archive', `archived ${launchedAgentId}`);
-          } catch (error) {
-            fail('archive', `${formatError(error)} (cleanup: archive ${launchedAgentId} manually)`);
+          if (launchedAgentId !== undefined) {
+            const message =
+              envString(env, 'OMNARA_SMOKE_MESSAGE') ??
+              'dsh-omnara manual live smoke: no action needed.';
+            try {
+              const response = await sdk.createAgentInput({
+                client,
+                path: { orgID: orgId, projectID: projectId, agentID: launchedAgentId },
+                body: { content_blocks: [{ type: 'text', text: message }] },
+                headers: {
+                  'Idempotency-Key': `live-smoke-send-${Date.now()}-${crypto.randomUUID()}`,
+                },
+              });
+              pass('send', `inputId=${response.data?.agent_input?.id ?? 'unknown'}`);
+            } catch (error) {
+              fail('send', formatError(error));
+            }
+          }
+        } finally {
+          if (launchedAgentId !== undefined) {
+            try {
+              await sdk.archiveAgent({
+                client,
+                path: { orgID: orgId, projectID: projectId, agentID: launchedAgentId },
+              });
+              pass('archive', `archived ${launchedAgentId}`);
+            } catch (error) {
+              fail('archive', `${formatError(error)} (cleanup: archive ${launchedAgentId} manually)`);
+            }
           }
         }
       }
@@ -381,91 +438,95 @@ async function runLive(client, sdk, env, allowMutations) {
       const fileName = 'live-smoke.txt';
       const fileContent = `dsh-omnara live smoke ${new Date().toISOString()}\n`;
       let storeId;
+      let digest;
       try {
-        const response = await sdk.createMemoryStore({
-          client,
-          path: { orgID: orgId, projectID: projectId },
-          body: { name: storeName, description: 'dsh-omnara manual live smoke (safe to delete)' },
-        });
-        storeId = response.data?.id;
-        if (typeof storeId !== 'string' || storeId.length === 0) {
-          throw new Error('memory store create response did not include a store id');
-        }
-        pass('memory_create', `storeId=${storeId} name=${storeName}`);
         try {
-          await sdk.updateMemoryStore({
+          const response = await sdk.createMemoryStore({
             client,
-            path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
-            body: { description: 'dsh-omnara manual live smoke updated (safe to delete)' },
+            path: { orgID: orgId, projectID: projectId },
+            body: { name: storeName, description: 'dsh-omnara manual live smoke (safe to delete)' },
           });
-          pass('memory_update', `updated ${storeId}`);
+          storeId = response.data?.id;
+          if (typeof storeId !== 'string' || storeId.length === 0) {
+            throw new Error('memory store create response did not include a store id');
+          }
+          pass('memory_create', `storeId=${storeId} name=${storeName}`);
         } catch (error) {
-          fail('memory_update', `${formatError(error)} (cleanup: delete store ${storeId} manually if needed)`);
+          fail('memory_create', formatError(error));
         }
-      } catch (error) {
-        fail('memory_create', formatError(error));
-      }
-
-      if (storeId === undefined) {
-        skip('memory_write', 'requires a created memory store');
-        skip('memory_read', 'requires a written memory file');
-        skip('memory_delete', 'requires a created memory store');
-      } else {
-        let digest;
-        try {
-          const response = await sdk.writeMemoryFile({
-            client,
-            path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
-            query: { path: fileName },
-            body: new Blob([fileContent], { type: 'application/octet-stream' }),
-          });
-          const headerDigest = response.response?.headers?.get?.('X-Omnara-File-Digest');
-          const dataDigest = response.data?.digest;
-          digest = headerDigest ?? dataDigest;
-          pass('memory_write', `path=${fileName} digest=${digest ?? 'unavailable'}`);
-        } catch (error) {
-          fail('memory_write', formatError(error));
-        }
-        try {
-          const response = await sdk.downloadMemoryFile({
-            client,
-            path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
-            query: { path: fileName },
-            parseAs: 'blob',
-          });
-          const data = response.data;
-          const text = typeof data?.text === 'function' ? await data.text() : '';
-          const headerDigest = response.response?.headers?.get?.('X-Omnara-File-Digest');
-          if (digest === undefined && typeof headerDigest === 'string') digest = headerDigest;
-          pass('memory_read', `bytes=${text.length}`);
-        } catch (error) {
-          fail('memory_read', formatError(error));
-        }
-        if (typeof digest === 'string' && digest.length > 0) {
+        if (storeId !== undefined) {
           try {
-            await sdk.deleteMemoryFile({
+            await sdk.updateMemoryStore({
               client,
               path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
-              query: { path: fileName, expected_digest: digest },
+              body: { description: 'dsh-omnara manual live smoke updated (safe to delete)' },
             });
-            pass('memory_delete', `deleted file ${fileName}`);
+            pass('memory_update', `updated ${storeId}`);
           } catch (error) {
-            fail('memory_delete', `${formatError(error)} (cleanup: delete ${fileName} manually)`);
+            fail('memory_update', `${formatError(error)} (cleanup: delete store ${storeId} manually if needed)`);
           }
-        } else {
-          skip(
-            'memory_delete',
-            `no sha256 digest returned for ${fileName}; delete the file and store manually`,
-          );
+          try {
+            const response = await sdk.writeMemoryFile({
+              client,
+              path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
+              query: { path: fileName },
+              body: new Blob([fileContent], { type: 'application/octet-stream' }),
+            });
+            const headerDigest = response.response?.headers?.get?.('X-Omnara-File-Digest');
+            const dataDigest = response.data?.digest;
+            digest = headerDigest ?? dataDigest;
+            pass('memory_write', `path=${fileName} digest=${digest ?? 'unavailable'}`);
+          } catch (error) {
+            fail('memory_write', formatError(error));
+          }
+          try {
+            const response = await sdk.downloadMemoryFile({
+              client,
+              path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
+              query: { path: fileName },
+              parseAs: 'blob',
+            });
+            const data = response.data;
+            const text = typeof data?.text === 'function' ? await data.text() : '';
+            const headerDigest = response.response?.headers?.get?.('X-Omnara-File-Digest');
+            if (digest === undefined && typeof headerDigest === 'string') digest = headerDigest;
+            pass('memory_read', `bytes=${Buffer.byteLength(text, 'utf8')}`);
+          } catch (error) {
+            fail('memory_read', formatError(error));
+          }
         }
-        try {
-          await sdk.deleteMemoryStore({
-            client,
-            path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
-          });
-          pass('memory_delete_store', `deleted store ${storeId}`);
-        } catch (error) {
-          fail('memory_delete', `${formatError(error)} (cleanup: delete memory store ${storeId} manually)`);
+      } finally {
+        if (storeId === undefined) {
+          skip('memory_write', 'requires a created memory store');
+          skip('memory_read', 'requires a written memory file');
+          skip('memory_delete', 'requires a created memory store');
+        } else {
+          if (typeof digest === 'string' && digest.length > 0) {
+            try {
+              await sdk.deleteMemoryFile({
+                client,
+                path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
+                query: { path: fileName, expected_digest: digest },
+              });
+              pass('memory_delete', `deleted file ${fileName}`);
+            } catch (error) {
+              fail('memory_delete', `${formatError(error)} (cleanup: delete ${fileName} manually if it persists)`);
+            }
+          } else {
+            skip(
+              'memory_delete',
+              `no sha256 digest was returned for ${fileName}; the file may remain until memory store ${storeId} is deleted; delete ${fileName} manually if it persists`,
+            );
+          }
+          try {
+            await sdk.deleteMemoryStore({
+              client,
+              path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
+            });
+            pass('memory_delete_store', `deleted store ${storeId}`);
+          } catch (error) {
+            fail('memory_delete_store', `${formatError(error)} (cleanup: delete memory store ${storeId} manually)`);
+          }
         }
       }
     }
@@ -478,6 +539,11 @@ async function runLive(client, sdk, env, allowMutations) {
   return stats.failed > 0 ? 1 : 0;
 }
 
+/**
+ * @param {string[]} argv
+ * @param {Record<string, string | undefined>} env
+ * @returns {Promise<number>}
+ */
 async function run(argv, env) {
   const envKey = typeof env.OMNARA_API_KEY === 'string' ? env.OMNARA_API_KEY.trim() : '';
   if (envKey.length > 0) registerSecret(envKey);
@@ -530,4 +596,12 @@ async function run(argv, env) {
   return runLive(client, sdk, env, flags.allowMutations === true);
 }
 
-process.exitCode = await run(process.argv.slice(2), process.env);
+run(process.argv.slice(2), process.env)
+  .then((code) => {
+    process.exitCode = code;
+  })
+  .catch((error) => {
+    err(formatError(error));
+    err('Live smoke failed unexpectedly (output redacted); verify no agents or memory stores remain.');
+    process.exitCode = 1;
+  });

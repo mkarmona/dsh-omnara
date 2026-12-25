@@ -242,6 +242,9 @@ describe('batch 0 bundle manifest', () => {
       expect(packedPath, `manual live-smoke script must not be packed: ${packedPath}`).not.toBe(
         'scripts/live-smoke.mjs',
       );
+      expect(packedPath, `script typecheck config must not be packed: ${packedPath}`).not.toBe(
+        'tsconfig.scripts.json',
+      );
       expect(packedPath, `secrets must not be packed: ${packedPath}`).not.toMatch(
         /\.env|\.pem$|\.key$|\.tgz$/,
       );

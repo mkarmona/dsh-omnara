@@ -182,7 +182,7 @@ Requires Node.js ≥ 22 (tests here run on Node 24).
 git clone https://github.com/mkarmona/dsh-omnara.git
 cd dsh-omnara
 npm install
-npm run typecheck
+npm run typecheck     # tsc --noEmit plus tsconfig.scripts.json (checkJs for scripts/live-smoke.mjs)
 npm test              # vitest; builds dist first via pretest
 npm run build
 npm pack --dry-run    # verify packed runtime/metadata files (no tests, secrets, or internal docs)
@@ -212,8 +212,8 @@ OMNARA_API_KEY=... node scripts/live-smoke.mjs --live --allow-mutations  # opt-i
 - **Flags:** `--help`/`-h`, `--dry-run`, `--live`, and `--allow-mutations` (only meaningful with `--live`). Default/no-flag, `--help`, and `--dry-run` print the guided checklist and make **zero network calls**. Unknown flags exit nonzero without network.
 - **Environment:** `OMNARA_API_KEY` (required for `--live`; bearer token or org API key, read at runtime, never printed); `OMNARA_API_URL` (optional; default `https://api.omnara.com/v1`; must be https, with loopback http allowed only for a local mock); optional scope/step IDs `OMNARA_ORG_ID`, `OMNARA_PROJECT_ID`, `OMNARA_AGENT_ID`, `OMNARA_ARTIFACT_ID`, `OMNARA_PROFILE_ID`, and `OMNARA_SMOKE_MESSAGE`.
 - **Read-only `--live` checks:** `auth_status` via `/me`, visible projects, resources (machine pools/agent profiles), agents, and optional timeline/artifact metadata reads when IDs are provided. It prints redacted `PASS`/`FAIL`/`SKIP` lines and exits nonzero on failure. Without `OMNARA_API_KEY`, `--live` exits nonzero with a clear message and makes no network call.
-- **Opt-in mutating `--live --allow-mutations`:** prints clear warnings that mutating calls spend model tokens and change account state. It only executes when `--allow-mutations` is explicitly passed; cleanup archives any agent it launches and deletes any memory store/file it creates in `finally` blocks. Host-side `watch`/`wait`, artifact inspection, and `logout` remain guided manual `dsh` steps because the script never edits credentials, and mutating steps are skipped unless required IDs are set.
-- **UNVERIFIED live:** the script has **not** been verified against the live Omnara API in this development environment; only the offline modes (`--help`, `--dry-run`, unknown flags, missing-key failure, URL validation) are exercised by `tests/live-smoke.test.ts`. No CI workflow invokes it (see [`docs/ci/README.md`](docs/ci/README.md)).
+- **Opt-in mutating `--live --allow-mutations`:** prints clear warnings that mutating calls spend model tokens and change account state. It only executes when `--allow-mutations` is explicitly passed; cleanup runs in `try/finally` blocks: the script archives any agent it launches and deletes the memory store it creates plus the test file when the API returns a digest. Cleanup failures are reported as non-fatal `FAIL` lines with manual cleanup hints. `finally` covers errors thrown during execution; a Ctrl-C/interrupt may still bypass cleanup, so verify nothing remains with `omnara_list_agents` / `omnara_memory_stores`. Host-side `watch`/`wait`, artifact inspection, and `logout` remain guided manual `dsh` steps because the script never edits credentials, and mutating steps are skipped unless required IDs are set.
+- **UNVERIFIED live:** the script has **not** been verified against the live Omnara API in this development environment; only offline modes and loopback-mocked read-only, mutation-gated, redaction, and cleanup-failure paths (`--help`, `--dry-run`, unknown flags, missing-key failure, URL validation, mock API flows) are exercised by `tests/live-smoke.test.ts`. `npm run typecheck` also checks `scripts/live-smoke.mjs` via `tsconfig.scripts.json` (`checkJs`). No CI workflow invokes it (see [`docs/ci/README.md`](docs/ci/README.md)).
 
 ## Known limits and unverified items
 

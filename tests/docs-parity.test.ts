@@ -806,9 +806,17 @@ describe('docs parity', () => {
     expect(section).toMatch(/spend model tokens/i);
     expect(section).toMatch(/change account state/i);
     expect(section).toMatch(/archives any agent it launches/i);
+    expect(section).toContain('try/finally');
+    expect(section).not.toContain('in `finally` blocks');
+    expect(section).toMatch(/when the API returns a digest/i);
+    expect(section).toMatch(/cleanup failures are reported/i);
+    expect(section).toMatch(/Ctrl-C\/interrupt may still bypass cleanup/i);
     expect(section).toMatch(/UNVERIFIED/i);
     expect(section).toContain('tests/live-smoke.test.ts');
+    expect(section).toContain('tsconfig.scripts.json');
+    expect(section).toMatch(/checkJs/i);
     expect(existsSync(join(repoRoot, 'scripts/live-smoke.mjs'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'tsconfig.scripts.json'))).toBe(true);
     expect(existsSync(join(repoRoot, 'tests/live-smoke.test.ts'))).toBe(true);
     expect(readme).toMatch(/Manual live-smoke script is UNVERIFIED against the live API/i);
     const ciYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-ci.yml'), 'utf8');
