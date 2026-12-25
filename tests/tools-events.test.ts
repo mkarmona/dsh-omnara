@@ -3,7 +3,7 @@ import { AgentEventStreamError } from '@omnara/sdk';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
-import { clearEphemeralSecrets } from '../src/redact.js';
+import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import { registerEventTools } from '../src/tools/events.js';
 import {
   AGT_A,
@@ -2080,6 +2080,41 @@ describe('readable single events, reasoning separation, and view event', () => {
     expect(String(redactedEvent.text)).not.toContain(PAT);
     expect(String(redactedEvent.text)).not.toContain('omnara_pat');
     expect(String(redactedEvent.text)).not.toContain('omnar');
+
+    // Ephemeral secret text cut at the byte cap proves redaction runs before truncation:
+    // redacting after truncation would leave the partial prefix 'SUPERSECRET' unredacted.
+    const ephemeral = 'SUPERSECRETVALUE';
+    const unregister = registerEphemeralSecret(ephemeral);
+    const ephemeralHarness = createEventHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxEventTextBytes: 50,
+      }),
+      fetchHandler: () =>
+        jsonResponse(
+          eventsBody([
+            rawEvent(8, {
+              eventKind: 'model_output',
+              blocks: [{ type: 'text', text: `${'x'.repeat(30)}${ephemeral}${'y'.repeat(100)}` }],
+            }),
+          ]),
+        ),
+    });
+    const ephemeralTool = timelineEvents(ephemeralHarness.harness);
+    const ephemeralResult = (await ephemeralTool.execute(
+      { agentId: AGT_A, view: 'event', sequence: 8 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(ephemeralTool, ephemeralResult);
+    const ephemeralText = String(
+      (ephemeralResult.events as Array<Record<string, unknown>>)[0]?.text ?? '',
+    );
+    expect(ephemeralText).toContain('[REDACTED]');
+    expect(ephemeralText).not.toContain('SUPERSECRET');
+    expect(ephemeralText).not.toContain(ephemeral);
+    unregister();
+    ephemeralHarness.harness.dispose();
     harness.dispose();
   });
 

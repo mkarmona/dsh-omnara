@@ -806,6 +806,7 @@ describe('docs parity', () => {
     expect(v050).toMatch(/### Changed/);
     expect(v050).toMatch(/### Fixed/);
     expect(v050).toMatch(/### Verification/);
+    expect(v050).toMatch(/22,759\s+serialized chars → 5,698 estimated tokens/);
     expect(v050).not.toMatch(/verified with `0\.(?:2|3)/i);
 
     const v040 = changelog.slice(v040Start, v030Start);
