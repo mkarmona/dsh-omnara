@@ -29,7 +29,7 @@ Minor UX release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules: adding `pen
 
 ### Verification
 
-- Full suite: **612 tests across 26 files** (new `/omnara poll` selection/mapping/abort/single-flight/redaction tests, `pendingLogins` store/schema/render tests, sign-in hint copy tests, and updated docs-parity/scaffold pins); `rm -rf dist && npm run verify` green (typecheck main + scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.3.0.tgz`); committed `dist/**` rebuilt and matches HEAD (120 tracked LF files); tokens unchanged 20,929/5,239; `v0.2.2`, `v0.2.1`, `v0.2.0`, and `v0.1.0` release notes below are unchanged.
+- Full suite: **613 tests across 26 files** (new `/omnara poll` selection/mapping/abort/single-flight/redaction tests, `pendingLogins` store/schema/render tests, sign-in hint copy tests, and updated docs-parity/scaffold pins); `rm -rf dist && npm run verify` green (typecheck main + scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.3.0.tgz`); committed `dist/**` rebuilt and matches HEAD (120 tracked LF files); tokens unchanged 20,929/5,239; `v0.2.2`, `v0.2.1`, `v0.2.0`, and `v0.1.0` release notes below are unchanged.
 - pnpm-without-npm proof repeated for the `dsh-omnara-0.3.0.tgz` tarball and a git snapshot of the release head on Node 24.24.0 / pnpm 12.30.1 with `npm`/`tsc` absent from `PATH`; install ran no npm/tsc/build script and `import('dsh-omnara')` exported `Config`, `apply`, `inject`, and `name`.
 
 ## [0.2.2] - 2026-12-25

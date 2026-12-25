@@ -1646,6 +1646,44 @@ describe('docs parity', () => {
     expect(authToolsSrc.match(/ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
   });
 
+  it('guards the Fish Pocket mobile-linkify UNVERIFIED qualifier in CHANGELOG, README, and plan', () => {
+    const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
+    const v030 = changelog.slice(
+      changelog.indexOf('## [0.3.0]'),
+      changelog.indexOf('## [0.2.2]'),
+    );
+    const readmeKnownLimits = readme.slice(
+      readme.indexOf('## Known limits and unverified items'),
+    );
+    const round2Start = plan.indexOf('- **Fix round 2 (');
+    expect(round2Start, 'plan v0.3.0 round-2 bullet must exist').toBeGreaterThan(0);
+    const round3Start = plan.indexOf('- **Fix round 3 (', round2Start);
+    const round2 = plan.slice(round2Start, round3Start > round2Start ? round3Start : undefined);
+
+    const overclaimPatterns = [
+      /(?:all\s+)?(?:other\s+)?mobile\/device\/iPhone\/UI\s+checks\s+(?:are|is|have been)\s+(?:now\s+)?verified/i,
+      /all\s+(?:mobile|device|iPhone|UI)[^.\n]*\s+(?:are|is|have been)\s+(?:now\s+)?verified/i,
+      /(?:other\s+)?mobile\/device\/iPhone\/UI\s+checks\s+(?:are|is)\s+now\s+verified/i,
+      /(?:mobile|device|iPhone|UI)\s+checks\s+(?:are|is)\s+(?:now\s+)?verified/i,
+    ];
+    for (const [label, section] of [
+      ['CHANGELOG 0.3.0', v030],
+      ['README known limits', readmeKnownLimits],
+      ['plan round-2 bullet', round2],
+    ] as const) {
+      expect(section, `${label} must mention Fish Pocket`).toMatch(/Fish Pocket/i);
+      expect(
+        section,
+        `${label} must keep the other mobile/device/iPhone/UI UNVERIFIED qualifier`,
+      ).toMatch(/other mobile\/device\/iPhone\/UI checks remain UNVERIFIED/i);
+      for (const pattern of overclaimPatterns) {
+        expect(section, `${label} must not overclaim mobile/device/iPhone/UI verification`).not.toMatch(
+          pattern,
+        );
+      }
+    }
+  });
+
   it('pins immutable tags and the dual engines range occurrence-by-occurrence in current-release docs', () => {
     assertImmutableTagPins('README.md', readme);
     assertDualRangePolicy('README.md', readme, 5);
