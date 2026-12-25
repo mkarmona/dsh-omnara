@@ -1987,6 +1987,34 @@ describe('docs parity', () => {
     expect(batch8).toMatch(/binary\/unknown content/i);
   });
 
+  it('documents v0.7.0 backlog/tokens, wake rename/opt-in, fail-closed permissions, ApiError fields, streamDeltas, SDK drift, and out-of-scope boundary', () => {
+    expect(readmeRow('omnara_agent_backlog')).toContain('allow / ask');
+    expect(readmeRow('omnara_tokens')).toContain('revoke: ask / ask');
+    expect(readme).toContain('| `streamDeltas` | `false` |');
+    expect(readme).toMatch(/stream_deltas: false/);
+    expect(readme).toMatch(/streamDeltas: false/);
+    expect(readme).toMatch(/tool_result_failed/);
+    expect(readme).toMatch(/turn_error.*tool_result_failed|tool_result_failed.*turn_error/);
+    expect(readme).toMatch(/default `notifyEvents`|defaults to `model_output`, `interaction`, and `stream_error`/i);
+    expect(readme).toMatch(/failed.*denied.*canceled/);
+    expect(readme).toMatch(/fails closed to `ask` for unknown\/unlisted `omnara_\*` tools or actions/);
+    expect(readme).toMatch(/omnara_tokens\(action: "revoke"\)/);
+    expect(readme).toMatch(/OmnaraApiError.*issues/is);
+    expect(readme).toMatch(/currentDigest/);
+    expect(readme).toMatch(/retryAfterMs/);
+    expect(readme).toMatch(/issues.*path.*message.*line.*column/is);
+    expect(readme).toMatch(/sdk drift guard|SDK drift guard/i);
+    expect(readme).toMatch(/0\.1\.67/);
+    const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
+    expect(knownLimits).toContain('`omnara_tool_calls`');
+    expect(knownLimits).toContain('`createCustomToolWorker`');
+    expect(knownLimits).toMatch(/Permanently out of scope by maintainer decision/i);
+    expect(knownLimits).toMatch(/Live Omnara backlog\/token\/scheduling endpoints remain UNVERIFIED/);
+    expect(plan).toMatch(/\*\*Permanently out of scope \(maintainer decision\):\*\* `omnara_tool_calls` \/ `createCustomToolWorker`/);
+    expect(plan).toContain('Permanently out of scope');
+    expect(plan).toContain('Recorded in README and this plan');
+  });
+
   it('documents the manual live-smoke script as manual-only, unpacked, not CI-wired, and free of hardcoded tokens', () => {
     expect(readme).toContain('## Manual live-smoke script (maintainers, opt-in)');
     const section = readme.slice(
