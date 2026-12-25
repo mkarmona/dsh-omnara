@@ -213,16 +213,46 @@ async function handleProjectsCommand(
 
   if (visible.kind === 'forbidden') {
     const activeOrg = activeOrgDefault(config, session.orgId);
+    let activeListing:
+      | { projects: VisibleProject[]; hasMore: boolean }
+      | { error: string }
+      | undefined;
+    if (activeOrg !== undefined) {
+      if (invocation.signal.aborted) {
+        return failure('The /omnara command was aborted.', config);
+      }
+      try {
+        activeListing = await listVisibleProjectsBounded(client, activeOrg, invocation.signal, {
+          limit: 100,
+          maxPages: 1,
+        });
+      } catch (error) {
+        if (
+          invocation.signal.aborted ||
+          (error instanceof Error &&
+            (error.name === 'AbortError' || error.name === 'TimeoutError'))
+        ) {
+          return failure('The /omnara command was aborted.', config);
+        }
+        activeListing = { error: normalizeOmnaraError(error).message };
+      }
+    }
     const scope = await computeScopeStatus({
       config,
       session,
       ...(activeOrg !== undefined
         ? {
-            lookupProjects: (orgId: string) =>
-              listVisibleProjectsBounded(client, orgId, invocation.signal, {
+            lookupProjects: async (orgId: string) => {
+              if (orgId === activeOrg) {
+                return activeListing !== undefined && !('error' in activeListing)
+                  ? activeListing
+                  : { projects: [], hasMore: false };
+              }
+              return listVisibleProjectsBounded(client, orgId, invocation.signal, {
                 limit: 100,
                 maxPages: 1,
-              }),
+              });
+            },
           }
         : {}),
     });
@@ -231,21 +261,23 @@ async function handleProjectsCommand(
     );
     lines.push(formatScopeSummary(scope));
     if (scope.orgId !== undefined && activeOrg !== undefined) {
-      const listed = await listVisibleProjectsBounded(client, activeOrg, invocation.signal, {
-        limit: 100,
-        maxPages: 1,
-      });
       lines.push(`Projects in ${activeOrg}:`);
-      if (listed.projects.length === 0) lines.push('- (no visible projects)');
-      for (const project of listed.projects) {
-        const active =
-          scope.projectSource !== 'unset' && project.id === scope.projectId
-            ? ` [active project: ${scope.projectSource}]`
-            : '';
-        lines.push(`- ${project.id} (${project.name})${active}`);
-      }
-      if (listed.hasMore) {
-        lines.push('- (more projects available; use omnara_list_projects with a cursor)');
+      if (activeListing === undefined) {
+        lines.push('- (no visible projects)');
+      } else if ('error' in activeListing) {
+        lines.push(`- (projects unavailable: ${activeListing.error})`);
+      } else {
+        if (activeListing.projects.length === 0) lines.push('- (no visible projects)');
+        for (const project of activeListing.projects) {
+          const active =
+            scope.projectSource !== 'unset' && project.id === scope.projectId
+              ? ` [active project: ${scope.projectSource}]`
+              : '';
+          lines.push(`- ${project.id} (${project.name})${active}`);
+        }
+        if (activeListing.hasMore) {
+          lines.push('- (more projects available; use omnara_list_projects with a cursor)');
+        }
       }
     } else {
       lines.push(
@@ -368,6 +400,7 @@ async function handleUseCommand(
   let orgId: string | undefined = explicitOrg ?? activeOrg;
   let visibleOrgs: VisibleOrg[] | undefined;
   let validatedProject = false;
+  let successScanNote = '';
 
   if (orgId === undefined) {
     const visible = await fetchVisibleOrgs(client, invocation.signal);
@@ -388,34 +421,76 @@ async function handleUseCommand(
       orgId = visibleOrgs[0].id;
     } else {
       const scan = visibleOrgs.slice(0, USE_SCOPE_MAX_ORG_SCAN);
-      const matches: VisibleOrg[] = [];
+      const scanResults: Array<{
+        org: VisibleOrg;
+        listed?: { projects: VisibleProject[]; hasMore: boolean };
+        error?: string;
+      }> = [];
       for (const org of scan) {
         if (invocation.signal.aborted) {
           return failure('The /omnara command was aborted; active scope unchanged.', config);
         }
-        const listed = await listVisibleProjectsBounded(client, org.id, invocation.signal);
-        if (listed.projects.some((project) => project.id === parsed.projectId)) {
-          matches.push(org);
+        try {
+          const listed = await listVisibleProjectsBounded(client, org.id, invocation.signal);
+          scanResults.push({ org, listed });
+        } catch (error) {
+          if (
+            invocation.signal.aborted ||
+            (error instanceof Error &&
+              (error.name === 'AbortError' || error.name === 'TimeoutError'))
+          ) {
+            return failure('The /omnara command was aborted; active scope unchanged.', config);
+          }
+          scanResults.push({ org, error: normalizeOmnaraError(error).message });
         }
       }
+      const matches = scanResults.filter((result) =>
+        result.listed?.projects.some((project) => project.id === parsed.projectId),
+      );
+      const failed = scanResults.filter((result) => result.error !== undefined);
+      const truncated = scanResults.filter(
+        (result) =>
+          result.listed?.hasMore === true &&
+          !result.listed.projects.some((project) => project.id === parsed.projectId),
+      );
+      const caveats: string[] = [];
+      if (failed.length > 0) {
+        caveats.push(
+          `Organization project listing failed for: ${failed.map((result) => result.org.id).join(', ')}.`,
+        );
+      }
+      if (truncated.length > 0) {
+        caveats.push(
+          `Bounded project scan truncated for: ${truncated
+            .map(
+              (result) =>
+                `${result.org.id} (not found within the first ${result.listed?.projects.length ?? 0} projects scanned)`,
+            )
+            .join(', ')}.`,
+        );
+      }
+      if (visibleOrgs.length > scan.length) {
+        caveats.push(
+          `Only the first ${scan.length} of ${visibleOrgs.length} organizations were checked to stay bounded.`,
+        );
+      }
+      const caveatText = caveats.length > 0 ? ` ${caveats.join(' ')}` : '';
       if (matches.length === 1 && matches[0] !== undefined) {
-        orgId = matches[0].id;
+        orgId = matches[0].org.id;
         validatedProject = true;
+        successScanNote = caveatText.trim();
       } else if (matches.length > 1) {
         const listedMatches = matches
-          .map((org) => `${org.id} (${org.name})`)
+          .map((result) => `${result.org.id} (${result.org.name})`)
           .join(', ');
         return failure(
-          `Project ${parsed.projectId} is visible in multiple organizations; pass the org ID: /omnara use ${parsed.projectId} <orgId>. Matching organizations: ${listedMatches}. Scope unchanged.`,
+          `Project ${parsed.projectId} is visible in multiple organizations; pass the org ID: /omnara use ${parsed.projectId} <orgId>. Matching organizations: ${listedMatches}.${caveatText} Scope unchanged.`,
           config,
         );
       } else {
-        const extra =
-          visibleOrgs.length > scan.length
-            ? ` Only the first ${scan.length} of ${visibleOrgs.length} organizations were checked to stay bounded.`
-            : '';
+        const scanState = truncated.length > 0 || failed.length > 0 ? ' was not found in any checked organization within the bounded scan.' : ' is not visible in any checked organization.';
         return failure(
-          `Project ${parsed.projectId} is not visible in any checked organization.${extra} Pass the org ID explicitly: /omnara use <projectId> <orgId>, or list projects with /omnara projects. Scope unchanged.`,
+          `Project ${parsed.projectId}${scanState}${caveatText} Pass the org ID explicitly: /omnara use <projectId> <orgId>, or list projects with /omnara projects. Scope unchanged.`,
           config,
         );
       }
@@ -447,6 +522,12 @@ async function handleUseCommand(
     }
     const listed = await listVisibleProjectsBounded(client, orgId, invocation.signal);
     if (!listed.projects.some((project) => project.id === parsed.projectId)) {
+      if (listed.hasMore) {
+        return failure(
+          `Project ${parsed.projectId} was not found within the first ${listed.projects.length} projects scanned in organization ${orgId} (bounded scan truncated; scope unchanged). Set defaultProjectId in cordis.patch.yml or pass projectId/orgId directly to tools.`,
+          config,
+        );
+      }
       return failure(
         `Project ${parsed.projectId} is not visible in organization ${orgId} (validated live against Omnara; scope unchanged). Use /omnara projects to list visible projects.`,
         config,
@@ -458,8 +539,10 @@ async function handleUseCommand(
   }
 
   service.setSessionScope({ orgId, projectId: parsed.projectId });
+  const successNote =
+    successScanNote.length > 0 ? `\nNote: ${successScanNote}` : '';
   return success(
-    `Active Omnara scope saved for this host session: org ${orgId}, project ${parsed.projectId} (source: session).\nPersists across turns until /omnara logout, /omnara use clear, or plugin dispose; the sole persistent config file remains $DSH_HOME/profiles/<name>/cordis.patch.yml.`,
+    `Active Omnara scope saved for this host session: org ${orgId}, project ${parsed.projectId} (source: session).\nPersists across turns until /omnara logout, /omnara use clear, or plugin dispose; the sole persistent config file remains $DSH_HOME/profiles/<name>/cordis.patch.yml.${successNote}`,
     config,
   );
 }

@@ -9,36 +9,36 @@ const repoRoot = join(import.meta.dirname, '..');
 
 describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', () => {
   const EXPECTED_TOOLS: Record<string, { tokens: number; chars: number }> = {
-    omnara_archive_agent: { tokens: 146, chars: 582 },
-    omnara_artifact: { tokens: 404, chars: 1_613 },
+    omnara_archive_agent: { tokens: 168, chars: 672 },
+    omnara_artifact: { tokens: 426, chars: 1_703 },
     omnara_auth_status: { tokens: 76, chars: 304 },
-    omnara_cancel_agent: { tokens: 198, chars: 789 },
-    omnara_get_agent: { tokens: 192, chars: 768 },
-    omnara_interactions: { tokens: 519, chars: 2_075 },
-    omnara_launch_agent: { tokens: 277, chars: 1_106 },
-    omnara_list_agents: { tokens: 399, chars: 1_594 },
-    omnara_list_projects: { tokens: 141, chars: 563 },
-    omnara_list_resources: { tokens: 398, chars: 1_591 },
+    omnara_cancel_agent: { tokens: 220, chars: 879 },
+    omnara_get_agent: { tokens: 215, chars: 858 },
+    omnara_interactions: { tokens: 542, chars: 2_165 },
+    omnara_launch_agent: { tokens: 299, chars: 1_196 },
+    omnara_list_agents: { tokens: 421, chars: 1_684 },
+    omnara_list_projects: { tokens: 155, chars: 617 },
+    omnara_list_resources: { tokens: 421, chars: 1_681 },
     omnara_login_poll: { tokens: 104, chars: 414 },
     omnara_login_start: { tokens: 54, chars: 215 },
     omnara_logout: { tokens: 52, chars: 205 },
-    omnara_memory_files: { tokens: 453, chars: 1_811 },
-    omnara_memory_stores: { tokens: 419, chars: 1_675 },
-    omnara_read_timeline: { tokens: 403, chars: 1_611 },
-    omnara_send_message: { tokens: 266, chars: 1_063 },
+    omnara_memory_files: { tokens: 476, chars: 1_901 },
+    omnara_memory_stores: { tokens: 442, chars: 1_765 },
+    omnara_read_timeline: { tokens: 426, chars: 1_701 },
+    omnara_send_message: { tokens: 289, chars: 1_153 },
     omnara_wait_for_update: { tokens: 206, chars: 822 },
-    omnara_watch_agent: { tokens: 557, chars: 2_226 },
+    omnara_watch_agent: { tokens: 579, chars: 2_316 },
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
     Auth: 286,
-    'Projects & agents': 2_017,
-    'Timeline, watch & wait': 1_166,
-    'Interactions & artifact': 923,
-    Memory: 872,
+    'Projects & agents': 2_188,
+    'Timeline, watch & wait': 1_211,
+    'Interactions & artifact': 968,
+    Memory: 918,
   };
-  const EXPECTED_CHARS = 21_027;
-  const EXPECTED_TOTAL_TOKENS = 5_264;
-  const EXPECTED_TOTAL_SENTENCE = `**Total: 21,027 serialized chars → 5,264 estimated tokens**`;
+  const EXPECTED_CHARS = 22_251;
+  const EXPECTED_TOTAL_TOKENS = 5_571;
+  const EXPECTED_TOTAL_SENTENCE = `**Total: 22,251 serialized chars → 5,571 estimated tokens**`;
 
   it('projects model-facing schemas with projectToolSchema and pins the recorded README/plan total exactly', async () => {
     const mounted = await mountPluginWithCordis({
@@ -172,9 +172,9 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
         return properties.properties?.[prop]?.description;
       };
       const orgText =
-        'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.';
+        'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.';
       const projectText =
-        'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.';
+        'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.';
       const cursorText = 'Opaque cursor from a previous nextCursor.';
       const limitText = '1-100, default 50.';
       for (const name of [
@@ -195,7 +195,7 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
         expect(propDescription(name, 'orgId'), `${name}.orgId`).toBe(orgText);
       }
       expect(propDescription('omnara_watch_agent', 'orgId')).toBe(
-        'Organization ID (org_...); start action only. Overrides defaultOrgId; else the configured default or the only visible organization.',
+        'Organization ID (org_...); start action only. Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
       );
       for (const name of [
         'omnara_list_agents',
@@ -213,10 +213,10 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
         expect(propDescription(name, 'projectId'), `${name}.projectId`).toBe(projectText);
       }
       expect(propDescription('omnara_watch_agent', 'projectId')).toBe(
-        'Project ID (proj_...); start action only. Overrides defaultProjectId; find one with omnara_list_projects.',
+        'Project ID (proj_...); start action only. Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
       );
       expect(propDescription('omnara_list_resources', 'projectId')).toBe(
-        'Project ID (proj_...). Overrides defaultProjectId; required for agent_profiles and machines; find one with omnara_list_projects.',
+        'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; required for agent_profiles and machines; find one with omnara_list_projects.',
       );
       for (const name of [
         'omnara_list_projects',

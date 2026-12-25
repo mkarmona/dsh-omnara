@@ -203,10 +203,10 @@ describe('registerProjectTools metadata', () => {
     const props = (listResources.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
     expect(props.orgId?.description).toBe(
-      'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+      'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
     );
     expect(props.projectId?.description).toBe(
-      'Project ID (proj_...). Overrides defaultProjectId; required for agent_profiles and machines; find one with omnara_list_projects.',
+      'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; required for agent_profiles and machines; find one with omnara_list_projects.',
     );
     const listProjects = harness.byName.get('omnara_list_projects')!;
     const listProps = (listProjects.parameters as { properties?: Record<string, { description?: string }> })
@@ -1455,5 +1455,54 @@ describe('v0.4.0 scope precedence and sole-org/sole-project auto-selection', () 
       `/v1/orgs/${ORG_A}/projects`,
       `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agent-profiles`,
     ]);
+  });
+});
+
+describe('v0.4.0 review round 1: bounded project discovery cap', () => {
+  it('stops auto-selection after 5 pages of 100 projects and reports the bounded scan', async () => {
+    let projectCalls = 0;
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      if (pathname === `/v1/orgs/${ORG_DEFAULT}/projects`) {
+        projectCalls += 1;
+        expect(query.get('limit')).toBe('100');
+        return jsonResponse(
+          projectPage({
+            data: Array.from({ length: 100 }, () => ({
+              id: PROJ_A,
+              org_id: ORG_DEFAULT,
+              name: 'Repeated project',
+              created_at: CREATED,
+              updated_at: UPDATED,
+              access: { can_read: true, can_manage: true, can_manage_access: false, can_operate: false },
+            })),
+            next_cursor: 'cur_forever',
+          }),
+        );
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_DEFAULT }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    let caught: unknown;
+    try {
+      await harness.byName
+        .get('omnara_list_resources')!
+        .execute({ resource: 'agent_profiles' }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      name: 'OmnaraMissingIdError',
+      code: 'omnara_missing_project_id',
+    });
+    const message = (caught as Error).message;
+    expect(message).toContain('bounded scan');
+    expect(message).toMatch(/multiple projects are visible/);
+    expect(projectCalls).toBe(5);
+    expect(requests).toHaveLength(5);
   });
 });

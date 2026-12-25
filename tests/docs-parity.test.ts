@@ -375,8 +375,8 @@ describe('docs parity', () => {
     expect(readme).toContain('## First-turn prompt token estimate (19 tools)');
     expect(readme).toMatch(/projectToolSchema/);
     expect(readme).toMatch(/chars\s*\/\s*4/);
-    expect(readme).toMatch(/5,264/);
-    expect(readme).toMatch(/21,027/);
+    expect(readme).toMatch(/5,571/);
+    expect(readme).toMatch(/22,251/);
     const logStart = plan.indexOf('### Batch 5 — PR #7');
     const logEnd = plan.indexOf('### Batch 6 (v2) — PR #8', logStart);
     expect(logStart, 'Batch 5 log heading').toBeGreaterThan(0);
@@ -768,8 +768,8 @@ describe('docs parity', () => {
       'cordis.patch.yml',
       'sole persistent config',
       'No Omnara project ID was provided',
-      '21,027',
-      '5,264',
+      '22,251',
+      '5,571',
       '3,092',
       '272',
       '139',
@@ -1467,8 +1467,8 @@ describe('docs parity', () => {
     expect(section).toMatch(/never reaches the model/i);
     expect(section).toMatch(/zero model tokens/i);
     expect(section).toMatch(/19 tools/i);
-    expect(section).toMatch(/21,027/);
-    expect(section).toMatch(/5,264/);
+    expect(section).toMatch(/22,251/);
+    expect(section).toMatch(/5,571/);
     expect(section).toContain('command/run');
     expect(section).toContain('command/done');
     expect(section).toContain('/omnara');
@@ -1870,8 +1870,8 @@ describe('docs parity', () => {
       'Fish Pocket',
       'permissionMode: allow-all',
       'cordis.patch.yml',
-      '21,027',
-      '5,264',
+      '22,251',
+      '5,571',
       'dsh-omnara-0.4.0.tgz',
       '129 files',
       '120 tracked LF files',
@@ -1912,8 +1912,8 @@ describe('docs parity', () => {
       '272',
       '3,092',
       '139',
-      '21,027',
-      '5,264',
+      '22,251',
+      '5,571',
       'Approve Omnara login',
       'Sign-in help:',
       'authenticated === false',
@@ -1949,7 +1949,7 @@ describe('docs parity', () => {
 
     // Source pins for footer visibility and linkify copy.
     const authToolsSrc = readFileSync(join(repoRoot, 'src/tools/auth.ts'), 'utf8');
-    expect(authToolsSrc).toContain('`[Approve Omnara login](${value.verificationUriComplete})`');
+    expect(authToolsSrc).toContain('[Approve Omnara login](${markdownApprovalTarget(completeUri)})');
     expect(authToolsSrc).toMatch(/if \(!value\.authenticated\) \{\s*lines\.push\(SIGN_IN_HELP_LINE\);/);
     expect(authToolsSrc).toContain('Sign-in help: /omnara login → approve in browser → /omnara poll');
     expect(authToolsSrc).toContain('Secondary fallback: set OMNARA_TOKEN in dsh credentials');
@@ -1961,6 +1961,37 @@ describe('docs parity', () => {
     expect(permissionsSrc).toContain("if (mode === 'ask-destructive')");
     expect(permissionsSrc).toContain("permissionMode: allow-all in cordis.patch.yml");
     expect(permissionsSrc).toContain('Fish Pocket');
+    // Review round 1 pins: safeApprovalUri, bounded scan/hasMore, copy precedence, linkify wording.
+    expect(authToolsSrc).toContain('safeApprovalUri');
+    expect(authToolsSrc).toContain('markdownApprovalTarget');
+    expect(authToolsSrc).toContain("parsed.protocol !== 'https:'");
+    expect(authToolsSrc).toContain("replace(/\\(/gu, '%28')");
+    expect(authToolsSrc).toContain('Approval link unavailable');
+    expect(authToolsSrc).not.toContain('`[Approve Omnara login](${value.verificationUriComplete})`');
+    const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
+    expect(commandsSrc).toContain('listed.hasMore');
+    expect(commandsSrc).toContain('bounded scan truncated');
+    expect(commandsSrc).toContain('Organization project listing failed for:');
+    expect(commandsSrc).toContain('Bounded project scan truncated for:');
+    expect(commandsSrc).toContain('Only the first ${scan.length} of ${visibleOrgs.length} organizations were checked to stay bounded.');
+    const projectsSrc = readFileSync(join(repoRoot, 'src/tools/projects.ts'), 'utf8');
+    expect(projectsSrc).toContain('Overrides the /omnara use session default and defaultOrgId');
+    expect(projectsSrc).toContain('Overrides the /omnara use session default and defaultProjectId');
+    expect(readme).toContain('(that bare URL still did not linkify)');
+    expect(readme).toContain('Fish Pocket Markdown-link rendering of the new `[Approve Omnara login](...)` line');
+    expect(knownLimits).toContain('(that bare URL still did not linkify)');
+    expect(knownLimits).toContain('Fish Pocket Markdown-link rendering of the new `[Approve Omnara login](...)` line');
+    expect(v040Changelog).toContain('safeApprovalUri');
+    expect(v040Changelog).toContain('hasMore');
+    expect(v040Changelog).toContain('failedOrgs');
+    expect(v040Changelog).toContain('22,251');
+    expect(v040Changelog).toContain('5,571');
+    expect(v040Changelog).toContain('Fish Pocket Markdown-link rendering of the new `[Approve Omnara login](...)` line');
+    expect(v040).toContain('safeApprovalUri');
+    expect(v040).toContain('hasMore');
+    expect(v040).toContain('failedOrgs');
+    expect(v040).toContain('22,251');
+    expect(v040).toContain('5,571');
     expect(pkg.description).toBe(locale.meta?.description);
     expect((pkg.description ?? '').length).toBeLessThanOrEqual(300);
     expect(sentenceCount(pkg.description ?? '')).toBeLessThanOrEqual(2);

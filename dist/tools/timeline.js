@@ -246,11 +246,11 @@ export function registerTimelineTool(ctx, config, service) {
         parameters: {
             orgId: {
                 type: 'string',
-                description: 'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+                description: 'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
             },
             projectId: {
                 type: 'string',
-                description: 'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
+                description: 'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
             },
             agentId: {
                 type: 'string',

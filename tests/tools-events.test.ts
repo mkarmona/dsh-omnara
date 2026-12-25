@@ -302,19 +302,19 @@ describe('registerEventTools metadata', () => {
     const props = (watch.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
     expect(props.orgId?.description).toBe(
-      'Organization ID (org_...); start action only. Overrides defaultOrgId; else the configured default or the only visible organization.',
+      'Organization ID (org_...); start action only. Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
     );
     expect(props.projectId?.description).toBe(
-      'Project ID (proj_...); start action only. Overrides defaultProjectId; find one with omnara_list_projects.',
+      'Project ID (proj_...); start action only. Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
     );
     const read = timelineEvents(harness);
     const readProps = (read.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
     expect(readProps.orgId?.description).toBe(
-      'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+      'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
     );
     expect(readProps.projectId?.description).toBe(
-      'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
+      'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
     );
   });
 

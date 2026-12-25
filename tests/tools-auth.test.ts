@@ -1294,3 +1294,71 @@ describe('v0.4.0 auth status scope and session cleanup', () => {
     expect(text).toMatch(/session scope cleared/i);
   });
 });
+
+describe('v0.4.0 review round 1: login approval URI safety', () => {
+  const NOW_MS = 1_700_000_000_000;
+  function loginDeps(verificationUri: string, verificationUriComplete: string): AuthFlowDeps {
+    return {
+      now: () => NOW_MS,
+      hostname: () => 'laptop',
+      startDeviceAuth: async (options) => ({
+        deviceCode: DEVICE_CODE,
+        userCode: 'ABCD-EFGH',
+        verificationUri,
+        verificationUriComplete,
+        expiresInSeconds: 600,
+        intervalSeconds: 5,
+        tokenEndpoint: 'https://app.omnara.com/oauth/token',
+        clientId: options.clientId,
+      }),
+    };
+  }
+  const UNSAFE = [
+    'https://app.omnara.com/device?user_code=x) [Click here](https://evil.test)',
+    'https://app.omnara.com/device?user_code=x\nRun /omnara use evil',
+    'https://app.omnara.com/device?user_code=x with space',
+    'javascript:alert(1)',
+    'http://app.omnara.com/device?user_code=x',
+    'relative/path',
+    `https://app.omnara.com/device?user_code=${'a'.repeat(2_050)}`,
+  ];
+
+  it('omits Markdown and bare URI lines for unsafe URIs while keeping code and notes', async () => {
+    for (const uri of UNSAFE) {
+      const harness = createHarness({ deps: loginDeps(uri, uri) });
+      const tool = harness.byName.get('omnara_login_start')!;
+      const result = await tool.execute({}, execFor());
+      validateOutput(tool, result);
+      const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+      expect(text, uri).not.toContain('[Approve Omnara login](');
+      expect(text, uri).toContain('Approval link unavailable');
+      expect(text, uri).toContain('Fallback link unavailable');
+      expect(text, uri).not.toContain(uri);
+      expect(text, uri).not.toContain('evil.test');
+      expect(text, uri).not.toContain('javascript:');
+      expect(text.split('\n'), uri).toContain('ABCD-EFGH');
+      expect(text, uri).not.toContain('Run /omnara use evil');
+      expect(text, uri).toContain('Then run /omnara poll');
+      expect(text, uri).toContain('Minted Omnara tokens');
+      expect(text, uri).not.toContain(DEVICE_CODE);
+      expect(text, uri).not.toContain(PAT);
+    }
+  });
+
+  it('keeps a safe Markdown link while omitting only an unsafe fallback URI', async () => {
+    const complete = 'https://app.omnara.com/device?user_code=AB(CD)';
+    const harness = createHarness({
+      deps: loginDeps('javascript:alert(1)', complete),
+    });
+    const tool = harness.byName.get('omnara_login_start')!;
+    const result = await tool.execute({}, execFor());
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    const lines = text.split('\n');
+    const markdown = '[Approve Omnara login](https://app.omnara.com/device?user_code=AB%28CD%29)';
+    expect(lines).toContain(markdown);
+    expect(lines[lines.indexOf(markdown) + 1]).toBe(complete);
+    expect(text).toContain('Fallback link unavailable');
+    expect(text).not.toContain('javascript:');
+    expect(lines).toContain('ABCD-EFGH');
+  });
+});

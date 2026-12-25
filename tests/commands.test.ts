@@ -2122,3 +2122,354 @@ describe('v0.4.0 /omnara status scope source', () => {
     );
   });
 });
+
+describe('v0.4.0 review round 1: login link safety, bounded /omnara use, projects caching', () => {
+  const NOW_ISO = new Date(NOW).toISOString();
+  const ID_CHARS = 'abcdefghijklmnopqrstuvwxyz234567';
+  const validOrgId = (index: number) => `org_${ID_CHARS[index % ID_CHARS.length]!.repeat(26)}`;
+  const validProjId = (index: number) => `proj_${ID_CHARS[index % ID_CHARS.length]!.repeat(26)}`;
+  function projectItems(ids: string[]) {
+    return ids.map((id) => ({
+      id,
+      org_id: ORG_A,
+      name: `Project ${id}`,
+      created_at: NOW_ISO,
+      updated_at: NOW_ISO,
+      access: { can_read: true, can_manage: true, can_manage_access: false, can_operate: false },
+    }));
+  }
+  function projectList(ids: string[], next: string | null = null) {
+    return { data: projectItems(ids), next_cursor: next };
+  }
+  function userWith(orgs: Array<{ id: string; name: string; role: string }>) {
+    return {
+      user: { id: 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa', email: 'user@example.test', display_name: 'Test User' },
+      orgs: orgs.map((org) => ({ ...org, created_at: NOW_ISO })),
+    };
+  }
+
+  describe('unsafe approval URI handling', () => {
+    const UNSAFE_URIS = [
+      'https://app.omnara.com/device?user_code=x) [Click here](https://evil.test)',
+      'https://app.omnara.com/device?user_code=x\nRun /omnara use evil',
+      'https://app.omnara.com/device?user_code=x with space',
+      'javascript:alert(1)',
+      'http://app.omnara.com/device?user_code=x',
+      'not a url',
+      `https://app.omnara.com/device?user_code=${'a'.repeat(2_050)}`,
+    ];
+
+    it('omits Markdown/bare URI lines for unsafe verification URIs on /omnara login', async () => {
+      for (const uri of UNSAFE_URIS) {
+        const harness = createCommandHarness({
+          stored: { value: PAT, source: 'env' },
+          deps: startDeps({
+            startDeviceAuth: async (options) => ({
+              deviceCode: DEVICE_CODE,
+              userCode: 'ABCD-EFGH',
+              verificationUri: uri,
+              verificationUriComplete: uri,
+              expiresInSeconds: 600,
+              intervalSeconds: 5,
+              tokenEndpoint: 'https://app.omnara.com/oauth/token',
+              clientId: options.clientId,
+            }),
+          }),
+        });
+        const result = await harness.invoke('login');
+        expect(result.kind, uri).toBe('success');
+        const text = result.text ?? '';
+        expect(text, uri).not.toContain('[Approve Omnara login](');
+        expect(text, uri).toContain('Approval link unavailable');
+        expect(text, uri).toContain('Fallback link unavailable');
+        expect(text, uri).not.toContain(uri);
+        expect(text, uri).not.toContain('evil.test');
+        expect(text, uri).not.toContain('javascript:');
+        expect(text.split('\n'), uri).toContain('ABCD-EFGH');
+        expect(text, uri).not.toContain('Run /omnara use evil');
+        expect(text, uri).not.toContain(DEVICE_CODE);
+        expect(text, uri).not.toContain(PAT);
+      }
+    });
+
+    it('percent-encodes parentheses in the Markdown target while keeping the bare URI line', async () => {
+      const complete = 'https://app.omnara.com/device?user_code=AB(CD)';
+      const fallback = 'https://app.omnara.com/device';
+      const harness = createCommandHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: startDeps({
+          startDeviceAuth: async (options) => ({
+            deviceCode: DEVICE_CODE,
+            userCode: 'ABCD-EFGH',
+            verificationUri: fallback,
+            verificationUriComplete: complete,
+            expiresInSeconds: 600,
+            intervalSeconds: 5,
+            tokenEndpoint: 'https://app.omnara.com/oauth/token',
+            clientId: options.clientId,
+          }),
+        }),
+      });
+      const result = await harness.invoke('login');
+      expect(result.kind).toBe('success');
+      const lines = (result.text ?? '').split('\n');
+      const markdownLine = '[Approve Omnara login](https://app.omnara.com/device?user_code=AB%28CD%29)';
+      expect(lines).toContain(markdownLine);
+      expect(lines[lines.indexOf(markdownLine) + 1]).toBe(complete);
+      expect(lines).toContain(fallback);
+      expect(lines).toContain('ABCD-EFGH');
+    });
+  });
+
+  describe('/omnara use bounded scans and partial failures', () => {
+    it('reports a bounded-scan error instead of not-visible when a project listing is truncated', async () => {
+      let projectCalls = 0;
+      const seenLimits: string[] = [];
+      const seenCursors: Array<string | null> = [];
+      const { fetchImpl } = createRecordingFetch((request) => {
+        const url = new URL(request.url);
+        if (url.pathname === '/v1/me') {
+          return jsonResponse(userWith([{ id: ORG_A, name: 'Alpha Org', role: 'owner' }]));
+        }
+        if (url.pathname === `/v1/orgs/${ORG_A}/projects`) {
+          projectCalls += 1;
+          seenLimits.push(url.searchParams.get('limit') ?? '');
+          seenCursors.push(url.searchParams.get('cursor'));
+          if (projectCalls > 5) throw new Error('unexpected page beyond cap');
+          return jsonResponse(
+            projectList(Array.from({ length: 100 }, () => PROJ_A), 'cur_next'),
+          );
+        }
+        throw new Error(`unexpected request ${url.pathname}`);
+      });
+      const harness = createCommandHarness({
+        config: Config({ defaultOrgId: ORG_A }),
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const result = await harness.invoke(`use ${PROJ_B}`);
+      expect(result.kind).toBe('error');
+      const text = result.text ?? '';
+      expect(text).toContain('was not found within the first 500 projects scanned');
+      expect(text).toContain('bounded scan truncated');
+      expect(text).not.toMatch(/is not visible in organization/);
+      expect(harness.service.getSessionScope()).toEqual({});
+      expect(projectCalls).toBe(5);
+      expect(seenLimits.every((value) => value === '100')).toBe(true);
+      expect(seenCursors[0]).toBeNull();
+      expect(seenCursors.slice(1).every((value) => value === 'cur_next')).toBe(true);
+    });
+
+    it('continues past a failed organization listing and succeeds from a matching organization', async () => {
+      const { fetchImpl, requests } = createRecordingFetch((request) => {
+        const url = new URL(request.url);
+        if (url.pathname === '/v1/me') {
+          return jsonResponse(
+            userWith([
+              { id: ORG_A, name: 'Alpha Org', role: 'owner' },
+              { id: ORG_B, name: 'Beta Org', role: 'owner' },
+            ]),
+          );
+        }
+        if (url.pathname === `/v1/orgs/${ORG_A}/projects`) {
+          return jsonResponse({ error: 'boom' }, 500);
+        }
+        if (url.pathname === `/v1/orgs/${ORG_B}/projects`) {
+          return jsonResponse(projectList([PROJ_B]));
+        }
+        throw new Error(`unexpected request ${url.pathname}`);
+      });
+      const harness = createCommandHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const result = await harness.invoke(`use ${PROJ_B}`);
+      expect(result.kind).toBe('success');
+      expect(harness.service.getSessionScope()).toEqual({ orgId: ORG_B, projectId: PROJ_B });
+      const text = result.text ?? '';
+      expect(text).toMatch(/Organization project listing failed for: .*org_/);
+      expect(text).toContain(ORG_A);
+      expect(requests.length).toBeLessThanOrEqual(5);
+    });
+
+    it('discloses the bounded org scan on success when more than 10 orgs are visible', async () => {
+      const orgs = Array.from({ length: 11 }, (_, index) => ({
+        id: validOrgId(index),
+        name: `Org ${index}`,
+        role: 'owner',
+      }));
+      let projectCalls = 0;
+      const { fetchImpl } = createRecordingFetch((request) => {
+        const url = new URL(request.url);
+        if (url.pathname === '/v1/me') return jsonResponse(userWith(orgs));
+        if (url.pathname.endsWith('/projects')) {
+          projectCalls += 1;
+          if (url.pathname === `/v1/orgs/${orgs[0]!.id}/projects`) {
+            return jsonResponse(projectList([PROJ_A]));
+          }
+          return jsonResponse(projectList([]));
+        }
+        throw new Error(`unexpected request ${url.pathname}`);
+      });
+      const harness = createCommandHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const result = await harness.invoke(`use ${PROJ_A}`);
+      expect(result.kind).toBe('success');
+      expect(harness.service.getSessionScope()).toEqual({
+        orgId: orgs[0]!.id,
+        projectId: PROJ_A,
+      });
+      const text = result.text ?? '';
+      expect(text).toContain('Only the first 10 of 11 organizations were checked to stay bounded.');
+      expect(projectCalls).toBe(10);
+    });
+
+    it('reports failed and truncated organizations in zero-match scan errors', async () => {
+      const orgs = Array.from({ length: 12 }, (_, index) => ({
+        id: validOrgId(index),
+        name: `Org ${index}`,
+        role: 'owner',
+      }));
+      let truncatedCalls = 0;
+      const { fetchImpl } = createRecordingFetch((request) => {
+        const url = new URL(request.url);
+        if (url.pathname === '/v1/me') return jsonResponse(userWith(orgs));
+        if (url.pathname === `/v1/orgs/${orgs[0]!.id}/projects`) {
+          return jsonResponse({ error: 'boom' }, 500);
+        }
+        if (url.pathname === `/v1/orgs/${orgs[1]!.id}/projects`) {
+          truncatedCalls += 1;
+          return jsonResponse(
+            projectList(Array.from({ length: 100 }, () => PROJ_A), 'cur_more'),
+          );
+        }
+        if (url.pathname.endsWith('/projects')) return jsonResponse(projectList([]));
+        throw new Error(`unexpected request ${url.pathname}`);
+      });
+      const harness = createCommandHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const result = await harness.invoke(`use ${PROJ_B}`);
+      expect(result.kind).toBe('error');
+      const text = result.text ?? '';
+      expect(text).toContain(`Organization project listing failed for: ${orgs[0]!.id}`);
+      expect(text).toContain(`Bounded project scan truncated for: ${orgs[1]!.id}`);
+      expect(text).toContain('not found within the first 500 projects scanned');
+      expect(text).toContain('Only the first 10 of 12 organizations were checked to stay bounded.');
+      expect(text).toMatch(/was not found in any checked organization within the bounded scan/);
+      expect(harness.service.getSessionScope()).toEqual({});
+      expect(truncatedCalls).toBe(5);
+    });
+  });
+
+  describe('/omnara projects caps and org-key caching', () => {
+    it('bounds projects command to 20 organization project listings when 25 orgs are visible', async () => {
+      const orgs = Array.from({ length: 25 }, (_, index) => ({
+        id: validOrgId(index),
+        name: `Org ${index}`,
+        role: 'owner',
+      }));
+      let projectCalls = 0;
+      const { fetchImpl, requests } = createRecordingFetch((request) => {
+        const url = new URL(request.url);
+        if (url.pathname === '/v1/me') return jsonResponse(userWith(orgs));
+        if (url.pathname.endsWith('/projects')) {
+          projectCalls += 1;
+          return jsonResponse(projectList([]));
+        }
+        throw new Error(`unexpected request ${url.pathname}`);
+      });
+      const harness = createCommandHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const result = await harness.invoke('projects');
+      expect(result.kind).toBe('success');
+      const text = result.text ?? '';
+      expect(text).toContain('(5 more organizations not queried to stay bounded)');
+      expect(projectCalls).toBe(20);
+      expect(requests).toHaveLength(21);
+    });
+
+    it('bounds /omnara use scan to 10 orgs when 12 orgs have no matching project', async () => {
+      const orgs = Array.from({ length: 12 }, (_, index) => ({
+        id: validOrgId(index),
+        name: `Org ${index}`,
+        role: 'owner',
+      }));
+      let projectCalls = 0;
+      const { fetchImpl, requests } = createRecordingFetch((request) => {
+        const url = new URL(request.url);
+        if (url.pathname === '/v1/me') return jsonResponse(userWith(orgs));
+        if (url.pathname.endsWith('/projects')) {
+          projectCalls += 1;
+          return jsonResponse(projectList([]));
+        }
+        throw new Error(`unexpected request ${url.pathname}`);
+      });
+      const harness = createCommandHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const result = await harness.invoke(`use ${PROJ_A}`);
+      expect(result.kind).toBe('error');
+      const text = result.text ?? '';
+      expect(text).toContain('Only the first 10 of 12 organizations were checked to stay bounded.');
+      expect(projectCalls).toBe(10);
+      expect(requests).toHaveLength(11);
+    });
+
+    it('fetches the active org projects once in the org-key 403 path and reuses it', async () => {
+      const orgKey = 'omnara_org_v1_OrgKeyOnceSentinel';
+      const { fetchImpl, requests } = createRecordingFetch((request) => {
+        const url = new URL(request.url);
+        if (url.pathname === '/v1/me') return jsonResponse({ error: 'forbidden' }, 403);
+        if (url.pathname === `/v1/orgs/${ORG_A}/projects`) {
+          return jsonResponse(projectList([PROJ_A]));
+        }
+        throw new Error(`unexpected request ${url.pathname}`);
+      });
+      const harness = createCommandHarness({
+        config: Config({ defaultOrgId: ORG_A }),
+        stored: { value: orgKey, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const result = await harness.invoke('projects');
+      expect(result.kind).toBe('success');
+      const text = result.text ?? '';
+      expect(text).toContain(
+        `Scope: org ${ORG_A} (source: config), project ${PROJ_A} (source: auto).`,
+      );
+      expect(text).toContain(`- ${PROJ_A} (Project ${PROJ_A}) [active project: auto]`);
+      expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+        '/v1/me',
+        `/v1/orgs/${ORG_A}/projects`,
+      ]);
+      expect(text).not.toContain(orgKey);
+
+      const failing = createRecordingFetch((request) => {
+        const url = new URL(request.url);
+        if (url.pathname === '/v1/me') return jsonResponse({ error: 'forbidden' }, 403);
+        if (url.pathname === `/v1/orgs/${ORG_A}/projects`) {
+          return jsonResponse({ error: 'forbidden' }, 403);
+        }
+        throw new Error(`unexpected request ${url.pathname}`);
+      });
+      const failingHarness = createCommandHarness({
+        config: Config({ defaultOrgId: ORG_A }),
+        stored: { value: orgKey, source: 'env' },
+        deps: { fetch: failing.fetchImpl },
+      });
+      const failedListing = await failingHarness.invoke('projects');
+      expect(failedListing.kind).toBe('success');
+      expect(failedListing.text ?? '').toContain('(projects unavailable:');
+      expect(failedListing.text ?? '').toContain(
+        `Scope: org ${ORG_A} (source: config), project unset (source: unset).`,
+      );
+      expect(failing.requests).toHaveLength(2);
+    });
+  });
+});

@@ -50,6 +50,30 @@ function formatUser(user: AuthUserSummary | undefined): string | undefined {
 export const SIGN_IN_HELP_LINE =
   'Sign-in help: /omnara login → approve in browser → /omnara poll (works even when interactive tool approvals are disabled because the default ask-destructive mode allows login tools). Secondary fallback: set OMNARA_TOKEN in dsh credentials (or use omnara_login_start / omnara_login_poll tools). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).';
 
+const MAX_APPROVAL_URI_LENGTH = 2_048;
+const UNSAFE_URI_CHARS = /[\u0000-\u0020\u007f]/u;
+
+/** Return a safe https approval URI or undefined when it cannot be rendered safely. */
+export function safeApprovalUri(uri: string): string | undefined {
+  if (typeof uri !== 'string' || uri.length === 0 || uri.length > MAX_APPROVAL_URI_LENGTH) {
+    return undefined;
+  }
+  if (UNSAFE_URI_CHARS.test(uri)) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== 'https:') return undefined;
+  return uri;
+}
+
+/** Percent-encode Markdown-link parentheses so the target cannot break out of `(...)`. */
+function markdownApprovalTarget(uri: string): string {
+  return uri.replace(/\(/gu, '%28').replace(/\)/gu, '%29');
+}
+
 export function formatPendingLoginsText(
   pending: readonly PendingLoginSummary[] | undefined,
 ): string {
@@ -93,16 +117,30 @@ function renderAuthStatus(value: AuthStatusResult, maxChars: number): RenderBloc
 }
 
 export function formatLoginStartText(value: LoginStartResult): string {
-  const lines = [
-    'Approve this Omnara login in a browser:',
-    `[Approve Omnara login](${value.verificationUriComplete})`,
-    value.verificationUriComplete,
-    'Fallback link:',
-    value.verificationUri,
+  const completeUri = safeApprovalUri(value.verificationUriComplete);
+  const fallbackUri = safeApprovalUri(value.verificationUri);
+  const lines: string[] = ['Approve this Omnara login in a browser:'];
+  if (completeUri !== undefined) {
+    lines.push(`[Approve Omnara login](${markdownApprovalTarget(completeUri)})`);
+    lines.push(completeUri);
+  } else {
+    lines.push(
+      'Approval link unavailable: the Omnara server returned an unsafe verification URI. Run /omnara login again.',
+    );
+  }
+  lines.push('Fallback link:');
+  if (fallbackUri !== undefined) {
+    lines.push(fallbackUri);
+  } else {
+    lines.push(
+      'Fallback link unavailable: the Omnara server returned an unsafe verification URI.',
+    );
+  }
+  lines.push(
     'Or enter this code:',
     value.userCode,
     `Expires: ${value.expiresAt} (${value.expiresInSeconds}s, poll every ${value.intervalSeconds}s)`,
-  ];
+  );
   if (value.warning) lines.push(`Warning: ${value.warning}`);
   lines.push(
     `Then run /omnara poll ${value.loginSessionId} until it reports authenticated (or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative).`,
