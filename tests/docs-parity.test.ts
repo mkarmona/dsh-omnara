@@ -79,10 +79,21 @@ describe('docs parity', () => {
     expect(readme).toContain('--dump-config');
     expect(readme).toContain('@deepseek-ai/dsh-mcp-client');
     expect(readme).toContain('UNVERIFIED');
+    const installSection = readme.slice(
+      readme.indexOf('## Install (use in dsh)'),
+      readme.indexOf('## Development install'),
+    );
+    expect(installSection).toMatch(/first release \(\*\*v0\.1\.0\*\*\)/i);
+    expect(installSection).toMatch(/not yet published to npm/i);
   });
 
   it('states the truthful live implementation status and exact 19-tool table in the README', () => {
+    expect(readme).toMatch(
+      /^\*\*Version:\*\* v0\.1\.0 — first release \(tagged on `main`\)\.$/m,
+    );
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
+    expect(readme).toMatch(/This is the first release, \*\*v0\.1\.0\*\*/);
+    expect(readme).toMatch(/not yet published to npm/i);
     expect(readme).toMatch(
       /Batch 0 .*Batch 1 .*Batch 2 .*Batch 3 .*Batch 4 .*Batch 4b .*merged on `main`/,
     );
@@ -276,6 +287,9 @@ describe('docs parity', () => {
     expect(readme).toMatch(/no browser profile was inspected/i);
     expect(readme).toMatch(/no SVG was extracted/i);
     expect(readme).toMatch(/GitHub Actions CI workflow is not configured/i);
+    const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
+    expect(knownLimits).toMatch(/First release \(v0\.1\.0\)/);
+    expect(knownLimits).toMatch(/not yet published to npm/i);
     expect(readme).toMatch(/organization API keys work as bearer credentials/i);
     expect(readme).toMatch(/self-hosted Omnara deployment/i);
   });
@@ -311,6 +325,11 @@ describe('docs parity', () => {
     expect(plan.slice(batch6LogStart)).not.toMatch(/exact-SHA review pending/i);
     expect(plan).toMatch(/### Batch 5 — PR #7 \(branch `batch-5\/e2e`; merged on `main`\)/);
     expect(plan).toMatch(/### Batch 6 \(v2\) — PR #8 \(branch `batch-6\/wake-bridge`; merged on `main`\)/);
+    expect(plan).toMatch(/### Batch 4 — PR #5 \(branch `batch-4\/interactions-artifacts`; merged on `main`\)/);
+    expect(plan).toMatch(/### Batch 4b — PR #6 \(branch `batch-4b\/memory`; merged on `main`\)/);
+    expect(plan).toMatch(/\*\*Review completed \/ deferred \(merged on `main` in PR #5\):\*\*/);
+    expect(plan).toMatch(/\*\*Review completed \/ deferred \(merged on `main` in PR #6\):\*\*/);
+    expect(plan).not.toMatch(/exact-SHA (?:fresh )?review pending/i);
 
     // Batch 4b implementation steps stay checked on this branch.
     const batch4b = plan.slice(plan.indexOf('### Batch 4b'), plan.indexOf('### Batch 5'));
@@ -394,7 +413,7 @@ describe('docs parity', () => {
     expect(dedupe).toMatch(/pending cap.*dedupe map/i);
     expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 15)');
     expect(readme).toContain(
-      '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 37)',
+      '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 38)',
     );
     expect(readme).toContain('`tests/wake-bridge-apply.test.ts` (apply `agent/disposed` adapter, 1)');
     expect(readme).toContain('`tests/permissions.test.ts` (notify gating)');

@@ -468,7 +468,10 @@ export class WakeBridge {
       if (oldest === undefined) break;
       arm.seen.delete(oldest);
     }
-    if (!this.ensureRateBudget(arm)) return;
+    if (!this.ensureRateBudget(arm)) {
+      if (normalized.kind === 'stream_error') this.disarm(signal.agentId);
+      return;
+    }
     arm.pending.push(normalized);
     while (arm.pending.length > MAX_PENDING_SIGNALS) {
       const dropped = arm.pending.shift();
