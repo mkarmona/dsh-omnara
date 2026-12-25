@@ -1,0 +1,79 @@
+# Versioning Policy
+
+`dsh-omnara` follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`MAJOR.MINOR.PATCH`)
+for the package version in `package.json`, git tags, and the `CHANGELOG.md` headings. This file records
+the rules maintainers and release engineering follow; it is repo-only and is not packed into the npm
+tarball.
+
+## Pre-1.0 rules (`0.y.z`)
+
+While the major version is `0`, the public surface is still settling:
+
+- **Minor (`0.y.0`)** — new tools, new options, or any change to tool inputs/outputs, permission
+  classifications, rendered text, config schema, or package metadata that could affect a host. Breaking
+  changes are allowed in a minor release before `1.0.0`, but they must be listed under `Changed` in
+  `CHANGELOG.md`.
+- **Patch (`0.y.z`)** — backwards-compatible fixes only (docs, bug fixes, bounded-text/redaction fixes)
+  that do not change tool schemas, permission decisions, or wire behavior.
+- Version bumps happen **once**, in the final release PR for that version (Batch 9 / PR-13 for `0.2.0`),
+  so `main` never claims an unreleased tag: work in progress stays under `## [Unreleased]` in
+  `CHANGELOG.md` and `package.json` keeps the last released version until the release PR bumps it.
+- `package.json` and `package-lock.json` move together; dependency pins only change when verified.
+
+## Tags are immutable annotated tags
+
+- Every release is an annotated git tag named `v<version>` (for example `v0.1.0`) created on the release
+  commit on `main` by the maintainer after the release PR merges.
+- Published tags are **immutable**: `v0.1.0` stays at commit `4b00de5` (the `v0.1.0` release merge on
+  `main`, "Merge pull request #10 from mkarmona/fix/residuals-release"). Tags are never moved, deleted,
+  retagged, or rewritten — a fix ships as a new version with a new tag.
+- Do not force-push or rewrite history that a tag points at.
+
+## `engines.dsh` rules
+
+- The package declares `engines.dsh` as a prerelease-aware range, currently `^0.3.0-rc.4`.
+- **dsh-doc prerelease-lower-bound rule:** when the plugin is verified against a `dsh` prerelease, the
+  `engines.dsh` range MUST include that tested prerelease as its **lower bound** so that semver range
+  matching accepts the tested prerelease and later compatible releases (`^0.3.0-rc.4` accepts
+  `0.3.0-rc.4`, `0.3.0-rc.5`, `0.3.0`, `0.3.1`, and rejects `0.2.9` and `0.4.0-alpha.1`). A plain
+  `^0.3.0` range would exclude the very prerelease that was tested.
+- Widen or move the range only after verifying the plugin against that `dsh` line; `tests/scaffold.test.ts`
+  pins the current range and its prerelease/lower-bound behavior.
+- `engines.node` stays `>=22` (CI tests Node 22 and Node 24).
+
+## Release gate for `1.0.0`
+
+`1.0.0` waits strictly until all of these live checks pass and are recorded in the plan log:
+
+1. **live `dsh` host install** — install the packed bundle into a real `dsh` profile, run
+   `dsh --profile … --dump-config`, and exercise the Plugin Manager UI/icon/detail and rendered tool cards.
+2. **live Omnara API** — real authenticated calls against `api.omnara.com`, including **OAuth** device
+   login (RFC 8628) and **SSE** timeline/watch streaming, not just the loopback mock server.
+3. **real iPhone checks** — device login from a real iPhone browser, suspended/resumed session behavior,
+   and mobile layout/theme/accessibility review.
+
+Until those pass, releases stay in `0.y.z` and the README's "Known limits and unverified items" section
+keeps listing what is unverified.
+
+## npm publish policy
+
+- **Never publish to npm without explicit maintainer sign-off.** No automation, agent, or CI workflow in
+  this repository runs `npm publish`; publishing is a manual maintainer action after sign-off.
+- Before publishing, run `npm run verify` (typecheck + tests + build + `npm pack --dry-run`) and inspect the
+  pack list. The `files` whitelist in `package.json` must pack only runtime/metadata files: no tests, no
+  helpers, no `docs/superpowers/`, no `docs/ci/`, no secrets, and no repo-only policy docs such as
+  `VERSIONING.md`. `CHANGELOG.md`, `README.md`, `LICENSE`, `docs/DETAIL.md`, and `docs/preview.svg` are
+  packed intentionally.
+- The published tarball is built from a tagged release commit; the version in `package.json` must match
+  the tag and the `CHANGELOG.md` heading.
+
+## Staged CI and release workflow policy
+
+- **No `.github/` edits** are made by automation here: the GitHub App token available in this repository's
+  development environment lacks the `workflows` permission, so `.github/workflows/**` cannot be created
+  or updated programmatically.
+- Proposed workflows are staged as copy-ready templates under `docs/ci/` (`proposed-ci.yml`,
+  `proposed-release.yml`, `docs/ci/README.md`). An operator with `workflows` permission copies them into
+  `.github/workflows/` when available; the exact commands are in `docs/ci/README.md`.
+- `docs/ci/` is repo-only (`!docs/ci` in `files`) and never ships in the npm tarball.
+- The local `npm run verify` gate remains the evidence source until a copied workflow has actually run.

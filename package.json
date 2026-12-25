@@ -21,8 +21,10 @@
     "locale/*.json",
     "docs",
     "!docs/superpowers",
+    "!docs/ci",
     "icon.svg",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "dsh": {
