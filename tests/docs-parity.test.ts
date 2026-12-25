@@ -570,12 +570,22 @@ describe('docs parity', () => {
       'carries retained buffered undelivered events for wait continuity (no wait gap)',
     );
     expect(section).toContain(
+      'clamps `lastSavedSequence` to `max(resolved baseline, retained ring max)`',
+    );
+    expect(section).toContain(
       'an explicit `afterSequence` sets `explicitAfterSequence`, starts clean, discards the retained ring',
     );
     expect(section).toContain(
+      'carried with bounded FIFO eviction across pause rearm',
+    );
+    expect(section).toContain('read in signal suppression, not write-only');
+    expect(readme).not.toContain('at or below `acknowledgedSequence`');
+    expect(readme).not.toContain('drops queued durable signals at or below');
+    expect(section).not.toContain('Future durable signals at or below `acknowledgedSequence`');
+    expect(section).toContain(
       "On a paused rearm, omitted `notifyEvents` or `includeIntermediateToolUse` preserve the active arm's narrowed events and opt-in",
     );
-    expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 25)');
+    expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 27)');
     expect(readme).toContain(
       '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 59)',
     );
@@ -848,7 +858,7 @@ describe('docs parity', () => {
       'dsh-omnara-0.6.0.tgz',
       '120 tracked LF files',
       'pnpm-without-npm',
-      '744 tests across 26 files',
+      '747 tests across 26 files',
       'exact delivered set',
       'baselineSequence',
       'explicitAfterSequence',
@@ -1915,6 +1925,9 @@ describe('docs parity', () => {
       /Batch 9[^\n]*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
     );
     expect(statusLine).toContain('**v0.6.0** is the current release');
+    expect(statusLine).toContain('exact delivered set plus the historical `baselineSequence`');
+    expect(statusLine).toContain('without dropping unread sparse-view lower sequences');
+    expect(statusLine).not.toContain('at or below `acknowledgedSequence`');
     expect(statusLine).toContain(
       '**v0.5.1** at `26e8b90`, **v0.5.0** at `e9ef0d4`, **v0.4.0** at `1a97fdb`, **v0.3.0** at `1c8ba53`, **v0.2.2** at `efe0d9f`, **v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags',
     );
@@ -2547,13 +2560,19 @@ describe('docs parity', () => {
       expect(v060Log, `v0.6.0 plan log must mention ${required}`).toContain(required);
     }
     expect(v060Log).toMatch(/\d+\/\d+ killed, 0 survivors/);
-    expect(v060Log).toMatch(/744 tests across 26 files/i);
+    expect(v060Log).toMatch(/747 tests across 26 files/i);
+    expect(v060Log).toContain('PR #25 scoped re-review round 2 fixes');
+    expect(v060Log).toContain('clamps `lastSavedSequence`');
+    expect(v060Log).toContain('`delivered` set is functional');
     expect(v060Log).toContain('PR #25 fresh review round 1 fixes');
     expect(v060Log).toContain('explicitAfterSequence');
     expect(v060Log).toContain('baselineSequence');
     expect(v060Log).not.toMatch(/__[A-Z_]+__/);
     expect(v060Log).not.toContain('HEAD_SHA');
     expect(v060Log).not.toContain('PROBE_RESULT');
+    expect(v060Log).not.toContain('drops queued durable signals `sequence <= acknowledgedSequence`');
+    expect(v060Log).not.toContain('drops future durable signals at or below the watermark');
+    expect(v060Log).not.toContain('suppress pending/replayed <= ack');
 
     // CHANGELOG changed default + new features + linkify/footer + concise descriptions.
     const v040Changelog = changelog.slice(changelog.indexOf('## [0.4.0]'), changelog.indexOf('## [0.3.0]'));

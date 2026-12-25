@@ -2280,7 +2280,10 @@ describe('v0.6.0 wake stop-reason filtering, opt-in intermediate wakes, latest b
           return jsonResponse(latestEventsBody(0));
         }
         return jsonResponse({
-          data: [modelOutputRaw(2125, { text: 'acknowledged 2125' })],
+          data: [
+            modelOutputRaw(2124, { text: 'acknowledged 2124' }),
+            modelOutputRaw(2125, { text: 'acknowledged 2125' }),
+          ],
           next_after_sequence: 2125,
           next_before_sequence: null,
           has_more: false,
@@ -2306,7 +2309,7 @@ describe('v0.6.0 wake stop-reason filtering, opt-in intermediate wakes, latest b
     await pushFrame(fakeStream.stream(), modelOutputRaw(2126, { text: 'pause trigger' }));
     expect(harness.service.wakeBridge.status(AGT_A).paused).toBe(true);
     const timeline = timelineToolOf(harness);
-    await timeline.execute({ agentId: AGT_A, afterSequence: 2124, limit: 1 }, execWithAgent());
+    await timeline.execute({ agentId: AGT_A, afterSequence: 2123, limit: 2 }, execWithAgent());
     expect(harness.service.wakeBridge.status(AGT_A)).toMatchObject({
       acknowledgedSequence: 2125,
       paused: true,
@@ -2330,6 +2333,18 @@ describe('v0.6.0 wake stop-reason filtering, opt-in intermediate wakes, latest b
       acknowledgedSequence: 2125,
       baselineSequence: 0,
     });
+    expect(
+      validateJsonSchemaValue(watchTool(harness).output.schema, rearmed),
+    ).toEqual([]);
+    const rearmedInternal = harness.service.wakeBridge as unknown as {
+      arms: Map<string, { delivered: Set<number> }>;
+    };
+    expect([...(rearmedInternal.arms.get(AGT_A)?.delivered ?? [])]).toEqual([
+      2124, 2125,
+    ]);
+    harness.service.wakeBridge.handleSignal(
+      signalOf({ agentId: AGT_A, sequence: 2124, afterSequence: 2123 }),
+    );
     harness.service.wakeBridge.handleSignal(
       signalOf({ agentId: AGT_A, sequence: 2125, afterSequence: 2124 }),
     );

@@ -165,12 +165,16 @@ export class StreamHub {
         }
         const resumeFrom = params.afterSequence ?? prior?.lastSavedSequence;
         const carryRefresh = prior?.needsAuthoritativeRefresh ?? false;
-        const carriedEvents = prior === undefined || params.explicitAfterSequence === true ? [] : [...prior.events];
+        const carrying = prior !== undefined && params.explicitAfterSequence !== true;
+        const carriedEvents = carrying ? [...(prior?.events ?? [])] : [];
         const state = {
             agentId: params.agentId,
             orgId: params.orgId,
             projectId: params.projectId,
-            lastSavedSequence: resumeFrom ?? 0,
+            // Retained buffered events may exceed a lower internally-resolved
+            // baseline; clamp the durable cursor so server replay cannot duplicate
+            // ring or wait entries.
+            lastSavedSequence: Math.max(resumeFrom ?? 0, carrying ? (prior?.lastSavedSequence ?? 0) : 0),
             connectionState: 'connecting',
             deltaPreviews: new Map(),
             events: carriedEvents,

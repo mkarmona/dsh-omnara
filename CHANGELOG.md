@@ -36,7 +36,8 @@ not published to npm (npm publish remains manual pending explicit maintainer sig
   exposes the flag only when enabled and retains `acknowledgedSequence`.
 - **Watch acknowledgement API:** `WakeBridge.acknowledgeSavedEvents(agentId, sequences)` records
   each delivered durable sequence as `saved:${agentId}:${N}` in the bounded dedupe map, adds it to
-  a bounded exact `delivered` set (FIFO eviction at `dedupeLimit`), advances the active arm's
+  a bounded exact `delivered` set (FIFO eviction at `dedupeLimit`; read in `handleSignal`) signal
+  suppression and carried into a rebuilt arm across pause rearm), advances the active arm's
   `acknowledgedSequence = max(current, N)` for status/replay bookkeeping, and drops **only queued
   durable signals whose exact sequence was delivered in that call** while preserving unread lower
   pending sequences and ephemeral `interaction`/`stream_error` signals; it cancels the debounce
@@ -53,9 +54,11 @@ not published to npm (npm publish remains manual pending explicit maintainer sig
   events. `StreamHub.startWatch` distinguishes a caller override via `explicitAfterSequence`:
   watch.ts passes `explicitAfterSequence: afterSequence !== undefined`, so an internally resolved
   baseline on restart still carries retained buffered undelivered events for wait continuity (no
-  gap), while an explicit caller `afterSequence` starts clean, discards the retained ring, and can
-  deliberately replay. If the latest lookup fails, `start` fails closed with a clear error before
-  opening a stream or arming a wake and never silently falls back to history.
+  gap) and clamps `lastSavedSequence` to `max(resolved baseline, retained ring max)` so a lower
+  baseline cannot let server replay duplicate ring/wait entries, while an explicit caller
+  `afterSequence` starts clean, discards the retained ring, and can deliberately replay. If the
+  latest lookup fails, `start` fails closed with a clear error before opening a stream or arming a
+  wake and never silently falls back to history.
 - **Default `model_output` stop-reason filtering:** wake only on terminal/attention-needed stop
   reasons `end_turn`, `refusal`, `content_filter`, and `error`; `tool_use` and `max_tokens` are
   skipped by default, and missing, empty, unknown, or unexpected stop reasons never wake (strict
@@ -70,12 +73,14 @@ not published to npm (npm publish remains manual pending explicit maintainer sig
   delivered for the matching `agentId`; sparse single-event, backward-page, pop-front-capped
   `turn_events`, and budget subsets keep unread lower pending wakes. Future durable signals at or
   below the arm's historical `baselineSequence` are dropped before dedupe, rate-limit, or wake
-  evaluation; replayed delivered sequences stay suppressed by saved dedupe keys. Wrong-agent,
+  evaluation; replayed delivered sequences stay suppressed by saved dedupe keys and by the exact
+  bounded `delivered` set (read in `handleSignal` and carried across pause rearm). Wrong-agent,
   unread, dropped, limited, or cursor-only events never advance/ack; an absent arm is a no-op.
   `WakeStatus` exposes `baselineSequence` alongside `acknowledgedSequence` and
   `includeIntermediateToolUse`; a paused rearm preserves omitted narrowed `notifyEvents` and
   `includeIntermediateToolUse` (while unpaused config mismatches still reject), and preserves the
-  acknowledged/baseline dedupe watermark across the pause.
+  acknowledged/baseline dedupe watermark and delivered set across the pause. Implicit-baseline
+  restart clamps `lastSavedSequence` to the carried ring max so replay cannot duplicate entries.
 - **Docs/version:** README `Version: v0.6.0 — current release (tagged on main)` with immutable
   earlier tags `v0.5.1 @ 26e8b90`, `v0.5.0 @ e9ef0d4`, `v0.4.0 @ 1a97fdb`, `v0.3.0 @ 1c8ba53`,
   `v0.2.2 @ efe0d9f`, `v0.2.1 @ f3f63a4`, `v0.2.0 @ a4b76c7`, `v0.1.0 @ 4b00de5`; README wake
@@ -111,7 +116,7 @@ not published to npm (npm publish remains manual pending explicit maintainer sig
   `includeIntermediateToolUse`, changed wake filtering/wire behavior, watch baseline and
   acknowledgement behavior); patch stays reserved for changes that do not change schemas/wire
   behavior; `1.0.0` remains gated on full live checks.
-- Full suite **744 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main +
+- Full suite **747 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main +
   scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.6.0.tgz`);
   committed `dist/**` rebuilt (**120 tracked LF files**, dist-freshness green); tokens moved from
   **22,759 serialized chars → 5,698 estimated tokens** to **23,187 serialized chars → 5,805 estimated tokens** (`omnara_watch_agent` 686/2,744; family Timeline/watch/wait 1,419); descriptions unchanged **272/272** (272 chars/≤2 sentences); `locale/en.json` unchanged;

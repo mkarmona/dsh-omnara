@@ -682,6 +682,91 @@ describe('v0.6.0 stop-reason filtering, opt-in intermediate wakes, and acknowled
     bridge.dispose();
   });
 
+  it('carries bounded delivered sequences across rearm and suppresses replayed intermediate delivered signals', () => {
+    const { bridge } = directBridge({
+      debounceMs: 0,
+      dedupeLimit: 2,
+      maxRenderTextChars: 4_096,
+    });
+    const agent = fakeAgent();
+    bridge.arm({
+      agentId: AGT_A,
+      mode: 'followup',
+      events: ALL_EVENTS,
+      agent,
+      baselineSequence: 0,
+    });
+    bridge.acknowledgeSavedEvents(AGT_A, [2122, 2124, 2125]);
+    expect(bridge.status(AGT_A)).toMatchObject({
+      baselineSequence: 0,
+      acknowledgedSequence: 2125,
+    });
+    const rearmed = bridge.arm({
+      agentId: AGT_A,
+      mode: 'followup',
+      events: ALL_EVENTS,
+      agent,
+      baselineSequence: 0,
+      acknowledgedSequence: 2125,
+    });
+    expect(rearmed).toMatchObject({
+      baselineSequence: 0,
+      acknowledgedSequence: 2125,
+    });
+    const internal = bridge as unknown as {
+      arms: Map<string, { delivered: Set<number>; seen: Map<string, true> }>;
+    };
+    const arm = internal.arms.get(AGT_A);
+    expect([...(arm?.delivered ?? [])]).toEqual([2124, 2125]);
+    expect(arm?.seen.has(`saved:${AGT_A}:2124`)).toBe(true);
+    expect(arm?.seen.has(`saved:${AGT_A}:2125`)).toBe(true);
+    bridge.handleSignal(signalOf({ agentId: AGT_A, sequence: 2124, afterSequence: 2123 }));
+    bridge.handleSignal(signalOf({ agentId: AGT_A, sequence: 2125, afterSequence: 2124 }));
+    expect(agent.followup).not.toHaveBeenCalled();
+    bridge.handleSignal(signalOf({ agentId: AGT_A, sequence: 2126, afterSequence: 2125 }));
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    expect(deliveredText(agent.followup)).toContain('sequence 2126');
+    // Rebuilt-arm carry-over also bounds FIFO delivery memory at dedupeLimit.
+    internal.arms.get(AGT_A)?.delivered.add(999);
+    bridge.arm({
+      agentId: AGT_A,
+      mode: 'followup',
+      events: ALL_EVENTS,
+      agent,
+      baselineSequence: 0,
+      acknowledgedSequence: 2125,
+    });
+    expect([...(internal.arms.get(AGT_A)?.delivered ?? [])]).toEqual([2125, 999]);
+    bridge.dispose();
+  });
+
+  it('reads the exact delivered set to suppress replayed sequences even after saved dedupe key eviction', () => {
+    const { bridge, clock } = directBridge({
+      debounceMs: 500,
+      dedupeLimit: 2,
+      maxRenderTextChars: 4_096,
+    });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.acknowledgeSavedEvents(AGT_A, [2124]);
+    bridge.handleSignal(signalOf({ sequence: 1, afterSequence: 0 }));
+    bridge.handleSignal(signalOf({ sequence: 2, afterSequence: 1 }));
+    const internal = bridge as unknown as {
+      arms: Map<string, { delivered: Set<number>; seen: Map<string, true> }>;
+    };
+    const arm = internal.arms.get(AGT_A);
+    expect(arm?.delivered.has(2124)).toBe(true);
+    expect(arm?.seen.has(`saved:${AGT_A}:2124`)).toBe(false);
+    bridge.handleSignal(signalOf({ sequence: 2124, afterSequence: 2123 }));
+    clock.advance(500);
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('sequence 1');
+    expect(text).toContain('sequence 2');
+    expect(text).not.toContain('sequence 2124');
+    bridge.dispose();
+  });
+
   it('is a no-op for wrong agents or absent arms and ignores malformed acknowledged sequences', () => {
     const { bridge, clock } = directBridge({ debounceMs: 500 });
     const agent = fakeAgent();

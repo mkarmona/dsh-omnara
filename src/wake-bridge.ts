@@ -420,6 +420,10 @@ export class WakeBridge {
     agent: WakeAgentTarget;
   }): WakeStatus {
     if (this.disposed) return this.status(params.agentId);
+    const priorDelivered =
+      this.arms.get(params.agentId) === undefined
+        ? []
+        : [...(this.arms.get(params.agentId)?.delivered ?? [])];
     this.disarm(params.agentId);
     const events = new Set<NotifyEventKind>(
       params.events !== undefined && params.events.length > 0 ? params.events : NOTIFY_EVENTS,
@@ -445,6 +449,17 @@ export class WakeBridge {
       seen: new Map(),
       wakesSent: 0,
     };
+    for (const value of priorDelivered) {
+      const sequence = safeInteger(value);
+      if (sequence === undefined) continue;
+      this.recordSeen(arm, `saved:${params.agentId}:${sequence}`);
+      arm.delivered.add(sequence);
+      while (arm.delivered.size > this.dedupeLimit) {
+        const oldest = arm.delivered.values().next().value as number | undefined;
+        if (oldest === undefined) break;
+        arm.delivered.delete(oldest);
+      }
+    }
     if (baselineSequence > 0) {
       this.recordSeen(arm, `saved:${params.agentId}:${baselineSequence}`);
     }
@@ -527,6 +542,7 @@ export class WakeBridge {
     if (isDurableSignal(normalized)) {
       const sequence = safeInteger(normalized.sequence);
       if (sequence !== undefined && sequence <= arm.baselineSequence) return;
+      if (sequence !== undefined && arm.delivered.has(sequence)) return;
     }
     const key = dedupeKeyOf(normalized);
     if (key === undefined || arm.seen.has(key)) return;
