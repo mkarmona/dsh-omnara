@@ -284,6 +284,9 @@ describe('registerEventTools metadata', () => {
     expect(watchProps.action?.description).toMatch(/start/i);
     expect(watchProps.agentId?.description).toMatch(/agent/i);
     expect(watchProps.afterSequence?.description).toMatch(/sequence|cursor/i);
+    expect(watchProps.afterSequence?.description).toBe(
+      'Saved-event sequence cursor to resume from when starting a watch; omit to resume from the retained cursor/ring when present (else stream only future events), pass an explicit value to override. Start action only.',
+    );
     expect(watchProps.notify?.description).toMatch(/default off/i);
     expect(watchProps.notify?.description).toMatch(/inject.*followup.*steer/i);
     expect(watchProps.notify?.description).toMatch(/agent/i);
@@ -1743,6 +1746,84 @@ describe('restart continuity and truncated semantics through tools', () => {
     const rendered = renderText(wait, { agentId: AGT_A }, result, harnessConfig.maxRenderTextChars);
     expect(rendered).toContain('Event text truncated');
     expect(rendered).not.toContain('Output truncated');
+    harness.service.dispose();
+    harness.dispose();
+  });
+  it('resumes from the retained snapshot when afterSequence is omitted and honors an explicit override', async () => {
+    const { harness, fakeStream } = createEventHarness();
+    const watch = watchTool(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    fakeStream.stream(0).push(inputEvent(3));
+    await flush();
+    await watch.execute({ action: 'stop', agentId: AGT_A }, execFor());
+
+    const resumed = (await watch.execute(
+      { action: 'start', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(watch, resumed);
+    expect(fakeStream.stream(1).options.query).toEqual({ stream_deltas: true, after_sequence: 3 });
+    expect(fakeStream.stream(1).options.headers).toEqual({ 'Last-Event-ID': 3 });
+    expect(resumed).toMatchObject({ lastSavedSequence: 3, bufferedEvents: 1 });
+    await watch.execute({ action: 'stop', agentId: AGT_A }, execFor());
+
+    const overridden = (await watch.execute(
+      { action: 'start', agentId: AGT_A, afterSequence: 7 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(watch, overridden);
+    expect(fakeStream.stream(2).options.query).toEqual({ stream_deltas: true, after_sequence: 7 });
+    expect(fakeStream.stream(2).options.headers).toEqual({ 'Last-Event-ID': 7 });
+    expect(overridden).toMatchObject({ lastSavedSequence: 7, bufferedEvents: 0 });
+    await watch.execute({ action: 'stop', agentId: AGT_A }, execFor());
+
+    await watch.execute({ action: 'start', agentId: AGT_B }, execFor());
+    expect(fakeStream.stream(3).options.query).toEqual({ stream_deltas: true });
+    expect(fakeStream.stream(3).options.headers).toBeUndefined();
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('returns a budget_too_small timeout with a render hint when maxResponseBytes cannot fit a wait event', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 400,
+    });
+    const { harness, fakeStream, config: harnessConfig } = createEventHarness({ config });
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    fakeStream.stream().push(inputEvent(1, 'payload'));
+    await flush();
+
+    const result = (await wait.execute(
+      { agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(wait, result);
+    expect(result).toMatchObject({
+      status: 'timeout',
+      reason: 'budget_too_small',
+      events: [],
+      nextSequence: 0,
+      lastSavedSequence: 1,
+      truncated: true,
+    });
+    const rendered = renderText(wait, { agentId: AGT_A }, result, harnessConfig.maxRenderTextChars);
+    expect(rendered).toMatch(/maxResponseBytes|response budget/i);
+    expect(rendered).toMatch(/raise maxResponseBytes/i);
+    expect(rendered).toMatch(/omnara_read_timeline/i);
+    expect(rendered).not.toMatch(/Next cursor:.*afterSequence 0/);
+
+    const repeat = (await wait.execute(
+      { agentId: AGT_A, afterSequence: result.nextSequence, timeoutMs: 1_000 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(wait, repeat);
+    expect(repeat.status).toBe('timeout');
+    expect(repeat.reason).toBe('budget_too_small');
+    expect(repeat.nextSequence).toBe(0);
     harness.service.dispose();
     harness.dispose();
   });

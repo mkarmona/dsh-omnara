@@ -5,7 +5,8 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials';
 import { Config } from '../src/config.js';
 import type { Config as ConfigType } from '../src/config.js';
-import { clearEphemeralSecrets } from '../src/redact.js';
+import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
+import { renderTextBlock } from '../src/tool-helpers.js';
 import { OmnaraService } from '../src/service.js';
 import type { AuthFlowDeps } from '../src/auth.js';
 import { registerAuthTools } from '../src/tools/auth.js';
@@ -491,6 +492,32 @@ describe('omnara_login_start tool', () => {
     expect((result as { warning?: string }).warning).toMatch(/read-only/i);
     const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
     expect(text).toMatch(/read-only/i);
+  });
+
+  it('redacts before truncating at the render boundary for the shared helper and auth tool render', () => {
+    const secret = 'devcode_render_boundary_secret_123';
+    const unregister = registerEphemeralSecret(secret);
+    try {
+      const maxChars = 62;
+      const raw = `${'p'.repeat(40)}${secret} ${'z'.repeat(40)}`;
+      const direct = renderTextBlock(raw, maxChars);
+      const directText = direct[0]?.text ?? '';
+      expect(directText.length).toBeLessThanOrEqual(maxChars);
+      expect(directText).toContain('[REDACTED]');
+      expect(directText).toContain('[truncated]');
+      expect(directText).not.toContain('devcode_');
+
+      const harness = createHarness({ config: Config({ maxRenderTextChars: maxChars }) });
+      const poll = harness.byName.get('omnara_login_poll')!;
+      const value = { status: 'access_denied', loginSessionId: 'login_x', message: raw };
+      const text = renderText(poll, { loginSessionId: 'login_x' }, value, maxChars);
+      expect(text.length).toBeLessThanOrEqual(maxChars);
+      expect(text).toContain('[REDACTED]');
+      expect(text).toContain('[truncated]');
+      expect(text).not.toContain('devcode_');
+    } finally {
+      unregister();
+    }
   });
 
   it('caps rendered output at maxRenderTextChars with a truncation marker', async () => {

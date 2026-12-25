@@ -16,6 +16,7 @@ import {
 } from '../src/auth.js';
 import type { AuthFlowDeps } from '../src/auth.js';
 import {
+  MAX_ERROR_TEXT_CHARS,
   OmnaraApiError,
   OmnaraNotAuthenticatedError,
   createClientForToken,
@@ -815,6 +816,49 @@ describe('pollLoginFlow', () => {
     expect(flowError.cause).toBeInstanceOf(Error);
     expect((flowError.cause as Error).message).toMatch(/read-only/i);
     expect(JSON.stringify(flowError.message)).not.toContain(PAT);
+  });
+
+  it('bounds a huge credential-store failure reason and keeps boundary secrets redacted', async () => {
+    vi.useFakeTimers();
+    const now = 1_700_000_000_000;
+    const fake = createFakeCredentials();
+    const config = Config({});
+    const { store, loginSessionId } = createStoreWithSession(now);
+    const pollDeviceAuthToken = vi.fn(async () => PAT);
+    const prefix = 'Omnara login succeeded, but storing the credential at OMNARA_TOKEN failed: ';
+    const suffix = '. Remove any read-only source shadowing it and try again.';
+    const budget = MAX_ERROR_TEXT_CHARS - prefix.length - suffix.length;
+    const huge = `${'a'.repeat(budget - 40)}${PAT} ${'b'.repeat(100_000)}`;
+    fake.spies.set.mockRejectedValueOnce(new Error(huge));
+
+    let caught: unknown;
+    try {
+      await pollLoginFlow(
+        fake.ctx,
+        config,
+        store,
+        loginSessionId,
+        {},
+        {
+          now: () => now,
+          pollDeviceAuthToken:
+            pollDeviceAuthToken as unknown as AuthFlowDeps['pollDeviceAuthToken'],
+        },
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(AuthFlowError);
+    expect(caught).toMatchObject({ code: 'credential_store_failed' });
+    const flowError = caught as AuthFlowError;
+    expect(flowError.message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(flowError.message).toContain('...[truncated]');
+    expect(flowError.message).toContain('[REDACTED]');
+    expect(flowError.message).not.toContain('omnara_pat_v1_');
+    expect(flowError.message).not.toContain(PAT);
+    expect((flowError.cause as Error).message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect((flowError.cause as Error).message).not.toContain(PAT);
   });
 
   it('retains the pending session and releases the poll lock on non-terminal poll errors', async () => {

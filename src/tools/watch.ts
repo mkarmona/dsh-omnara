@@ -62,6 +62,7 @@ const WAIT_REASONS = [
   'watch_stopped',
   'stream_error',
   'not_watching',
+  'budget_too_small',
 ] as const;
 const WAIT_TIMEOUT_OVERHEAD_MS = 5_000;
 
@@ -266,6 +267,10 @@ function renderWait(value: WaitOutput, maxChars: number): RenderBlock[] {
       lines.push(`Watch for agent ${value.agentId} stopped while waiting.`);
     } else if (value.reason === 'stream_error') {
       lines.push(`Stream for agent ${value.agentId} ended with an error.`);
+    } else if (value.reason === 'budget_too_small') {
+      lines.push(
+        `Response budget too small to return buffered events for agent ${value.agentId}; raise maxResponseBytes or read saved events with omnara_read_timeline.`,
+      );
     } else {
       lines.push(`No update for agent ${value.agentId} within ${value.waitedMs} ms.`);
     }
@@ -277,7 +282,8 @@ function renderWait(value: WaitOutput, maxChars: number): RenderBlock[] {
     if (
       value.reason === 'not_watching' ||
       value.reason === 'watch_stopped' ||
-      value.reason === 'stream_error'
+      value.reason === 'stream_error' ||
+      value.reason === 'budget_too_small'
     ) {
       lines.push(
         'Start a watch with omnara_watch_agent action "start", or read saved events with omnara_read_timeline.',
@@ -409,7 +415,7 @@ export function registerWatchAgentTool(
       afterSequence: {
         type: 'integer',
         description:
-          'Optional saved-event sequence cursor to resume from when starting a watch; omit to stream only future events. Start action only.',
+          'Saved-event sequence cursor to resume from when starting a watch; omit to resume from the retained cursor/ring when present (else stream only future events), pass an explicit value to override. Start action only.',
       },
       notify: {
         type: 'string',

@@ -20,6 +20,7 @@ import type {
   EventKind,
   TimelineEvent,
 } from './event-projection.js';
+import { boundErrorText } from './client.js';
 import { redactSecrets } from './redact.js';
 import { shortenEventText, trimToBudget } from './response-budget.js';
 import { MAX_WAKE_SNIPPET_CHARS } from './wake-bridge.js';
@@ -55,7 +56,8 @@ export interface WaitResult {
     | 'timeout'
     | 'watch_stopped'
     | 'stream_error'
-    | 'not_watching';
+    | 'not_watching'
+    | 'budget_too_small';
   events: TimelineEvent[];
   nextSequence: number;
   lastSavedSequence: number;
@@ -252,7 +254,10 @@ export class StreamHub {
   ensureCapacity(agentId: string): void {
     const existing = this.states.get(agentId);
     if (existing !== undefined && this.isActive(existing)) return;
-    if (this.activeCount() < this.config.maxActiveStreams) return;
+    if (this.activeCount() < this.config.maxActiveStreams) {
+      this.enforceInactiveStateBound(agentId);
+      return;
+    }
     const activeIds = [...this.states.values()]
       .filter((state) => this.isActive(state))
       .map((state) => redactSecrets(state.agentId));
@@ -260,6 +265,46 @@ export class StreamHub {
     throw new OmnaraStreamLimitError(
       `Maximum of ${this.config.maxActiveStreams} active streams reached. Stop an unused watch with omnara_watch_agent({ action: "stop", agentId: "${hintId}" }) before starting another watch. Active watches: ${activeIds.join(', ')}.`,
     );
+  }
+
+  /** Total live/errored state cap; errored watches are retained only within this bound. */
+  private maxStateEntries(): number {
+    return Math.max(1, 2 * this.config.maxActiveStreams);
+  }
+
+  /**
+   * Evict the oldest inactive (errored) watch states until a new state slot is
+   * available. Eviction disarms the corresponding wake arm and drops its ring
+   * buffer and delta previews.
+   */
+  private enforceInactiveStateBound(reserveAgentId?: string): void {
+    const limit = this.maxStateEntries();
+    const replacingExisting =
+      reserveAgentId !== undefined && this.states.has(reserveAgentId);
+    while (
+      this.states.size > limit ||
+      (reserveAgentId !== undefined &&
+        !replacingExisting &&
+        this.states.size >= limit)
+    ) {
+      const inactive = [...this.states.values()].filter((state) => !this.isActive(state));
+      const victim =
+        inactive.find((state) => state.agentId !== reserveAgentId) ?? inactive[0];
+      if (victim === undefined) break;
+      this.evictInactiveState(victim);
+    }
+  }
+
+  private evictInactiveState(state: StreamState): void {
+    this.notifyWatchStopped(state.agentId);
+    this.clearIdleTimer(state);
+    state.abortController?.abort();
+    state.abortController = undefined;
+    state.deltaPreviews.clear();
+    this.notifyWaiters(state, 'watch_stopped');
+    if (this.states.get(state.agentId) === state) {
+      this.states.delete(state.agentId);
+    }
   }
 
   startWatch(params: {
@@ -378,6 +423,7 @@ export class StreamHub {
         this.buildWaitResult({
           agentId: params.agentId,
           state: undefined,
+          retained: this.retained.get(params.agentId),
           cursor,
           reason: 'not_watching',
           waitedMs: 0,
@@ -570,10 +616,11 @@ export class StreamHub {
   private failState(state: StreamState, error: unknown): void {
     if (this.states.get(state.agentId) !== state) return;
     const rawMessage = error instanceof Error ? error.message : String(error);
-    state.lastError = redactSecrets(rawMessage);
+    state.lastError = boundErrorText(rawMessage);
     state.connectionState = 'error';
     state.needsAuthoritativeRefresh = true;
     state.abortController = undefined;
+    state.deltaPreviews.clear();
     this.clearIdleTimer(state);
     this.notifyWaiters(state, 'stream_error');
     this.emitWake({
@@ -605,7 +652,7 @@ export class StreamHub {
       return;
     }
     state.connectionState = 'reconnecting';
-    state.lastError = redactSecrets(next.error.message);
+    state.lastError = boundErrorText(next.error.message);
     this.touch(state);
   }
 
@@ -824,11 +871,12 @@ export class StreamHub {
   private buildWaitResult(args: {
     agentId: string;
     state?: StreamState;
+    retained?: RetainedState;
     cursor: number;
     reason: WaitResult['reason'];
     waitedMs: number;
   }): WaitResult {
-    const { agentId, state, cursor, reason, waitedMs } = args;
+    const { agentId, state, retained, cursor, reason, waitedMs } = args;
     const eligible =
       state === undefined ? [] : state.events.filter((event) => event.sequence > cursor);
     const hasEvents = eligible.length > 0;
@@ -852,15 +900,27 @@ export class StreamHub {
       reason: effectiveReason,
       events: kept,
       nextSequence,
-      lastSavedSequence: state?.lastSavedSequence ?? 0,
+      lastSavedSequence: state?.lastSavedSequence ?? retained?.lastSavedSequence ?? 0,
       truncated,
       watchActive: state !== undefined && this.isActive(state),
       connectionState: state?.connectionState ?? 'not_started',
-      needsAuthoritativeRefresh: state?.needsAuthoritativeRefresh ?? false,
+      needsAuthoritativeRefresh:
+        state?.needsAuthoritativeRefresh ?? retained?.needsAuthoritativeRefresh ?? false,
       pendingInteraction: state?.pendingInteractionFlag ?? false,
       waitedMs,
     };
-    return this.capWaitResult(base, cursor);
+    const capped = this.capWaitResult(base, cursor);
+    if (eligible.length > 0 && capped.events.length === 0) {
+      return {
+        ...capped,
+        status: 'timeout',
+        reason: 'budget_too_small',
+        events: [],
+        nextSequence: cursor,
+        truncated: true,
+      };
+    }
+    return capped;
   }
 
   private capWaitResult(result: WaitResult, cursor: number): WaitResult {

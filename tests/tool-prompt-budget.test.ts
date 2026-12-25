@@ -27,18 +27,18 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     omnara_read_timeline: { tokens: 403, chars: 1_611 },
     omnara_send_message: { tokens: 266, chars: 1_063 },
     omnara_wait_for_update: { tokens: 206, chars: 822 },
-    omnara_watch_agent: { tokens: 536, chars: 2_142 },
+    omnara_watch_agent: { tokens: 557, chars: 2_226 },
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
     Auth: 286,
     'Projects & agents': 2_017,
-    'Timeline, watch & wait': 1_145,
+    'Timeline, watch & wait': 1_166,
     'Interactions & artifact': 923,
     Memory: 847,
   };
-  const EXPECTED_CHARS = 20_845;
-  const EXPECTED_TOTAL_TOKENS = 5_218;
-  const EXPECTED_TOTAL_SENTENCE = `**Total: 20,845 serialized chars → 5,218 estimated tokens**`;
+  const EXPECTED_CHARS = 20_929;
+  const EXPECTED_TOTAL_TOKENS = 5_239;
+  const EXPECTED_TOTAL_SENTENCE = `**Total: 20,929 serialized chars → 5,239 estimated tokens**`;
 
   it('projects model-facing schemas with projectToolSchema and pins the recorded README/plan total exactly', async () => {
     const mounted = await mountPluginWithCordis({
@@ -113,10 +113,18 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     }
     const batch6LogStart = plan.indexOf('### Batch 6 (v2) — PR #8', logEnd);
     expect(batch6LogStart, 'Batch 6 log heading').toBe(logEnd);
-    const batch6Log = plan.slice(batch6LogStart);
-    expect(batch6Log).toContain(EXPECTED_TOTAL_SENTENCE);
+    const finalLogStart = plan.indexOf('### Final whole-branch review fixes');
+    expect(finalLogStart, 'final review fixes log heading').toBeGreaterThan(batch6LogStart);
+    const batch6Log = plan.slice(batch6LogStart, finalLogStart);
     const batch6Totals = batch6Log.match(totalSentencePattern) ?? [];
-    expect(batch6Totals).toEqual([expectedPlainTotal]);
+    expect(batch6Totals).toEqual(['Total: 20,845 serialized chars → 5,218 estimated tokens']);
+    const finalLog = plan.slice(finalLogStart);
+    expect(finalLog).toContain(EXPECTED_TOTAL_SENTENCE);
+    const finalTotals = finalLog.match(totalSentencePattern) ?? [];
+    expect(finalTotals.length).toBeGreaterThan(0);
+    for (const sentence of finalTotals) {
+      expect(sentence).toBe(expectedPlainTotal);
+    }
 
     const tokenSection = readme.slice(
       readme.indexOf('## First-turn prompt token estimate (19 tools)'),

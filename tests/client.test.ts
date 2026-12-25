@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeOmnaraError, OmnaraApiError } from '../src/client.js';
+import { registerEphemeralSecret } from '../src/redact.js';
+import {
+  MAX_ERROR_TEXT_CHARS,
+  boundErrorText,
+  normalizeOmnaraError,
+  OmnaraApiError,
+} from '../src/client.js';
 import { normalizeToolError } from '../src/tool-helpers.js';
 
 const PAT = 'omnara_pat_v1_AbCdEf1234567890_-~+=';
@@ -59,5 +65,62 @@ describe('error code sanitization call sites', () => {
       expect(preserved.status).toBe(409);
       expect(preserved.code, code).toBe(code);
     }
+  });
+  it('bounds and redacts huge upstream error text with redaction before truncation', () => {
+    const secret = 'devcode_error_boundary_secret_123';
+    const unregister = registerEphemeralSecret(secret);
+    try {
+      const boundary = `${'a'.repeat(MAX_ERROR_TEXT_CHARS - 40)}${secret} ${'b'.repeat(100_000)}`;
+      const bounded = boundErrorText(boundary);
+      expect(bounded.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+      expect(bounded).toContain('...[truncated]');
+      expect(bounded).toContain('[REDACTED]');
+      expect(bounded).not.toContain('devcode_');
+      expect(bounded).not.toContain(secret);
+      expect(boundErrorText('short text')).toBe('short text');
+    } finally {
+      unregister();
+    }
+  });
+
+  it('bounds a 100,000-character 422 API error while preserving status, safe code, and retryAfterMs', () => {
+    const huge = `upstream 422 Bearer ${PAT} ${'x'.repeat(100_000)}`;
+    const api = new OmnaraApiError(422, huge, 'unprocessable_entity', 4321);
+    const normalized = normalizeOmnaraError(api) as OmnaraApiError;
+    expect(normalized.status).toBe(422);
+    expect(normalized.code).toBe('unprocessable_entity');
+    expect(normalized.retryAfterMs).toBe(4321);
+    expect(normalized.message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(normalized.message).toContain('...[truncated]');
+    expect(normalized.message).toContain('[REDACTED]');
+    expect(normalized.message).not.toContain(PAT);
+  });
+
+  it('bounds huge messages while preserving 401/409 hints and status/code/retryAfterMs', () => {
+    const huge = `denied Bearer ${PAT} ${'z'.repeat(100_000)}`;
+    const unauthorized = normalizeToolError(
+      new OmnaraApiError(401, huge, 'unauthorized', 4321),
+    ) as OmnaraApiError;
+    expect(unauthorized.status).toBe(401);
+    expect(unauthorized.code).toBe('unauthorized');
+    expect(unauthorized.retryAfterMs).toBe(4321);
+    expect(unauthorized.message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(unauthorized.message).toContain('...[truncated]');
+    expect(unauthorized.message).toContain('[REDACTED]');
+    expect(unauthorized.message).not.toContain(PAT);
+    expect(unauthorized.message).toContain(
+      'The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.',
+    );
+
+    const conflict = normalizeToolError(
+      new OmnaraApiError(409, `conflict Bearer ${PAT} ${'q'.repeat(100_000)}`, 'state_transition_conflict'),
+    ) as OmnaraApiError;
+    expect(conflict.status).toBe(409);
+    expect(conflict.code).toBe('state_transition_conflict');
+    expect(conflict.message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(conflict.message).toContain('...[truncated]');
+    expect(conflict.message).toContain('[REDACTED]');
+    expect(conflict.message).not.toContain(PAT);
+    expect(conflict.message).toContain('omnara_get_agent');
   });
 });
