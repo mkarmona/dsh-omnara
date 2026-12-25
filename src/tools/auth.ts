@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import type { Config } from '../config.js';
 import { normalizeOmnaraError } from '../client.js';
-import { TOKEN_REVOCATION_NOTE } from '../auth.js';
+import { TOKEN_REVOCATION_NOTE, safeUserCode } from '../auth.js';
 import type {
   AuthOrgSummary,
   AuthStatusResult,
@@ -15,7 +15,7 @@ import type {
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
 import { presentersFor } from '../presentation.js';
-import { renderTextBlock } from '../tool-helpers.js';
+import { formatScopeSummary, renderTextBlock } from '../tool-helpers.js';
 import type { RenderBlock } from '../tool-helpers.js';
 
 const AUTH_STATUS_TIMEOUT_MS = 15_000;
@@ -48,7 +48,31 @@ function formatUser(user: AuthUserSummary | undefined): string | undefined {
 }
 
 export const SIGN_IN_HELP_LINE =
-  'Sign-in help: /omnara login → /omnara poll works when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).';
+  'Sign-in help: /omnara login → approve in browser → /omnara poll (works even when interactive tool approvals are disabled because the default ask-destructive mode allows login tools). Secondary fallback: set OMNARA_TOKEN in dsh credentials (or use omnara_login_start / omnara_login_poll tools). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).';
+
+const MAX_APPROVAL_URI_LENGTH = 2_048;
+const UNSAFE_URI_CHARS = /[\u0000-\u0020\u007f-\u009f\u00a0\u2028\u2029\ufeff]/u;
+
+/** Return a safe https approval URI or undefined when it cannot be rendered safely. */
+export function safeApprovalUri(uri: string): string | undefined {
+  if (typeof uri !== 'string' || uri.length === 0 || uri.length > MAX_APPROVAL_URI_LENGTH) {
+    return undefined;
+  }
+  if (UNSAFE_URI_CHARS.test(uri)) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== 'https:') return undefined;
+  return uri;
+}
+
+/** Percent-encode Markdown-link parentheses so the target cannot break out of `(...)`. */
+function markdownApprovalTarget(uri: string): string {
+  return uri.replace(/\(/gu, '%28').replace(/\)/gu, '%29');
+}
 
 export function formatPendingLoginsText(
   pending: readonly PendingLoginSummary[] | undefined,
@@ -80,8 +104,11 @@ export function formatAuthStatusText(value: AuthStatusResult): string {
     lines.push('Omnara: not authenticated.');
     if (value.message) lines.push(value.message);
   }
+  lines.push(formatScopeSummary(value.scope));
   lines.push(formatPendingLoginsText(value.pendingLogins));
-  lines.push(SIGN_IN_HELP_LINE);
+  if (!value.authenticated) {
+    lines.push(SIGN_IN_HELP_LINE);
+  }
   return lines.join('\n');
 }
 
@@ -90,22 +117,43 @@ function renderAuthStatus(value: AuthStatusResult, maxChars: number): RenderBloc
 }
 
 export function formatLoginStartText(value: LoginStartResult): string {
-  const lines = [
-    'Approve this Omnara login in a browser:',
-    'Open this link (single tap):',
-    value.verificationUriComplete,
-    'Fallback link:',
-    value.verificationUri,
-    'Or enter this code:',
-    value.userCode,
+  const completeUri = safeApprovalUri(value.verificationUriComplete);
+  const fallbackUri = safeApprovalUri(value.verificationUri);
+  const lines: string[] = ['Approve this Omnara login in a browser:'];
+  if (completeUri !== undefined) {
+    lines.push(`[Approve Omnara login](${markdownApprovalTarget(completeUri)})`);
+    lines.push(completeUri);
+  } else {
+    lines.push(
+      'Approval link unavailable: the Omnara server returned an unsafe verification URI. Run /omnara login again.',
+    );
+  }
+  lines.push('Fallback link:');
+  if (fallbackUri !== undefined) {
+    lines.push(fallbackUri);
+  } else {
+    lines.push(
+      'Fallback link unavailable: the Omnara server returned an unsafe verification URI.',
+    );
+  }
+  const userCode = safeUserCode(value.userCode);
+  lines.push('Or enter this code:');
+  if (userCode !== undefined) {
+    lines.push(userCode);
+  } else {
+    lines.push(
+      'Code unavailable: the Omnara server returned an unsafe user code. Run /omnara login again.',
+    );
+  }
+  lines.push(
     `Expires: ${value.expiresAt} (${value.expiresInSeconds}s, poll every ${value.intervalSeconds}s)`,
-  ];
+  );
   if (value.warning) lines.push(`Warning: ${value.warning}`);
   lines.push(
     `Then run /omnara poll ${value.loginSessionId} until it reports authenticated (or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative).`,
   );
   lines.push(
-    '/omnara is a UI command shortcut that works even when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).',
+    'Sign-in flow: /omnara login → approve in browser → /omnara poll works even when interactive tool approvals are disabled (ask auto-denied) because the default ask-destructive mode allows login tools; secondary fallback: set OMNARA_TOKEN in dsh credentials. A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).',
   );
   lines.push(TOKEN_REVOCATION_NOTE);
   return lines.join('\n');
@@ -118,7 +166,7 @@ function renderLoginStart(value: LoginStartResult, maxChars: number): RenderBloc
 export function formatLoginPollText(value: LoginPollResult): string {
   switch (value.status) {
     case 'pending':
-      return `Omnara login is still pending. Approve it in the browser, then run /omnara poll ${value.loginSessionId} in about ${value.nextPollAfterSeconds}s (expires ${value.expiresAt}); or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative. /omnara works even when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all); a standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).`;
+      return `Omnara login is still pending. Approve it in the browser, then run /omnara poll ${value.loginSessionId} in about ${value.nextPollAfterSeconds}s (expires ${value.expiresAt}); or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative. /omnara login → approve in browser → /omnara poll works even when interactive tool approvals are disabled (ask auto-denied) because the default ask-destructive mode allows login tools; secondary fallback: set OMNARA_TOKEN in dsh credentials. A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).`;
     case 'authenticated': {
       const lines = [`Omnara login complete. Credential stored (source: ${value.storedSource}).`];
       const userLine = formatUser(value.user);
@@ -142,7 +190,7 @@ function renderLoginPoll(value: LoginPollResult, maxChars: number): RenderBlock[
 }
 
 export function formatLogoutText(value: LogoutResult): string {
-  return `${value.note}\nPending logins cleared: ${value.pendingLoginsCleared}.`;
+  return `${value.note}\nPending logins cleared: ${value.pendingLoginsCleared}.\nIn-memory session scope cleared.`;
 }
 
 function renderLogout(value: LogoutResult, maxChars: number): RenderBlock[] {
@@ -211,6 +259,24 @@ export function registerAuthTools(
           message: { type: 'string' },
           user: userValueSchema(),
           orgs: orgListValueSchema(),
+          scope: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              orgId: { type: 'string' },
+              projectId: { type: 'string' },
+              orgSource: {
+                type: 'string',
+                enum: ['session', 'config', 'auto', 'unset'],
+                required: true,
+              },
+              projectSource: {
+                type: 'string',
+                enum: ['session', 'config', 'auto', 'unset'],
+                required: true,
+              },
+            },
+          },
           pendingLogins: {
             type: 'array',
             required: true,

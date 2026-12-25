@@ -48,12 +48,12 @@ export function registerAgentLifecycleTools(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
+          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
       },
       profile: {
         type: 'string',
@@ -105,7 +105,7 @@ export function registerAgentLifecycleTools(
         validateScopeArgs(args);
         const profile = explicitId(args.profile, 'profile') ?? args.profile;
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const idempotencyKey = resolveIdempotencyKey(args.idempotencyKey, () =>
           service.nextIdempotencyKey(),
         );
@@ -157,12 +157,12 @@ export function registerAgentLifecycleTools(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
+          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
       },
       agentId: {
         type: 'string',
@@ -221,7 +221,7 @@ export function registerAgentLifecycleTools(
         validateScopeArgs(args);
         const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const idempotencyKey = resolveIdempotencyKey(args.idempotencyKey, () =>
           service.nextIdempotencyKey(),
         );
@@ -264,12 +264,12 @@ export function registerAgentLifecycleTools(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
+          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
       },
       agentId: {
         type: 'string',
@@ -325,7 +325,7 @@ export function registerAgentLifecycleTools(
         const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
         const inputId = explicitId(args.inputId, 'inputId');
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const signal = exec.signal !== undefined ? { signal: exec.signal } : {};
 
         if (inputId !== undefined) {
@@ -387,12 +387,12 @@ export function registerAgentLifecycleTools(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
+          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
       },
       agentId: {
         type: 'string',
@@ -425,7 +425,7 @@ export function registerAgentLifecycleTools(
         validateScopeArgs(args);
         const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const response = await omnaraSdk.archiveAgent({
           client,
           path: { orgID: orgId, projectID: projectId, agentID: agentId },

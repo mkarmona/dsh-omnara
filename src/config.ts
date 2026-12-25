@@ -1,6 +1,6 @@
 import z from '@deepseek-ai/schemastery';
 
-export type PermissionMode = 'ask-mutating' | 'ask-all' | 'allow-all';
+export type PermissionMode = 'ask-destructive' | 'ask-mutating' | 'ask-all' | 'allow-all';
 
 export interface Config {
   apiBaseUrl: string;
@@ -62,8 +62,13 @@ export const Config = z.object({
   defaultProjectId: z.string(),
   tokenName: z.string().max(64),
   permissionMode: z
-    .union([z.const('ask-mutating'), z.const('ask-all'), z.const('allow-all')])
-    .default('ask-mutating'),
+    .union([
+      z.const('ask-destructive'),
+      z.const('ask-mutating'),
+      z.const('ask-all'),
+      z.const('allow-all'),
+    ])
+    .default('ask-destructive'),
   maxEventsPerRead: z.number().min(1).max(200).step(1).default(50),
   maxEventTextBytes: z.number().min(1).step(1).default(65_536),
   maxRenderTextChars: z.number().min(1).step(1).default(4_096),

@@ -169,7 +169,7 @@ describe('omnara_artifact metadata', () => {
       '1-25 events, default 25; list_from_timeline only.',
     );
     expect(defaultProps.orgId?.description).toBe(
-      'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+      'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
     );
   });
 });
@@ -938,7 +938,9 @@ describe('omnara_artifact read', () => {
       if (pathname.endsWith('/content')) {
         return new Response(new Uint8Array([0x61, 0x62, 0x63]), { status: 200 });
       }
-      return jsonResponse(artifactFixture({ content_type: 'application/octet-stream' }));
+      return jsonResponse(
+        artifactFixture({ content_type: 'application/octet-stream', filename: 'blob.bin' }),
+      );
     });
     const harness = createArtifactHarness({
       stored: { value: PAT, source: 'env' },
@@ -1681,5 +1683,229 @@ describe('omnara_artifact abort and credentials', () => {
     await tool.execute({ action: 'get', agentId: AGT_A, artifactId: ART_A }, execFor());
     await tool.execute({ action: 'get', agentId: AGT_A, artifactId: ART_A }, execFor());
     expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('v0.4.0 artifact octet-stream UTF-8 text extension fallback', () => {
+  it('previews octet-stream readable text files with previewFallback and strict schema', async () => {
+    const body = `# notes\nBearer ${PAT} ${'y'.repeat(80)}`;
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) {
+        return new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'application/octet-stream' },
+        });
+      }
+      return jsonResponse(
+        artifactFixture({
+          content_type: 'application/octet-stream',
+          filename: 'notes.md',
+          digest: 'sha256:md',
+          size_bytes: body.length,
+        }),
+      );
+    });
+    const config = Config({
+      defaultOrgId: ORG_DEFAULT,
+      defaultProjectId: PROJ_DEFAULT,
+      maxEventTextBytes: 64,
+      maxRenderTextChars: 2048,
+    });
+    const harness = createArtifactHarness({
+      config,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: false,
+      contentType: 'application/octet-stream',
+      filename: 'notes.md',
+      previewFallback: 'extension_utf8',
+      digest: 'sha256:md',
+      truncated: true,
+    });
+    expect(result.text).not.toContain(PAT);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, { ...result, secret: PAT }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, {
+        ...result,
+        previewFallback: 'not_valid',
+      }).length,
+    ).toBeGreaterThan(0);
+    const rendered = renderText(tool, {}, result, 2048);
+    expect(rendered).toMatch(/Text preview \(extension fallback/i);
+    expect(rendered).not.toMatch(/Binary content/i);
+    expect(rendered).not.toContain(PAT);
+  });
+
+  it('keeps NUL/invalid/unknown/other-type artifacts metadata-only', async () => {
+    const cases: Array<[string, string, string, Uint8Array | string]> = [
+      ['plan.md', 'application/octet-stream', 'plan.md', new Uint8Array([0x61, 0x00])],
+      ['bad.md', 'application/octet-stream', 'bad.md', new Uint8Array([0xff, 0xfe])],
+      ['blob.bin', 'application/octet-stream', 'blob.bin', 'hello'],
+      ['plan.md', 'image/png', 'plan.md', 'hello'],
+    ];
+    for (const [label, contentType, filename, body] of cases) {
+      const { fetchImpl } = createRecordingFetch((request) => {
+        const { pathname } = pathAndQuery(request);
+        if (pathname.endsWith('/content')) {
+          return new Response(body, {
+            status: 200,
+            headers: { 'content-type': contentType },
+          });
+        }
+        return jsonResponse(artifactFixture({ content_type: contentType, filename }));
+      });
+      const harness = createArtifactHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_artifact')!;
+      const result = (await tool.execute(
+        { action: 'read', agentId: AGT_A, artifactId: ART_A },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, label).toMatchObject({ action: 'read', binary: true, truncated: false });
+      expect('text' in result, label).toBe(false);
+      expect('previewFallback' in result, label).toBe(false);
+    }
+  });
+});
+
+describe('v0.4.0 review round 1: artifact fallback redaction/truncation and extension coverage', () => {
+  it('redacts secrets before truncating the artifact extension fallback preview', async () => {
+    const body = `${'x'.repeat(55)}${PAT}${'y'.repeat(40)}`;
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) {
+        return new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'application/octet-stream' },
+        });
+      }
+      return jsonResponse(
+        artifactFixture({
+          content_type: 'application/octet-stream',
+          filename: 'plan.md',
+          digest: 'sha256:plan',
+          size_bytes: body.length,
+        }),
+      );
+    });
+    const config = Config({
+      defaultOrgId: ORG_DEFAULT,
+      defaultProjectId: PROJ_DEFAULT,
+      maxEventTextBytes: 64,
+      maxRenderTextChars: 2048,
+    });
+    const harness = createArtifactHarness({
+      config,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      binary: false,
+      previewFallback: 'extension_utf8',
+      truncated: true,
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain(PAT);
+    expect(serialized).not.toContain('omnara_pat_v1_');
+    expect(serialized).not.toContain('omnara_');
+    expect(result.text as string).toContain('[REDACTED');
+    expect(Buffer.byteLength(result.text as string, 'utf8')).toBeLessThanOrEqual(64);
+    const rendered = renderText(tool, {}, result, 2048);
+    expect(rendered).not.toContain(PAT);
+    expect(rendered).not.toContain('omnara_pat_v1_');
+  });
+
+  it('covers every required text extension (lower/upper) and near-misses', async () => {
+    const extensions = [
+      '.md', '.txt', '.json', '.yaml', '.yml', '.ts', '.js', '.mjs', '.py',
+      '.csv', '.tsv', '.xml', '.toml', '.html', '.css', '.sh', '.sql',
+    ];
+    for (const extension of extensions) {
+      for (const filename of [`file${extension}`, `FILE${extension.toUpperCase()}`]) {
+        const { fetchImpl } = createRecordingFetch((request) => {
+          const { pathname } = pathAndQuery(request);
+          if (pathname.endsWith('/content')) {
+            return new Response('hello', {
+              status: 200,
+              headers: { 'content-type': 'application/octet-stream' },
+            });
+          }
+          return jsonResponse(
+            artifactFixture({
+              content_type: 'application/octet-stream',
+              filename,
+              digest: 'sha256:ext',
+            }),
+          );
+        });
+        const harness = createArtifactHarness({
+          stored: { value: PAT, source: 'env' },
+          deps: { fetch: fetchImpl },
+        });
+        const tool = harness.byName.get('omnara_artifact')!;
+        const result = (await tool.execute(
+          { action: 'read', agentId: AGT_A, artifactId: ART_A },
+          execFor(),
+        )) as Record<string, unknown>;
+        validateOutput(tool, result);
+        expect(result, filename).toMatchObject({
+          binary: false,
+          previewFallback: 'extension_utf8',
+          text: 'hello',
+        });
+      }
+    }
+    for (const filename of ['file.mdx', 'file.md.bak', 'file.tar.gz', 'file']) {
+      const { fetchImpl } = createRecordingFetch((request) => {
+        const { pathname } = pathAndQuery(request);
+        if (pathname.endsWith('/content')) {
+          return new Response('hello', {
+            status: 200,
+            headers: { 'content-type': 'application/octet-stream' },
+          });
+        }
+        return jsonResponse(
+          artifactFixture({
+            content_type: 'application/octet-stream',
+            filename,
+            digest: 'sha256:near',
+          }),
+        );
+      });
+      const harness = createArtifactHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_artifact')!;
+      const result = (await tool.execute(
+        { action: 'read', agentId: AGT_A, artifactId: ART_A },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, filename).toMatchObject({ binary: true, truncated: false });
+      expect('text' in result, filename).toBe(false);
+      expect('previewFallback' in result, filename).toBe(false);
+    }
   });
 });

@@ -10,6 +10,7 @@ import {
   startLoginFlow,
 } from './auth.js';
 import { resolveScopedClient } from './client.js';
+import type { SessionScope } from './tool-helpers.js';
 import { StreamHub } from './stream-hub.js';
 import type { StreamHubDeps } from './stream-hub.js';
 import { WakeBridge } from './wake-bridge.js';
@@ -54,6 +55,7 @@ export class OmnaraService {
   readonly loginStore: DeviceLoginStore;
   readonly wakeBridge: WakeBridge;
   readonly streamHub: StreamHub;
+  private sessionScope: SessionScope = {};
   private readonly deps: OmnaraServiceDeps;
 
   constructor(config: Config, deps: OmnaraServiceDeps = {}) {
@@ -107,6 +109,7 @@ export class OmnaraService {
       ...this.deps,
       signal,
       pendingLogins: () => this.listPendingLogins(),
+      sessionScope: () => this.getSessionScope(),
     });
   }
 
@@ -115,8 +118,27 @@ export class OmnaraService {
     return this.loginStore.listPending();
   }
 
+  /** In-memory host-session scope defaults (never persisted to disk). */
+  getSessionScope(): SessionScope {
+    return { ...this.sessionScope };
+  }
+
+  /** Save validated in-memory scope defaults for this host session. */
+  setSessionScope(scope: SessionScope): void {
+    this.sessionScope = {
+      ...(scope.orgId !== undefined ? { orgId: scope.orgId } : {}),
+      ...(scope.projectId !== undefined ? { projectId: scope.projectId } : {}),
+    };
+  }
+
+  /** Clear in-memory scope defaults (logout, dispose, or `/omnara use clear`). */
+  clearSessionScope(): void {
+    this.sessionScope = {};
+  }
+
   logout(ctx: AuthContext, signal?: AbortSignal): Promise<LogoutResult> {
     this.wakeBridge.disarmAll();
+    this.clearSessionScope();
     return logoutFlow(ctx, this.config, this.loginStore, this.deps, signal);
   }
 
@@ -162,6 +184,7 @@ export class OmnaraService {
   }
 
   dispose(): void {
+    this.clearSessionScope();
     this.wakeBridge.dispose();
     this.streamHub.dispose();
     this.loginStore.clear();

@@ -46,26 +46,92 @@ export interface ResolvedScope {
     orgId: string;
     projectId: string;
 }
+export interface SessionScope {
+    orgId?: string;
+    projectId?: string;
+}
+export type ScopeSource = 'session' | 'config' | 'auto' | 'unset';
+export interface ScopeStatus {
+    orgId?: string;
+    projectId?: string;
+    orgSource: ScopeSource;
+    projectSource: ScopeSource;
+}
+export interface VisibleOrg {
+    id: string;
+    name: string;
+    role?: string;
+}
+export interface VisibleProject {
+    id: string;
+    name: string;
+}
+/** Bound auto-selection/listing pagination so one call can never fan out unboundedly. */
+export declare const AUTO_SCOPE_PROJECT_LIMIT = 100;
+export declare const AUTO_SCOPE_MAX_PROJECT_PAGES = 5;
+export declare const USE_SCOPE_MAX_ORG_SCAN = 10;
+export declare const PROJECTS_COMMAND_MAX_ORGS = 20;
+export declare function formatScopeSummary(scope: ScopeStatus | undefined): string;
+/** Fetch the organizations visible to the credential, distinguishing /me 403 org keys. */
+export declare function fetchVisibleOrgs(client: OmnaraClient, signal?: AbortSignal): Promise<{
+    kind: 'ok';
+    orgs: VisibleOrg[];
+} | {
+    kind: 'forbidden';
+}>;
+/** List visible projects for one org with a fixed page/limit bound. */
+export declare function listVisibleProjectsBounded(client: OmnaraClient, orgId: string, signal?: AbortSignal, options?: {
+    limit?: number;
+    maxPages?: number;
+}): Promise<{
+    projects: VisibleProject[];
+    hasMore: boolean;
+}>;
 /** Validate explicitly provided organization and project ID arguments. */
 export declare function validateScopeArgs(args: ScopeArgs): void;
 /**
  * Resolve the organization ID for one call: explicit argument first, then the
- * configured defaultOrgId, then the sole organization visible to the caller.
- * Multiple visible organizations produce an actionable typed error.
+ * in-memory session default, then the configured defaultOrgId, then the sole
+ * organization visible to the caller. Multiple visible organizations produce
+ * an actionable typed error listing every visible `{ id, name }` pair.
  */
 export declare function resolveOrgId(params: {
     client: OmnaraClient;
     config: Pick<Config, 'defaultOrgId'>;
+    session?: SessionScope;
     orgId?: string;
     signal?: AbortSignal;
 }): Promise<string>;
-/** Resolve the project ID for one call: explicit argument, then defaultProjectId. */
-export declare function resolveProjectId(config: Pick<Config, 'defaultProjectId'>, projectId?: string): string;
+/**
+ * Resolve the project ID for one call: explicit argument, then the in-memory
+ * session default, then defaultProjectId, then the sole visible project in the
+ * resolved organization. Multiple visible projects produce an actionable typed
+ * error listing every visible `{ id, name }` pair.
+ */
+export declare function resolveProjectId(params: {
+    client: OmnaraClient;
+    config: Pick<Config, 'defaultProjectId'>;
+    session?: SessionScope;
+    orgId: string;
+    projectId?: string;
+    signal?: AbortSignal;
+}): Promise<string>;
 /**
  * Resolve both organization and project IDs for tools that require a scope.
- * Explicit args override configured defaults; blank IDs are rejected earlier.
+ * Explicit args override session/config defaults; sole visible org/project is
+ * auto-selected; blank IDs are rejected earlier.
  */
-export declare function resolveScope(client: OmnaraClient, config: Pick<Config, 'defaultOrgId' | 'defaultProjectId'>, args: ScopeArgs, signal?: AbortSignal): Promise<ResolvedScope>;
+export declare function resolveScope(client: OmnaraClient, config: Pick<Config, 'defaultOrgId' | 'defaultProjectId'>, args: ScopeArgs, signal?: AbortSignal, session?: SessionScope): Promise<ResolvedScope>;
+/** Best-effort scope summary used by status/projects rendering; never throws on lookup failures. */
+export declare function computeScopeStatus(params: {
+    config: Pick<Config, 'defaultOrgId' | 'defaultProjectId'>;
+    session?: SessionScope;
+    orgs?: readonly VisibleOrg[];
+    lookupProjects?: (orgId: string) => Promise<{
+        projects: readonly VisibleProject[];
+        hasMore: boolean;
+    }>;
+}): Promise<ScopeStatus>;
 export declare function paginationQuery(cursor: string | undefined, limit: number | undefined): {
     cursor?: string;
     limit?: number;

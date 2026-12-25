@@ -4,7 +4,21 @@ import { ApiError, DeviceAuthError, OMNARA_CLI_OAUTH_CLIENT_ID, pollDeviceAuthTo
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import { MAX_ERROR_TEXT_CHARS, boundErrorText, createClientForToken, noCredentialMessage, normalizeOmnaraError, omnaraSignInHint, OmnaraApiError, } from './client.js';
 import { redactSecrets, registerEphemeralSecret } from './redact.js';
+import { computeScopeStatus, listVisibleProjectsBounded, } from './tool-helpers.js';
 export const TOKEN_REVOCATION_NOTE = 'Minted Omnara tokens do not expire automatically. Revoke them in the Omnara dashboard or with revokePersonalAccessToken.';
+const MAX_USER_CODE_LENGTH = 64;
+const SAFE_USER_CODE_PATTERN = /^[A-Za-z0-9-]+$/u;
+/** Return a safe one-line device user code or undefined when it cannot be rendered safely. */
+export function safeUserCode(code) {
+    if (typeof code !== 'string')
+        return undefined;
+    const trimmed = code.trim();
+    if (trimmed.length === 0 || trimmed.length > MAX_USER_CODE_LENGTH)
+        return undefined;
+    if (!SAFE_USER_CODE_PATTERN.test(trimmed))
+        return undefined;
+    return trimmed;
+}
 const MAX_TOKEN_NAME_LENGTH = 64;
 /** Structured, secret-free failure raised by the auth flows. */
 export class AuthFlowError extends Error {
@@ -258,7 +272,7 @@ export async function startLoginFlow(ctx, config, store, exec = {}, deps = {}) {
     });
     const result = {
         loginSessionId,
-        userCode: redactSecrets(started.userCode),
+        userCode: safeUserCode(started.userCode) ?? '',
         verificationUri: redactSecrets(started.verificationUri),
         verificationUriComplete: redactSecrets(started.verificationUriComplete),
         expiresAt: expiresAtDate.toISOString(),
@@ -502,12 +516,18 @@ export async function checkAuthStatus(ctx, config, options = {}) {
         ...(info.source ? { source: info.source } : {}),
         pendingLogins,
     };
+    const session = options.sessionScope?.();
+    const baseScope = await computeScopeStatus({
+        config,
+        ...(session !== undefined ? { session } : {}),
+    });
     if (!info.configured) {
         return {
             ...base,
             authenticated: false,
             reason: 'unconfigured',
             message: noCredentialMessage(config.credentialRefName),
+            scope: baseScope,
         };
     }
     const resolved = await ctx.credentials.resolve(ref);
@@ -518,6 +538,7 @@ export async function checkAuthStatus(ctx, config, options = {}) {
             authenticated: false,
             reason: 'unconfigured',
             message: noCredentialMessage(config.credentialRefName),
+            scope: baseScope,
         };
     }
     const baseFetch = options.fetch ?? globalThis.fetch;
@@ -525,13 +546,22 @@ export async function checkAuthStatus(ctx, config, options = {}) {
     const makeClient = options.createClient ?? createClientForToken;
     const client = makeClient(config, resolved.value, { fetch: fetchImpl });
     const getUser = options.getCurrentUser ?? sdkGetCurrentUser;
+    const scopeFor = async (orgs) => computeScopeStatus({
+        config,
+        ...(session !== undefined ? { session } : {}),
+        ...(orgs !== undefined ? { orgs } : {}),
+        lookupProjects: (orgId) => listVisibleProjectsBounded(client, orgId, options.signal),
+    });
     try {
         const response = await getUser({ client });
+        const summary = summarizeCurrentUser(response.data);
+        const scope = await scopeFor(summary.orgs);
         return {
             ...base,
             authenticated: true,
             principalKind: 'user',
-            ...summarizeCurrentUser(response.data),
+            ...summary,
+            scope,
         };
     }
     catch (error) {
@@ -543,6 +573,7 @@ export async function checkAuthStatus(ctx, config, options = {}) {
                 principalKind: 'org_key_or_restricted',
                 reason: 'restricted_principal',
                 message: 'The Omnara credential is accepted, but this principal cannot read the user profile endpoint (for example an organization API key).',
+                scope: await scopeFor(),
             };
         }
         if (status === 401) {
@@ -551,6 +582,7 @@ export async function checkAuthStatus(ctx, config, options = {}) {
                 authenticated: false,
                 reason: 'expired_or_revoked',
                 message: `The stored Omnara credential was rejected (HTTP 401). It may be expired or revoked; start a new login with ${omnaraSignInHint()}`,
+                scope: baseScope,
             };
         }
         throw normalizeOmnaraError(error);

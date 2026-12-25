@@ -44,6 +44,12 @@ export function classifyPermission(
   if (!toolName.startsWith('omnara_')) return 'allow';
   if (mode === 'allow-all') return 'allow';
   if (mode === 'ask-all') return 'ask';
+  if (mode === 'ask-destructive') {
+    if (toolName === 'omnara_archive_agent') return 'ask';
+    if (toolName === 'omnara_memory_stores' && actionOf(args) === 'delete') return 'ask';
+    if (toolName === 'omnara_memory_files' && actionOf(args) === 'delete') return 'ask';
+    return 'allow';
+  }
 
   if (toolName === 'omnara_interactions') {
     return actionOf(args) === 'list' ? 'allow' : 'ask';
@@ -78,6 +84,22 @@ export function isDestructiveMemoryAction(toolName: string, args: unknown): bool
   return actionOf(args) === 'delete';
 }
 
+/** True for destructive/immediately consequential actions (archive or permanent delete). */
+export function isDestructiveAction(toolName: string, args: unknown): boolean {
+  if (toolName === 'omnara_archive_agent') return true;
+  return isDestructiveMemoryAction(toolName, args);
+}
+
+function destructiveActionLabel(toolName: string, args: unknown): string {
+  if (toolName === 'omnara_archive_agent') return 'this archives the Omnara agent';
+  if (toolName === 'omnara_memory_files') return 'this permanently deletes the Omnara memory file';
+  if (toolName === 'omnara_memory_stores') return 'this permanently deletes the Omnara memory store';
+  return 'this permanently deletes Omnara data';
+}
+
+const DESTRUCTIVE_APPROVALS_GUIDANCE =
+  'If interactive approvals are disabled (for example in a chat client such as Fish Pocket without an approval prompt UI), archive and delete fail closed: enable approvals or temporarily set permissionMode: allow-all in cordis.patch.yml (never silently bypass), then revert it. The default permissionMode: ask-destructive asks only for archive and delete actions.';
+
 /**
  * Register the `tools/pre-execute` waterfall gate. Non-omnara calls pass
  * through unchanged; Omnara calls either delegate as allowed or return an
@@ -93,7 +115,7 @@ export function registerPermissionGate(
     if (exec.signal.aborted) return { kind: 'cancel' };
     const decision = classifyPermission(exec.name, exec.arguments, config.permissionMode);
     if (decision === 'allow') return next();
-    const destructive = isDestructiveMemoryAction(exec.name, exec.arguments);
+    const destructive = isDestructiveAction(exec.name, exec.arguments);
     const wakeNotify =
       exec.name === 'omnara_watch_agent' && actionOf(exec.arguments) === 'start'
         ? wakeNotifyOf(exec.arguments)
@@ -117,15 +139,21 @@ export function registerPermissionGate(
         },
       };
     }
+    if (destructive) {
+      const actionLabel = destructiveActionLabel(exec.name, exec.arguments);
+      return {
+        kind: 'ask',
+        reason: `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode. Destructive action: ${actionLabel}. ${DESTRUCTIVE_APPROVALS_GUIDANCE}`,
+        displayReason: {
+          en: `Allow Omnara to proceed with ${exec.name}? Destructive action: ${actionLabel}. ${DESTRUCTIVE_APPROVALS_GUIDANCE}`,
+        },
+      };
+    }
     return {
       kind: 'ask',
-      reason: destructive
-        ? `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode. Destructive action: this permanently deletes Omnara data.`
-        : `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode.`,
+      reason: `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode.`,
       displayReason: {
-        en: destructive
-          ? `Allow Omnara to permanently delete data with ${exec.name}?`
-          : `Allow Omnara to run ${exec.name}?`,
+        en: `Allow Omnara to run ${exec.name}?`,
       },
     };
   });

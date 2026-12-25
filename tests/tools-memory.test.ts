@@ -923,7 +923,11 @@ describe('omnara_memory_stores validation, errors, and abort', () => {
       expect((error as Error).message).toMatch(/omnara_list_projects/);
       expect((error as Error).message).not.toContain(PAT);
     }
-    expect(missingProject.spy).not.toHaveBeenCalled();
+    // Each omitted-project action probes visible projects before failing with zero visible.
+    expect(missingProject.spy).toHaveBeenCalledTimes(5);
+    for (const request of missingProject.requests) {
+      expect(pathAndQuery(request).pathname).toBe(`/v1/orgs/${ORG_A}/projects`);
+    }
   });
 
   it('normalizes and redacts API errors with a memory-store conflict hint', async () => {
@@ -1957,6 +1961,243 @@ describe('omnara_memory_files credentials and abort', () => {
         `memory file in-flight abort ${String(args.action)}`,
       );
       expect(requests[0]?.signal.aborted, String(args.action)).toBe(true);
+    }
+  });
+});
+
+describe('v0.4.0 application/octet-stream UTF-8 text extension fallback', () => {
+  function readFetch(body: string | Uint8Array, headers: Record<string, string>) {
+    return createRecordingFetch(
+      () => new Response(body, { status: 200, headers }),
+    );
+  }
+
+  it('returns a bounded redacted UTF-8 preview with previewFallback for octet-stream .md files', async () => {
+    const body = `# Plan\nsecret ${PAT} ${'x'.repeat(120)}`;
+    const { fetchImpl } = readFetch(body, {
+      'content-type': 'application/octet-stream',
+      'X-Omnara-File-Digest': DIGEST_A,
+    });
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxEventTextBytes: 64,
+      maxRenderTextChars: 2048,
+    });
+    const harness = createMemoryHarness({
+      config,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_memory_files')!;
+    const result = (await tool.execute(
+      { action: 'read', memoryStoreId: MST_A, path: 'docs/dsh-omnara-plan.md' },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: false,
+      contentType: 'application/octet-stream',
+      previewFallback: 'extension_utf8',
+      digest: DIGEST_A,
+      truncated: true,
+    });
+    expect(typeof result.text).toBe('string');
+    expect((result.text as string).length).toBeLessThanOrEqual(64);
+    expect(result.text).not.toContain(PAT);
+    expect(JSON.stringify(result)).not.toContain(PAT);
+    expectSchemaRejectsExtra(tool, result);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, {
+        ...result,
+        previewFallback: 'bogus_fallback',
+      }).length,
+    ).toBeGreaterThan(0);
+
+    const rendered = renderText(tool, { action: 'read' }, result, 2048);
+    expect(rendered).toMatch(/Text preview \(extension fallback/i);
+    expect(rendered).toMatch(/truncated/i);
+    expect(rendered).not.toMatch(/Binary content/i);
+    expect(rendered).not.toContain(PAT);
+  });
+
+  it('falls back for missing/empty content types and uppercase text extensions', async () => {
+    for (const [path, headers] of [
+      ['notes.md', { 'X-Omnara-File-Digest': DIGEST_A }],
+      ['DATA.JSON', { 'content-type': '', 'X-Omnara-File-Digest': DIGEST_A }],
+      ['script.PY', { 'content-type': 'application/octet-stream; charset=binary' }],
+    ] as const) {
+      const { fetchImpl } = readFetch(new TextEncoder().encode('{"ok":true}\nline2'), headers);
+      const harness = createMemoryHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_memory_files')!;
+      const result = (await tool.execute(
+        { action: 'read', memoryStoreId: MST_A, path },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, path).toMatchObject({
+        action: 'read',
+        binary: false,
+        previewFallback: 'extension_utf8',
+        truncated: false,
+      });
+      expect(result.text, path).toBe('{"ok":true}\nline2');
+    }
+  });
+
+  it('keeps NUL-byte, invalid-UTF-8, unknown-extension, and other content types metadata-only', async () => {
+    const cases: Array<[string, Uint8Array | string, Record<string, string>]> = [
+      ['nul.md', new Uint8Array([0x61, 0x00, 0x62]), { 'content-type': 'application/octet-stream' }],
+      ['invalid.md', new Uint8Array([0xff, 0xfe, 0xfd]), { 'content-type': 'application/octet-stream' }],
+      ['unknown.bin', new TextEncoder().encode('hello'), { 'content-type': 'application/octet-stream' }],
+      ['looks-like.md', new TextEncoder().encode('hello'), { 'content-type': 'image/png' }],
+    ];
+    for (const [path, body, headers] of cases) {
+      const blobText = vi.spyOn(Blob.prototype, 'text');
+      const { fetchImpl } = readFetch(body, { ...headers, 'X-Omnara-File-Digest': DIGEST_B });
+      const harness = createMemoryHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_memory_files')!;
+      const result = (await tool.execute(
+        { action: 'read', memoryStoreId: MST_A, path },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, path).toMatchObject({
+        action: 'read',
+        binary: true,
+        digest: DIGEST_B,
+        truncated: false,
+      });
+      expect('text' in result, path).toBe(false);
+      expect('previewFallback' in result, path).toBe(false);
+      expect(blobText, path).not.toHaveBeenCalled();
+      blobText.mockRestore();
+    }
+  });
+
+  it('keeps normal text previews free of previewFallback', async () => {
+    const { fetchImpl } = readFetch('hello', { 'content-type': 'text/plain' });
+    const harness = createMemoryHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_memory_files')!;
+    const result = (await tool.execute(
+      { action: 'read', memoryStoreId: MST_A, path: 'notes.md' },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({ binary: false, text: 'hello' });
+    expect('previewFallback' in result).toBe(false);
+  });
+});
+
+describe('v0.4.0 review round 1: fallback redaction/truncation and extension coverage', () => {
+  it('redacts secrets before truncating the extension fallback preview', async () => {
+    const body = `${'x'.repeat(55)}${PAT}${'y'.repeat(40)}`;
+    const { fetchImpl } = createRecordingFetch(
+      () =>
+        new Response(body, {
+          status: 200,
+          headers: {
+            'content-type': 'application/octet-stream',
+            'X-Omnara-File-Digest': DIGEST_A,
+          },
+        }),
+    );
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxEventTextBytes: 64,
+      maxRenderTextChars: 2048,
+    });
+    const harness = createMemoryHarness({
+      config,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_memory_files')!;
+    const result = (await tool.execute(
+      { action: 'read', memoryStoreId: MST_A, path: 'plan.md' },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      binary: false,
+      previewFallback: 'extension_utf8',
+      truncated: true,
+      digest: DIGEST_A,
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain(PAT);
+    expect(serialized).not.toContain('omnara_pat_v1_');
+    expect(serialized).not.toContain('omnara_');
+    expect(result.text as string).toContain('[REDACTED');
+    expect(Buffer.byteLength(result.text as string, 'utf8')).toBeLessThanOrEqual(64);
+    const rendered = renderText(tool, { action: 'read' }, result, 2048);
+    expect(rendered).not.toContain(PAT);
+    expect(rendered).not.toContain('omnara_pat_v1_');
+  });
+
+  it('covers every required text extension (lower/upper) and near-misses', async () => {
+    const extensions = [
+      '.md', '.txt', '.json', '.yaml', '.yml', '.ts', '.js', '.mjs', '.py',
+      '.csv', '.tsv', '.xml', '.toml', '.html', '.css', '.sh', '.sql',
+    ];
+    for (const extension of extensions) {
+      for (const path of [`file${extension}`, `FILE${extension.toUpperCase()}`]) {
+        const { fetchImpl } = createRecordingFetch(
+          () =>
+            new Response('hello', {
+              status: 200,
+              headers: { 'content-type': 'application/octet-stream' },
+            }),
+        );
+        const harness = createMemoryHarness({
+          stored: { value: PAT, source: 'env' },
+          deps: { fetch: fetchImpl },
+        });
+        const tool = harness.byName.get('omnara_memory_files')!;
+        const result = (await tool.execute(
+          { action: 'read', memoryStoreId: MST_A, path },
+          execFor(),
+        )) as Record<string, unknown>;
+        validateOutput(tool, result);
+        expect(result, path).toMatchObject({
+          binary: false,
+          previewFallback: 'extension_utf8',
+          text: 'hello',
+        });
+      }
+    }
+    for (const path of ['file.mdx', 'file.md.bak', 'file.tar.gz', 'file']) {
+      const { fetchImpl } = createRecordingFetch(
+        () =>
+          new Response('hello', {
+            status: 200,
+            headers: { 'content-type': 'application/octet-stream' },
+          }),
+      );
+      const harness = createMemoryHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_memory_files')!;
+      const result = (await tool.execute(
+        { action: 'read', memoryStoreId: MST_A, path },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, path).toMatchObject({ binary: true, truncated: false });
+      expect('text' in result, path).toBe(false);
+      expect('previewFallback' in result, path).toBe(false);
     }
   });
 });

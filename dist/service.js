@@ -13,6 +13,7 @@ export class OmnaraService {
     loginStore;
     wakeBridge;
     streamHub;
+    sessionScope = {};
     deps;
     constructor(config, deps = {}) {
         this.config = config;
@@ -58,14 +59,31 @@ export class OmnaraService {
             ...this.deps,
             signal,
             pendingLogins: () => this.listPendingLogins(),
+            sessionScope: () => this.getSessionScope(),
         });
     }
     /** Safe, ordered metadata for active pending device logins. */
     listPendingLogins() {
         return this.loginStore.listPending();
     }
+    /** In-memory host-session scope defaults (never persisted to disk). */
+    getSessionScope() {
+        return { ...this.sessionScope };
+    }
+    /** Save validated in-memory scope defaults for this host session. */
+    setSessionScope(scope) {
+        this.sessionScope = {
+            ...(scope.orgId !== undefined ? { orgId: scope.orgId } : {}),
+            ...(scope.projectId !== undefined ? { projectId: scope.projectId } : {}),
+        };
+    }
+    /** Clear in-memory scope defaults (logout, dispose, or `/omnara use clear`). */
+    clearSessionScope() {
+        this.sessionScope = {};
+    }
     logout(ctx, signal) {
         this.wakeBridge.disarmAll();
+        this.clearSessionScope();
         return logoutFlow(ctx, this.config, this.loginStore, this.deps, signal);
     }
     /** Resolve the credential and build a fresh client for one tool call. */
@@ -108,6 +126,7 @@ export class OmnaraService {
         return `dsh-omnara-${randomUUID()}`;
     }
     dispose() {
+        this.clearSessionScope();
         this.wakeBridge.dispose();
         this.streamHub.dispose();
         this.loginStore.clear();

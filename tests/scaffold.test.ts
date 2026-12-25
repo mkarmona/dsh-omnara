@@ -41,6 +41,11 @@ function listFiles(dir: string): string[] {
   });
 }
 
+
+function sentenceCount(text: string): number {
+  return (text.match(/[.!?](?:\s|$)/gu) ?? []).length;
+}
+
 function attributeOf(tagAttributes: string, name: string): string | undefined {
   const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*["']([^"']+)["']`, 'i').exec(tagAttributes);
   return match?.[1];
@@ -110,7 +115,7 @@ describe('batch 0 bundle manifest', () => {
     expect(pkg.name).toBe('dsh-omnara');
     expect(pkg.type).toBe('module');
     expect(semver.valid(pkg.version)).not.toBeNull();
-    expect(pkg.version).toBe('0.3.0');
+    expect(pkg.version).toBe('0.4.0');
     expect(pkg.dsh).toEqual({ bundle: { patch: './cordis.patch.yml' } });
     expect(pkg.main).toBe('./dist/index.js');
     expect(pkg.types).toBe('./dist/index.d.ts');
@@ -337,7 +342,7 @@ describe('batch 0 bundle manifest', () => {
 });
 
 describe('batch 0 dsh-doc metadata and artwork', () => {
-  it('provides locale/en.json with sentence-case title, description, and detail path', () => {
+  it('provides a concise 2-sentence locale/en.json description within the 300-char cap', () => {
     const localePath = join(repoRoot, 'locale/en.json');
     expect(existsSync(localePath)).toBe(true);
     const locale = JSON.parse(readFileSync(localePath, 'utf8')) as {
@@ -354,15 +359,39 @@ describe('batch 0 dsh-doc metadata and artwork', () => {
 
     expect(typeof locale.meta?.description).toBe('string');
     const description = locale.meta?.description as string;
-    expect(description.length).toBeGreaterThan(40);
+    expect(description.length).toBeGreaterThan(80);
+    expect(description.length, 'locale description must stay <= 300 chars').toBeLessThanOrEqual(300);
+    expect(sentenceCount(description), 'locale description must be <= 2 sentences').toBeLessThanOrEqual(2);
     expect(description).toContain('Omnara');
-    expect(description).toContain('Plugin Manager');
-    expect(description).toContain('omnara_auth_status');
-    expect(description).toContain('omnara_login_start');
-    expect(description.toLowerCase()).toMatch(/never shown|redacted/);
-    expect(description).toContain('api.omnara.com');
+    expect(description).toMatch(/DeepSeek Harness|dsh/);
+    expect(description).toContain('ask-destructive');
+    expect(description).toMatch(/archive|delete/i);
+    expect(description).not.toMatch(/\.\.\.|…/);
     expect(locale.meta?.detail).toBe('docs/DETAIL.md');
     expect(existsSync(join(repoRoot, locale.meta?.detail as string))).toBe(true);
+  });
+
+  it('keeps package.json description tight (<=300 chars, <=2 sentences) with no lock description drift', () => {
+    const description = pkg.description as string;
+    expect(typeof description).toBe('string');
+    expect(description.length).toBeGreaterThan(80);
+    expect(description.length, 'package description must stay <= 300 chars').toBeLessThanOrEqual(300);
+    expect(sentenceCount(description), 'package description must be <= 2 sentences').toBeLessThanOrEqual(2);
+    expect(description).toContain('Omnara');
+    expect(description).toMatch(/DeepSeek Harness|dsh/);
+    expect(description).toContain('ask-destructive');
+    expect(description).not.toMatch(/\.\.\.|…/);
+    const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
+      meta?: { description?: string };
+    };
+    expect(description).toBe(locale.meta?.description);
+    const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
+      version?: string;
+      packages?: Record<string, { version?: string; description?: string }>;
+    };
+    expect(lock.version).toBe('0.4.0');
+    expect(lock.packages?.['']?.version).toBe('0.4.0');
+    expect(lock.packages?.['']?.description).toBeUndefined();
   });
 
   it('provides docs/DETAIL.md as a small single-image document', () => {
@@ -511,7 +540,7 @@ describe('batch 0 config schema', () => {
     expect(defaults.apiBaseUrl).toBe('https://api.omnara.com/v1');
     expect(defaults.issuerUrl).toBe('https://app.omnara.com');
     expect(defaults.credentialRefName).toBe('OMNARA_TOKEN');
-    expect(defaults.permissionMode).toBe('ask-mutating');
+    expect(defaults.permissionMode).toBe('ask-destructive');
     expect(defaults.maxEventsPerRead).toBe(50);
     expect(defaults.maxEventTextBytes).toBe(65_536);
     expect(defaults.maxRenderTextChars).toBe(4_096);
@@ -554,6 +583,15 @@ describe('batch 0 config schema', () => {
     expect(config.defaultOrgId).toBe('org_123');
     expect(config.defaultProjectId).toBe('proj_456');
     expect(config.tokenName).toBe('dsh-omnara (laptop)');
+  });
+
+  it('accepts all four permissionMode values with ask-destructive default', async () => {
+    const { Config } = await import('../src/config.js');
+    expect(Config({}).permissionMode).toBe('ask-destructive');
+    for (const mode of ['ask-destructive', 'ask-mutating', 'ask-all', 'allow-all'] as const) {
+      expect(Config({ permissionMode: mode }).permissionMode).toBe(mode);
+    }
+    expect(() => Config({ permissionMode: 'nope' } as never)).toThrow();
   });
 
   it('rejects invalid field values through the schema', async () => {
@@ -742,6 +780,8 @@ describe('batch 0 iOS R1 constraints', () => {
       expect(fake.provide.mock.calls[0]?.[0]).toBe('omnara');
       const service = fake.provide.mock.calls[0]?.[1] as {
         dispose: () => void;
+        getSessionScope: () => { orgId?: string; projectId?: string };
+        setSessionScope: (scope: { orgId?: string; projectId?: string }) => void;
         loginStore: {
           add: (input: {
             deviceCode: string;
@@ -755,6 +795,9 @@ describe('batch 0 iOS R1 constraints', () => {
       };
       expect(typeof service?.dispose).toBe('function');
       expect(service.loginStore.size).toBe(0);
+      expect(service.getSessionScope()).toEqual({});
+      service.setSessionScope({ orgId: 'org_session', projectId: 'proj_session' });
+      expect(service.getSessionScope()).toEqual({ orgId: 'org_session', projectId: 'proj_session' });
       service.loginStore.add({
         deviceCode: 'device_code_apply_dispose',
         tokenEndpoint: 'https://app.omnara.com/oauth/token',
@@ -775,6 +818,7 @@ describe('batch 0 iOS R1 constraints', () => {
       fake.cleanup();
       for (const dispose of fake.toolDisposers) expect(dispose).toHaveBeenCalledTimes(1);
       expect(fake.onDisposer).toHaveBeenCalledTimes(1);
+      expect(service.getSessionScope()).toEqual({});
       expect(service.loginStore.size).toBe(0);
       for (const spy of timerAndNetworkSpies) expect(spy).not.toHaveBeenCalled();
       expect(processListeners()).toEqual(listenersBefore);

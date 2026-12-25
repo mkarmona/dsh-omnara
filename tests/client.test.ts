@@ -37,7 +37,9 @@ describe('error code sanitization call sites', () => {
       'The stored Omnara credential was rejected; call omnara_auth_status, then sign in again with /omnara login → /omnara poll (or omnara_login_start / omnara_login_poll).',
     );
     expect(normalized.message).toContain('If interactive tool approvals are disabled (ask auto-denied)');
-    expect(normalized.message).toContain('permissionMode: allow-all');
+    expect(normalized.message).toContain('/omnara login → approve in browser → /omnara poll');
+    expect(normalized.message).toContain('Secondary fallback: set OMNARA_TOKEN in dsh credentials');
+    expect(normalized.message).not.toContain('permissionMode: allow-all');
     expect(normalized.message).toContain('A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).');
     expect(normalized.message).not.toContain(PAT);
     expect(normalized.message).toContain('[REDACTED]');
@@ -49,7 +51,7 @@ describe('error code sanitization call sites', () => {
     expect(safe.code).toBe('unauthorized');
     expect(safe.retryAfterMs).toBe(55);
     expect(safe.message).toBe(
-      'denied The stored Omnara credential was rejected; call omnara_auth_status, then sign in again with /omnara login → /omnara poll (or omnara_login_start / omnara_login_poll). If interactive tool approvals are disabled (ask auto-denied), use /omnara login → /omnara poll, or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all. A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).',
+      'denied The stored Omnara credential was rejected; call omnara_auth_status, then sign in again with /omnara login → /omnara poll (or omnara_login_start / omnara_login_poll). If interactive tool approvals are disabled (ask auto-denied), use /omnara login → approve in browser → /omnara poll (the default ask-destructive mode allows login tools). Secondary fallback: set OMNARA_TOKEN in dsh credentials. A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).',
     );
   });
 

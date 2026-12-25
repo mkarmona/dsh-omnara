@@ -1,6 +1,7 @@
 import type { OmnaraClient } from '@omnara/sdk';
 import type { Config } from './config.js';
 import { DeviceLoginStore } from './auth.js';
+import type { SessionScope } from './tool-helpers.js';
 import { StreamHub } from './stream-hub.js';
 import type { StreamHubDeps } from './stream-hub.js';
 import { WakeBridge } from './wake-bridge.js';
@@ -34,6 +35,7 @@ export declare class OmnaraService {
     readonly loginStore: DeviceLoginStore;
     readonly wakeBridge: WakeBridge;
     readonly streamHub: StreamHub;
+    private sessionScope;
     private readonly deps;
     constructor(config: Config, deps?: OmnaraServiceDeps);
     startLogin(ctx: AuthContext, signal?: AbortSignal): Promise<LoginStartResult>;
@@ -41,6 +43,12 @@ export declare class OmnaraService {
     checkStatus(ctx: AuthContext, signal?: AbortSignal): Promise<AuthStatusResult>;
     /** Safe, ordered metadata for active pending device logins. */
     listPendingLogins(): PendingLoginSummary[];
+    /** In-memory host-session scope defaults (never persisted to disk). */
+    getSessionScope(): SessionScope;
+    /** Save validated in-memory scope defaults for this host session. */
+    setSessionScope(scope: SessionScope): void;
+    /** Clear in-memory scope defaults (logout, dispose, or `/omnara use clear`). */
+    clearSessionScope(): void;
     logout(ctx: AuthContext, signal?: AbortSignal): Promise<LogoutResult>;
     /** Resolve the credential and build a fresh client for one tool call. */
     resolveClient(ctx: AuthContext): Promise<OmnaraClient>;

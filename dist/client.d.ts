@@ -7,7 +7,7 @@ export interface CredentialResolver {
 export interface ClientOptions {
     fetch?: typeof fetch;
 }
-export declare const APPROVALS_DISABLED_HINT = "If interactive tool approvals are disabled (ask auto-denied), use /omnara login \u2192 /omnara poll, or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all.";
+export declare const APPROVALS_DISABLED_HINT = "If interactive tool approvals are disabled (ask auto-denied), use /omnara login \u2192 approve in browser \u2192 /omnara poll (the default ask-destructive mode allows login tools). Secondary fallback: set OMNARA_TOKEN in dsh credentials.";
 export declare const CLI_LOGIN_NOTE = "A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).";
 /** Concise, accurate sign-in guidance shared by auth errors and UI copy. */
 export declare function omnaraSignInHint(): string;
@@ -33,6 +33,8 @@ export declare const MAX_ERROR_TEXT_CHARS = 4096;
  * instead of leaking a prefix.
  */
 export declare function boundErrorText(text: string, maxChars?: number): string;
+/** Extract a safe HTTP status from an upstream/SDK error without trusting its shape. */
+export declare function errorStatus(error: unknown): number | undefined;
 /** Keep only a short identifier-shaped upstream error code; mask anything else. */
 export declare function sanitizeErrorCode(code: unknown): string | undefined;
 /**

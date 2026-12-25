@@ -571,12 +571,12 @@ export function registerInteractionTools(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides defaultOrgId; else the configured default or the only visible organization.',
+          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides defaultProjectId; find one with omnara_list_projects.',
+          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
       },
       agentId: {
         type: 'string',
@@ -697,7 +697,7 @@ export function registerInteractionTools(
           if (limit !== undefined) throw invalid('limit is only supported for list.');
           const answers = parseAnswers(args.answers);
           const client = await service.resolveClient(ctx);
-          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
           const response = await omnaraSdk.resolveAgentInteraction({
             client,
             path: {
@@ -735,7 +735,7 @@ export function registerInteractionTools(
           }
           if (interactionId !== undefined) throw invalid('interactionId is only supported for resolve.');
           const client = await service.resolveClient(ctx);
-          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+          const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
           const response = await omnaraSdk.listAgentInteractions({
             client,
             path: { orgID: orgId, projectID: projectId, agentID: agentId },
@@ -768,7 +768,7 @@ export function registerInteractionTools(
         }
         if (interactionId !== undefined) throw invalid('interactionId is only supported for resolve.');
         const client = await service.resolveClient(ctx);
-        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal);
+        const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const response = await omnaraSdk.listProjectInteractions({
           client,
           path: { orgID: orgId, projectID: projectId },

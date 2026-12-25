@@ -1115,7 +1115,12 @@ describe('agent tools credential and project resolution', () => {
   });
 
   it('requires a project ID for all agent tools and reports a typed actionable error', async () => {
-    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+    const { fetchImpl, spy, requests } = createRecordingFetch((request) => {
+      if (new URL(request.url).pathname.endsWith('/projects')) {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      return jsonResponse({});
+    });
     const harness = createAgentHarness({
       config: Config({ defaultOrgId: ORG_A }),
       stored: { value: PAT, source: 'env' },
@@ -1139,7 +1144,11 @@ describe('agent tools credential and project resolution', () => {
       expect(message, name).toMatch(/omnara_list_projects/);
       expect(message, name).not.toContain(PAT);
     }
-    expect(spy).not.toHaveBeenCalled();
+    // Auto-selection probes visible projects before failing with zero visible.
+    expect(spy).toHaveBeenCalledTimes(harness.byName.size);
+    for (const request of requests) {
+      expect(new URL(request.url).pathname).toBe(`/v1/orgs/${ORG_A}/projects`);
+    }
   });
 });
 

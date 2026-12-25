@@ -1,5 +1,5 @@
 import { sdk as omnaraSdk } from '@omnara/sdk';
-import { MAX_ERROR_TEXT_CHARS, boundErrorText, normalizeOmnaraError, omnaraSignInHint, OmnaraApiError, sanitizeErrorCode, } from './client.js';
+import { MAX_ERROR_TEXT_CHARS, boundErrorText, errorStatus, normalizeOmnaraError, omnaraSignInHint, OmnaraApiError, sanitizeErrorCode, } from './client.js';
 import { redactSecrets } from './redact.js';
 export const READ_TIMEOUT_MS = 15_000;
 export const MUTATION_TIMEOUT_MS = 20_000;
@@ -50,7 +50,7 @@ export function redactDeep(value) {
 export class OmnaraMissingIdError extends Error {
     code;
     constructor(kind, message) {
-        super(redactSecrets(message));
+        super(boundErrorText(message));
         this.name = 'OmnaraMissingIdError';
         this.code = kind === 'org' ? 'omnara_missing_org_id' : 'omnara_missing_project_id';
     }
@@ -107,6 +107,105 @@ export function explicitId(value, label) {
     }
     return value;
 }
+/** Bound auto-selection/listing pagination so one call can never fan out unboundedly. */
+export const AUTO_SCOPE_PROJECT_LIMIT = 100;
+export const AUTO_SCOPE_MAX_PROJECT_PAGES = 5;
+export const USE_SCOPE_MAX_ORG_SCAN = 10;
+export const PROJECTS_COMMAND_MAX_ORGS = 20;
+function isAbortLike(error) {
+    if (!(error instanceof Error))
+        return false;
+    return (error.name === 'AbortError' ||
+        error.name === 'TimeoutError' ||
+        error.code === 'ABORT_ERR');
+}
+function nonEmptyId(value) {
+    if (typeof value !== 'string' || value.trim().length === 0)
+        return undefined;
+    return value;
+}
+function orgKeyDiscoveryMessage() {
+    return 'No Omnara organization ID was provided, and this credential cannot discover organizations via /me (HTTP 403; for example an organization API key). Pass orgId, set defaultOrgId in cordis.patch.yml, or run /omnara use <projectId> <orgId>; /omnara projects lists projects for an active organization.';
+}
+export function formatScopeSummary(scope) {
+    const value = scope ?? { orgSource: 'unset', projectSource: 'unset' };
+    return `Scope: org ${value.orgId ?? 'unset'} (source: ${value.orgSource}), project ${value.projectId ?? 'unset'} (source: ${value.projectSource}).`;
+}
+/** Fetch the organizations visible to the credential, distinguishing /me 403 org keys. */
+export async function fetchVisibleOrgs(client, signal) {
+    try {
+        const response = await omnaraSdk.getCurrentUser({
+            client,
+            ...(signal !== undefined ? { signal } : {}),
+        });
+        const payload = response.data;
+        const raw = Array.isArray(payload?.orgs) ? payload.orgs : [];
+        const orgs = [];
+        for (const item of raw) {
+            if (item === null || typeof item !== 'object')
+                continue;
+            const record = item;
+            if (typeof record.id !== 'string' || record.id.length === 0)
+                continue;
+            orgs.push({
+                id: record.id,
+                name: typeof record.name === 'string' ? record.name : '',
+                ...(typeof record.role === 'string' ? { role: record.role } : {}),
+            });
+        }
+        return { kind: 'ok', orgs };
+    }
+    catch (error) {
+        if (signal?.aborted || isAbortLike(error))
+            throw error;
+        if (errorStatus(error) === 403)
+            return { kind: 'forbidden' };
+        throw normalizeOmnaraError(error);
+    }
+}
+/** List visible projects for one org with a fixed page/limit bound. */
+export async function listVisibleProjectsBounded(client, orgId, signal, options = {}) {
+    const limit = Math.min(Math.max(Math.trunc(options.limit ?? AUTO_SCOPE_PROJECT_LIMIT), PAGE_LIMIT_MIN), PAGE_LIMIT_MAX);
+    const maxPages = Math.max(1, Math.trunc(options.maxPages ?? AUTO_SCOPE_MAX_PROJECT_PAGES));
+    const projects = [];
+    let cursor;
+    let hasMore = false;
+    for (let page = 0; page < maxPages; page += 1) {
+        const response = await omnaraSdk.listVisibleProjects({
+            client,
+            path: { orgID: orgId },
+            query: { limit, ...(cursor !== undefined ? { cursor } : {}) },
+            ...(signal !== undefined ? { signal } : {}),
+        });
+        const data = response.data;
+        const raw = Array.isArray(data?.data) ? data.data : [];
+        for (const item of raw) {
+            if (item === null || typeof item !== 'object')
+                continue;
+            const record = item;
+            if (typeof record.id !== 'string' || record.id.length === 0)
+                continue;
+            projects.push({
+                id: record.id,
+                name: typeof record.name === 'string' ? record.name : '',
+            });
+        }
+        const next = typeof data?.next_cursor === 'string' && data.next_cursor.length > 0
+            ? data.next_cursor
+            : undefined;
+        if (next === undefined) {
+            cursor = undefined;
+            break;
+        }
+        if (page === maxPages - 1) {
+            hasMore = true;
+            cursor = undefined;
+            break;
+        }
+        cursor = next;
+    }
+    return { projects, hasMore };
+}
 /** Validate explicitly provided organization and project ID arguments. */
 export function validateScopeArgs(args) {
     explicitId(args.orgId, 'orgId');
@@ -114,54 +213,136 @@ export function validateScopeArgs(args) {
 }
 /**
  * Resolve the organization ID for one call: explicit argument first, then the
- * configured defaultOrgId, then the sole organization visible to the caller.
- * Multiple visible organizations produce an actionable typed error.
+ * in-memory session default, then the configured defaultOrgId, then the sole
+ * organization visible to the caller. Multiple visible organizations produce
+ * an actionable typed error listing every visible `{ id, name }` pair.
  */
 export async function resolveOrgId(params) {
     const explicit = explicitId(params.orgId, 'orgId');
     if (explicit !== undefined)
         return explicit;
+    const sessionOrg = explicitId(params.session?.orgId, 'orgId');
+    if (sessionOrg !== undefined)
+        return sessionOrg;
     const configured = explicitId(params.config.defaultOrgId, 'defaultOrgId');
     if (configured !== undefined)
         return configured;
-    const response = await omnaraSdk.getCurrentUser({
-        client: params.client,
-        ...(params.signal !== undefined ? { signal: params.signal } : {}),
-    });
-    const orgs = response.data.orgs ?? [];
+    const visible = await fetchVisibleOrgs(params.client, params.signal);
+    if (visible.kind === 'forbidden') {
+        throw new OmnaraMissingIdError('org', orgKeyDiscoveryMessage());
+    }
+    const orgs = visible.orgs;
     if (orgs.length === 1 && orgs[0] !== undefined)
         return orgs[0].id;
+    if (orgs.length === 0) {
+        throw new OmnaraMissingIdError('org', 'No Omnara organization is visible to this credential. Pass orgId, set defaultOrgId in cordis.patch.yml, or check access with /omnara projects.');
+    }
     const available = orgs
         .map((org) => `${redactSecrets(org.id)} (${redactSecrets(org.name)})`)
         .join(', ');
-    const suffix = available.length > 0
-        ? ` Visible organizations: ${available}.`
-        : ' This credential cannot see any organizations.';
-    throw new OmnaraMissingIdError('org', `No Omnara organization ID was provided. Pass orgId, set defaultOrgId in the plugin configuration, or use one of the visible organizations.${suffix}`);
+    throw new OmnaraMissingIdError('org', `No Omnara organization ID was provided; multiple organizations are visible. Pass orgId, set defaultOrgId in cordis.patch.yml, or run /omnara use <projectId> <orgId> (never guessed). Visible organizations: ${available}.`);
 }
-/** Resolve the project ID for one call: explicit argument, then defaultProjectId. */
-export function resolveProjectId(config, projectId) {
-    const explicit = explicitId(projectId, 'projectId');
+/**
+ * Resolve the project ID for one call: explicit argument, then the in-memory
+ * session default, then defaultProjectId, then the sole visible project in the
+ * resolved organization. Multiple visible projects produce an actionable typed
+ * error listing every visible `{ id, name }` pair.
+ */
+export async function resolveProjectId(params) {
+    const explicit = explicitId(params.projectId, 'projectId');
     if (explicit !== undefined)
         return explicit;
-    const configured = explicitId(config.defaultProjectId, 'defaultProjectId');
+    const sessionProject = explicitId(params.session?.projectId, 'projectId');
+    if (sessionProject !== undefined)
+        return sessionProject;
+    const configured = explicitId(params.config.defaultProjectId, 'defaultProjectId');
     if (configured !== undefined)
         return configured;
-    throw new OmnaraMissingIdError('project', 'No Omnara project ID was provided. Pass projectId or set defaultProjectId in the plugin configuration. Use omnara_list_projects to find a project ID.');
+    const listed = await listVisibleProjectsBounded(params.client, params.orgId, params.signal);
+    const redactedOrg = redactSecrets(params.orgId);
+    if (listed.projects.length === 0) {
+        throw new OmnaraMissingIdError('project', `No Omnara project ID was provided and no projects are visible in organization ${redactedOrg}. Pass projectId, set defaultProjectId in cordis.patch.yml, or create/check a project; use omnara_list_projects or /omnara projects to inspect visible projects.`);
+    }
+    if (listed.projects.length === 1 && !listed.hasMore && listed.projects[0] !== undefined) {
+        return listed.projects[0].id;
+    }
+    const available = listed.projects
+        .map((project) => `${redactSecrets(project.id)} (${redactSecrets(project.name)})`)
+        .join(', ');
+    const more = listed.hasMore ? ' (more projects exist beyond the bounded scan)' : '';
+    throw new OmnaraMissingIdError('project', `No Omnara project ID was provided; multiple projects are visible in organization ${redactedOrg}${more}. Pass projectId, set defaultProjectId in cordis.patch.yml, or select one with /omnara use <projectId> <orgId> (never guessed). Visible projects: ${available}.`);
 }
 /**
  * Resolve both organization and project IDs for tools that require a scope.
- * Explicit args override configured defaults; blank IDs are rejected earlier.
+ * Explicit args override session/config defaults; sole visible org/project is
+ * auto-selected; blank IDs are rejected earlier.
  */
-export async function resolveScope(client, config, args, signal) {
+export async function resolveScope(client, config, args, signal, session) {
     const orgId = await resolveOrgId({
         client,
         config,
+        ...(session !== undefined ? { session } : {}),
         ...(args.orgId !== undefined ? { orgId: args.orgId } : {}),
         ...(signal !== undefined ? { signal } : {}),
     });
-    const projectId = resolveProjectId(config, args.projectId);
+    const projectId = await resolveProjectId({
+        client,
+        config,
+        ...(session !== undefined ? { session } : {}),
+        orgId,
+        ...(args.projectId !== undefined ? { projectId: args.projectId } : {}),
+        ...(signal !== undefined ? { signal } : {}),
+    });
     return { orgId, projectId };
+}
+/** Best-effort scope summary used by status/projects rendering; never throws on lookup failures. */
+export async function computeScopeStatus(params) {
+    const sessionOrg = nonEmptyId(params.session?.orgId);
+    const sessionProject = nonEmptyId(params.session?.projectId);
+    const configOrg = nonEmptyId(params.config.defaultOrgId);
+    const configProject = nonEmptyId(params.config.defaultProjectId);
+    let orgId;
+    let orgSource = 'unset';
+    if (sessionOrg !== undefined) {
+        orgId = sessionOrg;
+        orgSource = 'session';
+    }
+    else if (configOrg !== undefined) {
+        orgId = configOrg;
+        orgSource = 'config';
+    }
+    else if (params.orgs !== undefined && params.orgs.length === 1 && params.orgs[0] !== undefined) {
+        orgId = params.orgs[0].id;
+        orgSource = 'auto';
+    }
+    let projectId;
+    let projectSource = 'unset';
+    if (sessionProject !== undefined) {
+        projectId = sessionProject;
+        projectSource = 'session';
+    }
+    else if (configProject !== undefined) {
+        projectId = configProject;
+        projectSource = 'config';
+    }
+    else if (orgId !== undefined && params.lookupProjects !== undefined) {
+        try {
+            const listed = await params.lookupProjects(orgId);
+            if (listed.projects.length === 1 && !listed.hasMore && listed.projects[0] !== undefined) {
+                projectId = listed.projects[0].id;
+                projectSource = 'auto';
+            }
+        }
+        catch {
+            projectSource = 'unset';
+        }
+    }
+    return {
+        ...(orgId !== undefined ? { orgId: redactSecrets(orgId) } : {}),
+        ...(projectId !== undefined ? { projectId: redactSecrets(projectId) } : {}),
+        orgSource,
+        projectSource,
+    };
 }
 export function paginationQuery(cursor, limit) {
     return {
