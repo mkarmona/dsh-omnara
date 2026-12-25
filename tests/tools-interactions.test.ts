@@ -116,7 +116,7 @@ describe('omnara_interactions metadata', () => {
     expect(tool.isConcurrencySafe?.({ action: 'resolve' })).toBe(false);
     expect(tool.isConcurrencySafe?.({ action: 42 })).toBe(false);
     expect(tool.isConcurrencySafe?.({})).toBe(false);
-    expect(tool.timeoutMs).toBeGreaterThan(0);
+    expect(tool.timeoutMs).toBe(30_000);
     expect(Number.isFinite(tool.timeoutMs)).toBe(true);
     expect(typeof tool.presentCall).toBe('function');
     expect(typeof tool.presentResult).toBe('function');

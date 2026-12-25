@@ -187,6 +187,7 @@ describe('registerAgentTools metadata', () => {
       'omnara_archive_agent',
     ]) {
       const tool = harness.byName.get(name)!;
+      expect(tool.timeoutMs, `${name} mutation timeout`).toBe(30_000);
       expect(tool.isConcurrencySafe?.(VALID_ARGS[name]), `${name} must be exclusive`).toBe(false);
       expect(tool.isConcurrencySafe?.({}), `${name} invalid args`).toBe(false);
     }

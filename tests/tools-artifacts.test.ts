@@ -129,7 +129,7 @@ describe('omnara_artifact metadata', () => {
     );
     expect(tool.isConcurrencySafe?.({ action: 'list_from_timeline', agentId: AGT_A })).toBe(true);
     expect(tool.isConcurrencySafe?.({ action: 'bogus', agentId: AGT_A })).toBe(false);
-    expect(tool.timeoutMs).toBeGreaterThan(0);
+    expect(tool.timeoutMs).toBe(30_000);
     expect(Number.isFinite(tool.timeoutMs)).toBe(true);
     expect(typeof tool.presentCall).toBe('function');
     expect(typeof tool.presentResult).toBe('function');
