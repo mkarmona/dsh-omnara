@@ -501,31 +501,40 @@ async function runLive(client, sdk, env, allowMutations) {
           skip('memory_read', 'requires a written memory file');
           skip('memory_delete', 'requires a created memory store');
         } else {
-          if (typeof digest === 'string' && digest.length > 0) {
+          try {
+            if (typeof digest === 'string' && digest.length > 0) {
+              try {
+                await sdk.deleteMemoryFile({
+                  client,
+                  path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
+                  query: { path: fileName, expected_digest: digest },
+                });
+                pass('memory_delete', `deleted file ${fileName}`);
+              } catch (error) {
+                fail(
+                  'memory_delete',
+                  `${formatError(error)} (cleanup: delete ${fileName} manually if it persists)`,
+                );
+              }
+            } else {
+              skip(
+                'memory_delete',
+                `no sha256 digest was returned for ${fileName}; the file may remain until memory store ${storeId} is deleted; delete ${fileName} manually if it persists`,
+              );
+            }
+          } finally {
             try {
-              await sdk.deleteMemoryFile({
+              await sdk.deleteMemoryStore({
                 client,
                 path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
-                query: { path: fileName, expected_digest: digest },
               });
-              pass('memory_delete', `deleted file ${fileName}`);
+              pass('memory_delete_store', `deleted store ${storeId}`);
             } catch (error) {
-              fail('memory_delete', `${formatError(error)} (cleanup: delete ${fileName} manually if it persists)`);
+              fail(
+                'memory_delete_store',
+                `${formatError(error)} (cleanup: delete memory store ${storeId} manually)`,
+              );
             }
-          } else {
-            skip(
-              'memory_delete',
-              `no sha256 digest was returned for ${fileName}; the file may remain until memory store ${storeId} is deleted; delete ${fileName} manually if it persists`,
-            );
-          }
-          try {
-            await sdk.deleteMemoryStore({
-              client,
-              path: { orgID: orgId, projectID: projectId, memoryStoreID: storeId },
-            });
-            pass('memory_delete_store', `deleted store ${storeId}`);
-          } catch (error) {
-            fail('memory_delete_store', `${formatError(error)} (cleanup: delete memory store ${storeId} manually)`);
           }
         }
       }

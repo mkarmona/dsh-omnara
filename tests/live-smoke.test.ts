@@ -418,46 +418,29 @@ describe('manual live-smoke script', () => {
   });
 
   it('runs --live read-only checks against a loopback mock and exits 1 on HTTP 401/500 with redacted output and only GET requests', async () => {
-    await withMockApi(
-      (request) => {
-        if (request.path === '/v1/me') {
-          return {
-            status: 401,
-            body: { error: `server failed ${SENTINEL_KEY}`, code: 'internal_error' },
-            headers: { 'retry-after': '120' },
-          };
-        }
-        return { status: 500, body: { error: 'unexpected' }, headers: { 'retry-after': '120' } };
-      },
-      async (apiUrl, requests) => {
-        for (const status of [401, 500]) {
-          const result = await withMockApi(
-            () => ({
-              status,
-              body: { error: `server failed ${SENTINEL_KEY}`, code: 'internal_error' },
-              headers: { 'retry-after': '120' },
-            }),
-            async (statusUrl, statusRequests) => {
-              const run = await runScript(['--live'], {
-                OMNARA_API_KEY: SENTINEL_KEY,
-                OMNARA_API_URL: statusUrl,
-              });
-              expect(run.status, `status ${status}`).toBe(1);
-              const output = `${run.stdout}\n${run.stderr}`;
-              expect(output).toContain('Read-only smoke checks (--live):');
-              expect(output).toContain('FAIL auth_status');
-              expect(output).toMatch(/Live smoke summary: 0 passed, 1 failed/);
-              expect(output).not.toContain(SENTINEL_KEY);
-              expect(statusRequests.length).toBeGreaterThan(0);
-              expect(statusRequests.every((request) => request.method === 'GET')).toBe(true);
-              return run;
-            },
-          );
-          void result;
-        }
-        expect(requests).toEqual([]);
-      },
-    );
+    for (const status of [401, 500]) {
+      await withMockApi(
+        () => ({
+          status,
+          body: { error: `server failed ${SENTINEL_KEY}`, code: 'internal_error' },
+          headers: { 'retry-after': '120' },
+        }),
+        async (apiUrl, requests) => {
+          const result = await runScript(['--live'], {
+            OMNARA_API_KEY: SENTINEL_KEY,
+            OMNARA_API_URL: apiUrl,
+          });
+          expect(result.status, `status ${status}`).toBe(1);
+          const output = `${result.stdout}\n${result.stderr}`;
+          expect(output).toContain('Read-only smoke checks (--live):');
+          expect(output).toContain('FAIL auth_status');
+          expect(output).toMatch(/Live smoke summary: 0 passed, 1 failed/);
+          expect(output).not.toContain(SENTINEL_KEY);
+          expect(requests.length).toBeGreaterThan(0);
+          expect(requests.every((request) => request.method === 'GET')).toBe(true);
+        },
+      );
+    }
   });
 
   it('runs --live read-only smoke successfully with only GET requests', async () => {
@@ -567,24 +550,27 @@ describe('manual live-smoke script', () => {
     );
   });
 
-  it('rejects invalid or credential-bearing OMNARA_API_URL values before any network call', async () => {
+  it('rejects invalid or credential-bearing OMNARA_API_URL values with specific errors, exit 2, and no network call', async () => {
     await withMockApi(
       () => ({ status: 500, body: { error: 'unexpected' } }),
       async (_apiUrl, requests) => {
-        for (const badUrl of [
-          'not-a-url',
-          'http://user:pass@api.omnara.example/v1',
-          'ftp://api.omnara.example/v1',
-          'file:///etc/passwd',
-        ]) {
+        for (const [badUrl, expected] of [
+          ['not-a-url', /not a valid URL/i],
+          ['https://user:pass@api.omnara.example/v1', /must not embed credentials/i],
+          ['http://user:pass@api.omnara.example/v1', /must not embed credentials/i],
+          ['ftp://api.omnara.example/v1', /must use https/i],
+          ['file:///etc/passwd', /must use https/i],
+        ] as const) {
           const result = await runScript(['--live'], {
             OMNARA_API_KEY: SENTINEL_KEY,
             OMNARA_API_URL: badUrl,
+            NODE_OPTIONS: NETWORK_BLOCK_IMPORT,
           });
-          expect(result.status, badUrl).not.toBe(0);
+          expect(result.status, badUrl).toBe(2);
           const output = `${result.stdout}\n${result.stderr}`;
+          expect(output, badUrl).toMatch(expected);
           expect(output, badUrl).not.toContain(SENTINEL_KEY);
-          expect(output, badUrl).toMatch(/OMNARA_API_URL|https|credential/i);
+          expect(output, badUrl).not.toContain('NETWORK_ATTEMPT');
         }
         expect(requests).toEqual([]);
       },
@@ -770,6 +756,79 @@ describe('manual live-smoke script', () => {
         const output = `${result.stdout}\n${result.stderr}`;
         expect(result.status).not.toBe(0);
         expect(output).toContain('PASS memory_create');
+        expect(output).toContain('PASS memory_delete_store');
+        expect(output).not.toContain(SENTINEL_KEY);
+        expect(
+          requests.some(
+            (request) =>
+              request.method === 'DELETE' &&
+              request.path ===
+                `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/memory-stores/${MOCK_MST}`,
+          ),
+        ).toBe(true);
+      },
+    );
+  });
+
+  it('still deletes the memory store when reporting a failed file delete throws', async () => {
+    await withMockApi(
+      (request) => {
+        const readOnly = readOnlyRoutes(request);
+        if (readOnly !== undefined) return readOnly;
+        if (
+          request.method === 'POST' &&
+          request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/memory-stores`
+        ) {
+          return { status: 201, body: memoryStoreFixture() };
+        }
+        if (
+          request.method === 'PATCH' &&
+          request.path ===
+            `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/memory-stores/${MOCK_MST}`
+        ) {
+          return { status: 200, body: memoryStoreFixture() };
+        }
+        if (
+          request.path ===
+          `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/memory-stores/${MOCK_MST}/file`
+        ) {
+          if (request.method === 'GET') {
+            return {
+              status: 200,
+              text: 'smoke file',
+              headers: { 'content-type': 'text/plain', 'X-Omnara-File-Digest': FILE_DIGEST },
+            };
+          }
+          if (request.method === 'DELETE') {
+            return {
+              status: 500,
+              body: { error: 'file delete failed' },
+              headers: { 'retry-after': '120' },
+            };
+          }
+          return { status: 200, body: { path: 'live-smoke.txt', digest: FILE_DIGEST } };
+        }
+        if (
+          request.method === 'DELETE' &&
+          request.path ===
+            `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/memory-stores/${MOCK_MST}`
+        ) {
+          return { status: 204, text: '' };
+        }
+        return { status: 404, body: { error: `unexpected ${request.method} ${request.path}` } };
+      },
+      async (apiUrl, requests) => {
+        const result = await runScript(['--live', '--allow-mutations'], {
+          OMNARA_API_KEY: SENTINEL_KEY,
+          OMNARA_API_URL: apiUrl,
+          OMNARA_ORG_ID: MOCK_ORG,
+          OMNARA_PROJECT_ID: MOCK_PROJ,
+          NODE_OPTIONS: outputThrowImport('FAIL memory_delete'),
+        });
+        const output = `${result.stdout}\n${result.stderr}`;
+        expect(result.status).not.toBe(0);
+        expect(output).toContain('PASS memory_write');
+        expect(output).toContain('PASS memory_read');
         expect(output).toContain('PASS memory_delete_store');
         expect(output).not.toContain(SENTINEL_KEY);
         expect(
