@@ -11,8 +11,14 @@ declare module '@deepseek-ai/dsh-llm' {
 export declare const NOTIFY_MODES: readonly ["off", "inject", "followup", "steer"];
 export type NotifyMode = (typeof NOTIFY_MODES)[number];
 export type ActiveNotifyMode = Exclude<NotifyMode, 'off'>;
-export declare const NOTIFY_EVENTS: readonly ["model_output", "interaction", "turn_error", "stream_error"];
+export declare const NOTIFY_EVENTS: readonly ["model_output", "interaction", "tool_result_failed", "stream_error"];
 export type NotifyEventKind = (typeof NOTIFY_EVENTS)[number];
+/**
+ * Default arm event set: terminal model_output answers, interactions, and
+ * stream errors. `tool_result_failed` is opt-in only so recovered tool
+ * failures (failed/denied/canceled tool_result events) never wake by default.
+ */
+export declare const DEFAULT_NOTIFY_EVENTS: readonly ["model_output", "interaction", "stream_error"];
 export declare const WAKE_DEDUPE_LIMIT = 512;
 export declare const MAX_WAKE_SNIPPET_CHARS = 200;
 export declare const MAX_PENDING_SIGNALS = 64;
@@ -87,7 +93,7 @@ export interface WakeBridgeDeps extends WakeBridgeTimers {
 export interface WakeBatchOverflow {
     dropped: number;
     oldestDroppedAfterSequence?: number;
-    /** Durable saved-event portion of `dropped` (`model_output`/`turn_error`). */
+    /** Durable saved-event portion of `dropped` (`model_output`/`tool_result_failed`). */
     droppedDurable?: number;
     /** Ephemeral portion of `dropped` (`interaction`/`stream_error`). */
     droppedEphemeral?: number;

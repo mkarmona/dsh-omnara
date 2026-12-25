@@ -1493,7 +1493,8 @@ describe('logout', () => {
       revokedRemotely: false,
     });
     expect(result.note).toContain('dashboard');
-    expect(result.note).toContain('revokePersonalAccessToken');
+    expect(result.note).toContain('omnara_tokens(action: "revoke")');
+    expect(result.note).not.toContain('revokePersonalAccessToken');
     expect(TOKEN_REVOCATION_NOTE).toContain('dashboard');
   });
 

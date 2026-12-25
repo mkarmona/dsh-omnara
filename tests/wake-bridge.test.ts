@@ -443,7 +443,7 @@ describe('v0.6.0 stop-reason filtering, opt-in intermediate wakes, and acknowled
     bridge.dispose();
   });
 
-  it('keeps interaction, turn_error, and stream_error wakes immediate without a model stop reason', () => {
+  it('keeps interaction, tool_result_failed, and stream_error wakes immediate without a model stop reason', () => {
     const { bridge } = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
     const agent = fakeAgent();
     bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
@@ -459,7 +459,7 @@ describe('v0.6.0 stop-reason filtering, opt-in intermediate wakes, and acknowled
     );
     bridge.handleSignal(
       signalOf({
-        kind: 'turn_error',
+        kind: 'tool_result_failed',
         sequence: 2,
         afterSequence: 1,
         stopReason: undefined,
@@ -781,6 +781,52 @@ describe('v0.6.0 stop-reason filtering, opt-in intermediate wakes, and acknowled
     clock.advance(500);
     expect(agent.followup).toHaveBeenCalledTimes(1);
     expect(deliveredText(agent.followup)).toContain('sequence 2122');
+    bridge.dispose();
+  });
+});
+
+
+describe('v0.7.0 wake event rename and opt-in tool_result_failed', () => {
+  it('defaults arms to model_output, interaction, and stream_error without tool_result_failed', () => {
+    const { bridge } = directBridge({ debounceMs: 0 });
+    const agent = fakeAgent();
+    const status = bridge.arm({ agentId: AGT_A, mode: 'followup', agent });
+    expect(status.events).toEqual(['model_output', 'interaction', 'stream_error']);
+    bridge.handleSignal(
+      signalOf({ kind: 'tool_result_failed', sequence: 2, afterSequence: 1, outcome: 'failed', stopReason: undefined }),
+    );
+    expect(agent.followup).not.toHaveBeenCalled();
+    bridge.dispose();
+  });
+
+  it('wakes on opt-in tool_result_failed for failed, denied, and canceled outcomes and renders the renamed line', () => {
+    const { bridge } = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
+    const agent = fakeAgent();
+    bridge.arm({
+      agentId: AGT_A,
+      mode: 'followup',
+      events: ['tool_result_failed'],
+      agent,
+    });
+    let sequence = 1;
+    for (const outcome of ['failed', 'denied', 'canceled']) {
+      bridge.handleSignal(
+        signalOf({
+          kind: 'tool_result_failed',
+          sequence,
+          afterSequence: sequence - 1,
+          outcome,
+          stopReason: undefined,
+        }),
+      );
+      sequence += 1;
+    }
+    expect(agent.followup).toHaveBeenCalledTimes(3);
+    for (const [index, outcome] of ['failed', 'denied', 'canceled'].entries()) {
+      const text = deliveredText(agent.followup, index);
+      expect(text).toContain(`tool_result_failed: tool_result ${outcome}`);
+      expect(text).not.toContain('turn_error');
+    }
     bridge.dispose();
   });
 });

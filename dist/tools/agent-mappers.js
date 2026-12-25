@@ -114,11 +114,14 @@ export function renderLaunchAgent(value, maxChars) {
 }
 export function renderSendMessage(value, maxChars) {
     const outcome = value.replayed ? 'replayed' : 'accepted';
-    return renderTextBlock([
+    const lines = [
         `Message ${outcome} for agent ${value.agentId}: input ${value.inputId} (${value.inputState}, ${value.deliveryMode}).`,
-        `Retry key: ${value.idempotencyKey}`,
-        watchNextStepLine(value.agentId),
-    ].join('\n'), maxChars);
+    ];
+    if (value.scheduledFor !== undefined)
+        lines.push(`Scheduled for: ${value.scheduledFor}`);
+    lines.push(`Retry key: ${value.idempotencyKey}`);
+    lines.push(watchNextStepLine(value.agentId));
+    return renderTextBlock(lines.join('\n'), maxChars);
 }
 export function renderCancelAgent(value, maxChars) {
     if (value.target === 'backlog_input') {

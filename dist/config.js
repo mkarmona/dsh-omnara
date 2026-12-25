@@ -46,6 +46,7 @@ export const Config = z.object({
     maxResponseBytes: z.number().min(1).step(1).default(131_072),
     maxActiveStreams: z.number().min(1).step(1).default(8),
     streamIdleTtlMs: z.number().min(1).step(1).default(900_000),
+    streamDeltas: z.boolean().default(false),
     defaultWaitTimeoutMs: z.number().min(1).max(120_000).step(1).default(30_000),
     maxPollWaitMs: z.number().min(1).max(120_000).step(1).default(30_000),
     maxPendingLogins: z.number().min(1).max(20).step(1).default(5),

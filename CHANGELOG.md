@@ -8,7 +8,155 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.6.0` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.7.0` is the current release.
+
+## [0.7.0] - 2026-12-25
+
+Minor core-collaboration and hardening release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules: it
+adds tools/actions/options (`omnara_agent_backlog`, `omnara_tokens`, `omnara_send_message`
+`scheduledFor`/`cancelOpenInteractions`, `streamDeltas` config), changes wake signal kind/filtering and
+default `notifyEvents` (`turn_error` → `tool_result_failed`; tool-result failures are opt-in; default
+wakes are `model_output`, `interaction`, `stream_error`), changes permission classification (unknown or
+unlisted `omnara_*` tools/actions fail closed to `ask` in `ask-destructive`; `omnara_tokens(action:
+"revoke")` asks in `ask-destructive` as destructive/irreversible), and changes error/rendered text
+(preserved, redacted, bounded `ApiError.issues`/`currentDigest`/`retryAfterMs` plus field-issue render
+text and tightened watch wake-defaults copy), so it is **`0.7.0`** (not `0.6.1`; patch is reserved for
+changes that do not change schemas, permission decisions, or wire behavior). `1.0.0` still waits on the
+full live checks in `VERSIONING.md`. Package and lockfile versions move to `0.7.0` with no
+dependency/engines/peers/dev-pin drift; the `v0.7.0` tag is not created on this branch (controller
+post-merge); earlier tags `v0.6.0` (`37a7394`, tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`)
+through `v0.1.0` (`4b00de5`) remain immutable; not published to npm (npm publish remains manual pending
+explicit maintainer sign-off). `omnara_tool_calls` / `createCustomToolWorker` (custom tool worker), inline
+media attachments, and admin surfaces are permanently out of scope by maintainer decision.
+
+### Added
+
+- **`omnara_agent_backlog` tool (`src/tools/agent-backlog.ts`):** `action: "list" | "move" | "promote" |
+  "demote" | "cancel"` mapped to the verified `@omnara/sdk@0.1.67` methods
+  `listQueuedBacklogInputs` (path
+  `/orgs/{orgID}/projects/{projectID}/agents/{agentID}/inputs/backlog`, `limit`/`cursor` query →
+  `{ data: AgentInput[], next_cursor }`), `moveQueuedBacklogInput` (`POST
+  …/inputs/{inputID}/move`, body `{ position: "front"|"back"|"before"|"after", anchor_input_id? }`),
+  `promoteQueuedInputToSteering` (`POST …/inputs/{inputID}/promote_to_steering`, optional body
+  `{ cancel_open_interactions? }`), `demoteSteeringInputToQueued` (`POST
+  …/inputs/{inputID}/demote_to_queued`), and `cancelQueuedBacklogInput` (`POST
+  …/inputs/{inputID}/cancel`), all returning `OkResponse { ok }` for mutations. `list` validates
+  cursor/limit, maps only whitelisted redacted fields (`id`, `state`, `deliveryMode`, `inputKind`,
+  `queuedAt`, optional `scheduledFor`, bounded redacted `text`), caps canonical output by
+  `maxResponseBytes` (`truncated: true`), and is concurrency-safe; mutations validate action-specific
+  arguments before any credential/network call (`before`/`after` require `anchorInputId`, `front`/`back`
+  forbid it, `promote` accepts optional boolean `cancelOpenInteractions`, unsupported cross-action args
+  reject), render bounded/redacted text, and use strict output schemas + UI presenters.
+- **`omnara_tokens` tool (`src/tools/tokens.ts`):** `action: "list" | "revoke"` mapped to verified
+  `listPersonalAccessTokens` (`GET /personal-access-tokens`, `limit`/`cursor` →
+  `{ data: PersonalAccessToken[], next_cursor }`) and `revokePersonalAccessToken` (`POST
+  /personal-access-tokens/{tokenID}/revoke` → `PersonalAccessToken`). Only non-secret whitelisted
+  metadata is ever returned (zero token values ever returned) (`id`, `tokenId` display identifier from `token_id`, `name`, `createdAt`,
+  optional `lastUsedAt`/`revokedAt`; no token/secret/hash/value field is read, echoed, or rendered),
+  every string is redacted, list output is bounded by `maxResponseBytes`/`truncated`, schemas/presenters
+  are strict, `list` is concurrency-safe, and `revoke` is classified `ask` in `ask-destructive` (and
+  `ask-mutating`/`ask-all`) with an explicit destructive/irreversible warning. Fixed the dangling
+  `revokePersonalAccessToken` hint in `src/auth.ts`/`TOKEN_REVOCATION_NOTE` to point to
+  `omnara_tokens(action: "revoke")` (or the dashboard).
+- **`omnara_send_message` options:** optional `scheduledFor` (strict ISO 8601 timestamp with timezone,
+  validated before any credential/network call as a valid future time at most 90 days ahead, mapped to
+  SDK `scheduled_for`, returned/rendered as `scheduledFor`) and optional `cancelOpenInteractions`
+  (boolean, mapped to `cancel_open_interactions`; enforced before the API call as valid only when
+  `deliveryMode: "steering"` and `scheduledFor` is omitted).
+- **`config.streamDeltas` (default `false`):** optional boolean config passed as `stream_deltas` on the
+  SDK `openAgentEventStream` query (`StreamEventsData['query']`). With the default `false`,
+  `stream_deltas: false` is sent and delta frames are ignored with no delta preview buffer allocated;
+  setting `true` sends `stream_deltas: true` and retains the existing bounded delta-preview buffering.
+- **Structured `ApiError` preservation:** `OmnaraApiError` now preserves SDK `ApiError.issues`
+  (`AgentConfigErrorIssue { path, message, line?, column? }`, verified against
+  `sdk.gen-h0DJOX-c.d.ts`), `currentDigest`, and `retryAfterMs` (including `ApiError.fromBody`
+  `current_digest`/`issues` and `ApiError.fromResponse` `Retry-After` handling); every field is redacted
+  before exposure, issues are bounded to 20 entries with paths ≤256 and messages ≤512 chars, digest ≤256
+  chars, 1-based line/column integers are retained, bounded issue/digest detail is appended to the
+  normalized error message when present, 401/409 re-wrapping keeps the fields, and non-`ApiError`
+  normalization is unchanged.
+- **SDK drift test (`tests/sdk-drift.test.ts`):** pins installed `@omnara/sdk` `0.1.67` to the
+  `package.json` dependency, asserts the required exports (`ApiError`, `AgentEventStreamError`,
+  `openAgentEventStream`, `createOmnaraClient`, `startDeviceAuth`, `pollDeviceAuthToken`,
+  `OMNARA_CLI_OAUTH_CLIENT_ID`, `MAX_MEMORY_FILE_BYTES`, `FILE_DIGEST_HEADER`, `sdk`, `schemas`, etc.)
+  and required `sdk.*` methods (agents, events/turns, backlog, tokens, config, trace, machine pools,
+  usage, profiles, memory, artifacts) exist and are callable, pins verified `.d.ts` snippets, and fails
+  cleanly on version/export/method drift.
+
+### Changed
+
+- **Wake signal rename and opt-in tool failures:** the wake kind/event `turn_error` is renamed to
+  `tool_result_failed` everywhere (`NOTIFY_EVENTS`, watch parameter/schema/status/signal line/render,
+  tests, docs, pins); `notifyEvents: ["turn_error"]` is rejected with a clear allowed-list error noting
+  the rename. Default `notifyEvents` is now `model_output`, `interaction`, `stream_error` (not all four):
+  `tool_result_failed` is opt-in only and wakes for durable `tool_result` outcomes accepted by the SDK
+  `ToolCallOutcome` type: `failed`, `denied`, or `canceled` (`succeeded` never wakes), so recovered
+  `web_fetch` 403/denied/canceled failures never wake by default. Terminal `model_output` stop reasons
+  (`end_turn`, `refusal`, `content_filter`, `error`), `interaction`, `stream_error`,
+  `includeIntermediateToolUse`, latest-baseline, acknowledgement-watermark/exact-delivered-set
+  semantics, and the `[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]` tag are preserved.
+- **Tightened `omnara_watch_agent` docs/descriptions:** the tool description and `notifyEvents` parameter
+  now state upfront that by default notify wakes only on terminal `model_output` answers, interactions,
+  and stream errors; intermediate `tool_use` steps and recovered tool failures do not wake unless opted
+  in with `includeIntermediateToolUse` or `notifyEvents: ["tool_result_failed"]`. README/plan/token
+  pins updated.
+- **Permissions fail-closed and expanded to 21 tools:** `ask-destructive` now explicitly enumerates
+  every shipped tool/action; `ask` is returned only for `omnara_archive_agent`,
+  `omnara_memory_stores(delete)`, `omnara_memory_files(delete)`, and **`omnara_tokens(revoke)`**, plus
+  unknown/unlisted `omnara_*` tools or actions (previously fail-open `allow`). `omnara_agent_backlog`
+  requires no approval for `list` and allows mutations in `ask-destructive` (asks in `ask-mutating`);
+  `omnara_tokens` allows `list` (concurrency-safe) and asks for `revoke` in `ask-destructive` and
+  `ask-mutating`; existing reads/collaboration tools keep their prior decisions with zero regressions
+  (`ask-mutating` keeps the stricter matrix, `ask-all` asks all, `allow-all` allows all, non-omnara
+  pass-through). Destructive approval warnings/guidance now cover token revoke and archive/delete.
+- **Config/docs/bookkeeping:** `package.json`/`package-lock.json` `0.7.0`; README `Version: v0.7.0 —
+  current release (tagged on main)`, 21-tool table/permission cells/wake docs/config table/error/sdk
+  drift/out-of-scope notes, immutable tags `v0.6.0 @ 37a7394`, `v0.5.1 @ 26e8b90`, `v0.5.0 @ e9ef0d4`,
+  `v0.4.0 @ 1a97fdb`, `v0.3.0 @ 1c8ba53`, `v0.2.2 @ efe0d9f`, `v0.2.1 @ f3f63a4`, `v0.2.0 @ a4b76c7`,
+  `v0.1.0 @ 4b00de5`; `VERSIONING.md` adds the `0.7.0` minor ruling and `v0.6.0 @ 37a7394` immutable
+  tag (tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`); plan records v0.6.0 released/tagged at
+  squash merge `37a7394d60b9bf423dd526a2dc0ccb6a21e2c7d6`, the v0.7.0 release log, and the permanent
+  `omnara_tool_calls`/`createCustomToolWorker` exclusion. Historical `[0.6.0]`–`[0.1.0]` entries remain
+  intact (with the stale v0.6.0 pending-tag sentence corrected). `locale/en.json`/package description
+  unchanged (272 characters, ≤2 sentences).
+
+### Fixed
+
+- **`revokePersonalAccessToken` dangling hint:** logout text and the revocation note now reference the
+  shipped `omnara_tokens(action: "revoke")` tool (or the Omnara dashboard) instead of an unreachable SDK
+  method name.
+- **Secret exposure in new/token-adjacent outputs:** `omnara_tokens` never returns token values, and
+  `ApiError` issues/currentDigest/retryAfterMs are redacted and bounded before exposure; watch
+  `tool_result_failed` wakes never include tool payload bodies; backlog/token outputs are bounded by
+  `maxResponseBytes`.
+
+### Removed
+
+- No tools or config options were removed. The legacy `turn_error` `notifyEvents` value is no longer
+  accepted (renamed to `tool_result_failed`, listed under Changed). `omnara_tool_calls` /
+  `createCustomToolWorker` are explicitly recorded as permanently out of scope and not added.
+
+### Verification
+
+- Full suite **773 tests across 29 files** (new `tests/sdk-drift.test.ts`, `tests/tools-agent-backlog.test.ts`,
+  `tests/tools-tokens.test.ts`); `rm -rf dist && npm run verify` green (typecheck main + scripts clean,
+  build clean, vitest, `npm pack --dry-run` **137 files**, `dsh-omnara-0.7.0.tgz`); committed `dist/**`
+  rebuilt (**128 tracked LF files**, dist-freshness green); **Total: 26,997 serialized chars → 6,758
+  estimated tokens** (old 23,187/5,805; `omnara_agent_backlog` 539/2,155, `omnara_tokens` 207/827,
+  `omnara_send_message` 440/1,759, `omnara_watch_agent` 755/3,018; family Backlog & tokens 746,
+  Projects & agents 2,352, Timeline/watch/wait 1,488); descriptions 272/272; YAML parsing existing
+  `.github/workflows/*.yml`/docs/ci/cordis unchanged; `.github/**`, `docs/DETAIL.md`,
+  `docs/superpowers/specs/**`, `docs/ci/**` untouched; no `node:fs`/`child_process`/http beyond SDK; no
+  timers/streams/loopback at apply; pnpm-without-npm proof repeated on `/tmp/nonpm-bin` node+pnpm only
+  (`npm: NOT FOUND`, `tsc: NOT FOUND`, node 24.24.0, pnpm 12.30.1): tarball `dsh-omnara-0.7.0.tgz`
+  (137 files) installed as `+ dsh-omnara 0.7.0`, lifecycle `[]`; rc5 consumer
+  (`@deepseek-ai/cordis@4.1.0`, `@deepseek-ai/schemastery@3.19.0`, `@deepseek-ai/dsh-*@0.2.2-rc.5`) and
+  rc4 consumer (`@deepseek-ai/cordis@4.2.1`, `@deepseek-ai/schemastery@3.20.1`,
+  `@deepseek-ai/dsh-*@0.3.0-rc.4`) both report exports `["Config","apply","inject","name"]`,
+  `import.meta.resolve('dsh-omnara')` → installed `dist/index.js`, and `pnpm peers check` →
+  `No peer dependency issues found` (clean/peer-clean). Scratch probes killed all listed mutations
+  (details in the plan v0.7.0 log); tags `v0.1.0`–`v0.6.0` untouched, no `v0.7.0` tag, no push/PR, no
+  npm publish; remaining live checks stay UNVERIFIED.
 
 ## [0.6.0] - 2026-12-25
 
@@ -22,8 +170,8 @@ maintainer live Fish Pocket v0.5.0 report: (1) event `#2122` (`[tool call run_co
 `stop_reason: "tool_use"` woke `dsh` mid-turn and flooded chat with
 `[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]` messages while `atlas` was still working, and (2) after
 `dsh` processed events `#2122` and `#2125`, the wake bridge still fired stale duplicate wakes for
-those already-seen sequences. Package and lockfile versions move to `0.6.0`; `v0.6.0` tag remains
-pending controller post-merge (not created on this branch); earlier tags `v0.5.1` (`26e8b90`,
+those already-seen sequences. Package and lockfile versions moved to `0.6.0`; `v0.6.0` was released/tagged on `main` at squash
+merge `37a7394` (tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`); earlier tags `v0.5.1` (`26e8b90`,
 tag object `ae37d3ec094d9c928bc47dc871a772f7b96868d8`) through `v0.1.0` (`4b00de5`) remain immutable;
 not published to npm (npm publish remains manual pending explicit maintainer sign-off).
 

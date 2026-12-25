@@ -18,15 +18,38 @@ export declare class OmnaraNotAuthenticatedError extends Error {
     readonly code = "omnara_not_authenticated";
     constructor(refName: string);
 }
+/** Safe, redacted projection of one SDK `AgentConfigErrorIssue`. */
+export interface OmnaraErrorIssue {
+    path: string;
+    message: string;
+    line?: number;
+    column?: number;
+}
+/** Maximum characters stored or surfaced from redacted error text. */
+export declare const MAX_ERROR_TEXT_CHARS = 4096;
+/** Maximum number of field issues preserved from an upstream ApiError. */
+export declare const MAX_ERROR_ISSUES = 20;
+/** Maximum redacted characters preserved for one issue path. */
+export declare const MAX_ERROR_ISSUE_PATH_CHARS = 256;
+/** Maximum redacted characters preserved for one issue message. */
+export declare const MAX_ERROR_ISSUE_MESSAGE_CHARS = 512;
+/** Maximum redacted characters preserved for an upstream current digest. */
+export declare const MAX_ERROR_DIGEST_CHARS = 256;
 /** Safe, redacted projection of an Omnara API error. */
 export declare class OmnaraApiError extends Error {
     readonly status: number;
     readonly code: string | undefined;
     readonly retryAfterMs: number | undefined;
-    constructor(status: number, message: string, code?: string, retryAfterMs?: number);
+    readonly issues: OmnaraErrorIssue[];
+    readonly currentDigest: string | undefined;
+    constructor(status: number, message: string, code?: string, retryAfterMs?: number, issues?: unknown, currentDigest?: unknown);
 }
-/** Maximum characters stored or surfaced from redacted error text. */
-export declare const MAX_ERROR_TEXT_CHARS = 4096;
+/** Redact and bound SDK `AgentConfigErrorIssue[]` for safe structured exposure. */
+export declare function sanitizeApiIssues(issues: unknown): OmnaraErrorIssue[];
+/** Redact and bound an upstream `current_digest` value before exposure. */
+export declare function sanitizeCurrentDigest(value: unknown): string | undefined;
+/** Keep only a finite non-negative integer retry delay. */
+export declare function sanitizeRetryAfterMs(value: unknown): number | undefined;
 /**
  * Redact secrets, then bound error text to `maxChars`. Redaction always runs
  * before truncation so a secret straddling the truncation boundary is masked

@@ -78,6 +78,7 @@ export interface SendMessageResult {
     inputState: InputState;
     deliveryMode: DeliveryMode;
     queuedAt: string;
+    scheduledFor?: string;
     idempotencyKey: string;
     replayed: boolean;
 }

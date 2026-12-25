@@ -32,12 +32,13 @@ function hubConfig(overrides: Record<string, unknown> = {}) {
   return Config({
     defaultOrgId: ORG_A,
     defaultProjectId: PROJ_A,
+    streamDeltas: true,
     ...overrides,
   });
 }
 
 function createHub(overrides: Record<string, unknown> = {}) {
-  const config = hubConfig(overrides);
+  const config = hubConfig({ streamDeltas: true, ...overrides });
   const fake = createFakeOpenStream();
   const clock = createFakeClock();
   const hub = new StreamHub(config, {
@@ -1475,6 +1476,30 @@ describe('v0.5.0 review round 1 retained cap', () => {
     expect(status.bufferedEvents).toBe(200);
     expect(status.deltaPreviewCount).toBe(200);
     expect(status.lastSavedSequence).toBe(250);
+    hub.dispose();
+  });
+});
+
+
+describe('v0.7.0 streamDeltas default false', () => {
+  it('sends stream_deltas: false and skips delta buffering when disabled', async () => {
+    const { hub, fake } = createHub({ streamDeltas: false });
+    startAgent(hub);
+    expect(fake.stream().options.query).toEqual({ stream_deltas: false });
+    fake.stream().push(deltaFrame(1, 'should be ignored'));
+    await flush();
+    expect(hub.status(AGT_A).deltaPreviewCount).toBe(0);
+    expect(hub.status(AGT_A).lastSavedSequence).toBe(0);
+    hub.dispose();
+  });
+
+  it('sends stream_deltas: true and buffers delta previews when enabled', async () => {
+    const { hub, fake } = createHub({ streamDeltas: true });
+    startAgent(hub);
+    expect(fake.stream().options.query).toEqual({ stream_deltas: true });
+    fake.stream().push(deltaFrame(1, 'buffered preview'));
+    await flush();
+    expect(hub.status(AGT_A).deltaPreviewCount).toBe(1);
     hub.dispose();
   });
 });

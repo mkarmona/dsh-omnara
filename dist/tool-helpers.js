@@ -96,15 +96,41 @@ export function normalizeToolError(error, conflictHint) {
         const budget = Math.max(1, MAX_ERROR_TEXT_CHARS - suffix.length);
         return `${boundErrorText(message, budget)}${suffix}`;
     };
-    if (normalized instanceof OmnaraApiError && normalized.status === 401) {
-        return new OmnaraApiError(normalized.status, withHint(normalized.message, `The stored Omnara credential was rejected; call omnara_auth_status, then sign in again with ${omnaraSignInHint()}`), sanitizeErrorCode(normalized.code), normalized.retryAfterMs);
-    }
-    if (normalized instanceof OmnaraApiError && normalized.status === 409) {
-        const hint = normalized.code === 'idempotency_key_conflict'
-            ? 'The idempotencyKey was already used for a different request; retry with the original request arguments or a new idempotencyKey.'
-            : (conflictHint ??
-                'The resource may already be in a terminal state; refresh it with omnara_get_agent before retrying.');
-        return new OmnaraApiError(normalized.status, withHint(normalized.message, hint), sanitizeErrorCode(normalized.code), normalized.retryAfterMs);
+    const detailSuffix = (apiError) => {
+        const parts = [];
+        if (apiError.issues.length > 0) {
+            const rendered = apiError.issues
+                .map((issue) => {
+                const where = issue.line !== undefined
+                    ? ` (line ${issue.line}${issue.column !== undefined ? `, column ${issue.column}` : ''})`
+                    : '';
+                return `${issue.path}${where}: ${issue.message}`;
+            })
+                .join('; ');
+            parts.push(`Field issues: ${rendered}`);
+        }
+        if (apiError.currentDigest !== undefined) {
+            parts.push(`Current digest: ${apiError.currentDigest}`);
+        }
+        return parts.length > 0 ? parts.join(' ') : undefined;
+    };
+    const preserve = (apiError, message) => new OmnaraApiError(apiError.status, boundErrorText(message), sanitizeErrorCode(apiError.code), apiError.retryAfterMs, apiError.issues, apiError.currentDigest);
+    if (normalized instanceof OmnaraApiError) {
+        const details = detailSuffix(normalized);
+        if (normalized.status === 401) {
+            const hint = `The stored Omnara credential was rejected; call omnara_auth_status, then sign in again with ${omnaraSignInHint()}${details !== undefined ? ` ${details}` : ''}`;
+            return preserve(normalized, withHint(normalized.message, hint));
+        }
+        if (normalized.status === 409) {
+            const hint = normalized.code === 'idempotency_key_conflict'
+                ? 'The idempotencyKey was already used for a different request; retry with the original request arguments or a new idempotencyKey.'
+                : (conflictHint ??
+                    'The resource may already be in a terminal state; refresh it with omnara_get_agent before retrying.');
+            return preserve(normalized, withHint(normalized.message, details !== undefined ? `${hint} ${details}` : hint));
+        }
+        if (details !== undefined) {
+            return preserve(normalized, withHint(normalized.message, details));
+        }
     }
     return normalized;
 }

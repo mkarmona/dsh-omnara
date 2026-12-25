@@ -131,3 +131,118 @@ describe('error code sanitization call sites', () => {
     expect(conflict.message).toContain('omnara_get_agent');
   });
 });
+
+describe('v0.7.0 ApiError structured field preservation and redaction', () => {
+  it('preserves redacted, bounded issues, currentDigest, and retryAfterMs from ApiError.fromBody', async () => {
+    const api = await import('@omnara/sdk');
+    const issues = [
+      {
+        path: `/model/name Bearer ${PAT}`,
+        message: `invalid model with token ${PAT} ${'x'.repeat(2000)}`,
+        line: 2,
+        column: 7,
+      },
+      ...Array.from({ length: 30 }, (_, index) => ({
+        path: `/extra/${index}`,
+        message: `issue ${index} Bearer ${PAT}`,
+        line: index + 1,
+        column: 2,
+      })),
+    ];
+    const raw = api.ApiError.fromBody(
+      422,
+      {
+        error: 'agent config invalid',
+        code: 'validation_failed',
+        issues,
+        current_digest: `sha256:${'a'.repeat(64)}`,
+      },
+      1500,
+    );
+    expect(raw.issues.length).toBeGreaterThan(0);
+    expect(raw.currentDigest).toContain('sha256:');
+    expect(raw.retryAfterMs).toBe(1500);
+
+    const normalized = normalizeOmnaraError(raw) as OmnaraApiError;
+    expect(normalized).toBeInstanceOf(OmnaraApiError);
+    expect(normalized.status).toBe(422);
+    expect(normalized.code).toBe('validation_failed');
+    expect(normalized.retryAfterMs).toBe(1500);
+    expect(normalized.currentDigest).toBe(`sha256:${'a'.repeat(64)}`);
+    expect(normalized.issues.length).toBeLessThanOrEqual(20);
+    expect(normalized.issues[0]).toMatchObject({ line: 2, column: 7 });
+    expect(normalized.issues[0]?.path).toContain('[REDACTED]');
+    expect(normalized.issues[0]?.path).not.toContain(PAT);
+    expect(normalized.issues[0]?.message).not.toContain(PAT);
+    expect(normalized.issues[0]?.message.length).toBeLessThanOrEqual(512);
+    expect(normalized.issues[0]?.path.length).toBeLessThanOrEqual(256);
+    for (const issue of normalized.issues) {
+      expect(issue.path).not.toContain(PAT);
+      expect(issue.message).not.toContain(PAT);
+      expect(issue.path.length).toBeLessThanOrEqual(256);
+      expect(issue.message.length).toBeLessThanOrEqual(512);
+    }
+    expect(normalized.message).not.toContain(PAT);
+  });
+
+  it('preserves Redact-After and current_digest/issue secrets from ApiError.fromResponse', async () => {
+    const api = await import('@omnara/sdk');
+    const response = new Response(
+      JSON.stringify({
+        error: `bad path Bearer ${PAT}`,
+        code: 'file_content_conflict',
+        current_digest: `sha256:${'b'.repeat(64)}`,
+        issues: [{ path: '/x', message: `leak ${PAT}`, line: 1, column: 2 }],
+      }),
+      {
+        status: 409,
+        headers: { 'content-type': 'application/json', 'retry-after': '2' },
+      },
+    );
+    const raw = await api.ApiError.fromResponse(response);
+    expect(raw.retryAfterMs).toBe(2000);
+    const normalized = normalizeOmnaraError(raw) as OmnaraApiError;
+    expect(normalized.status).toBe(409);
+    expect(normalized.retryAfterMs).toBe(2000);
+    expect(normalized.currentDigest).toBe(`sha256:${'b'.repeat(64)}`);
+    expect(normalized.issues).toEqual([
+      { path: '/x', message: 'leak [REDACTED]', line: 1, column: 2 },
+    ]);
+    expect(normalized.message).not.toContain(PAT);
+  });
+
+  it('keeps 429 retryAfterMs/status/code and preserves fields through tool 401/409 re-wrapping', async () => {
+    const normalized = normalizeToolError(
+      new OmnaraApiError(
+        409,
+        'conflict',
+        'state_transition_conflict',
+        1200,
+        [{ path: '/field', message: 'bad Bearer ' + PAT, line: 3, column: 4 }],
+        `sha256:${'c'.repeat(64)} Bearer ${PAT}`,
+      ),
+    ) as OmnaraApiError;
+    expect(normalized.status).toBe(409);
+    expect(normalized.code).toBe('state_transition_conflict');
+    expect(normalized.retryAfterMs).toBe(1200);
+    expect(normalized.issues).toEqual([{ path: '/field', message: 'bad Bearer [REDACTED]', line: 3, column: 4 }]);
+    expect(normalized.currentDigest).not.toContain(PAT);
+    expect(normalized.currentDigest).toContain('[REDACTED]');
+
+    const rate = normalizeToolError(
+      new OmnaraApiError(429, 'slow down Bearer ' + PAT, 'rate_limited', 3000),
+    ) as OmnaraApiError;
+    expect(rate.status).toBe(429);
+    expect(rate.code).toBe('rate_limited');
+    expect(rate.retryAfterMs).toBe(3000);
+    expect(rate.message).not.toContain(PAT);
+  });
+
+  it('leaves non-ApiError normalization unchanged', () => {
+    const plain = normalizeOmnaraError(new Error('plain boom')) as OmnaraApiError;
+    expect(plain).not.toBeInstanceOf(OmnaraApiError);
+    expect(plain.name).toBe('Error');
+    expect(plain.message).toBe('plain boom');
+    expect((plain as unknown as { issues?: unknown }).issues).toBeUndefined();
+  });
+});

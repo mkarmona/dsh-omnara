@@ -15,8 +15,9 @@ const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')
   meta?: { title?: string; description?: string; detail?: string };
 };
 
-// Batch 1–3 (15) + Batch 4 (2) + Batch 4b (2) = 19 of the planned 19 tools.
+// Batch 1–3 (15) + Batch 4 (2) + Batch 4b (2) + v0.7.0 (2) = 21 tools.
 const SHIPPED_TOOLS = [
+  'omnara_agent_backlog',
   'omnara_archive_agent',
   'omnara_artifact',
   'omnara_auth_status',
@@ -34,6 +35,7 @@ const SHIPPED_TOOLS = [
   'omnara_memory_stores',
   'omnara_read_timeline',
   'omnara_send_message',
+  'omnara_tokens',
   'omnara_wait_for_update',
   'omnara_watch_agent',
 ] as const;
@@ -58,11 +60,14 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
   omnara_send_message: 'allow / ask',
   omnara_wait_for_update: 'allow / allow',
   omnara_watch_agent: 'status: allow / allow; start/stop/notify: allow / ask',
+  omnara_agent_backlog: 'list: allow / allow; move/promote/demote/cancel: allow / ask',
+  omnara_tokens: 'list: allow / allow; revoke: ask / ask',
 };
 
 
 const CURRENT_DSH_RANGE = '^0.2.2-rc.5 || ^0.3.0-rc.4';
 const IMMUTABLE_TAG_SHAS = {
+  'v0.6.0': '37a7394',
   'v0.5.1': '26e8b90',
   'v0.5.0': 'e9ef0d4',
   'v0.4.0': '1a97fdb',
@@ -188,7 +193,8 @@ describe('docs parity', () => {
       readme.indexOf('## Install (use in dsh)'),
       readme.indexOf('## Development install'),
     );
-    expect(installSection).toMatch(/\*\*v0\.6\.0\*\*[^\n]*current release/i);
+    expect(installSection).toMatch(/\*\*v0\.7\.0\*\*[^\n]*current release/i);
+    expect(installSection).toContain('annotated tag `v0.6.0` at `37a7394`');
     expect(installSection).toContain('annotated tag `v0.5.1` at `26e8b90`');
     expect(installSection).toContain('annotated tag `v0.5.0` at `e9ef0d4`');
     expect(installSection).toContain('annotated tag `v0.4.0` at `1a97fdb`');
@@ -225,9 +231,9 @@ describe('docs parity', () => {
     expect(installSection).not.toMatch(/created immediately after this release PR merges/i);
   });
 
-  it('states the truthful live implementation status and exact 19-tool table in the README', () => {
+  it('states the truthful live implementation status and exact 21-tool table in the README', () => {
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.6\.0 — current release \(tagged on `main`\)\.$/m,
+      /^\*\*Version:\*\* v0\.7\.0 — current release \(tagged on `main`\)\.$/m,
     );
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
     expect(readme).toMatch(/all planned v0\.1\.0 batches \(0–6\) are complete/);
@@ -244,16 +250,17 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Batch 7 .*merged on `main` in PR #11/);
     expect(readme).toMatch(/Batch 8 .*merged on `main` in PR #12/);
     expect(readme).toMatch(/Batch 9 .*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/);
-    expect(readme).toMatch(/\*\*v0\.6\.0\*\* is the current release/);
+    expect(readme).toMatch(/\*\*v0\.7\.0\*\* is the current release/);
+    expect(readme).toMatch(/\*\*v0\.6\.0\*\* was released\/tagged on `main` at squash merge `37a7394`/);
     expect(readme).toMatch(
-      /\*\*v0\.5\.1\*\* at `26e8b90`, \*\*v0\.5\.0\*\* at `e9ef0d4`, \*\*v0\.4\.0\*\* at `1a97fdb`, \*\*v0\.3\.0\*\* at `1c8ba53`, \*\*v0\.2\.2\*\* at `efe0d9f`, \*\*v0\.2\.1\*\* at `f3f63a4`, \*\*v0\.2\.0\*\* at `a4b76c7`, and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/,
+      /\*\*v0\.6\.0\*\* at `37a7394`, \*\*v0\.5\.1\*\* at `26e8b90`, \*\*v0\.5\.0\*\* at `e9ef0d4`, \*\*v0\.4\.0\*\* at `1a97fdb`, \*\*v0\.3\.0\*\* at `1c8ba53`, \*\*v0\.2\.2\*\* at `efe0d9f`, \*\*v0\.2\.1\*\* at `f3f63a4`, \*\*v0\.2\.0\*\* at `a4b76c7`, and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/,
     );
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
     expect(readme).not.toMatch(/not yet released or tagged/i);
     expect(readme).not.toMatch(/implemented in (?:this PR|PR #8|PR #12)/i);
     expect(readme).not.toMatch(/Batch 6 .*not implemented/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*wake bridge/i);
-    expect(readme).toContain('## Shipped tools (19 of the planned 19)');
+    expect(readme).toContain('## Shipped tools (21 of the planned 21)');
     expect(readme).not.toMatch(/Memory tools are not included/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*memory stores/i);
 
@@ -269,7 +276,7 @@ describe('docs parity', () => {
       expect(row).toMatch(
         /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only) \| [^|]+ \|/,
       );
-      expect(row).toMatch(/\| (?:allow \/ allow|allow \/ ask|ask \/ ask|list: allow \/ allow; resolve: allow \/ ask|list\/list_org\/get: allow \/ allow; create\/update: allow \/ ask; delete: ask \/ ask|list\/read: allow \/ allow; write: allow \/ ask; delete: ask \/ ask|status: allow \/ allow; start\/stop\/notify: allow \/ ask) \|/);
+      expect(row).toMatch(/\| (?:allow \/ allow|allow \/ ask|ask \/ ask|list: allow \/ allow; resolve: allow \/ ask|list\/list_org\/get: allow \/ allow; create\/update: allow \/ ask; delete: ask \/ ask|list\/read: allow \/ allow; write: allow \/ ask; delete: ask \/ ask|status: allow \/ allow; start\/stop\/notify: allow \/ ask|list: allow \/ allow; move\/promote\/demote\/cancel: allow \/ ask|list: allow \/ allow; revoke: ask \/ ask) \|/);
     }
     const rowNames = toolRows
       .map((line) => /^\| `(omnara_[a-z_]+)`/.exec(line)?.[1])
@@ -295,6 +302,17 @@ describe('docs parity', () => {
     expect(readmeRow('omnara_watch_agent')).toMatch(/includeIntermediateToolUse/i);
     expect(readmeRow('omnara_watch_agent')).toMatch(/tool_use/i);
     expect(readmeRow('omnara_watch_agent')).not.toMatch(/retained cursor\/ring/i);
+    expect(readmeRow('omnara_watch_agent')).toMatch(/tool_result_failed/);
+    expect(readmeRow('omnara_watch_agent')).toMatch(/default notify wakes only on terminal `model_output` answers/i);
+    expect(readmeRow('omnara_watch_agent')).toMatch(/streamDeltas: false/);
+    expect(readmeRow('omnara_agent_backlog')).toMatch(/move/);
+    expect(readmeRow('omnara_agent_backlog')).toMatch(/promote/);
+    expect(readmeRow('omnara_agent_backlog')).toMatch(/cancelOpenInteractions/);
+    expect(readmeRow('omnara_agent_backlog')).toMatch(/maxResponseBytes|truncated/);
+    expect(readmeRow('omnara_tokens')).toMatch(/never read or returned|non-secret/i);
+    expect(readmeRow('omnara_tokens')).toMatch(/tokenId/);
+    expect(readmeRow('omnara_tokens')).toMatch(/revoke/i);
+    expect(readmeRow('omnara_tokens')).toMatch(/irreversible|destructive/i);
     expect(readmeRow('omnara_watch_agent')).toContain(
       '`notifyEvents`, and `includeIntermediateToolUse` opt into the [reactive wake bridge](#opt-in-reactive-wake-bridge)',
     );
@@ -388,7 +406,7 @@ describe('docs parity', () => {
   });
 
   it('records the Batch 5 token measurement and verification honesty in the README', () => {
-    expect(readme).toContain('## First-turn prompt token estimate (19 tools)');
+    expect(readme).toContain('## First-turn prompt token estimate (21 tools)');
     expect(readme).toMatch(/projectToolSchema/);
     expect(readme).toMatch(/chars\s*\/\s*4/);
     expect(readme).toMatch(/5,571/);
@@ -529,7 +547,10 @@ describe('docs parity', () => {
     expect(readme).toMatch(/never wakes an idle driver/i);
     expect(section).toMatch(/no .*daemon.*no .*webhook.*no .*Apple APNs push/is);
     expect(section).toMatch(/suspended iPhone is not woken directly/i);
-    expect(section).toMatch(/no new tool|still 19 tools/i);
+    expect(section).toMatch(/no new tool added by Batch 6/i);
+    expect(section).toMatch(/v0\.7\.0 ships 21 tools/i);
+    expect(section).toMatch(/tool_result_failed/);
+    expect(section).toMatch(/failed.*denied.*canceled/);
     expect(readme).toMatch(/\| `notifyDebounceMs` \| `1500` \|/);
     expect(readme).toMatch(/\| `maxAutoWakesPerHour` \| `30` \|/);
     expect(readme).toMatch(/followup.*steer.*authorize.*background turn wake-ups|background turn wake-ups.*followup.*steer/is);
@@ -585,9 +606,9 @@ describe('docs parity', () => {
     expect(section).toContain(
       "On a paused rearm, omitted `notifyEvents` or `includeIntermediateToolUse` preserve the active arm's narrowed events and opt-in",
     );
-    expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 27)');
+    expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 29)');
     expect(readme).toContain(
-      '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 59)',
+      '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 60)',
     );
     expect(readme).toContain('`tests/wake-bridge-apply.test.ts` (apply `agent/disposed` adapter, 1)');
     expect(readme).toContain('`tests/permissions.test.ts` (notify gating)');
@@ -597,7 +618,7 @@ describe('docs parity', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
-    expect(pkg.version).toBe('0.6.0');
+    expect(pkg.version).toBe('0.7.0');
     const escapedVersion = (pkg.version ?? '').replace(/\./g, '\\.');
     expect(readme).toMatch(
       new RegExp(
@@ -627,7 +648,8 @@ describe('docs parity', () => {
     expect(readme).toMatch(/v0\.2\.1 is a patch release fixing git-hosted installs on hosts without `npm`/);
     expect(readme).toMatch(/v0\.2\.2 is a compatibility patch for dsh/i);
     expect(readme).toMatch(/v0\.3\.0 is a UX minor release|v0\.3\.0[^\n]*UX minor release/i);
-    expect(readme).toMatch(/\*\*v0\.6\.0\*\* is the current release/);
+    expect(readme).toMatch(/\*\*v0\.7\.0\*\* is the current release/);
+    expect(readme).toContain('annotated tag `v0.6.0` at `37a7394`');
     expect(readme).toContain('annotated tag `v0.5.1` at `26e8b90`');
     expect(readme).toContain('annotated tag `v0.5.0` at `e9ef0d4`');
     expect(readme).toContain('annotated tag `v0.4.0` at `1a97fdb`');
@@ -665,7 +687,7 @@ describe('docs parity', () => {
         }
       >;
     };
-    expect(pkg.version).toBe('0.6.0');
+    expect(pkg.version).toBe('0.7.0');
     expect(lock.version).toBe(pkg.version);
     const root = lock.packages?.[''] ?? {};
     expect(root.version).toBe(pkg.version);
@@ -760,7 +782,7 @@ describe('docs parity', () => {
     expect(pkg.engines?.dsh).toBe('^0.2.2-rc.5 || ^0.3.0-rc.4');
   });
 
-  it('records the released 0.6.0, 0.5.1, 0.5.0, 0.4.0, 0.3.0, 0.2.2, 0.2.1, 0.2.0, and 0.1.0 entries in CHANGELOG.md', () => {
+  it('records the released 0.7.0, 0.6.0, 0.5.1, 0.5.0, 0.4.0, 0.3.0, 0.2.2, 0.2.1, 0.2.0, and 0.1.0 entries in CHANGELOG.md', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
@@ -770,27 +792,30 @@ describe('docs parity', () => {
     expect(changelog).toContain('## [Unreleased]');
     const releasedHeading = /^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - (\d{4}-\d{2}-\d{2})$/gm;
     const released = [...changelog.matchAll(releasedHeading)];
-    expect(released.length).toBe(9);
+    expect(released.length).toBe(10);
     expect(released[0]?.[1]).toBe(pkg.version);
-    expect(released[0]?.[1]).toBe('0.6.0');
+    expect(released[0]?.[1]).toBe('0.7.0');
     expect(released[0]?.[2]).toBe('2026-12-25');
-    expect(released[1]?.[1]).toBe('0.5.1');
+    expect(released[1]?.[1]).toBe('0.6.0');
     expect(released[1]?.[2]).toBe('2026-12-25');
-    expect(released[2]?.[1]).toBe('0.5.0');
+    expect(released[2]?.[1]).toBe('0.5.1');
     expect(released[2]?.[2]).toBe('2026-12-25');
-    expect(released[3]?.[1]).toBe('0.4.0');
+    expect(released[3]?.[1]).toBe('0.5.0');
     expect(released[3]?.[2]).toBe('2026-12-25');
-    expect(released[4]?.[1]).toBe('0.3.0');
+    expect(released[4]?.[1]).toBe('0.4.0');
     expect(released[4]?.[2]).toBe('2026-12-25');
-    expect(released[5]?.[1]).toBe('0.2.2');
+    expect(released[5]?.[1]).toBe('0.3.0');
     expect(released[5]?.[2]).toBe('2026-12-25');
-    expect(released[6]?.[1]).toBe('0.2.1');
+    expect(released[6]?.[1]).toBe('0.2.2');
     expect(released[6]?.[2]).toBe('2026-12-25');
-    expect(released[7]?.[1]).toBe('0.2.0');
+    expect(released[7]?.[1]).toBe('0.2.1');
     expect(released[7]?.[2]).toBe('2026-12-25');
-    expect(released[8]?.[1]).toBe('0.1.0');
+    expect(released[8]?.[1]).toBe('0.2.0');
     expect(released[8]?.[2]).toBe('2026-12-25');
+    expect(released[9]?.[1]).toBe('0.1.0');
+    expect(released[9]?.[2]).toBe('2026-12-25');
     const unreleasedStart = changelog.indexOf('## [Unreleased]');
+    const v070Start = changelog.indexOf('## [0.7.0]');
     const v060Start = changelog.indexOf('## [0.6.0]');
     const v051Start = changelog.indexOf('## [0.5.1]');
     const v050Start = changelog.indexOf('## [0.5.0]');
@@ -801,7 +826,8 @@ describe('docs parity', () => {
     const v020Start = changelog.indexOf('## [0.2.0]');
     const v010Start = changelog.indexOf('## [0.1.0]');
     expect(unreleasedStart).toBeGreaterThan(0);
-    expect(v060Start).toBeGreaterThan(unreleasedStart);
+    expect(v070Start).toBeGreaterThan(unreleasedStart);
+    expect(v060Start).toBeGreaterThan(v070Start);
     expect(v051Start).toBeGreaterThan(v060Start);
     expect(v050Start).toBeGreaterThan(v051Start);
     expect(v040Start).toBeGreaterThan(v050Start);
@@ -811,9 +837,9 @@ describe('docs parity', () => {
     expect(v020Start).toBeGreaterThan(v021Start);
     expect(v010Start).toBeGreaterThan(v020Start);
 
-    const unreleased = changelog.slice(unreleasedStart, v060Start);
+    const unreleased = changelog.slice(unreleasedStart, v070Start);
     expect(unreleased).toMatch(/future/i);
-    expect(unreleased).toMatch(/v0\.6\.0[^\n]*current release/);
+    expect(unreleased).toMatch(/v0\.7\.0[^\n]*current release/);
     expect(unreleased).not.toMatch(/Batch [789]/);
     expect(unreleased).not.toMatch(/^## \[0\.5\.0\]/m);
     expect(unreleased).not.toMatch(/^## \[0\.4\.0\]/m);
@@ -821,6 +847,102 @@ describe('docs parity', () => {
     expect(unreleased).not.toMatch(/^## \[0\.2\.2\]/m);
     expect(unreleased).not.toMatch(/^## \[0\.2\.1\]/m);
     expect(unreleased).not.toMatch(/^## \[0\.2\.0\]/m);
+
+    const v070 = changelog.slice(v070Start, v060Start);
+    for (const required of [
+      '0.7.0',
+      'VERSIONING.md',
+      '0.6.1',
+      'minor',
+      'omnara_agent_backlog',
+      'listQueuedBacklogInputs',
+      'moveQueuedBacklogInput',
+      'promoteQueuedInputToSteering',
+      'demoteSteeringInputToQueued',
+      'cancelQueuedBacklogInput',
+      'move',
+      'promote',
+      'demote',
+      'cancel',
+      'position',
+      'anchorInputId',
+      'cancelOpenInteractions',
+      'omnara_tokens',
+      'listPersonalAccessTokens',
+      'revokePersonalAccessToken',
+      'tokenId',
+      'revoke',
+      'zero token',
+      'scheduledFor',
+      'scheduled_for',
+      'cancel_open_interactions',
+      '90 days',
+      'steering',
+      'streamDeltas',
+      'stream_deltas',
+      'maxResponseBytes',
+      'turn_error',
+      'tool_result_failed',
+      'failed',
+      'denied',
+      'canceled',
+      'default `notifyEvents`',
+      'model_output',
+      'interaction',
+      'stream_error',
+      'UNTRUSTED EXTERNAL DATA: OMNARA WAKE',
+      'includeIntermediateToolUse',
+      'fail-closed',
+      'unknown',
+      'ask-destructive',
+      'ask-mutating',
+      'ask-all',
+      'allow-all',
+      'omnara_tokens(action: "revoke")',
+      'ApiError',
+      'issues',
+      'currentDigest',
+      'retryAfterMs',
+      'AgentConfigErrorIssue',
+      '20 entries',
+      '256',
+      '512',
+      'redacted',
+      'sdk-drift',
+      '0.1.67',
+      'createCustomToolWorker',
+      'omnara_tool_calls',
+      'out of scope',
+      '23,187',
+      '5,805',
+      '26,997',
+      '6,758',
+      '539',
+      '207',
+      '440',
+      '755',
+      '746',
+      '137 files',
+      'dsh-omnara-0.7.0.tgz',
+      '128 tracked LF files',
+      '773 tests across 29 files',
+      'pnpm-without-npm',
+      'peer-clean',
+      '272',
+      'maintainer sign-off',
+      'UNVERIFIED',
+      '37a7394',
+      'dc586fff3ff410853fedd5f9b7fdf265eedd7b6e',
+    ]) {
+      expect(v070, `0.7.0 entry must mention ${required}`).toContain(required);
+    }
+    expect(v070).toMatch(/### Added/);
+    expect(v070).toMatch(/### Changed/);
+    expect(v070).toMatch(/### Fixed/);
+    expect(v070).toMatch(/### Removed/);
+    expect(v070).toMatch(/### Verification/);
+    expect(v070).toMatch(/26,997\s+serialized chars → 6,758\s+estimated tokens/);
+    expect(v070).not.toMatch(/verified with `0\.(?:2|3)/i);
 
     const v060 = changelog.slice(v060Start, v051Start);
     for (const required of [
@@ -866,6 +988,8 @@ describe('docs parity', () => {
       'paused rearm preserves',
       'maintainer sign-off',
       'UNVERIFIED',
+      'dc586fff3ff410853fedd5f9b7fdf265eedd7b6e',
+      '37a7394',
     ]) {
       expect(v060, `0.6.0 entry must mention ${required}`).toContain(required);
     }
@@ -1924,12 +2048,13 @@ describe('docs parity', () => {
     expect(statusLine).toMatch(
       /Batch 9[^\n]*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
     );
-    expect(statusLine).toContain('**v0.6.0** is the current release');
+    expect(statusLine).toContain('**v0.6.0** was released/tagged on `main` at squash merge `37a7394`');
+    expect(statusLine).toContain('**v0.7.0** is the current release');
     expect(statusLine).toContain('exact delivered set plus the historical `baselineSequence`');
     expect(statusLine).toContain('without dropping unread sparse-view lower sequences');
     expect(statusLine).not.toContain('at or below `acknowledgedSequence`');
     expect(statusLine).toContain(
-      '**v0.5.1** at `26e8b90`, **v0.5.0** at `e9ef0d4`, **v0.4.0** at `1a97fdb`, **v0.3.0** at `1c8ba53`, **v0.2.2** at `efe0d9f`, **v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags',
+      '**v0.6.0** at `37a7394`, **v0.5.1** at `26e8b90`, **v0.5.0** at `e9ef0d4`, **v0.4.0** at `1a97fdb`, **v0.3.0** at `1c8ba53`, **v0.2.2** at `efe0d9f`, **v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags',
     );
     expect(statusLine).toContain('permissionMode: ask-destructive');
     expect(statusLine).toContain('previewFallback');
@@ -1968,9 +2093,9 @@ describe('docs parity', () => {
     expect(section).toMatch(/UI command plane|UI-only/i);
     expect(section).toMatch(/never reaches the model/i);
     expect(section).toMatch(/zero model tokens/i);
-    expect(section).toMatch(/19 tools/i);
-    expect(section).toMatch(/23,187/);
-    expect(section).toMatch(/5,805/);
+    expect(section).toMatch(/21 tools/i);
+    expect(section).toMatch(/26,997/);
+    expect(section).toMatch(/6,758/);
     expect(section).toContain('command/run');
     expect(section).toContain('command/done');
     expect(section).toContain('/omnara');
@@ -2023,7 +2148,7 @@ describe('docs parity', () => {
     expect(section).toMatch(/zero model tokens/i);
     // The command must not masquerade as a model tool in the README tool table.
     expect(readmeRow('omnara')).toBe('');
-    expect(readme.match(/\| `omnara_/g)?.length ?? 0).toBeGreaterThanOrEqual(19);
+    expect(readme.match(/\| `omnara_/g)?.length ?? 0).toBeGreaterThanOrEqual(21);
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toMatch(/Optional `\/omnara` command UI is only partially live-verified/);
     expect(knownLimits).toMatch(/live `dsh` command discovery\/rendering/);
@@ -2066,7 +2191,9 @@ describe('docs parity', () => {
     expect(v022Log).toContain('semver range membership');
 
     const roadmap = plan.slice(plan.indexOf('## v0.2.0 Roadmap'), plan.indexOf('## Verified Deltas'));
-    expect(roadmap).toContain('**v0.6.0** is the current release');
+    expect(roadmap).toContain('**v0.7.0** is the current release');
+    expect(roadmap).toContain('**v0.6.0** was released/tagged on `main` at squash merge `37a7394d60b9bf423dd526a2dc0ccb6a21e2c7d6`');
+    expect(roadmap).toContain('dc586fff3ff410853fedd5f9b7fdf265eedd7b6e');
     expect(roadmap).toContain(
       '**v0.5.1** was released/tagged on `main` at merge `26e8b902360153cb6975389c2204c091a9cc7556`',
     );
@@ -2084,7 +2211,7 @@ describe('docs parity', () => {
     );
     expect(roadmap).toMatch(/^\| \*\*Batch 9\*\* .*merged on `main` in PR #13 \(`a4b76c7`\); tagged `v0\.2\.0`\*\* \|$/m);
 
-    expect(readme).toMatch(/dsh compatibility \(v0\.6\.0\)/i);
+    expect(readme).toMatch(/dsh compatibility \(v0\.7\.0\)/i);
     expect(readme).toMatch(/semver-verified in tests/i);
     expect(readme).toContain('**Actual verification:**');
     expect(readme).toMatch(/peer-clean/i);
@@ -2326,8 +2453,8 @@ describe('docs parity', () => {
     };
     const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
-    expect(pkg.version).toBe('0.6.0');
-    expect(lock.version).toBe('0.6.0');
+    expect(pkg.version).toBe('0.7.0');
+    expect(lock.version).toBe('0.7.0');
 
     // README copy-paste cordis.patch.yml snippet, scope precedence, sole config file, fallback, permission default.
     for (const snippet of [
@@ -2518,7 +2645,9 @@ describe('docs parity', () => {
     expect(v051Log).toMatch(/\d+ tests across 26 files/i);
     expect(v051Log).not.toMatch(/__[A-Z_]+__/);
 
-    const v060Log = plan.slice(v060LogStart);
+    const v070LogStart = plan.indexOf('### v0.7.0 Minor Release — ');
+    expect(v070LogStart).toBeGreaterThan(v060LogStart);
+    const v060Log = plan.slice(v060LogStart, v070LogStart);
     for (const required of [
       'feat/v0.6.0-wake-filter-ack',
       '26e8b902360153cb6975389c2204c091a9cc7556',
@@ -2573,6 +2702,80 @@ describe('docs parity', () => {
     expect(v060Log).not.toContain('drops queued durable signals `sequence <= acknowledgedSequence`');
     expect(v060Log).not.toContain('drops future durable signals at or below the watermark');
     expect(v060Log).not.toContain('suppress pending/replayed <= ack');
+    expect(v060Log).toContain('37a7394d60b9bf423dd526a2dc0ccb6a21e2c7d6');
+    expect(v060Log).toContain('dc586fff3ff410853fedd5f9b7fdf265eedd7b6e');
+
+    const v070Log = plan.slice(v070LogStart);
+    for (const required of [
+      'feat/v0.7.0-core-collab',
+      '37a7394d60b9bf423dd526a2dc0ccb6a21e2c7d6',
+      'dc586fff3ff410853fedd5f9b7fdf265eedd7b6e',
+      'PR #25',
+      'VERSIONING.md',
+      '0.7.0',
+      '0.6.1',
+      'minor',
+      'omnara_agent_backlog',
+      'listQueuedBacklogInputs',
+      'moveQueuedBacklogInput',
+      'promoteQueuedInputToSteering',
+      'demoteSteeringInputToQueued',
+      'cancelQueuedBacklogInput',
+      'omnara_tokens',
+      'listPersonalAccessTokens',
+      'revokePersonalAccessToken',
+      'scheduledFor',
+      'scheduled_for',
+      'cancelOpenInteractions',
+      'cancel_open_interactions',
+      '90 days',
+      'streamDeltas',
+      'stream_deltas',
+      'stream_deltas: false',
+      'turn_error',
+      'tool_result_failed',
+      'failed',
+      'denied',
+      'canceled',
+      'DEFAULT_NOTIFY_EVENTS',
+      'UNTRUSTED EXTERNAL DATA: OMNARA WAKE',
+      'includeIntermediateToolUse',
+      'fail-closed',
+      'unknown',
+      'ask-destructive',
+      'ask-mutating',
+      'ask-all',
+      'allow-all',
+      'ApiError',
+      'issues',
+      'currentDigest',
+      'retryAfterMs',
+      'AgentConfigErrorIssue',
+      'redacted',
+      'sdk-drift',
+      '0.1.67',
+      'createCustomToolWorker',
+      'omnara_tool_calls',
+      'out of scope',
+      '26,997',
+      '6,758',
+      '23,187',
+      '5,805',
+      'dsh-omnara-0.7.0.tgz',
+      '137 files',
+      '128 tracked LF files',
+      '773 tests across 29 files',
+      'pnpm-without-npm',
+      'peer-clean',
+      'maintainer sign-off',
+      'probes',
+      'v0.6.0` at `37a7394`',
+    ]) {
+      expect(v070Log, `v0.7.0 plan log must mention ${required}`).toContain(required);
+    }
+    expect(v070Log).toMatch(/\d+\/\d+ killed, 0 survivors/);
+    expect(v070Log).not.toMatch(/__[A-Z_]+__/);
+    expect(v070Log).not.toMatch(/PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
 
     // CHANGELOG changed default + new features + linkify/footer + concise descriptions.
     const v040Changelog = changelog.slice(changelog.indexOf('## [0.4.0]'), changelog.indexOf('## [0.3.0]'));
@@ -2639,6 +2842,15 @@ describe('docs parity', () => {
       'Likewise `0.6.0` is a **minor** release (not `0.5.2`)',
       'includeIntermediateToolUse',
       'acknowledgedSequence',
+      'v0.6.0` stays at `37a7394',
+      'dc586fff3ff410853fedd5f9b7fdf265eedd7b6e',
+      'Likewise `0.7.0` is a **minor** release (not `0.6.1`)',
+      'omnara_agent_backlog',
+      'omnara_tokens',
+      'scheduledFor',
+      'streamDeltas',
+      'tool_result_failed',
+      'fail closed',
     ]) {
       expect(versioning, `VERSIONING must mention ${required}`).toContain(required);
     }

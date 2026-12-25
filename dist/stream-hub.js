@@ -135,7 +135,7 @@ export class StreamHub {
         this.clearIdleTimer(state);
         state.abortController?.abort();
         state.abortController = undefined;
-        state.deltaPreviews.clear();
+        state.deltaPreviews?.clear();
         this.notifyWaiters(state, 'watch_stopped');
         if (this.states.get(state.agentId) === state) {
             this.states.delete(state.agentId);
@@ -176,7 +176,7 @@ export class StreamHub {
             // ring or wait entries.
             lastSavedSequence: Math.max(resumeFrom ?? 0, carrying ? (prior?.lastSavedSequence ?? 0) : 0),
             connectionState: 'connecting',
-            deltaPreviews: new Map(),
+            deltaPreviews: this.config.streamDeltas ? new Map() : undefined,
             events: carriedEvents,
             droppedBeforeSequence: prior?.droppedBeforeSequence ?? 0,
             needsAuthoritativeRefresh: carryRefresh,
@@ -189,7 +189,7 @@ export class StreamHub {
         state.abortController = controller;
         this.states.set(params.agentId, state);
         const query = {
-            stream_deltas: true,
+            stream_deltas: this.config.streamDeltas,
             ...(resumeFrom !== undefined ? { after_sequence: resumeFrom } : {}),
         };
         let generator;
@@ -381,7 +381,7 @@ export class StreamHub {
             connectionState: state.connectionState,
             lastSavedSequence: state.lastSavedSequence,
             bufferedEvents: state.events.length,
-            deltaPreviewCount: state.deltaPreviews.size,
+            deltaPreviewCount: state.deltaPreviews?.size ?? 0,
             needsAuthoritativeRefresh: state.needsAuthoritativeRefresh,
             pendingInteraction: state.pendingInteractionFlag,
             ...(state.lastActivityAt > 0
@@ -432,7 +432,7 @@ export class StreamHub {
         state.connectionState = 'error';
         state.needsAuthoritativeRefresh = true;
         state.abortController = undefined;
-        state.deltaPreviews.clear();
+        state.deltaPreviews?.clear();
         this.clearIdleTimer(state);
         this.notifyWaiters(state, 'stream_error');
         this.emitWake({
@@ -452,7 +452,7 @@ export class StreamHub {
         if (next.state === 'connected') {
             state.connectionState = 'connected';
             if (next.reconnected) {
-                state.deltaPreviews.clear();
+                state.deltaPreviews?.clear();
                 state.needsAuthoritativeRefresh = true;
                 this.touch(state);
                 this.notifyWaiters(state, 'reconnected');
@@ -482,6 +482,8 @@ export class StreamHub {
             return;
         }
         if (typeof record.seq === 'number' && asRecord(record.event) !== undefined) {
+            if (!this.config.streamDeltas || state.deltaPreviews === undefined)
+                return;
             this.applyDelta(state, record);
         }
     }
@@ -505,7 +507,7 @@ export class StreamHub {
         if (record.event_kind === 'model_output' &&
             turnId !== undefined &&
             modelCallContextId !== undefined) {
-            state.deltaPreviews.delete(`${turnId}:${modelCallContextId}`);
+            state.deltaPreviews?.delete(`${turnId}:${modelCallContextId}`);
         }
         this.touch(state);
         this.notifyWaiters(state, 'saved_event', sequence);
@@ -528,12 +530,12 @@ export class StreamHub {
         }
         if (eventKind === 'tool_result') {
             const outcome = asString(record.outcome);
-            if (outcome !== 'failed' && outcome !== 'denied')
+            if (outcome !== 'failed' && outcome !== 'denied' && outcome !== 'canceled')
                 return;
             const toolCallId = asString(record.tool_call_id);
             this.emitWake({
                 agentId: state.agentId,
-                kind: 'turn_error',
+                kind: 'tool_result_failed',
                 sequence,
                 afterSequence,
                 outcome,
@@ -576,6 +578,9 @@ export class StreamHub {
         this.notifyWaiters(state, reason);
     }
     applyDelta(state, record) {
+        const deltaPreviews = state.deltaPreviews;
+        if (deltaPreviews === undefined)
+            return;
         const deltaEvent = asRecord(record.event);
         if (deltaEvent === undefined)
             return;
@@ -590,20 +595,20 @@ export class StreamHub {
         const modelCallContextId = asString(record.model_call_context_id) ?? '';
         const key = `${turnId}:${modelCallContextId}`;
         const delta = asString(deltaEvent.delta) ?? '';
-        const existing = state.deltaPreviews.get(key);
+        const existing = deltaPreviews.get(key);
         if (existing === undefined && delta.length === 0)
             return;
         const maxPreviewBytes = Math.min(this.config.maxEventTextBytes, MAX_DELTA_PREVIEW_BYTES);
         const preview = appendDeltaPreview(existing, delta, maxPreviewBytes);
-        state.deltaPreviews.set(key, {
+        deltaPreviews.set(key, {
             seq: asNumber(record.seq) ?? 0,
             ...preview,
         });
-        while (state.deltaPreviews.size > this.retainedEventCap()) {
-            const oldest = state.deltaPreviews.keys().next().value;
+        while (deltaPreviews.size > this.retainedEventCap()) {
+            const oldest = deltaPreviews.keys().next().value;
             if (oldest === undefined)
                 break;
-            state.deltaPreviews.delete(oldest);
+            deltaPreviews.delete(oldest);
         }
         this.touch(state);
     }

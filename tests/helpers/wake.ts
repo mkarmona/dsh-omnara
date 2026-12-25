@@ -5,7 +5,7 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm';
 import { Config } from '../../src/config.js';
 import type { Config as ConfigType } from '../../src/config.js';
 import { registerEventTools } from '../../src/tools/events.js';
-import { NOTIFY_EVENTS, WakeBridge } from '../../src/wake-bridge.js';
+import { DEFAULT_NOTIFY_EVENTS, NOTIFY_EVENTS, WakeBridge } from '../../src/wake-bridge.js';
 import type { NotifyEventKind, WakeSignal } from '../../src/wake-bridge.js';
 import {
   AGT_A,
@@ -32,6 +32,7 @@ import type { FakeStreamHandle } from './stream.js';
 export const INT_B = 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb';
 export const EVT_CCP = 'ccp_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 export const ALL_EVENTS: NotifyEventKind[] = [...NOTIFY_EVENTS];
+export const DEFAULT_EVENTS: NotifyEventKind[] = [...DEFAULT_NOTIFY_EVENTS];
 
 export function baseEvent(sequence: number) {
   const suffixChar = 'abcdefghij'[sequence % 10] ?? 'a';

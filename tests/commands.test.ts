@@ -213,7 +213,7 @@ describe('optional /omnara command registration', () => {
     expect(register).toHaveBeenCalledTimes(1);
     expect(registered).toHaveLength(1);
     expect(registered[0]?.name).toBe('omnara');
-    expect(mounted.tools.size).toBe(19);
+    expect(mounted.tools.size).toBe(21);
     expect(mounted.tools.has('omnara')).toBe(false);
 
     const definition = registered[0]!;
@@ -231,7 +231,7 @@ describe('optional /omnara command registration', () => {
     const fiber = await mountPlugin(mounted.ctx);
     await flush();
 
-    expect(mounted.tools.size).toBe(19);
+    expect(mounted.tools.size).toBe(21);
     expect(mounted.ctx.get('commands')).toBeUndefined();
     await expect(fiber.dispose()).resolves.toBeUndefined();
   });
@@ -346,7 +346,7 @@ describe('optional /omnara command registration', () => {
       credentials: fake.ctx.credentials,
     };
     expect(() => apply(ctx as never, Config({}))).not.toThrow();
-    expect(tools).toHaveLength(19);
+    expect(tools).toHaveLength(21);
     expect(register).not.toHaveBeenCalled();
   });
 });
@@ -874,7 +874,8 @@ describe('/omnara poll', () => {
     expect(text).toContain('user@example.test');
     expect(text).toContain('Test Org');
     expect(text).toContain('dashboard');
-    expect(text).toContain('revokePersonalAccessToken');
+    expect(text).toContain('omnara_tokens(action: "revoke")');
+    expect(text).not.toContain('revokePersonalAccessToken');
     expect(text).not.toContain(loginSessionId);
     expect(text).not.toContain(DEVICE_CODE);
     expect(text).not.toContain(PAT);
@@ -1107,7 +1108,8 @@ describe('/omnara logout', () => {
     expect(text).toContain('Removed the host credential');
     expect(text).toContain('Pending logins cleared: 1');
     expect(text).toContain('dashboard');
-    expect(text).toContain('revokePersonalAccessToken');
+    expect(text).toContain('omnara_tokens(action: "revoke")');
+    expect(text).not.toContain('revokePersonalAccessToken');
     expect(text).not.toContain(PAT);
     expect(text).not.toContain(MASKED);
     expect(text).not.toContain(DEVICE_CODE);
@@ -1474,7 +1476,7 @@ describe('/omnara signal forwarding and redacted errors', () => {
       dispose(): Promise<void>;
     };
     await flush();
-    expect(tools).toHaveLength(19);
+    expect(tools).toHaveLength(21);
     expect(tools.some((tool) => tool.name === 'omnara')).toBe(false);
     expect(register).toHaveBeenCalledTimes(1);
     await fiber.dispose();
