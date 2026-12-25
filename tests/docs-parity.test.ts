@@ -534,7 +534,7 @@ describe('docs parity', () => {
     expect(dedupe).toMatch(/pending cap.*dedupe map/i);
     expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 15)');
     expect(readme).toContain(
-      '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 39)',
+      '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 40)',
     );
     expect(readme).toContain('`tests/wake-bridge-apply.test.ts` (apply `agent/disposed` adapter, 1)');
     expect(readme).toContain('`tests/permissions.test.ts` (notify gating)');
@@ -1997,6 +1997,9 @@ describe('docs parity', () => {
     ]) {
       expect(v050Log, `v0.5.0 plan log must mention ${required}`).toContain(required);
     }
+    expect(v050Log).toContain('Review round 1 fixes');
+    expect(v050Log).toContain('RETAINED_EVENT_CAP = 200');
+    expect(v050Log).toContain('707 across 26 files');
     expect(v050Log).not.toMatch(/__[A-Z_]+__/);
 
     // CHANGELOG changed default + new features + linkify/footer + concise descriptions.
@@ -2082,6 +2085,8 @@ describe('docs parity', () => {
     expect(readme).toContain('do not sleep/poll with bash');
     expect(readme).toContain('omnara_watch_agent(action: "start", agentId: "<id>", notify: "followup")');
     expect(readme).toContain('Fish Pocket v0.4.0 reasoning-crowding live observation (fixed in v0.5.0)');
+    expect(readme).toContain('RETAINED_EVENT_CAP');
+    expect(readme).toContain('min(maxEventsPerRead, 200)');
     expect(readme).toContain('22,759');
     expect(readme).toContain('5,698');
 

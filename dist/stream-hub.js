@@ -1,11 +1,13 @@
 import { openAgentEventStream } from '@omnara/sdk';
-import { MAX_DELTA_PREVIEW_BYTES, appendDeltaPreview, canonicalJson, jsonByteLength, projectAgentEvent, projectBlocks, truncateToBytes, utf8ByteLength, } from './event-projection.js';
+import { MAX_DELTA_PREVIEW_BYTES, appendDeltaPreview, canonicalJson, jsonByteLength, projectAgentEvent, projectBlocks, sliceCharsSafe, truncateToBytes, utf8ByteLength, } from './event-projection.js';
 import { boundErrorText } from './client.js';
 import { redactSecrets } from './redact.js';
 import { shortenEventText, trimToBudget } from './response-budget.js';
 import { MAX_WAKE_SNIPPET_CHARS } from './wake-bridge.js';
-export { EVENT_KINDS, MAX_DELTA_PREVIEW_BYTES, appendDeltaPreview, canonicalJson, jsonByteLength, projectAgentEvent, projectBlocks, truncateToBytes, utf8ByteLength, } from './event-projection.js';
+export { EVENT_KINDS, MAX_DELTA_PREVIEW_BYTES, appendDeltaPreview, canonicalJson, jsonByteLength, projectAgentEvent, projectBlocks, sliceCharsSafe, truncateToBytes, utf8ByteLength, } from './event-projection.js';
 export const MAX_WAIT_TIMEOUT_MS = 120_000;
+/** Retained durable-event/delta ring cap independent of the maxEventsPerRead page size (up to 500). */
+export const RETAINED_EVENT_CAP = 200;
 /** Typed refusal when maxActiveStreams would be exceeded. */
 export class OmnaraStreamLimitError extends Error {
     code = 'omnara_stream_limit';
@@ -100,6 +102,10 @@ export class StreamHub {
             .map((state) => redactSecrets(state.agentId));
         const hintId = activeIds[0] ?? 'agt_...';
         throw new OmnaraStreamLimitError(`Maximum of ${this.config.maxActiveStreams} active streams reached. Stop an unused watch with omnara_watch_agent({ action: "stop", agentId: "${hintId}" }) before starting another watch. Active watches: ${activeIds.join(', ')}.`);
+    }
+    /** Durable ring/delta retention cap: min(maxEventsPerRead, RETAINED_EVENT_CAP). */
+    retainedEventCap() {
+        return Math.max(1, Math.min(this.config.maxEventsPerRead, RETAINED_EVENT_CAP));
     }
     /** Total live/errored state cap; errored watches are retained only within this bound. */
     maxStateEntries() {
@@ -430,7 +436,7 @@ export class StreamHub {
             kind: 'stream_error',
             afterSequence: state.lastSavedSequence,
             ...(state.lastError !== undefined
-                ? { summary: state.lastError.slice(0, MAX_WAKE_SNIPPET_CHARS) }
+                ? { summary: sliceCharsSafe(state.lastError, MAX_WAKE_SNIPPET_CHARS) }
                 : {}),
         });
     }
@@ -483,7 +489,7 @@ export class StreamHub {
             return;
         const event = projectAgentEvent(record, this.config.maxEventTextBytes);
         state.events.push(event);
-        while (state.events.length > this.config.maxEventsPerRead) {
+        while (state.events.length > this.retainedEventCap()) {
             const dropped = state.events.shift();
             if (dropped !== undefined) {
                 state.droppedBeforeSequence = Math.max(state.droppedBeforeSequence, dropped.sequence);
@@ -511,7 +517,7 @@ export class StreamHub {
                 kind: 'model_output',
                 sequence,
                 afterSequence,
-                summary: event.text.slice(0, MAX_WAKE_SNIPPET_CHARS),
+                summary: sliceCharsSafe(event.text, MAX_WAKE_SNIPPET_CHARS),
                 ...(stopReason !== undefined ? { stopReason } : {}),
             });
             return;
@@ -589,7 +595,7 @@ export class StreamHub {
             seq: asNumber(record.seq) ?? 0,
             ...preview,
         });
-        while (state.deltaPreviews.size > this.config.maxEventsPerRead) {
+        while (state.deltaPreviews.size > this.retainedEventCap()) {
             const oldest = state.deltaPreviews.keys().next().value;
             if (oldest === undefined)
                 break;

@@ -2,11 +2,13 @@ import type { AgentEventStreamConnectionState, AgentEventStreamFrame, OmnaraClie
 import type { Config } from './config.js';
 import type { TimelineEvent } from './event-projection.js';
 import type { WakeSignal } from './wake-bridge.js';
-export { EVENT_KINDS, MAX_DELTA_PREVIEW_BYTES, appendDeltaPreview, canonicalJson, jsonByteLength, projectAgentEvent, projectBlocks, truncateToBytes, utf8ByteLength, } from './event-projection.js';
+export { EVENT_KINDS, MAX_DELTA_PREVIEW_BYTES, appendDeltaPreview, canonicalJson, jsonByteLength, projectAgentEvent, projectBlocks, sliceCharsSafe, truncateToBytes, utf8ByteLength, } from './event-projection.js';
 export type { DeltaPreviewBuffer, EventKind, TimelineEvent } from './event-projection.js';
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'stopped' | 'error';
 export type StatusConnectionState = ConnectionState | 'not_started';
 export declare const MAX_WAIT_TIMEOUT_MS = 120000;
+/** Retained durable-event/delta ring cap independent of the maxEventsPerRead page size (up to 500). */
+export declare const RETAINED_EVENT_CAP = 200;
 /** Result of a bounded StreamHub wait. */
 export interface WaitResult {
     agentId: string;
@@ -108,6 +110,8 @@ export declare class StreamHub {
     listAgentIds(): string[];
     status(agentId: string): AgentStreamStatus;
     ensureCapacity(agentId: string): void;
+    /** Durable ring/delta retention cap: min(maxEventsPerRead, RETAINED_EVENT_CAP). */
+    private retainedEventCap;
     /** Total live/errored state cap; errored watches are retained only within this bound. */
     private maxStateEntries;
     /**

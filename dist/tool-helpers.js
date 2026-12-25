@@ -1,6 +1,7 @@
 import { sdk as omnaraSdk } from '@omnara/sdk';
 import { MAX_ERROR_TEXT_CHARS, boundErrorText, errorStatus, normalizeOmnaraError, omnaraSignInHint, OmnaraApiError, sanitizeErrorCode, } from './client.js';
 import { redactSecrets } from './redact.js';
+import { sliceCharsSafe } from './event-projection.js';
 export const READ_TIMEOUT_MS = 30_000;
 export const MUTATION_TIMEOUT_MS = 30_000;
 export const PAGE_LIMIT_MIN = 1;
@@ -20,8 +21,8 @@ function truncateRender(text, maxChars) {
         return text;
     const marker = '\n[truncated]';
     if (maxChars <= marker.length)
-        return text.slice(0, maxChars);
-    return `${text.slice(0, maxChars - marker.length)}${marker}`;
+        return sliceCharsSafe(text, maxChars);
+    return `${sliceCharsSafe(text, maxChars - marker.length)}${marker}`;
 }
 /** Redact a complete text block and bound it by the configured render budget. */
 export function renderTextBlock(text, maxChars) {

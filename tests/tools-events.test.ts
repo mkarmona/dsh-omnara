@@ -5,6 +5,10 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
 import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import { registerEventTools } from '../src/tools/events.js';
+import { capTimelineResult, previewLine } from '../src/tools/timeline.js';
+import type { TimelineReadResult } from '../src/tools/timeline.js';
+import type { TimelineEvent } from '../src/event-projection.js';
+import { renderTextBlock } from '../src/tool-helpers.js';
 import {
   AGT_A,
   AGT_B,
@@ -2254,5 +2258,519 @@ describe('readable single events, reasoning separation, and view event', () => {
       validateJsonSchemaValue(tool.output.schema, { ...valid, secret: PAT }).length,
     ).toBeGreaterThan(0);
     harness.dispose();
+  });
+});
+
+
+function hasLoneSurrogate(text: string): boolean {
+  return /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(text);
+}
+
+describe('v0.5.0 review round 1 budget, schema, and render fixes', () => {
+  it('preserves a newline-heavy answer by dropping reasoning first in the event-view budget', async () => {
+    const answer = `${'answer line\n'.repeat(80)}FINAL ANSWER`;
+    const reasoning = `${'scratch\n'.repeat(2000)}`;
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 2_600,
+      maxEventTextBytes: 65_536,
+    });
+    const { harness } = createEventHarness({
+      config,
+      fetchHandler: () =>
+        jsonResponse(
+          eventsBody([
+            rawEvent(10, {
+              eventKind: 'model_output',
+              blocks: [
+                { type: 'reasoning', text: reasoning },
+                { type: 'text', text: answer },
+              ],
+            }),
+          ]),
+        ),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, view: 'event', sequence: 10, includeReasoning: true },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(2_600);
+    const event = (result.events as Array<Record<string, unknown>>)[0]!;
+    expect(event.text).toBe(answer);
+    expect(event.reasoning).toBeUndefined();
+    expect(event.truncated).toBe(true);
+    expect(result.truncated).toBe(true);
+    const rendered = renderBlocks(
+      tool,
+      { agentId: AGT_A, view: 'event', sequence: 10, includeReasoning: true },
+      result,
+    );
+    expect(rendered).toContain(answer);
+    expect(rendered).not.toContain('(no answer text)');
+    expect(rendered).toContain('[truncated]');
+    harness.dispose();
+  });
+
+  it('fits escape-heavy control-char answers by actual serialized bytes instead of wiping text', async () => {
+    const heavy = '\u0001'.repeat(400);
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 1_200,
+      maxEventTextBytes: 65_536,
+    });
+    const { harness } = createEventHarness({
+      config,
+      fetchHandler: () =>
+        jsonResponse(
+          eventsBody([
+            rawEvent(11, {
+              eventKind: 'model_output',
+              blocks: [{ type: 'text', text: heavy }],
+            }),
+          ]),
+        ),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, view: 'event', sequence: 11 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(1_200);
+    const event = (result.events as Array<Record<string, unknown>>)[0]!;
+    expect(String(event.text).length).toBeGreaterThan(0);
+    expect(event.truncated).toBe(true);
+    expect(String(event.text)).toMatch(/^\u0001+$/u);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeGreaterThan(900);
+    harness.dispose();
+  });
+
+  it('flags truncated and keeps the event when reasoning-only content exceeds maxResponseBytes', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 1_400,
+      maxEventTextBytes: 65_536,
+    });
+    const { harness } = createEventHarness({
+      config,
+      fetchHandler: () =>
+        jsonResponse(
+          eventsBody([
+            rawEvent(12, {
+              eventKind: 'model_output',
+              blocks: [{ type: 'reasoning', text: `${'r\n'.repeat(20_000)}` }],
+            }),
+          ]),
+        ),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, view: 'event', sequence: 12, includeReasoning: true },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(1_400);
+    const events = result.events as Array<Record<string, unknown>>;
+    expect(events).toHaveLength(1);
+    expect(events[0]?.text).toBe('');
+    expect(events[0]?.reasoning).toBeUndefined();
+    expect(events[0]?.truncated).toBe(true);
+    expect(result.truncated).toBe(true);
+    const rendered = renderBlocks(
+      tool,
+      { agentId: AGT_A, view: 'event', sequence: 12, includeReasoning: true },
+      result,
+    );
+    expect(rendered).toContain('(no answer text)');
+    expect(rendered).toContain('[truncated]');
+
+    const defaultResult = (await tool.execute(
+      { agentId: AGT_A, view: 'event', sequence: 12 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, defaultResult);
+    expect((defaultResult.events as Array<Record<string, unknown>>)[0]?.truncated).toBe(false);
+    expect(defaultResult.truncated).toBe(false);
+    harness.dispose();
+  });
+
+  it('keeps reasoning-heavy events/turn_events with non-stale cursors instead of dropping to an empty page', async () => {
+    const hugeReasoning = '\n'.repeat(65_536);
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 1_800,
+      maxEventTextBytes: 65_536,
+      maxEventsPerRead: 10,
+    });
+    const { harness } = createEventHarness({
+      config,
+      fetchHandler: (request) => {
+        const { pathname } = pathAndQuery(request);
+        const data = [
+          rawEvent(20, {
+            eventKind: 'model_output',
+            blocks: [{ type: 'reasoning', text: hugeReasoning }],
+          }),
+          rawEvent(21, { id: EVT_2, eventKind: 'model_output', text: 'second answer' }),
+        ];
+        if (pathname.endsWith('/events')) {
+          return jsonResponse(eventsBody(data, { nextAfter: 21, hasMore: false }));
+        }
+        return jsonResponse({ data, next_before_sequence: 19 });
+      },
+    });
+    const tool = timelineEvents(harness);
+    const eventsResult = (await tool.execute(
+      { agentId: AGT_A, view: 'events', includeReasoning: true },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, eventsResult);
+    expect(Buffer.byteLength(JSON.stringify(eventsResult), 'utf8')).toBeLessThanOrEqual(1_800);
+    const kept = eventsResult.events as Array<Record<string, unknown>>;
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept[0]?.sequence).toBe(20);
+    expect(kept[0]?.reasoning).toBeUndefined();
+    expect(kept[0]?.truncated).toBe(true);
+    expect(eventsResult.nextAfterSequence).toBe(kept.at(-1)?.sequence);
+    expect(eventsResult.hasMore).toBe(true);
+    const eventsRender = renderBlocks(
+      tool,
+      { agentId: AGT_A, view: 'events', includeReasoning: true },
+      eventsResult,
+    );
+    expect(eventsRender).not.toContain('No saved events found.');
+
+    const turnResult = (await tool.execute(
+      {
+        agentId: AGT_A,
+        view: 'turn_events',
+        turnId: TRN_A,
+        beforeSequence: 30,
+        limit: 10,
+        includeReasoning: true,
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, turnResult);
+    expect(Buffer.byteLength(JSON.stringify(turnResult), 'utf8')).toBeLessThanOrEqual(1_800);
+    const turnEvents = turnResult.events as Array<Record<string, unknown>>;
+    expect(turnEvents.length).toBeGreaterThan(0);
+    expect(turnEvents[0]?.sequence).toBe(20);
+    expect(turnEvents[0]?.reasoning).toBeUndefined();
+    expect(turnEvents[0]?.truncated).toBe(true);
+    expect(turnResult.nextBeforeSequence).toBe(turnEvents[0]?.sequence);
+    harness.dispose();
+  });
+
+  it('never leaves a stale cursor when budget drops every event', () => {
+    const event = (sequence: number): TimelineEvent => ({
+      id: `evt_${sequence}`,
+      sequence,
+      eventKind: 'model_output',
+      agentId: AGT_A,
+      createdAt: CREATED,
+      text: 'x'.repeat(500),
+      truncated: false,
+      blockCount: 1,
+    });
+    const base: TimelineReadResult = {
+      view: 'events',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [event(5)],
+      nextAfterSequence: 5,
+      nextBeforeSequence: null,
+      hasMore: false,
+      truncated: false,
+    };
+    const forward = capTimelineResult(base, 1, { afterSequence: 0 });
+    expect(forward.events).toEqual([]);
+    expect(forward.nextAfterSequence).toBe(4);
+    const backwards = capTimelineResult(
+      { ...base, view: 'turn_events', nextBeforeSequence: 6, nextAfterSequence: undefined },
+      1,
+      { beforeSequence: 10 },
+    );
+    expect(backwards.events).toEqual([]);
+    expect(backwards.nextBeforeSequence).toBe(4);
+  });
+
+  it('shrink-reasons turns with huge reasoning-only latest events and preserves cursors/render', async () => {
+    const hugeReasoning = '\n'.repeat(65_536);
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 1_800,
+      maxEventTextBytes: 65_536,
+    });
+    const turn = {
+      ...turnBody(TRN_A, 5),
+      latest_event: rawEvent(7, {
+        id: EVT_2,
+        eventKind: 'model_output',
+        blocks: [{ type: 'reasoning', text: hugeReasoning }],
+      }),
+      latest_semantic_event: rawEvent(8, {
+        id: EVT_3,
+        eventKind: 'model_output',
+        blocks: [{ type: 'reasoning', text: hugeReasoning }],
+      }),
+    };
+    const { harness } = createEventHarness({
+      config,
+      fetchHandler: () => jsonResponse({ data: [turn], next_before_turn_sequence: 4 }),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, view: 'turns', includeReasoning: true },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(1_800);
+    const turns = result.turns as Array<Record<string, unknown>>;
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.turnSequence).toBe(5);
+    expect(result.nextBeforeTurnSequence).toBe(5);
+    expect(result.truncated).toBe(true);
+    const rendered = renderBlocks(
+      tool,
+      { agentId: AGT_A, view: 'turns', includeReasoning: true },
+      result,
+    );
+    expect(rendered).not.toContain('No turns found.');
+    expect(rendered).toContain('Output truncated');
+
+    const synthetic: TimelineReadResult = {
+      view: 'turns',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [],
+      turns: [
+        {
+          id: TRN_A,
+          turnSequence: 5,
+          eventCount: 2,
+          startedAt: CREATED,
+          updatedAt: UPDATED,
+          openingEventCount: 1,
+          latestEvent: {
+            id: EVT_1,
+            sequence: 5,
+            eventKind: 'model_output',
+            agentId: AGT_A,
+            createdAt: CREATED,
+            text: 'x'.repeat(500),
+            truncated: false,
+            blockCount: 1,
+          },
+        },
+      ],
+      nextBeforeTurnSequence: 4,
+      hasMore: true,
+      truncated: false,
+    };
+    const capped = capTimelineResult(synthetic, 1, {});
+    expect(capped.turns).toEqual([]);
+    expect(capped.nextBeforeTurnSequence).toBe(4);
+    expect(capped.truncated).toBe(true);
+  });
+
+  it('passes includeReasoning through view event (default answer-only, requested labeled separately)', async () => {
+    const { harness } = createEventHarness({
+      fetchHandler: () =>
+        jsonResponse(
+          eventsBody([
+            rawEvent(33, {
+              eventKind: 'model_output',
+              blocks: [
+                { type: 'reasoning', text: 'SCRATCH' },
+                { type: 'text', text: 'ANSWER' },
+              ],
+            }),
+          ]),
+        ),
+    });
+    const tool = timelineEvents(harness);
+    const defaultResult = (await tool.execute(
+      { agentId: AGT_A, view: 'event', sequence: 33 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, defaultResult);
+    const defaultEvent = (defaultResult.events as Array<Record<string, unknown>>)[0]!;
+    expect(defaultEvent.text).toBe('ANSWER');
+    expect(defaultEvent.reasoning).toBeUndefined();
+    const defaultRender = renderBlocks(
+      tool,
+      { agentId: AGT_A, view: 'event', sequence: 33 },
+      defaultResult,
+    );
+    expect(defaultRender).toContain('ANSWER');
+    expect(defaultRender).not.toContain('SCRATCH');
+
+    const reasoningResult = (await tool.execute(
+      { agentId: AGT_A, view: 'event', sequence: 33, includeReasoning: true },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, reasoningResult);
+    const reasoningEvent = (reasoningResult.events as Array<Record<string, unknown>>)[0]!;
+    expect(reasoningEvent.text).toBe('ANSWER');
+    expect(reasoningEvent.reasoning).toBe('SCRATCH');
+    const reasoningRender = renderBlocks(
+      tool,
+      { agentId: AGT_A, view: 'event', sequence: 33, includeReasoning: true },
+      reasoningResult,
+    );
+    const labelIndex = reasoningRender.indexOf('Reasoning (internal scratchpad):');
+    expect(labelIndex).toBeGreaterThan(reasoningRender.indexOf('ANSWER'));
+    expect(reasoningRender.indexOf('SCRATCH')).toBeGreaterThan(labelIndex);
+    harness.dispose();
+  });
+
+  it('renders the full-event hint for long turns-view latest events within maxRenderTextChars', async () => {
+    const { harness, config } = createEventHarness({
+      fetchHandler: () =>
+        jsonResponse({
+          data: [
+            {
+              ...turnBody(TRN_A, 3),
+              latest_event: rawEvent(7, {
+                id: EVT_2,
+                eventKind: 'model_output',
+                text: 't'.repeat(800),
+              }),
+              latest_semantic_event: rawEvent(7, {
+                id: EVT_3,
+                eventKind: 'model_output',
+                text: 's'.repeat(800),
+              }),
+            },
+          ],
+          next_before_turn_sequence: null,
+        }),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, view: 'turns' },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    const rendered = renderText(tool, { agentId: AGT_A, view: 'turns' }, result, config.maxRenderTextChars);
+    expect(rendered).toContain(
+      'Read full event with omnara_read_timeline(view: "event", sequence: 7)',
+    );
+    expect(rendered.length).toBeLessThanOrEqual(config.maxRenderTextChars);
+    harness.dispose();
+  });
+
+  it('renders the labeled reasoning row in compact multi-event lists and omits it by default', async () => {
+    const { harness } = createEventHarness({
+      fetchHandler: () =>
+        jsonResponse(
+          eventsBody([
+            rawEvent(1, {
+              eventKind: 'model_output',
+              blocks: [
+                { type: 'reasoning', text: 'COMPACT SCRATCH' },
+                { type: 'text', text: 'a'.repeat(500) },
+              ],
+            }),
+            rawEvent(2, { id: EVT_2, eventKind: 'model_output', text: 'second answer' }),
+          ]),
+        ),
+    });
+    const tool = timelineEvents(harness);
+    const defaultResult = (await tool.execute(
+      { agentId: AGT_A, view: 'events' },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, defaultResult);
+    const defaultRender = renderBlocks(tool, { agentId: AGT_A, view: 'events' }, defaultResult);
+    expect(defaultRender).toContain('Read full event with omnara_read_timeline(view: "event", sequence: 1)');
+    expect(defaultRender).toContain('second answer');
+    expect(defaultRender).not.toContain('COMPACT SCRATCH');
+
+    const reasoningResult = (await tool.execute(
+      { agentId: AGT_A, view: 'events', includeReasoning: true },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, reasoningResult);
+    const reasoningRender = renderBlocks(
+      tool,
+      { agentId: AGT_A, view: 'events', includeReasoning: true },
+      reasoningResult,
+    );
+    expect(reasoningRender).toContain('\n  Reasoning (internal scratchpad): COMPACT SCRATCH');
+    expect(reasoningRender).toContain('a'.repeat(400));
+    harness.dispose();
+  });
+
+  it('rejects event views that cannot fit one event in maxResponseBytes instead of emitting an empty page', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 120,
+    });
+    const { harness } = createEventHarness({
+      config,
+      fetchHandler: () =>
+        jsonResponse(
+          eventsBody([rawEvent(44, { eventKind: 'model_output', text: 'answer' })]),
+        ),
+    });
+    const tool = timelineEvents(harness);
+    await expect(
+      tool.execute({ agentId: AGT_A, view: 'event', sequence: 44 }, execFor()),
+    ).rejects.toMatchObject({ code: 'omnara_invalid_argument' });
+    // Schema variants still reject wrong view/extra fields; valid event passes.
+    const valid = {
+      view: 'event',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [
+        {
+          id: EVT_1,
+          sequence: 44,
+          eventKind: 'model_output',
+          agentId: AGT_A,
+          createdAt: CREATED,
+          text: 'answer',
+          truncated: false,
+          blockCount: 1,
+        },
+      ],
+      hasMore: false,
+      truncated: false,
+    };
+    expect(validateJsonSchemaValue(tool.output.schema, valid)).toEqual([]);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, { ...valid, view: 'bogus' }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, { ...valid, secret: PAT }).length,
+    ).toBeGreaterThan(0);
+    const missingEvents = { ...valid } as Record<string, unknown>;
+    delete missingEvents.events;
+    expect(validateJsonSchemaValue(tool.output.schema, missingEvents).length).toBeGreaterThan(0);
+    harness.dispose();
+  });
+
+  it('keeps previewLine and truncateRender code-point safe for astral emoji boundaries', () => {
+    const emoji = `a${'😀'.repeat(300)}`;
+    const preview = previewLine(emoji, 400);
+    expect(hasLoneSurrogate(preview)).toBe(false);
+    expect(preview.length).toBeLessThanOrEqual(403);
+    const block = renderTextBlock(emoji, 10)[0]!;
+    expect(block.type).toBe('text');
+    expect(hasLoneSurrogate(block.text)).toBe(false);
+    expect(block.text.length).toBeLessThanOrEqual(10);
   });
 });

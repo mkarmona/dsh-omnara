@@ -44,6 +44,11 @@ export declare function canonicalJson(value: unknown): string;
 export declare function utf8ByteLength(text: string): number;
 /** UTF-8 byte length of the canonical JSON encoding of a value. */
 export declare function jsonByteLength(value: unknown): number;
+/**
+ * Slice at most maxChars UTF-16 code units without splitting a surrogate pair
+ * (returns a shorter prefix when the boundary lands inside an astral code point).
+ */
+export declare function sliceCharsSafe(text: string, maxChars: number): string;
 /** Truncate text to at most maxBytes UTF-8 bytes without splitting a code point. */
 export declare function truncateToBytes(text: string, maxBytes: number): {
     text: string;

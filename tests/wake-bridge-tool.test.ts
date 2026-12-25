@@ -1408,3 +1408,22 @@ describe('wake summary answer-only projection', () => {
     harness.dispose();
   });
 });
+
+
+describe('v0.5.0 review round 1 wake snippet boundaries', () => {
+  it('keeps bounded wake snippets code-point safe for astral emoji summaries', async () => {
+    const { harness, fakeStream, clock } = createWakeHarness();
+    const agent = fakeAgent();
+    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
+    const emojiText = `a${'😀'.repeat(300)}`;
+    await pushFrame(fakeStream.stream(), modelOutputRaw(5, { text: emojiText }));
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(text)).toBe(false);
+    expect(text).toContain('Summary: a😀');
+    harness.service.dispose();
+    harness.dispose();
+  });
+});

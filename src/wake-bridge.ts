@@ -2,6 +2,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import type { ContextFormed, UserMessage } from '@deepseek-ai/dsh-llm';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { redactSecrets } from './redact.js';
+import { sliceCharsSafe } from './event-projection.js';
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -119,8 +120,8 @@ function defaultCreateWakeMessage(input: WakeMessageInput): UserMessage {
 function truncateText(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   const marker = '\n[truncated]';
-  if (maxChars <= marker.length) return text.slice(0, Math.max(0, maxChars));
-  return `${text.slice(0, maxChars - marker.length)}${marker}`;
+  if (maxChars <= marker.length) return sliceCharsSafe(text, Math.max(0, maxChars));
+  return `${sliceCharsSafe(text, maxChars - marker.length)}${marker}`;
 }
 
 function boundSnippet(text: string | undefined): string | undefined {
@@ -128,7 +129,7 @@ function boundSnippet(text: string | undefined): string | undefined {
   const safe = redactSecrets(text);
   if (safe.length === 0) return undefined;
   if (safe.length <= MAX_WAKE_SNIPPET_CHARS) return safe;
-  return `${safe.slice(0, MAX_WAKE_SNIPPET_CHARS - 1)}…`;
+  return `${sliceCharsSafe(safe, MAX_WAKE_SNIPPET_CHARS - 1)}…`;
 }
 
 function safeInteger(value: unknown): number | undefined {

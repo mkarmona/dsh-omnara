@@ -55,6 +55,24 @@ export function utf8ByteLength(text) {
 export function jsonByteLength(value) {
     return utf8ByteLength(canonicalJson(value));
 }
+/**
+ * Slice at most maxChars UTF-16 code units without splitting a surrogate pair
+ * (returns a shorter prefix when the boundary lands inside an astral code point).
+ */
+export function sliceCharsSafe(text, maxChars) {
+    if (maxChars <= 0)
+        return '';
+    if (text.length <= maxChars)
+        return text;
+    let end = maxChars;
+    const last = text.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) {
+        const next = text.charCodeAt(end);
+        if (next >= 0xdc00 && next <= 0xdfff)
+            end -= 1;
+    }
+    return text.slice(0, end);
+}
 /** Truncate text to at most maxBytes UTF-8 bytes without splitting a code point. */
 export function truncateToBytes(text, maxBytes) {
     const encoded = textEncoder.encode(text);

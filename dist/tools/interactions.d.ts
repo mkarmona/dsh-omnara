@@ -27,6 +27,7 @@ interface InteractionFormSummary {
     omittedContext?: number;
     questions: InteractionQuestionSummary[];
     omittedQuestions?: number;
+    omittedOptions?: number;
 }
 interface InteractionResolutionSummary {
     answers: InteractionAnswerSummary[];

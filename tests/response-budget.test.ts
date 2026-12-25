@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { jsonByteLength } from '../src/event-projection.js';
+import { jsonByteLength, truncateToBytes } from '../src/event-projection.js';
 import { trimToBudget } from '../src/response-budget.js';
 
 interface BudgetItem {
@@ -125,5 +125,58 @@ describe('trimToBudget cursor invariants', () => {
       shortenLast: (item) => item,
     });
     expect(kept).toEqual([]);
+  });
+});
+
+
+describe('v0.5.0 review round 1 serialized-size budget fitting', () => {
+  it('fits escape-heavy control chars by actual serialized bytes without wiping the answer', () => {
+    const items: BudgetItem[] = [{ sequence: 1, text: '\u0001'.repeat(400) }];
+    const kept = trimToBudget(items, {
+      maxBytes: 500,
+      popBack: true,
+      cursorOf: (list) => list.at(-1)?.sequence,
+      serialize: (list, cursor) => ({ items: list, cursor, truncated: true }),
+      textOf: (item) => item.text,
+      shortenLast: (item, targetBytes) => ({
+        ...item,
+        text: truncateToBytes(item.text, targetBytes).text,
+        truncated: true,
+      }),
+    });
+    expect(kept).toHaveLength(1);
+    expect(kept[0]?.text.length ?? 0).toBeGreaterThan(0);
+    expect(kept[0]?.truncated).toBe(true);
+    expect(
+      jsonByteLength({ items: kept, cursor: 1, truncated: true }),
+    ).toBeLessThanOrEqual(500);
+  });
+
+  it('prefers the reasoning-aware shrinker over dropping the final item', () => {
+    interface ReasonItem {
+      sequence: number;
+      text: string;
+      reasoning?: string;
+      truncated: boolean;
+    }
+    const items: ReasonItem[] = [
+      { sequence: 2, text: '', reasoning: '\n'.repeat(2_000), truncated: false },
+    ];
+    const kept = trimToBudget(items, {
+      maxBytes: 300,
+      popBack: true,
+      cursorOf: (list) => list.at(-1)?.sequence,
+      serialize: (list, cursor) => ({ items: list, cursor, truncated: true }),
+      shrinkLastToFit: (item, fits) => {
+        if (item.reasoning === undefined) return undefined;
+        const { reasoning: _dropped, ...rest } = item;
+        const candidate = { ...rest, truncated: true };
+        return fits(candidate) ? candidate : undefined;
+      },
+    });
+    expect(kept).toHaveLength(1);
+    expect(kept[0]?.sequence).toBe(2);
+    expect(kept[0]?.reasoning).toBeUndefined();
+    expect(kept[0]?.truncated).toBe(true);
   });
 });

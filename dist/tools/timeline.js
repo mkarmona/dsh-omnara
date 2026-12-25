@@ -2,8 +2,8 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import { sdk as omnaraSdk } from '@omnara/sdk';
 import { redactSecrets } from '../redact.js';
 import { READ_TIMEOUT_MS, OmnaraInvalidArgumentError, OmnaraNotFoundError, assertNotAborted, explicitId, normalizeToolError, redactDeep, renderFullTextBlock, renderTextBlock, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
-import { EVENT_KINDS, jsonByteLength, projectAgentEvent, utf8ByteLength } from '../event-projection.js';
-import { shortenEventText, trimToBudget } from '../response-budget.js';
+import { EVENT_KINDS, jsonByteLength, projectAgentEvent, sliceCharsSafe, utf8ByteLength } from '../event-projection.js';
+import { fitSerializedString, trimToBudget } from '../response-budget.js';
 import { presentersFor } from '../presentation.js';
 const TIMELINE_VIEWS = ['events', 'turns', 'turn_events', 'event'];
 const MAX_EVENTS_HARD_MAX = 500;
@@ -101,7 +101,7 @@ export function previewLine(text, maxChars = RENDER_EVENT_PREVIEW_CHARS) {
     const single = text.replace(/\s+/gu, ' ').trim();
     if (single.length <= maxChars)
         return single;
-    return `${single.slice(0, maxChars)}...`;
+    return `${sliceCharsSafe(single, maxChars)}...`;
 }
 /** Crisp pointer from a compact multi-event row/overview to the full-event view. */
 export function fullEventHint(sequence) {
@@ -155,8 +155,11 @@ export function renderTimeline(value, maxChars) {
     if (value.view === 'turns') {
         const turns = value.turns ?? [];
         lines.push(`Turns for agent ${value.agentId} in project ${value.projectId} (${turns.length} turn(s)):`);
-        if (turns.length === 0)
-            lines.push('No turns found.');
+        if (turns.length === 0) {
+            lines.push(value.truncated || value.hasMore
+                ? 'No turns fit within maxResponseBytes; raise maxResponseBytes or retry with beforeTurnSequence.'
+                : 'No turns found.');
+        }
         for (const turn of turns) {
             const preview = turn.latestEvent?.text ?? turn.latestSemanticEvent?.text;
             let suffix = '';
@@ -182,8 +185,11 @@ export function renderTimeline(value, maxChars) {
         return renderTextBlock(lines.join('\n'), maxChars);
     }
     lines.push(`Timeline for agent ${value.agentId} in project ${value.projectId} [${value.view}] (${value.events.length} event(s)):`);
-    if (value.events.length === 0)
-        lines.push('No saved events found.');
+    if (value.events.length === 0) {
+        lines.push(value.truncated || value.hasMore
+            ? 'No events fit within maxResponseBytes; raise maxResponseBytes or retry with the cursor.'
+            : 'No saved events found.');
+    }
     const singleFull = value.view === 'event' || value.events.length === 1;
     if (singleFull) {
         for (const event of value.events)
@@ -212,6 +218,29 @@ export function renderTimeline(value, maxChars) {
         ? renderFullTextBlock(lines.join('\n'))
         : renderTextBlock(lines.join('\n'), maxChars);
 }
+function dropEventReasoning(event) {
+    if (event.reasoning === undefined)
+        return undefined;
+    const { reasoning: _dropped, ...rest } = event;
+    return { ...rest, truncated: true };
+}
+function shrinkTimelineEventToFit(event, fits) {
+    if (fits(event))
+        return event;
+    const withoutReasoning = event.reasoning !== undefined
+        ? (() => {
+            const { reasoning: _dropped, ...rest } = event;
+            return { ...rest, truncated: true };
+        })()
+        : { ...event, truncated: true };
+    if (fits(withoutReasoning))
+        return withoutReasoning;
+    const fitted = fitSerializedString(event.text, (text) => fits({ ...withoutReasoning, text }));
+    if (fitted === undefined)
+        return undefined;
+    const result = { ...withoutReasoning, text: fitted, truncated: true };
+    return fits(result) ? result : undefined;
+}
 function capTurnsResult(result, maxBytes) {
     let turns = result.turns ? [...result.turns] : [];
     const build = (candidate) => ({
@@ -219,7 +248,9 @@ function capTurnsResult(result, maxBytes) {
         turns: candidate,
         hasMore: true,
         truncated: true,
-        nextBeforeTurnSequence: candidate.length > 0 ? (candidate[candidate.length - 1]?.turnSequence ?? null) : null,
+        nextBeforeTurnSequence: candidate.length > 0
+            ? (candidate[candidate.length - 1]?.turnSequence ?? null)
+            : (result.nextBeforeTurnSequence ?? null),
     });
     while (turns.length > 1 && jsonByteLength(build(turns)) > maxBytes) {
         turns = turns.slice(0, -1);
@@ -229,20 +260,29 @@ function capTurnsResult(result, maxBytes) {
         const last = turns[turns.length - 1];
         if (last === undefined)
             break;
-        const overflow = jsonByteLength(capped) - maxBytes;
         let updated = last;
-        let shortened = false;
+        let changed = false;
         for (const field of ['latestSemanticEvent', 'latestEvent']) {
             const candidate = updated[field];
-            if (candidate === undefined || candidate.text.length === 0)
+            if (candidate === undefined)
                 continue;
-            const currentBytes = utf8ByteLength(candidate.text);
-            const targetBytes = Math.max(0, currentBytes - Math.max(overflow, 1));
-            updated = { ...updated, [field]: shortenEventText(candidate, targetBytes) };
-            shortened = true;
-            break;
+            const shrunk = shrinkTimelineEventToFit(candidate, (nextEvent) => {
+                const nextUpdated = { ...updated, [field]: nextEvent };
+                return (jsonByteLength(build([...turns.slice(0, -1), nextUpdated])) <= maxBytes);
+            });
+            if (shrunk !== undefined && shrunk !== candidate) {
+                updated = { ...updated, [field]: shrunk };
+                changed = true;
+                break;
+            }
+            if (shrunk === undefined) {
+                const { [field]: _dropped, ...rest } = updated;
+                updated = rest;
+                changed = true;
+                break;
+            }
         }
-        if (!shortened) {
+        if (!changed) {
             turns = turns.slice(0, -1);
         }
         else {
@@ -257,47 +297,25 @@ export function capTimelineResult(result, maxBytes, context) {
         return result;
     if (result.view === 'event') {
         let events = [...result.events];
-        while (events.length > 0 && jsonByteLength({ ...result, events, truncated: true }) > maxBytes) {
+        while (events.length > 0) {
+            if (jsonByteLength({ ...result, events, truncated: true }) <= maxBytes)
+                break;
             const event = events[0];
             if (event === undefined)
                 break;
-            let updated = event;
-            let shortened = false;
-            if (updated.text.length > 0) {
-                const overflow = jsonByteLength({ ...result, events: [updated], truncated: true }) - maxBytes;
-                const currentBytes = utf8ByteLength(updated.text);
-                const target = Math.max(0, currentBytes - Math.max(overflow, 1));
-                const next = shortenEventText(updated, target);
-                if (utf8ByteLength(next.text) < currentBytes) {
-                    updated = next;
-                    shortened = true;
-                }
-            }
-            if (!shortened && updated.reasoning !== undefined && updated.reasoning.length > 0) {
-                const overflow = jsonByteLength({ ...result, events: [updated], truncated: true }) - maxBytes;
-                const currentBytes = utf8ByteLength(updated.reasoning);
-                const target = Math.max(0, currentBytes - Math.max(overflow, 1));
-                const nextReasoning = shortenEventText({ ...updated, text: updated.reasoning }, target);
-                if (utf8ByteLength(nextReasoning.text) < currentBytes) {
-                    updated = { ...updated, reasoning: nextReasoning.text };
-                    shortened = true;
-                }
-                else {
-                    const { reasoning: _dropped, ...rest } = updated;
-                    updated = rest;
-                    shortened = true;
-                }
-            }
-            if (!shortened) {
+            const shrunk = shrinkTimelineEventToFit(event, (candidate) => jsonByteLength({ ...result, events: [candidate], truncated: true }) <= maxBytes);
+            if (shrunk === undefined) {
                 events = [];
                 break;
             }
-            events = [updated];
+            events = [shrunk];
         }
         return { ...result, events, truncated: true };
     }
     if (result.view === 'turns')
         return capTurnsResult(result, maxBytes);
+    const shrinkLastToFit = (event, fits) => shrinkTimelineEventToFit(event, fits);
+    const shrinkBeforeDrop = (event) => dropEventReasoning(event);
     if (result.view === 'events') {
         const kept = trimToBudget(result.events, {
             maxBytes,
@@ -310,15 +328,20 @@ export function capTimelineResult(result, maxBytes, context) {
                 truncated: true,
                 nextAfterSequence: nextAfterSequence ?? context.afterSequence ?? 0,
             }),
-            textOf: (event) => event.text,
-            shortenLast: (event, targetBytes) => shortenEventText(event, targetBytes),
+            shrinkLastToFit,
+            shrinkBeforeDrop,
         });
+        const lastKept = kept.at(-1)?.sequence;
+        const nextAfterSequence = lastKept ??
+            (result.events.length > 0
+                ? Math.max(0, (result.events[0]?.sequence ?? 1) - 1)
+                : (context.afterSequence ?? 0));
         return {
             ...result,
             events: kept,
             hasMore: true,
             truncated: true,
-            nextAfterSequence: kept.at(-1)?.sequence ?? context.afterSequence ?? 0,
+            nextAfterSequence,
         };
     }
     const kept = trimToBudget(result.events, {
@@ -332,15 +355,20 @@ export function capTimelineResult(result, maxBytes, context) {
             truncated: true,
             nextBeforeSequence: nextBeforeSequence ?? context.beforeSequence ?? null,
         }),
-        textOf: (event) => event.text,
-        shortenLast: (event, targetBytes) => shortenEventText(event, targetBytes),
+        shrinkLastToFit,
+        shrinkBeforeDrop,
     });
+    const firstKept = kept[0]?.sequence;
+    const nextBeforeSequence = firstKept ??
+        (result.events.length > 0
+            ? Math.max(0, (result.events[0]?.sequence ?? 1) - 1)
+            : (context.beforeSequence ?? null));
     return {
         ...result,
         events: kept,
         hasMore: true,
         truncated: true,
-        nextBeforeSequence: kept[0]?.sequence ?? context.beforeSequence ?? null,
+        nextBeforeSequence,
     };
 }
 /** Register the Batch 3 timeline read tool and return its disposer. */
@@ -402,28 +430,53 @@ export function registerTimelineTool(ctx, config, service) {
         isConcurrencySafe: () => true,
         output: {
             schema: {
-                type: 'object',
-                additionalProperties: false,
-                properties: {
-                    view: { type: 'string', enum: TIMELINE_VIEWS, required: true },
-                    orgId: { type: 'string', required: true },
-                    projectId: { type: 'string', required: true },
-                    agentId: { type: 'string', required: true },
-                    events: {
-                        type: 'array',
-                        required: true,
-                        items: timelineEventSchema(),
+                oneOf: [
+                    {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                            view: { type: 'string', enum: ['event'], required: true },
+                            orgId: { type: 'string', required: true },
+                            projectId: { type: 'string', required: true },
+                            agentId: { type: 'string', required: true },
+                            events: {
+                                type: 'array',
+                                required: true,
+                                items: timelineEventSchema(),
+                            },
+                            hasMore: { type: 'boolean', required: true },
+                            truncated: { type: 'boolean', required: true },
+                        },
                     },
-                    turns: {
-                        type: 'array',
-                        items: timelineTurnSchema(),
+                    {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                            view: {
+                                type: 'string',
+                                enum: ['events', 'turns', 'turn_events'],
+                                required: true,
+                            },
+                            orgId: { type: 'string', required: true },
+                            projectId: { type: 'string', required: true },
+                            agentId: { type: 'string', required: true },
+                            events: {
+                                type: 'array',
+                                required: true,
+                                items: timelineEventSchema(),
+                            },
+                            turns: {
+                                type: 'array',
+                                items: timelineTurnSchema(),
+                            },
+                            nextAfterSequence: { type: 'integer' },
+                            nextBeforeSequence: nullableIntegerSchema(),
+                            nextBeforeTurnSequence: nullableIntegerSchema(),
+                            hasMore: { type: 'boolean', required: true },
+                            truncated: { type: 'boolean', required: true },
+                        },
                     },
-                    nextAfterSequence: { type: 'integer' },
-                    nextBeforeSequence: nullableIntegerSchema(),
-                    nextBeforeTurnSequence: nullableIntegerSchema(),
-                    hasMore: { type: 'boolean', required: true },
-                    truncated: { type: 'boolean', required: true },
-                },
+                ],
             },
             render(_args, value) {
                 return renderTimeline(value, config.maxRenderTextChars);
@@ -633,6 +686,10 @@ export function registerTimelineTool(ctx, config, service) {
                     ...(afterSequence !== undefined ? { afterSequence } : {}),
                     ...(beforeSequence !== undefined ? { beforeSequence } : {}),
                 });
+                if (view === 'event' &&
+                    (capped.events.length !== 1 || capped.events[0]?.sequence !== sequence)) {
+                    throw invalidArgument(`maxResponseBytes is too small to fit event #${sequence}; raise maxResponseBytes.`);
+                }
                 return redactDeep(capped);
             }
             catch (error) {
