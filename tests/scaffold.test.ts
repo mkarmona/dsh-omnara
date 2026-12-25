@@ -186,6 +186,8 @@ describe('batch 0 bundle manifest', () => {
     expect(pkg.files, 'files excludes internal docs/superpowers').toContain('!docs/superpowers');
     expect(pkg.files, 'files excludes repo-only staged CI templates').toContain('!docs/ci');
     expect(pkg.files, 'VERSIONING.md is repo-only policy').not.toContain('VERSIONING.md');
+    expect(pkg.files, 'scripts/ is repo-only (manual live smoke)').not.toContain('scripts');
+    expect(pkg.files, 'scripts/live-smoke.mjs is repo-only').not.toContain('scripts/live-smoke.mjs');
     expect(pkg.license).toBe('MIT');
     expect(existsSync(join(repoRoot, 'LICENSE'))).toBe(true);
   });
@@ -201,7 +203,7 @@ describe('batch 0 bundle manifest', () => {
     });
     const parsed = JSON.parse(output) as Array<{ files?: Array<{ path: string }> }>;
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBeGreaterThan(0);
+    expect(packedPaths.length).toBe(125);
 
     for (const required of [
       'cordis.patch.yml',
@@ -233,6 +235,12 @@ describe('batch 0 bundle manifest', () => {
       );
       expect(packedPath, `repo-only policy docs must not be packed: ${packedPath}`).not.toBe(
         'VERSIONING.md',
+      );
+      expect(packedPath, `manual live-smoke script must not be packed: ${packedPath}`).not.toMatch(
+        /^scripts\//,
+      );
+      expect(packedPath, `manual live-smoke script must not be packed: ${packedPath}`).not.toBe(
+        'scripts/live-smoke.mjs',
       );
       expect(packedPath, `secrets must not be packed: ${packedPath}`).not.toMatch(
         /\.env|\.pem$|\.key$|\.tgz$/,

@@ -101,6 +101,10 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Batch 5 .*merged on `main` in PR #7/);
     expect(readme).toMatch(/Batch 6 .*merged on `main` in PR #8/);
     expect(readme).toMatch(/Batch 6 is merged on `main` in PR #8/);
+    expect(readme).toMatch(/Batch 7 .*merged on `main` in PR #11/);
+    expect(readme).toMatch(/Batch 8 .*implemented in PR #12/);
+    expect(readme).toMatch(/v0\.2\.0 is in development under/);
+    expect(readme).toMatch(/not yet released or tagged/);
     expect(readme).not.toMatch(/implemented in (?:this PR|PR #8)/i);
     expect(readme).not.toMatch(/Batch 6 .*not implemented/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*wake bridge/i);
@@ -160,6 +164,15 @@ describe('docs parity', () => {
     expect(artifactRow).toMatch(/binary/i);
     expect(artifactRow).toMatch(/digest/i);
     expect(artifactRow).toMatch(/no local|zero.*fs|in memory/i);
+    expect(artifactRow).toMatch(/application\/json/);
+    expect(artifactRow).toMatch(/\+json/);
+    expect(artifactRow).toMatch(/redact(?:ed|ion)/i);
+    expect(artifactRow).toMatch(/truncated: true/);
+    expect(readme).toMatch(/parseAs: 'blob'|always requested as a Blob/);
+    expect(readme).toMatch(/no SDK blocker remains/i);
+    expect(readme).not.toMatch(
+      /application\/json`\/`\+json` artifact content is explicitly normalized to a redacted error/i,
+    );
 
     const storesRow = readmeRow('omnara_memory_stores');
     expect(storesRow).toMatch(/memory store/i);
@@ -470,13 +483,18 @@ describe('docs parity', () => {
     expect(unreleased).toMatch(/Batch 7/);
     expect(unreleased).toContain('VERSIONING.md');
     expect(unreleased).toMatch(/docs\/ci\//);
+    expect(unreleased).toMatch(/Batch 7 \(PR #11, merged on `main`\)/);
     expect(unreleased).toMatch(/Batch 8/);
     expect(unreleased).toMatch(/JSON artifact preview/i);
     expect(unreleased).toContain('scripts/live-smoke.mjs');
+    expect(unreleased).toMatch(/Batch 8 \(PR #12, implemented\)/);
+    expect(unreleased).toMatch(/no SDK blocker/i);
+    expect(unreleased).toMatch(/manual-only/i);
     expect(unreleased).toMatch(/Batch 9/);
     expect(unreleased).toMatch(/\/omnara/);
     expect(unreleased).toMatch(/maintainer sign-off/i);
     expect(unreleased).not.toMatch(/^## \[0\.2\.0\]/m);
+    expect(unreleased).not.toMatch(/v0\.2\.0 (?:is )?(?:released|tagged)/i);
 
     const releasedNotes = changelog.slice(releasedStart);
     for (const required of [
@@ -607,6 +625,17 @@ describe('docs parity', () => {
     expect(ciDocs).toMatch(/npm run verify/);
     expect(ciDocs).toMatch(/repo-only|not packed/i);
 
+    for (const [label, text] of [
+      ['ci template', ciYaml],
+      ['release template', releaseYaml],
+      ['ci docs', ciDocs],
+    ] as const) {
+      expect(text, `${label} must not wire the manual live-smoke script`).not.toMatch(/live-smoke/i);
+      expect(text, `${label} must not invoke live smoke`).not.toMatch(
+        /--live|--allow-mutations|OMNARA_API_KEY/,
+      );
+    }
+
     expect(existsSync(join(repoRoot, '.github/workflows'))).toBe(false);
     const githubDir = join(repoRoot, '.github');
     if (existsSync(githubDir)) {
@@ -644,6 +673,14 @@ describe('docs parity', () => {
     expect(roadmap).toMatch(/1\.0\.0/);
     expect(roadmap).toMatch(/live `dsh` host install/i);
 
+    expect(roadmap).toMatch(
+      /^\| \*\*Batch 7\*\* \| `PR-11` \|[^\n]*\| \*\*merged on `main` in PR #11\*\* \|$/m,
+    );
+    expect(roadmap).toMatch(
+      /^\| \*\*Batch 8\*\* \| `PR-12` \|[^\n]*\| \*\*implemented in PR #12 \(review\/merge pending\)\*\* \|$/m,
+    );
+    expect(roadmap).toMatch(/^\| \*\*Batch 9\*\* \| `PR-13` \|[^\n]*\| \*\*pending\*\* \|$/m);
+
     const batch7 = plan.slice(plan.indexOf('### Batch 7 — '), plan.indexOf('### Batch 8 — '));
     expect(batch7.length).toBeGreaterThan(0);
     expect(batch7).toMatch(/^- \[x\] \*\*Step 1:\*\*/mu);
@@ -654,10 +691,27 @@ describe('docs parity', () => {
 
     const batch8 = plan.slice(plan.indexOf('### Batch 8 — '), plan.indexOf('### Batch 9 — '));
     expect(batch8.length).toBeGreaterThan(0);
-    expect(batch8).toMatch(/^- \[ \] \*\*Step 1:\*\*/mu);
+    expect(batch8).toMatch(
+      /^### Batch 8 — JSON Artifact Previews & Manual Live-Smoke Script \(`PR-12`\) — implemented \(review and merge pending\)/m,
+    );
+    expect(batch8).toMatch(/^- \[x\] \*\*Step 1:\*\*/mu);
+    expect(batch8).toMatch(/^- \[x\] \*\*Step 2:\*\*/mu);
+    expect(batch8).toMatch(/^- \[ \] \*\*Step 3:\*\*/mu);
+    expect(batch8).not.toMatch(/^- \[ \] \*\*Step [12]:\*\*/mu);
+    expect(batch8).toContain('parseAs');
+    expect(batch8).toContain('rejectJsonError');
+    expect(batch8).toContain('isJsonContentType');
+    expect(batch8).toMatch(/no surviving SDK blocker|no SDK blocker/i);
+    expect(batch8).toContain('scripts/live-smoke.mjs');
+    expect(batch8).toMatch(/manual-only/i);
+    expect(batch8).toMatch(/no hardcoded tokens/i);
+    expect(batch8).toContain('tests/live-smoke.test.ts');
+    expect(batch8).toMatch(/review and merge pending|Step 3 .*pending/i);
+
     const batch9 = plan.slice(plan.indexOf('### Batch 9 — '), roadmapEnd);
     expect(batch9.length).toBeGreaterThan(0);
     expect(batch9).toMatch(/^- \[ \] \*\*Step 1:\*\*/mu);
+    expect(batch9).toMatch(/\*\*Status:\*\* pending/);
 
     const logStart = plan.indexOf('### Batch 7 — PR #11');
     expect(logStart).toBeGreaterThan(plan.indexOf('### Final residuals'));
@@ -673,10 +727,95 @@ describe('docs parity', () => {
     expect(batch7Log).not.toMatch(/exact-SHA review pending/i);
     expect(batch7Log).toMatch(/Batch 8/);
     expect(batch7Log).toMatch(/Batch 9/);
-    expect(plan).toMatch(/### Batch 8 — PR #12[^\n]*pending/i);
+
+    const batch8LogStart = plan.indexOf('### Batch 8 — PR #12');
+    expect(batch8LogStart).toBeGreaterThan(logStart);
+    const batch8Log = plan.slice(batch8LogStart);
+    expect(batch8Log).toContain('batch-8/json-artifacts-smoke');
+    expect(batch8Log).toContain('parseAs');
+    expect(batch8Log).toContain('rejectJsonError');
+    expect(batch8Log).toContain('isJsonContentType');
+    expect(batch8Log).toMatch(/no SDK blocker/i);
+    expect(batch8Log).toContain('scripts/live-smoke.mjs');
+    expect(batch8Log).toContain('tests/live-smoke.test.ts');
+    expect(batch8Log).toMatch(/probes/i);
+    expect(batch8Log).toMatch(/\d+ tests? across \d+ files/);
+    expect(batch8Log).toMatch(/125 files/);
+    expect(batch8Log).toContain('20,929');
+    expect(batch8Log).toContain('5,239');
+    expect(batch8Log).toMatch(/review[^\n]*pending/i);
+    expect(batch8Log).not.toMatch(/exact-SHA (?:fresh )?review pending/i);
+    expect(plan).toMatch(
+      /### Batch 8 — PR #12 \(branch `batch-8\/json-artifacts-smoke`; review and merge pending\)/,
+    );
     expect(plan).toMatch(/### Batch 9 — PR #13[^\n]*pending/i);
   });
 
+
+  it('documents bounded redacted JSON artifact previews in the README and plan rulings', () => {
+    const artifactRow = readmeRow('omnara_artifact');
+    expect(artifactRow).toMatch(/application\/json/);
+    expect(artifactRow).toMatch(/\+json/);
+    expect(artifactRow).toMatch(/redact(?:ed|ion)/i);
+    expect(artifactRow).toMatch(/maxEventTextBytes/);
+    expect(artifactRow).toMatch(/maxResponseBytes/);
+    expect(artifactRow).toMatch(/truncated: true/);
+    expect(artifactRow).toMatch(/digest/i);
+    expect(artifactRow).toMatch(/no local|zero.*fs/i);
+    expect(readme).toMatch(/parseAs: 'blob'/);
+    expect(readme).toMatch(/redacted before truncation/i);
+    expect(readme).toMatch(/metadata or header-only/i);
+    expect(readme).toMatch(/strict output schema unchanged/i);
+    expect(readme).toMatch(/no SDK blocker remains/i);
+    expect(readme).not.toMatch(/not previewed|explicitly normalized to a redacted error/i);
+    const batch8 = plan.slice(plan.indexOf('### Batch 8 — '), plan.indexOf('### Batch 9 — '));
+    expect(batch8).toMatch(/application\/json/);
+    expect(batch8).toMatch(/\+json/);
+    expect(batch8).toContain("parseAs: 'blob'");
+    expect(batch8).toMatch(/redacted before truncation/i);
+    expect(batch8).toMatch(/metadata or header-only/i);
+    expect(batch8).toMatch(/strict output schema unchanged/i);
+    expect(batch8).toMatch(/zero local filesystem I\/O/i);
+    expect(batch8).toMatch(/binary\/unknown content/i);
+  });
+
+  it('documents the manual live-smoke script as manual-only, unpacked, not CI-wired, and free of hardcoded tokens', () => {
+    expect(readme).toContain('## Manual live-smoke script (maintainers, opt-in)');
+    const section = readme.slice(
+      readme.indexOf('## Manual live-smoke script (maintainers, opt-in)'),
+      readme.indexOf('## Known limits and unverified items'),
+    );
+    expect(section).toContain('scripts/live-smoke.mjs');
+    expect(section).toMatch(/manual-only/i);
+    expect(section).toMatch(/no hardcoded tokens/i);
+    expect(section).toMatch(/not wired into `docs\/ci`|no CI workflow/i);
+    expect(section).toMatch(/excluded from the npm package/i);
+    expect(section).toContain('OMNARA_API_KEY');
+    expect(section).toContain('OMNARA_API_URL');
+    expect(section).toContain('https://api.omnara.com/v1');
+    expect(section).toContain('OMNARA_ORG_ID');
+    expect(section).toContain('OMNARA_PROJECT_ID');
+    expect(section).toContain('OMNARA_AGENT_ID');
+    expect(section).toContain('OMNARA_ARTIFACT_ID');
+    expect(section).toContain('OMNARA_PROFILE_ID');
+    expect(section).toContain('--help');
+    expect(section).toContain('--dry-run');
+    expect(section).toContain('--live');
+    expect(section).toContain('--allow-mutations');
+    expect(section).toMatch(/zero network calls/i);
+    expect(section).toMatch(/spend model tokens/i);
+    expect(section).toMatch(/change account state/i);
+    expect(section).toMatch(/archives any agent it launches/i);
+    expect(section).toMatch(/UNVERIFIED/i);
+    expect(section).toContain('tests/live-smoke.test.ts');
+    expect(existsSync(join(repoRoot, 'scripts/live-smoke.mjs'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'tests/live-smoke.test.ts'))).toBe(true);
+    expect(readme).toMatch(/Manual live-smoke script is UNVERIFIED against the live API/i);
+    const ciYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-ci.yml'), 'utf8');
+    const releaseYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-release.yml'), 'utf8');
+    expect(ciYaml).not.toMatch(/live-smoke|scripts\//i);
+    expect(releaseYaml).not.toMatch(/live-smoke|scripts\//i);
+  });
 
   it('scopes the README completion claim to the v0.1.0 release alongside the v0.2.0-in-development pins', () => {
     const statusLine =
