@@ -459,10 +459,6 @@ export function registerArtifactTools(
               : {}),
             fallbackToDataSize: false,
             decodeStructured: true,
-            rejectJsonError: (normalizedType) =>
-              new Error(
-                `Artifact content type ${normalizedType} is not previewed; use omnara_artifact action "get" for metadata and digest.`,
-              ),
           });
         }
 
