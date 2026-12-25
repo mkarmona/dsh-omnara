@@ -63,7 +63,7 @@ manual pending explicit maintainer sign-off).
   **22,759 chars / 5,698 estimated tokens**; descriptions 272/272; all YAML files (`cordis.patch.yml`,
   `docs/ci/proposed-{ci,release}.yml`, `.github/workflows/{ci,release}.yml`) parse cleanly and inline
   CI/release shell blocks pass `bash -n`; `.github/**` unchanged vs `e9ef0d4`; `v0.1.0`–`v0.5.0` tags
-  intact, no `v0.5.1` tag/no push/PR; probes kill all new regressions. The proposed templates eliminate
+  intact, no `v0.5.1` tag/no push/PR; 42/42 probes killed, 0 survivors. The proposed templates eliminate
   the GitHub Actions Node 20 deprecation warnings when copied into `.github/workflows/`.
 
 ## [0.5.0] - 2026-12-25
