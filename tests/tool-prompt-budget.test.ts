@@ -128,8 +128,13 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     }
     const v040Log = plan.slice(v040LogStart, plan.indexOf('### v0.5.0 Minor Release — '));
     expect(v040Log).toContain('**Total: 22,251 serialized chars → 5,571 estimated tokens**');
-    const v050Log = plan.slice(plan.indexOf('### v0.5.0 Minor Release — '));
+    const v050LogStart = plan.indexOf('### v0.5.0 Minor Release — ');
+    const v051LogStart = plan.indexOf('### v0.5.1 Patch Release — ');
+    expect(v051LogStart).toBeGreaterThan(v050LogStart);
+    const v050Log = plan.slice(v050LogStart, v051LogStart);
     expect(v050Log).toContain(EXPECTED_TOTAL_SENTENCE);
+    const v051Log = plan.slice(v051LogStart);
+    expect(v051Log).toContain(EXPECTED_TOTAL_SENTENCE);
     const v040Totals = v040Log.match(totalSentencePattern) ?? [];
     expect(v040Totals.length).toBeGreaterThan(0);
     for (const sentence of v040Totals) {

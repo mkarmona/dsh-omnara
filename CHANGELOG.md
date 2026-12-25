@@ -8,7 +8,63 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.5.0` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.5.1` is the current release.
+
+## [0.5.1] - 2026-12-25
+
+Docs/CI bookkeeping patch per [`VERSIONING.md`](VERSIONING.md) (patch ruling unchanged): no tool,
+schema, wire, rendered-text, or model-description changes; tokens stay
+**22,759 serialized chars → 5,698 estimated tokens**, descriptions stay 272 chars/2 sentences
+(272/272), and the package and lockfile versions move to `0.5.1`. Motivated by a maintainer report from the v0.5.0 GitHub Actions
+release run: `Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced
+to run on Node.js 24: actions/checkout@v4, actions/setup-node@v4, actions/upload-artifact@v4.`
+API-verified current stable majors all run on Node 24 (`actions/checkout@v7`, `actions/setup-node@v7`,
+`actions/upload-artifact@v7`, `pnpm/action-setup@v6`; `actions/upload-artifact@v5` and
+`pnpm/action-setup@v4` still target Node 20). Tagged `v0.5.1` on `main`; earlier tags `v0.5.0`
+(`e9ef0d4`) through `v0.1.0` (`4b00de5`) remain immutable; not published to npm (npm publish remains
+manual pending explicit maintainer sign-off).
+
+### Fixed
+
+- **GitHub Actions Node 20 deprecation warnings in the proposed templates:** `docs/ci/proposed-ci.yml`
+  now pins `actions/checkout@v7` and `actions/setup-node@v7` (for the Node 22/24 `verify` matrix and
+  the Node 22 `pnpm-without-npm` smoke job) plus `pnpm/action-setup@v6` (version `12.30.1`), and
+  `docs/ci/proposed-release.yml` now pins `actions/checkout@v7`, `actions/setup-node@v7` (Node 22,
+  `npm` cache), and `actions/upload-artifact@v7`; v7 action inputs (`node-version`, `cache: npm`,
+  `name`/`path`/`if-no-files-found`/`retention-days`, pnpm `version`) were verified against the
+  v7/v6 action metadata. All existing v0.5.0 upgrades are preserved (`git diff --exit-code` freshness,
+  `pnpm-without-npm` rc5/rc4 consumers with `pnpm peers check` and export check in `$RUNNER_TEMP`,
+  release tag/version guard, duplicate `Pack dry-run` removed, least-privilege `contents: read`, no
+  publish/secrets/scripts refs). The proposed templates eliminate the Node 20 deprecation warnings
+  when applied; the maintainer-installed `.github/workflows/{ci,release}.yml` remain older @v4 copies
+  until copied.
+
+### Changed
+
+- **Docs/version:** `docs/ci/README.md` documents the Node-24 action majors (`actions/checkout@v7`,
+  `actions/setup-node@v7`, `actions/upload-artifact@v7`, `pnpm/action-setup@v6`), the
+  maintainer-installed older @v4 copies, and copy-ready commands
+  (`cp docs/ci/proposed-ci.yml .github/workflows/ci.yml`,
+  `cp docs/ci/proposed-release.yml .github/workflows/release.yml`); README `Version: v0.5.1 — current
+  release (tagged on main)` with immutable earlier tags `v0.5.0 @ e9ef0d4`, `v0.4.0 @ 1a97fdb`,
+  `v0.3.0 @ 1c8ba53`, `v0.2.2 @ efe0d9f`, `v0.2.1 @ f3f63a4`, `v0.2.0 @ a4b76c7`, `v0.1.0 @ 4b00de5`
+  and an honest CI note (installed workflows older @v4; the proposed Node-24 upgrades eliminate the
+  warnings when applied; copy commands); `VERSIONING.md` adds `v0.5.0 @ e9ef0d4` to the immutable tag
+  list (patch ruling unchanged); `package.json`/`package-lock.json` version `0.5.1` with no
+  dependency/engines/peers/dev-pin drift; plan records v0.5.0 released/tagged at merge `e9ef0d4` (tag
+  object `d2bb5675`, PR #19 squash) and the v0.5.1 patch log. Historical `[0.5.0]`–`[0.1.0]` entries
+  below are unchanged.
+
+### Verification
+
+- Full suite **715 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main +
+  scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.5.1.tgz`);
+  committed `dist/**` unchanged (**120 tracked LF files**, dist-freshness green); tokens unchanged
+  **22,759 chars / 5,698 estimated tokens**; descriptions 272/272; all YAML files (`cordis.patch.yml`,
+  `docs/ci/proposed-{ci,release}.yml`, `.github/workflows/{ci,release}.yml`) parse cleanly and inline
+  CI/release shell blocks pass `bash -n`; `.github/**` unchanged vs `e9ef0d4`; `v0.1.0`–`v0.5.0` tags
+  intact, no `v0.5.1` tag/no push/PR; probes kill all new regressions. The proposed templates eliminate
+  the GitHub Actions Node 20 deprecation warnings when copied into `.github/workflows/`.
 
 ## [0.5.0] - 2026-12-25
 
