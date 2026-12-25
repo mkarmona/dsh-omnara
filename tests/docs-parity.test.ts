@@ -485,6 +485,7 @@ describe('docs parity', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
       peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
       devDependencies?: Record<string, string>;
     };
     const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
@@ -495,17 +496,68 @@ describe('docs parity', () => {
           version?: string;
           devDependencies?: Record<string, string>;
           peerDependencies?: Record<string, string>;
+          peerDependenciesMeta?: Record<string, { optional?: boolean }>;
         }
       >;
     };
     expect(pkg.version).toBe('0.2.0');
     expect(lock.version).toBe(pkg.version);
     expect(lock.packages?.['']?.version).toBe(pkg.version);
-    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('^0.3.0-rc.4');
+    expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
     expect(pkg.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
-    expect(lock.packages?.['']?.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(lock.packages?.['']?.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('^0.3.0-rc.4');
+    expect(lock.packages?.['']?.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
     expect(lock.packages?.['']?.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
     expect(lock.packages?.['node_modules/@deepseek-ai/dsh-commands']?.version).toBe('0.3.0-rc.4');
+  });
+
+  it('declares top-level icon, standard metadata, optional commands peer, and widened host peer ranges', () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      icon?: string;
+      exports?: Record<string, unknown>;
+      repository?: unknown;
+      homepage?: string;
+      bugs?: unknown;
+      keywords?: unknown;
+      engines?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+      devDependencies?: Record<string, string>;
+    };
+    expect(pkg.icon).toBe('icon.svg');
+    expect(pkg.exports?.['./icon']).toBe('./icon.svg');
+    expect(existsSync(join(repoRoot, 'icon.svg'))).toBe(true);
+    expect(pkg.repository).toEqual({
+      type: 'git',
+      url: 'git+https://github.com/mkarmona/dsh-omnara.git',
+    });
+    expect(pkg.homepage).toBe('https://github.com/mkarmona/dsh-omnara#readme');
+    expect(pkg.bugs).toEqual({ url: 'https://github.com/mkarmona/dsh-omnara/issues' });
+    expect(pkg.keywords).toEqual([
+      'deepseek-harness',
+      'dsh',
+      'cordis',
+      'plugin',
+      'omnara',
+      'agents',
+    ]);
+    for (const name of [
+      '@deepseek-ai/dsh-agent',
+      '@deepseek-ai/dsh-commands',
+      '@deepseek-ai/dsh-credentials',
+      '@deepseek-ai/dsh-llm',
+      '@deepseek-ai/dsh-tools',
+    ]) {
+      expect(pkg.peerDependencies?.[name], `${name} peer range`).toBe('^0.3.0-rc.4');
+      expect(pkg.devDependencies?.[name], `${name} dev pin stays exact`).toBe('0.3.0-rc.4');
+    }
+    expect(pkg.peerDependencies?.['@deepseek-ai/cordis']).toBe('~4.2.1');
+    expect(pkg.peerDependencies?.['@deepseek-ai/schemastery']).toBe('~3.20.1');
+    expect(pkg.devDependencies?.['@deepseek-ai/cordis']).toBe('~4.2.1');
+    expect(pkg.devDependencies?.['@deepseek-ai/schemastery']).toBe('~3.20.1');
+    expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
+    expect(pkg.engines?.dsh).toBe('^0.3.0-rc.4');
   });
 
   it('records the released 0.2.0 and 0.1.0 entries in CHANGELOG.md', () => {
@@ -977,9 +1029,11 @@ describe('docs parity', () => {
     expect(existsSync(join(repoRoot, 'tests/commands.test.ts'))).toBe(true);
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
       devDependencies?: Record<string, string>;
     };
-    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('^0.3.0-rc.4');
+    expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
     expect(pkg.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
     const heading = '## `/omnara` command (optional, UI-only)';
     expect(readme).toContain(heading);
