@@ -1579,6 +1579,9 @@ describe('docs parity', () => {
     expect(v030).toContain('dsh-omnara-0.3.0.tgz');
     expect(v030).toContain('120 tracked LF files');
     expect(v030).toMatch(/probes/i);
+    expect(v030).toContain('28/28 killed');
+    expect(v030).toContain('220/220 green');
+    expect(v030).toContain('No peer dependency issues found');
     expect(v030).toContain('4b00de5');
     expect(v030).toContain('a4b76c7');
     expect(v030).toContain('f3f63a4');
