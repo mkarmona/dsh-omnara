@@ -1,0 +1,52 @@
+# Proposed release packaging workflow for dsh-omnara.
+# Staged in docs/ci/ because the available GitHub App token lacks the `workflows` permission.
+# Copy with: cp docs/ci/proposed-release.yml .github/workflows/release.yml
+#
+# Release policy (see VERSIONING.md): this workflow only verifies and builds the tarball artifact.
+# It intentionally has no publishing step: publishing to npm is a manual maintainer action that
+# requires explicit maintainer sign-off.
+name: Release pack
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    name: verify and pack tarball
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Verify (typecheck + tests + build + pack dry-run)
+        run: npm run verify
+      - name: Pack dry-run
+        run: npm pack --dry-run
+      - name: Build tarball
+        run: npm pack
+      - name: Upload tarball artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-omnara-tarball
+          path: '*.tgz'
+          if-no-files-found: error
+          retention-days: 7
