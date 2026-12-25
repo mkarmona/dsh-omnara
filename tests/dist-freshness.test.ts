@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -33,6 +34,7 @@ interface GitRunner {
 
 interface GitOptions {
   cwd?: string;
+  root?: string;
   git?: GitRunner;
 }
 
@@ -67,7 +69,8 @@ function findGitTopLevel(options: GitOptions = {}): string | null {
   if (top === '') {
     throw new Error('git rev-parse --show-toplevel returned an empty path');
   }
-  const cwd = options.cwd ?? repoRoot;
+  const checkoutRoot = options.root ?? repoRoot;
+  const cwd = options.cwd ?? checkoutRoot;
   let realTop: string;
   let realCwd: string;
   try {
@@ -77,6 +80,7 @@ function findGitTopLevel(options: GitOptions = {}): string | null {
     throw new Error(`unable to resolve git top-level "${top}" for "${cwd}": ${String(error)}`);
   }
   if (realTop !== realCwd) {
+    if (!existsSync(join(checkoutRoot, '.git'))) return null;
     throw new Error(`git top-level "${top}" does not match repository root "${cwd}"`);
   }
   return top;
@@ -223,15 +227,38 @@ describe('git top-level detection', () => {
     }
   });
 
-  it('requires the git top-level to match the checkout root', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'dsh-omnara-fake-git-'));
+  it('skips git checks for a vendored copy without its own .git inside a parent repository', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'dsh-omnara-parent-repo-'));
     try {
-      const script = writeFakeGit(dir, { stdout: `${dir}\n`, status: 0 });
+      const checkout = join(parent, 'checkout');
+      mkdirSync(checkout, { recursive: true });
+      const parentGit = writeFakeGit(parent, { stdout: `${parent}\n`, status: 0 });
+      const gitStub = { command: process.execPath, args: [parentGit] };
+      expect(findGitTopLevel({ root: checkout, cwd: checkout, git: gitStub })).toBeNull();
+      mkdirSync(join(checkout, '.git'));
+      expect(() => findGitTopLevel({ root: checkout, cwd: checkout, git: gitStub })).toThrow(
+        /does not match repository root/i,
+      );
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('requires the git top-level to match a checkout that has its own .git', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'dsh-omnara-fake-git-'));
+    try {
+      const checkout = join(parent, 'checkout');
+      mkdirSync(join(checkout, '.git'), { recursive: true });
+      const parentGit = writeFakeGit(parent, { stdout: `${parent}\n`, status: 0 });
       expect(() =>
-        findGitTopLevel({ git: { command: process.execPath, args: [script] } }),
+        findGitTopLevel({
+          root: checkout,
+          cwd: checkout,
+          git: { command: process.execPath, args: [parentGit] },
+        }),
       ).toThrow(/does not match repository root/i);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(parent, { recursive: true, force: true });
     }
     const realTop = findGitTopLevel();
     if (realTop !== null) {

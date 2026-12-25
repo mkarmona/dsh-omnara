@@ -729,7 +729,10 @@ describe('docs parity', () => {
     expect(devSection).toContain('does not rebuild or mutate committed `dist/`');
     expect(devSection).not.toMatch(/pretest/i);
     expect(devSection).toMatch(/LF line endings/i);
-    expect(devSection).toMatch(/skip gracefully only when git is unavailable or the directory is not a git repository/i);
+    expect(devSection).toMatch(
+      /skip gracefully only when git is unavailable, the directory is not a git repository, or a vendored\/extracted copy has no `\.git` of its own/i,
+    );
+    expect(devSection).toMatch(/sits inside a parent repository/i);
     expect(devSection).toMatch(/other git errors fail loudly/i);
     const freshness = readFileSync(join(repoRoot, 'tests/dist-freshness.test.ts'), 'utf8');
     expect(freshness).toContain("'tsconfig.build.json'");
@@ -746,9 +749,10 @@ describe('docs parity', () => {
     expect(v021Log).toContain('dist/');
     expect(v021Log).toContain('prepack');
     expect(v021Log).toContain('tests/dist-freshness.test.ts');
-    expect(v021Log).toContain('573 tests across 26 files');
+    expect(v021Log).toContain('574 tests across 26 files');
     expect(v021Log).toContain('Review round 1 fixes');
     expect(v021Log).toContain('Review round 1 verification & probes');
+    expect(v021Log).toContain('Review round 2 fix (Q6');
     expect(v021Log).toContain('dubious ownership');
     expect(v021Log).toContain('7/7 killed');
     expect(v021Log).toContain('14/14 killed');
