@@ -94,7 +94,7 @@ maintainer sign-off).
 
 ### Verification
 
-- Full suite **707 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main +
+- Full suite **708 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main +
   scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.5.0.tgz`);
   committed `dist/**` rebuilt (**120 tracked LF files**, dist-freshness green); tokens **22,759
   chars / 5,698 estimated tokens**; descriptions 272 chars/2 sentences.

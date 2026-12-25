@@ -532,7 +532,7 @@ describe('docs parity', () => {
     expect(debounce).toContain('Events: N (M shown)');
     expect(debounce).toMatch(/hidden-events cursor line/);
     expect(dedupe).toMatch(/pending cap.*dedupe map/i);
-    expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 15)');
+    expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 16)');
     expect(readme).toContain(
       '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 40)',
     );
@@ -1999,7 +1999,7 @@ describe('docs parity', () => {
     }
     expect(v050Log).toContain('Review round 1 fixes');
     expect(v050Log).toContain('RETAINED_EVENT_CAP = 200');
-    expect(v050Log).toContain('707 across 26 files');
+    expect(v050Log).toContain('708 across 26 files');
     expect(v050Log).not.toMatch(/__[A-Z_]+__/);
 
     // CHANGELOG changed default + new features + linkify/footer + concise descriptions.

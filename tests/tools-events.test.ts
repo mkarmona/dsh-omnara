@@ -2268,12 +2268,12 @@ function hasLoneSurrogate(text: string): boolean {
 
 describe('v0.5.0 review round 1 budget, schema, and render fixes', () => {
   it('preserves a newline-heavy answer by dropping reasoning first in the event-view budget', async () => {
-    const answer = `${'answer line\n'.repeat(80)}FINAL ANSWER`;
-    const reasoning = `${'scratch\n'.repeat(2000)}`;
+    const answer = `${'answer line\n'.repeat(40)}FINAL ANSWER`;
+    const reasoning = `${'scratch\n'.repeat(60)}`;
     const config = Config({
       defaultOrgId: ORG_A,
       defaultProjectId: PROJ_A,
-      maxResponseBytes: 2_600,
+      maxResponseBytes: 1_400,
       maxEventTextBytes: 65_536,
     });
     const { harness } = createEventHarness({
@@ -2297,7 +2297,7 @@ describe('v0.5.0 review round 1 budget, schema, and render fixes', () => {
       execFor(),
     )) as Record<string, unknown>;
     validateOutput(tool, result);
-    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(2_600);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(1_400);
     const event = (result.events as Array<Record<string, unknown>>)[0]!;
     expect(event.text).toBe(answer);
     expect(event.reasoning).toBeUndefined();

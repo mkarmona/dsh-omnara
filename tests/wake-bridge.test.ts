@@ -380,3 +380,22 @@ describe('wake bridge direct API surface', () => {
 afterEach(() => {
   clearEphemeralSecrets();
 });
+
+
+describe('v0.5.0 review round 1 boundary safety', () => {
+  it('bounds direct emoji summaries on code-point boundaries without lone surrogates', () => {
+    const { bridge } = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.handleSignal(
+      signalOf({ sequence: 5, afterSequence: 4, summary: `a${'😀'.repeat(300)}` }),
+    );
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(text),
+    ).toBe(false);
+    expect(text).toContain('Summary: a😀');
+    bridge.dispose();
+  });
+});
