@@ -8,19 +8,27 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-Planned v0.2.0 work. `package.json` stays at `0.1.0` (the released version) until the final v0.2.0 release
+v0.2.0 work in progress under `[Unreleased]`. `package.json` stays at `0.1.0` (the released version) until the final v0.2.0 release
 PR bumps it; `v0.2.0` is not released or tagged yet.
 
-### Planned
+### Added
 
-- **Batch 7 (PR-11) — versioning and staged CI:** add `VERSIONING.md`, this `CHANGELOG.md`, and
+- **Batch 7 (PR #11, merged on `main`) — versioning and staged CI:** add `VERSIONING.md`, this `CHANGELOG.md`, and
   copy-ready workflow templates under `docs/ci/` (`proposed-ci.yml`, `proposed-release.yml`,
   `docs/ci/README.md`) plus the v0.2.0 Batch 7–9 roadmap and docs-parity pins. `docs/ci/` and
   `VERSIONING.md` stay repo-only; `CHANGELOG.md` is now packed intentionally (125-file pack).
-- **Batch 8 (PR-12) — JSON artifact previews and live-smoke script:** bounded redacted JSON previews for
-  `application/json` artifact content, plus an opt-in manual `scripts/live-smoke.mjs` (excluded from the
-  pack, no CI wiring, no hardcoded tokens).
-- **Batch 9 (PR-13) — optional `/omnara` command and v0.2.0 release:** conditional optional
+- **Batch 8 (PR #12, implemented) — JSON artifact previews and manual live-smoke script:** `omnara_artifact(action: "read")`
+  now returns bounded, redacted UTF-8 previews for `application/json` and `+json` artifact content
+  (metadata or header-only, case-insensitive, replacing the old rejection because artifact reads always request
+  `parseAs: 'blob'`; no SDK blocker remains), redacted before truncation and capped by
+  `maxEventTextBytes`/`maxResponseBytes` with `truncated: true` + digest and the strict output schema unchanged,
+  zero local filesystem I/O; added the opt-in manual `scripts/live-smoke.mjs` (manual-only, excluded from the
+  pack, no CI wiring, no hardcoded tokens, `--live` read-only checks and `--allow-mutations` opt-in mutating
+  checks, unverified against the live API here).
+
+### Planned
+
+- **Batch 9 (PR #13) — optional `/omnara` command and v0.2.0 release:** conditional optional
   `/omnara status|login|logout|watches` command built on `@deepseek-ai/dsh-commands@0.3.0-rc.4` when the
   host provides it, then the single `0.2.0` version bump, changelog release section, and annotated
   `v0.2.0` tag. npm publish happens only with explicit maintainer sign-off.

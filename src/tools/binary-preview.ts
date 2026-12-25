@@ -51,12 +51,6 @@ export function isTextContentType(value: string | undefined): boolean {
   );
 }
 
-export function isJsonContentType(value: string | undefined): boolean {
-  const base = baseContentType(value);
-  if (base === undefined) return false;
-  return base === 'application/json' || base.endsWith('+json');
-}
-
 /**
  * Shrink a text-bearing read result until it fits `maxBytes` of canonical JSON.
  * Shared by artifact reads and memory file reads.
@@ -150,15 +144,14 @@ export interface ReadBlobPreviewOptions<T extends BlobReadFields> {
   decodeStructured?: boolean;
   /** Throw this message when text-like content cannot be decoded (memory behavior). */
   failOnDecodeError?: string;
-  /** Reject JSON content instead of previewing it (artifact behavior). */
-  rejectJsonError?: (normalizedType: string) => Error;
 }
 
 /**
  * Shared blob-read pipeline for artifact and memory file reads: classify the
- * content type, derive digest/size metadata, decode text previews in memory
- * only, redact before byte-truncating, cap the canonical result, and deep
- * redact the final object. Never touches the local filesystem.
+ * content type (including `application/json` / `+json` previews), derive
+ * digest/size metadata, decode text previews in memory only, redact before
+ * byte-truncating, cap the canonical result, and deep redact the final object.
+ * Never touches the local filesystem.
  */
 export async function readBlobPreview<T extends BlobReadFields>(
   options: ReadBlobPreviewOptions<T>,
@@ -171,16 +164,6 @@ export async function readBlobPreview<T extends BlobReadFields>(
     (options.useBlobTypeFallback === true ? blobType : undefined);
   const textLike =
     isTextContentType(effectiveContentType) || isTextContentType(options.headerType);
-  if (
-    options.rejectJsonError !== undefined &&
-    textLike &&
-    (isJsonContentType(options.preferredContentType) ||
-      isJsonContentType(options.headerType) ||
-      isJsonContentType(effectiveContentType))
-  ) {
-    throw options.rejectJsonError(baseContentType(effectiveContentType) ?? 'application/json');
-  }
-
   const headerDigest =
     options.headerDigest !== undefined
       ? boundString(options.headerDigest, METADATA_TEXT_MAX_BYTES)

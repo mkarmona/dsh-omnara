@@ -760,7 +760,7 @@ describe('Batch 5 secret-leak fuzz: interactions, artifact, and memory', () => {
             });
           }
           if (metadata.content_type === 'application/json') {
-            return jsonResponse({ ok: true });
+            return jsonResponse({ ok: true, secret: ALL_SECRET_TEXT });
           }
           return textResponse(`Artifact text ${ALL_SECRET_TEXT}`, 200, {
             'content-type': `text/plain; note=${PAT_FUZZ}`,
@@ -801,12 +801,15 @@ describe('Batch 5 secret-leak fuzz: interactions, artifact, and memory', () => {
       assertNoSentinels(renderedText(toolOf(ctx.harness, 'omnara_artifact'), {}, binaryRead), 'binary artifact render');
 
       metadata = artifactFixture({ content_type: 'application/json', digest: undefined });
-      const jsonError = await captureError(ctx.harness, 'omnara_artifact', {
+      const jsonRead = (await executeAndAssertClean(ctx.harness, 'omnara_artifact', {
         action: 'read',
         agentId: AGT,
         artifactId: ART,
-      });
-      assertErrorClean(jsonError, 'json artifact reject');
+      })) as Record<string, unknown>;
+      expect(jsonRead).toMatchObject({ action: 'read', binary: false });
+      expect(String(jsonRead.text)).toContain('[REDACTED]');
+      assertNoSentinels(jsonRead, 'json artifact read');
+      assertNoSentinels(renderedText(toolOf(ctx.harness, 'omnara_artifact'), {}, jsonRead), 'json artifact render');
 
       metadata = artifactFixture();
       const scan = (await executeAndAssertClean(ctx.harness, 'omnara_artifact', {

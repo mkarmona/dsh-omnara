@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
@@ -34,6 +36,7 @@ const TRN_A = 'trn_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const MCC_A = 'mcc_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const TCL_A = 'tcl_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
+const repoRoot = join(import.meta.dirname, '..');
 
 const DEFAULT_CONFIG = Config({
   defaultOrgId: ORG_DEFAULT,
@@ -510,7 +513,7 @@ describe('omnara_artifact read', () => {
     expect(blobText).not.toHaveBeenCalled();
   });
 
-  it('normalizes header-only application/json and +json content into redacted errors', async () => {
+  it('previews header-only application/json and +json content as bounded redacted text', async () => {
     for (const contentType of ['application/json', 'application/vnd.api+json']) {
       const { fetchImpl } = createRecordingFetch((request) => {
         const { pathname } = pathAndQuery(request);
@@ -535,19 +538,22 @@ describe('omnara_artifact read', () => {
       });
       const tool = harness.byName.get('omnara_artifact')!;
 
-      let caught: unknown;
-      try {
-        await tool.execute({ action: 'read', agentId: AGT_A, artifactId: ART_A }, execFor());
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught, contentType).toBeInstanceOf(Error);
-      const message = (caught as Error).message;
-      expect(message, contentType).not.toContain(PAT);
-      expect(message, contentType).toMatch(/not previewed|metadata and digest/i);
-      expect(message.toLowerCase(), contentType).toContain(
-        contentType.includes('+json') ? '+json' : 'application/json',
-      );
+      const result = (await tool.execute(
+        { action: 'read', agentId: AGT_A, artifactId: ART_A },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, contentType).toMatchObject({
+        action: 'read',
+        binary: false,
+        contentType,
+        truncated: false,
+      });
+      const text = (result as { text?: string }).text;
+      expect(typeof text, contentType).toBe('string');
+      expect(text, contentType).toContain('[REDACTED]');
+      expect(text, contentType).not.toContain(PAT);
+      expect('path' in result, contentType).toBe(false);
     }
   });
 
@@ -591,11 +597,238 @@ describe('omnara_artifact read', () => {
     expect(blobText).not.toHaveBeenCalled();
   });
 
-  it('normalizes application/json artifact content into a redacted error', async () => {
+  it('previews application/json artifact content with metadata content type and redacts secrets in the JSON body', async () => {
+    for (const contentType of ['application/json', 'application/vnd.api+json']) {
+      const { fetchImpl } = createRecordingFetch((request) => {
+        const { pathname } = pathAndQuery(request);
+        if (pathname.endsWith('/content')) {
+          return jsonResponse({ token: PAT, nested: { message: 'hello' } }, 200);
+        }
+        return jsonResponse(artifactFixture({ content_type: contentType }));
+      });
+      const harness = createArtifactHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_artifact')!;
+
+      const result = (await tool.execute(
+        { action: 'read', agentId: AGT_A, artifactId: ART_A },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, contentType).toMatchObject({
+        action: 'read',
+        binary: false,
+        contentType,
+        filename: 'notes.txt',
+        digest: 'sha256:artifactdigest',
+        truncated: false,
+      });
+      const text = (result as { text?: string }).text;
+      expect(typeof text, contentType).toBe('string');
+      expect(text, contentType).toContain('[REDACTED]');
+      expect(text, contentType).toContain('hello');
+      expect(text, contentType).not.toContain(PAT);
+      expect(JSON.stringify(result), contentType).not.toContain(PAT);
+      expect('path' in result, contentType).toBe(false);
+    }
+  });
+
+  it('previews primitive JSON blobs as redacted UTF-8 text', async () => {
+    for (const [raw, expected] of [
+      ['true', 'true'],
+      ['123', '123'],
+      ['"hello"', '"hello"'],
+    ] as const) {
+      const { fetchImpl } = createRecordingFetch((request) => {
+        const { pathname } = pathAndQuery(request);
+        if (pathname.endsWith('/content')) {
+          return new Response(raw, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return jsonResponse(artifactFixture({ content_type: 'application/json' }));
+      });
+      const harness = createArtifactHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_artifact')!;
+
+      const result = (await tool.execute(
+        { action: 'read', agentId: AGT_A, artifactId: ART_A },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, raw).toMatchObject({
+        action: 'read',
+        binary: false,
+        contentType: 'application/json',
+        text: expected,
+        truncated: false,
+      });
+    }
+  });
+
+  it('truncates JSON previews at maxEventTextBytes after redaction and sets truncated true', async () => {
+    const body = JSON.stringify({ secret: PAT, data: 'x'.repeat(64) });
     const { fetchImpl } = createRecordingFetch((request) => {
       const { pathname } = pathAndQuery(request);
       if (pathname.endsWith('/content')) {
-        return jsonResponse({ token: PAT });
+        return new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return jsonResponse(
+        artifactFixture({
+          content_type: 'application/json',
+          digest: 'sha256:jsoncap',
+          size_bytes: Buffer.byteLength(body, 'utf8'),
+        }),
+      );
+    });
+    const harness = createArtifactHarness({
+      config: Config({
+        defaultOrgId: ORG_DEFAULT,
+        defaultProjectId: PROJ_DEFAULT,
+        maxEventTextBytes: 16,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: false,
+      contentType: 'application/json',
+      digest: 'sha256:jsoncap',
+      truncated: true,
+    });
+    const text = (result as { text?: string }).text ?? '';
+    expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(16);
+    expect(text).not.toContain('�');
+    expect(text).not.toContain(PAT);
+    expect(JSON.stringify(result)).not.toContain(PAT);
+  });
+
+  it('redacts JSON secrets before truncation so a boundary-cut token cannot leak a prefix', async () => {
+    const body = JSON.stringify({ token: PAT });
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) {
+        return new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return jsonResponse(
+        artifactFixture({
+          content_type: 'application/json',
+          digest: 'sha256:jsonboundary',
+          size_bytes: Buffer.byteLength(body, 'utf8'),
+        }),
+      );
+    });
+    const harness = createArtifactHarness({
+      config: Config({
+        defaultOrgId: ORG_DEFAULT,
+        defaultProjectId: PROJ_DEFAULT,
+        maxEventTextBytes: 16,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: false,
+      contentType: 'application/json',
+      digest: 'sha256:jsonboundary',
+      truncated: true,
+    });
+    const text = (result as { text?: string }).text ?? '';
+    expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(16);
+    expect(text).not.toContain(PAT);
+    expect(text).not.toMatch(/omnara/i);
+    expect(text).toContain('[RED');
+    expect(JSON.stringify(result)).not.toContain(PAT);
+    expect(JSON.stringify(result)).not.toMatch(/omnara/i);
+  });
+
+  it('caps JSON previews by maxResponseBytes with truncated true and digest', async () => {
+    const body = JSON.stringify({ data: 'a'.repeat(5_000) });
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) {
+        return new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return jsonResponse(
+        artifactFixture({
+          content_type: 'application/json',
+          digest: 'sha256:jsonresponsecap',
+          size_bytes: body.length,
+        }),
+      );
+    });
+    const harness = createArtifactHarness({
+      config: Config({
+        defaultOrgId: ORG_DEFAULT,
+        defaultProjectId: PROJ_DEFAULT,
+        maxEventTextBytes: 10_000,
+        maxResponseBytes: 600,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(600);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: false,
+      contentType: 'application/json',
+      digest: 'sha256:jsonresponsecap',
+      truncated: true,
+    });
+    expect((result as { text: string }).text.length).toBeLessThan(body.length);
+  });
+
+  it('previews JSON artifacts purely in memory with zero fs access', async () => {
+    for (const file of ['src/tools/artifacts.ts', 'src/tools/binary-preview.ts']) {
+      const source = readFileSync(join(repoRoot, file), 'utf8');
+      expect(source, file).not.toMatch(/\bfrom\s+['"](?:node:)?fs(?:\/promises)?['"]/);
+      expect(source, file).not.toMatch(/\b(?:writeFile|readFile|mkdir|createWriteStream)\s*\(/);
+    }
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/content')) {
+        return new Response('{"ok":true}', {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
       }
       return jsonResponse(artifactFixture({ content_type: 'application/json' }));
     });
@@ -605,16 +838,19 @@ describe('omnara_artifact read', () => {
     });
     const tool = harness.byName.get('omnara_artifact')!;
 
-    let caught: unknown;
-    try {
-      await tool.execute({ action: 'read', agentId: AGT_A, artifactId: ART_A }, execFor());
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(Error);
-    expect((caught as Error).message).not.toContain(PAT);
-    expect((caught as Error).message).toMatch(/application\/json/i);
-    expect((caught as Error).message).toMatch(/not previewed|metadata and digest/i);
+    const result = (await tool.execute(
+      { action: 'read', agentId: AGT_A, artifactId: ART_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'read',
+      binary: false,
+      contentType: 'application/json',
+      text: '{"ok":true}',
+      truncated: false,
+    });
+    expect('path' in result).toBe(false);
   });
 
   it('returns an empty text preview with truncated false for empty text/plain content', async () => {
