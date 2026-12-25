@@ -1927,6 +1927,7 @@ describe('docs parity', () => {
       expect(v040Changelog, `CHANGELOG 0.4.0 must mention ${required}`).toContain(required);
     }
     expect(v040Changelog).toMatch(/changed `?ask-mutating`?.*`ask-destructive`|new default `permissionMode: ask-destructive`|default = `ask-destructive`|default `ask-destructive`/i);
+    expect(v040Changelog).toContain("- **New default `permissionMode: ask-destructive`:** default `permissionMode` changed `'ask-mutating'` → `'ask-destructive'`");
     expect(v040Changelog).toMatch(/remaining live mobile\/linkify\/UI checks remain UNVERIFIED/i);
 
     // VERSIONING policy additions.
@@ -1941,6 +1942,10 @@ describe('docs parity', () => {
     ]) {
       expect(versioning, `VERSIONING must mention ${required}`).toContain(required);
     }
+    expect(versioning).toContain('Likewise `0.4.0` is a **minor** release (not `0.3.1`) because it adds new command');
+    const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
+    expect(knownLimits).toMatch(/Fish Pocket iPhone session \(dsh 0\.2\.2-rc\.5, v0\.3\.0\) logged in cleanly via `\/omnara login` → `\/omnara poll`, read the `notes` memory store, and read the live `pan` timeline/);
+    expect(knownLimits).toMatch(/Other live Omnara API\/SSE endpoints[^\n]*remain UNVERIFIED/i);
 
     // Source pins for footer visibility and linkify copy.
     const authToolsSrc = readFileSync(join(repoRoot, 'src/tools/auth.ts'), 'utf8');
