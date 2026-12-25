@@ -1,6 +1,7 @@
 # Proposed release packaging workflow for dsh-omnara.
 # Staged in docs/ci/ because the available GitHub App token lacks the `workflows` permission.
-# Copy with: cp docs/ci/proposed-release.yml .github/workflows/release.yml
+# Maintainer-installed copies may already exist under .github/workflows/; copy with:
+#   cp docs/ci/proposed-release.yml .github/workflows/release.yml
 #
 # Release policy (see VERSIONING.md): this workflow only verifies and builds the tarball artifact.
 # It intentionally has no publishing step: publishing to npm is a manual maintainer action that
@@ -29,22 +30,34 @@ jobs:
         working-directory: .
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
+      - name: Verify tag matches package.json version
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+            echo "Not a tag ref (${GITHUB_REF_TYPE:-unknown}); skipping tag/version match check."
+            exit 0
+          fi
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "Release tag $GITHUB_REF_NAME does not match package.json version (expected $expected)." >&2
+            exit 1
+          fi
       - name: Install dependencies
         run: npm ci
       - name: Verify (typecheck + build + tests + pack dry-run)
         run: npm run verify
-      - name: Pack dry-run
-        run: npm pack --dry-run
+      - name: Ensure committed dist and lockfile are fresh
+        run: git diff --exit-code
       - name: Build tarball
         run: npm pack
       - name: Upload tarball artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dsh-omnara-tarball
           path: '*.tgz'
