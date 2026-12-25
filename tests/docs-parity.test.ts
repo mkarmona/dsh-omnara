@@ -629,9 +629,9 @@ describe('docs parity', () => {
     const roadmapEnd = plan.indexOf('## Verified Deltas');
     expect(roadmapEnd).toBeGreaterThan(roadmapStart);
     const roadmap = plan.slice(roadmapStart, roadmapEnd);
-    expect(roadmap).toMatch(/Batch 7[^\n]*PR-11/);
-    expect(roadmap).toMatch(/Batch 8[^\n]*PR-12/);
-    expect(roadmap).toMatch(/Batch 9[^\n]*PR-13/);
+    expect(roadmap).toMatch(/^\| \*\*Batch 7\*\* \| `PR-11` \|/m);
+    expect(roadmap).toMatch(/^\| \*\*Batch 8\*\* \| `PR-12` \|/m);
+    expect(roadmap).toMatch(/^\| \*\*Batch 9\*\* \| `PR-13` \|/m);
     expect(roadmap).toContain('scripts/live-smoke.mjs');
     expect(roadmap).toMatch(/manual-only/i);
     expect(roadmap).toMatch(/no CI/i);
@@ -675,6 +675,21 @@ describe('docs parity', () => {
     expect(batch7Log).toMatch(/Batch 9/);
     expect(plan).toMatch(/### Batch 8 — PR #12[^\n]*pending/i);
     expect(plan).toMatch(/### Batch 9 — PR #13[^\n]*pending/i);
+  });
+
+
+  it('scopes the README completion claim to the v0.1.0 release alongside the v0.2.0-in-development pins', () => {
+    const statusLine =
+      readme
+        .split(/\r?\n/u)
+        .find((line) => line.startsWith('**Status (live on `main`):**')) ?? '';
+    expect(statusLine, 'status line must exist').not.toBe('');
+    expect(statusLine).toContain('all planned v0.1.0 batches (0–6) are complete');
+    expect(readme).not.toMatch(/\ball planned batches\b/i);
+    expect(readme).not.toMatch(/all planned batches are complete/i);
+    expect(readme).not.toMatch(/all batches are complete/i);
+    expect(readme).toMatch(/v0\.2\.0 is in development/i);
+    expect(readme).toMatch(/\[Unreleased\]/);
   });
 
 });
