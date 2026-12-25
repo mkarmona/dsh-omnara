@@ -748,6 +748,10 @@ describe('docs parity', () => {
     expect(v021Log).toContain('tests/dist-freshness.test.ts');
     expect(v021Log).toContain('573 tests across 26 files');
     expect(v021Log).toContain('Review round 1 fixes');
+    expect(v021Log).toContain('Review round 1 verification & probes');
+    expect(v021Log).toContain('dubious ownership');
+    expect(v021Log).toContain('7/7 killed');
+    expect(v021Log).toContain('14/14 killed');
     expect(v021Log).toContain('dsh-omnara-0.2.1.tgz');
     expect(v021Log).toContain('129 files');
     expect(v021Log).toContain('20,929');
