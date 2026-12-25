@@ -1,0 +1,1082 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Context } from '@deepseek-ai/cordis';
+import { CommandRuntime, parseCommand } from '@deepseek-ai/dsh-commands';
+import type { CommandDefinition, CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands';
+import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials';
+import { Config } from '../src/config.js';
+import type { Config as ConfigType } from '../src/config.js';
+import { apply, inject, name, Config as exportedConfig } from '../src/index.js';
+import { OmnaraService } from '../src/service.js';
+import type { OmnaraServiceDeps } from '../src/service.js';
+import { buildOmnaraCommand, registerOmnaraCommand } from '../src/commands.js';
+import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
+import type { AuthFlowDeps } from '../src/auth.js';
+import {
+  AGT_A,
+  AGT_B,
+  ORG_A,
+  PAT,
+  PAT2,
+  createRecordingFetch,
+  jsonResponse,
+} from './helpers/omnara-tools.js';
+import { INT_A, createFakeClock, createFakeOpenStream, flush, inputEvent, toolCallUpdate } from './helpers/stream.js';
+import { fakeAgent } from './helpers/wake.js';
+
+const MASKED = 'omnara_pat_v1_masked_preview_sentinel';
+const DEVICE_CODE = 'devcode_commands_secret_sentinel_9f8e7d6c5b4a';
+const USER_BODY = {
+  user: { id: 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa', email: 'user@example.test', display_name: 'Test User' },
+  orgs: [{ id: ORG_A, name: 'Test Org', role: 'owner', created_at: '2026-01-01T00:00:00Z' }],
+};
+const NOW = 1_700_000_000_000;
+
+function createFakeCredentials(
+  options: { stored?: { value: string; source: string }; writable?: boolean } = {},
+) {
+  let stored = options.stored;
+  const writable = options.writable ?? true;
+  const describe = vi.fn(async (_ref: CredentialRef): Promise<CredentialInfo> => ({
+    configured: stored !== undefined,
+    ...(stored ? { source: stored.source } : {}),
+    writable,
+    masked: MASKED,
+  }));
+  const resolve = vi.fn(
+    async (_ref: CredentialRef): Promise<ResolvedCredential | undefined> =>
+      stored ? { ...stored } : undefined,
+  );
+  const set = vi.fn(async (_ref: CredentialRef, value: string): Promise<void> => {
+    if (!writable) throw new Error('credential store is read-only');
+    stored = { value, source: 'file' };
+  });
+  const unset = vi.fn(async (_ref: CredentialRef): Promise<void> => {
+    stored = undefined;
+  });
+  return {
+    ctx: { credentials: { resolve, describe, set, unset } },
+    spies: { resolve, describe, set, unset },
+    setStored: (next: { value: string; source: string } | undefined) => {
+      stored = next;
+    },
+  };
+}
+
+function invocation(rawInput: string, signal = new AbortController().signal): CommandInvocation {
+  return {
+    commandId: 'cmd-test' as CommandInvocation['commandId'],
+    agent: { id: 'dsh_agent_1' } as CommandInvocation['agent'],
+    rawInput,
+    attachments: [],
+    signal,
+  };
+}
+
+function createCommandHarness(
+  options: {
+    config?: ConfigType;
+    stored?: { value: string; source: string };
+    writable?: boolean;
+    deps?: OmnaraServiceDeps;
+  } = {},
+) {
+  const config = options.config ?? Config({});
+  const fake = createFakeCredentials({ stored: options.stored, writable: options.writable });
+  const service = new OmnaraService(config, {
+    now: () => NOW,
+    hostname: () => 'laptop',
+    generateId: () => 'login_cmd',
+    ...options.deps,
+  });
+  const definition = buildOmnaraCommand(fake.ctx as never, config, service);
+  const invoke = (rawInput: string, signal?: AbortSignal): Promise<CommandResult> =>
+    Promise.resolve(definition.handler(invocation(rawInput, signal)));
+  return { config, fake, service, definition, invoke };
+}
+
+function startDeps(overrides: Partial<AuthFlowDeps> = {}): AuthFlowDeps {
+  return {
+    now: () => NOW,
+    hostname: () => 'laptop',
+    generateId: () => 'login_cmd',
+    startDeviceAuth: async (options) => ({
+      deviceCode: DEVICE_CODE,
+      userCode: 'ABCD-EFGH',
+      verificationUri: 'https://app.omnara.com/device',
+      verificationUriComplete: 'https://app.omnara.com/device?user_code=ABCD-EFGH',
+      expiresInSeconds: 600,
+      intervalSeconds: 5,
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: options.clientId,
+    }),
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  clearEphemeralSecrets();
+});
+
+describe('optional /omnara command registration', () => {
+  it('builds a global "omnara" command definition with a summary, input hint, and handler', () => {
+    const harness = createCommandHarness();
+    const definition = harness.definition;
+    expect(definition.name).toBe('omnara');
+    expect(typeof definition.description).toBe('string');
+    expect(definition.description.length).toBeGreaterThan(20);
+    expect(definition.description).toMatch(/status/i);
+    expect(definition.description).toMatch(/login/i);
+    expect(definition.description).toMatch(/logout/i);
+    expect(definition.description).toMatch(/watch/i);
+    for (const word of ['ctx.', 'sdk.', 'CommandRuntime', 'dsh-commands']) {
+      expect(definition.description).not.toContain(word);
+    }
+    expect(definition.input?.hint).toMatch(/status/);
+    expect(definition.input?.hint).toMatch(/login/);
+    expect(definition.input?.hint).toMatch(/logout/);
+    expect(definition.input?.hint).toMatch(/watches/);
+    expect(definition.input?.attachments).toBeUndefined();
+    expect(typeof definition.handler).toBe('function');
+    expect(definition.definitionId).toBeUndefined();
+  });
+
+  it('registers through ctx.commands.register and unregisters via the returned disposer', () => {
+    const harness = createCommandHarness();
+    const unregister = vi.fn();
+    const register = vi.fn((_definition: CommandDefinition) => unregister);
+    const commandsCtx = { commands: { register } };
+    const dispose = registerOmnaraCommand(
+      commandsCtx as never,
+      harness.fake.ctx as never,
+      harness.config,
+      harness.service,
+    );
+    expect(register).toHaveBeenCalledTimes(1);
+    const definition = register.mock.calls[0]?.[0];
+    expect(definition?.name).toBe('omnara');
+    expect(definition?.input?.hint).toMatch(/status \| login \| logout \| watches/);
+    dispose();
+    expect(unregister).toHaveBeenCalledTimes(1);
+  });
+
+  function createMountContext(commands?: { register: ReturnType<typeof vi.fn> }) {
+    const ctx = new Context();
+    const tools = new Map<string, unknown>();
+    const toolDisposers: Array<ReturnType<typeof vi.fn>> = [];
+    ctx.provide('tools', {
+      register(tool: { name: string }): () => void {
+        const dispose = vi.fn(() => {
+          tools.delete(tool.name);
+        });
+        tools.set(tool.name, tool);
+        toolDisposers.push(dispose);
+        return dispose;
+      },
+    });
+    const fake = createFakeCredentials();
+    ctx.provide('credentials', fake.ctx.credentials);
+    if (commands !== undefined) ctx.provide('commands', commands as never);
+    return { ctx, tools, toolDisposers, fake };
+  }
+
+  async function mountPlugin(ctx: Context) {
+    const plugin = { name, inject, Config, apply };
+    return (await ctx.plugin(plugin as never, Config({}) as never)) as unknown as {
+      dispose(): Promise<void>;
+    };
+  }
+
+  it('registers when the host provides commands and disposes the registration with the plugin fiber', async () => {
+    const registered: CommandDefinition[] = [];
+    const unregister = vi.fn(() => {
+      registered.length = 0;
+    });
+    const register = vi.fn((definition: CommandDefinition) => {
+      registered.push(definition);
+      return unregister;
+    });
+    const mounted = createMountContext({ register });
+    const fiber = await mountPlugin(mounted.ctx);
+    await flush();
+
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(registered).toHaveLength(1);
+    expect(registered[0]?.name).toBe('omnara');
+    expect(mounted.tools.size).toBe(19);
+    expect(mounted.tools.has('omnara')).toBe(false);
+
+    const definition = registered[0]!;
+    const result = await definition.handler(invocation(''));
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').toMatch(/status/);
+
+    await fiber.dispose();
+    expect(unregister).toHaveBeenCalledTimes(1);
+    expect(registered).toHaveLength(0);
+  });
+
+  it('skips registration gracefully when no commands service exists and still disposes cleanly', async () => {
+    const mounted = createMountContext();
+    const fiber = await mountPlugin(mounted.ctx);
+    await flush();
+
+    expect(mounted.tools.size).toBe(19);
+    expect(mounted.ctx.get('commands')).toBeUndefined();
+    await expect(fiber.dispose()).resolves.toBeUndefined();
+  });
+
+  it('activates registration when a commands service becomes available after apply', async () => {
+    const unregister = vi.fn();
+    const register = vi.fn(() => unregister);
+    const mounted = createMountContext();
+    const fiber = await mountPlugin(mounted.ctx);
+    await flush();
+    expect(register).not.toHaveBeenCalled();
+
+    const release = mounted.ctx.provide('commands', { register } as never);
+    await flush();
+    expect(register).toHaveBeenCalledTimes(1);
+
+    await fiber.dispose();
+    expect(unregister).toHaveBeenCalledTimes(1);
+    release();
+  });
+
+  function timerAndNetworkSpies() {
+    return [
+      vi.spyOn(globalThis, 'setTimeout'),
+      vi.spyOn(globalThis, 'setInterval'),
+      vi.spyOn(globalThis, 'setImmediate'),
+      vi.spyOn(globalThis, 'fetch'),
+    ];
+  }
+
+  function processListeners(): Array<[string | symbol, number]> {
+    return process.eventNames().map((event) => [event, process.listenerCount(event)] as const);
+  }
+
+  it('registers when commands is present with zero timers, network calls, or process listeners', async () => {
+    const unregister = vi.fn();
+    const register = vi.fn(() => unregister);
+    const mounted = createMountContext({ register });
+    const listenersBefore = processListeners();
+    const spies = timerAndNetworkSpies();
+    try {
+      const fiber = await mountPlugin(mounted.ctx);
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(register).toHaveBeenCalledTimes(1);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(processListeners()).toEqual(listenersBefore);
+      await fiber.dispose();
+      expect(unregister).toHaveBeenCalledTimes(1);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(processListeners()).toEqual(listenersBefore);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it('activates late-provided commands with zero timers, network calls, or process listeners', async () => {
+    const unregister = vi.fn();
+    const register = vi.fn(() => unregister);
+    const mounted = createMountContext();
+    const listenersBefore = processListeners();
+    const spies = timerAndNetworkSpies();
+    let release: (() => unknown) | undefined;
+    try {
+      const fiber = await mountPlugin(mounted.ctx);
+      expect(register).not.toHaveBeenCalled();
+      release = mounted.ctx.provide('commands', { register } as never);
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(register).toHaveBeenCalledTimes(1);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(processListeners()).toEqual(listenersBefore);
+      await fiber.dispose();
+      expect(unregister).toHaveBeenCalledTimes(1);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(processListeners()).toEqual(listenersBefore);
+    } finally {
+      release?.();
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it('tolerates non-empty attachments in the direct handler without disclosing their payload', async () => {
+    const harness = createCommandHarness();
+    const sentinel = 'attachment_payload_sentinel_must_not_leak';
+    const result = await harness.definition.handler({
+      ...invocation('help'),
+      attachments: [
+        {
+          type: 'image',
+          attachment: { mediaType: 'image/png', digest: sentinel },
+        },
+      ] as never,
+    });
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').not.toContain(sentinel);
+    expect(harness.service.loginStore.size).toBe(0);
+  });
+
+  it('does not touch commands when a headless fake context has no inject surface', () => {
+    const register = vi.fn();
+    const tools: Array<{ name: string }> = [];
+    const fake = createFakeCredentials();
+    const ctx = {
+      on: vi.fn(() => vi.fn(() => true)),
+      effect: vi.fn((fn: () => (() => unknown) | void) => {
+        fn();
+      }),
+      provide: vi.fn(),
+      tools: { register: vi.fn((tool: { name: string }) => {
+        tools.push(tool);
+        return vi.fn();
+      }) },
+      credentials: fake.ctx.credentials,
+    };
+    expect(() => apply(ctx as never, Config({}))).not.toThrow();
+    expect(tools).toHaveLength(19);
+    expect(register).not.toHaveBeenCalled();
+  });
+});
+
+describe('/omnara subcommand parsing', () => {
+  it.each(['', '   ', 'help', ' HELP  ', 'HeLp'])(
+    'prints bounded usage listing status, login, logout, and watches for %j',
+    async (rawInput) => {
+      const harness = createCommandHarness();
+      const result = await harness.invoke(rawInput);
+      expect(result.kind).toBe('success');
+      const text = result.text ?? '';
+      expect(text).toMatch(/usage/i);
+      expect(text).toContain('status');
+      expect(text).toContain('login');
+      expect(text).toContain('logout');
+      expect(text).toContain('watches');
+      expect(text).not.toContain(PAT);
+      expect(text).not.toContain(MASKED);
+      expect(text).not.toContain(DEVICE_CODE);
+    },
+  );
+
+  it.each(['unknown', 'bogus', 'nope extra', 'helpme'])(
+    'returns an error with usage for unknown subcommand %j',
+    async (rawInput) => {
+      const harness = createCommandHarness();
+      const result = await harness.invoke(rawInput);
+      expect(result.kind).toBe('error');
+      const text = result.text;
+      expect(text).toMatch(/unknown/i);
+      expect(text).toMatch(/usage/i);
+      expect(text).toMatch(/status/i);
+      expect(text).toMatch(/login/i);
+      expect(text).toMatch(/logout/i);
+      expect(text).toMatch(/watches/i);
+    },
+  );
+
+  it('parses case-insensitively with extra whitespace and ignores trailing text', async () => {
+    const fetchSpy = vi.fn();
+    const harness = createCommandHarness({ deps: { fetch: fetchSpy as never } });
+    const result = await harness.invoke('   STATUS   ignored-tail  ');
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').toMatch(/credential/i);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('/omnara status', () => {
+  it('reports unconfigured credentials without API calls or masked previews', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse(USER_BODY));
+    const harness = createCommandHarness({ deps: { fetch: fetchImpl } });
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').toMatch(/OMNARA_TOKEN/);
+    expect(result.text ?? '').toMatch(/writable: true/);
+    expect(result.text ?? '').toMatch(/not authenticated/i);
+    expect(result.text ?? '').not.toContain(MASKED);
+    expect(result.text ?? '').not.toContain('omnara_pat_v1_masked');
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('reports authenticated user metadata, source, writable, and orgs without secrets', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() => jsonResponse(USER_BODY));
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('success');
+    const text = result.text;
+    expect(requests[0]?.headers.get('authorization')).toBe(`Bearer ${PAT}`);
+    expect(text).toContain('OMNARA_TOKEN');
+    expect(text).toMatch(/writable: true/);
+    expect(text).toMatch(/source: env/);
+    expect(text).toMatch(/authenticated/i);
+    expect(text).toContain('user@example.test');
+    expect(text).toContain('Test Org (owner)');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(PAT.slice(0, 12));
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('redacts tokens echoed by upstream profile fields in status text', async () => {
+    const echoBody = {
+      user: { id: 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa', email: 'user@example.test', display_name: `Test ${PAT}` },
+      orgs: [{ id: ORG_A, name: `Org ${PAT}`, role: 'owner', created_at: '2026-01-01T00:00:00Z' }],
+    };
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(echoBody));
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('redacts secrets returned by the status flow before rendering', async () => {
+    const harness = createCommandHarness();
+    vi.spyOn(harness.service, 'checkStatus').mockResolvedValueOnce({
+      configured: true,
+      authenticated: true,
+      credentialRefName: 'OMNARA_TOKEN',
+      writable: true,
+      source: `env ${MASKED}`,
+      principalKind: 'user',
+      user: { id: 'usr_a', email: 'user@example.test', displayName: `Test ${PAT}` },
+      orgs: [{ id: ORG_A, name: `Org ${PAT}`, role: 'owner' }],
+    });
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('reports 403 org-key credentials as authenticated restricted principals without leaking the key', async () => {
+    const orgKey = 'omnara_org_v1_OrgKeySecretSentinel';
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ error: 'forbidden', error_description: 'org keys cannot access /me' }, 403),
+    );
+    const harness = createCommandHarness({
+      stored: { value: orgKey, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').toMatch(/authenticated/i);
+    expect(result.text ?? '').toMatch(/organization API key|restricted principal/i);
+    expect(result.text ?? '').not.toMatch(/not authenticated/i);
+    expect(result.text ?? '').not.toContain(orgKey);
+    expect(result.text ?? '').not.toContain('OrgKeySecretSentinel');
+  });
+
+  it('reports 401 credentials as expired/revoked without leaking the token', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ error: 'unauthorized', error_description: 'token rejected' }, 401),
+    );
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').toMatch(/401|expired|revoked/i);
+    expect(result.text ?? '').not.toContain(PAT);
+  });
+
+  it('returns a redacted error when the status flow throws', async () => {
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+    });
+    harness.fake.spies.describe.mockRejectedValueOnce(
+      new Error(`describe failed Bearer ${PAT} ${MASKED}`),
+    );
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('error');
+    expect(result.text ?? '').toContain('[REDACTED]');
+    expect(result.text ?? '').not.toContain(PAT);
+    expect(result.text ?? '').not.toContain(MASKED);
+  });
+
+  it('bounds rendered status text by maxRenderTextChars', async () => {
+    const harness = createCommandHarness({
+      config: Config({ maxRenderTextChars: 32 }),
+      stored: { value: PAT, source: 'env' },
+    });
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text.length).toBeLessThanOrEqual(32);
+    expect(text).toContain('[truncated]');
+  });
+});
+
+describe('/omnara login', () => {
+  it('starts a device login, writes a pending session, and renders code, both URIs, expiry, id, and poll hint', async () => {
+    const fetchSpy = vi.fn();
+    const harness = createCommandHarness({
+      config: Config({ credentialRefName: 'OMNARA_TOKEN' }),
+      deps: { ...startDeps(), fetch: fetchSpy as never },
+    });
+    const result = await harness.invoke('login');
+    expect(result.kind).toBe('success');
+    const text = result.text;
+    expect(text).toContain('ABCD-EFGH');
+    expect(text).toContain('https://app.omnara.com/device?user_code=ABCD-EFGH');
+    expect(text).toContain('https://app.omnara.com/device');
+    expect(text).toContain(new Date(NOW + 600_000).toISOString());
+    expect(text).toContain('login_cmd');
+    expect(text).toContain('omnara_login_poll');
+    expect(text).toContain('login_cmd');
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    expect(harness.service.loginStore.size).toBe(1);
+    expect(harness.service.loginStore.get('login_cmd')?.deviceCode).toBe(DEVICE_CODE);
+  });
+
+  it('renders a read-only warning when credentials are not writable', async () => {
+    const harness = createCommandHarness({
+      writable: false,
+      deps: startDeps(),
+    });
+    const result = await harness.invoke('login');
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').toMatch(/read-only/i);
+    expect(result.text ?? '').toContain('OMNARA_TOKEN');
+    expect(result.text ?? '').not.toContain(DEVICE_CODE);
+  });
+
+  it('redacts device codes echoed in login fields before rendering', async () => {
+    const harness = createCommandHarness({
+      deps: startDeps({
+        startDeviceAuth: async (options) => ({
+          deviceCode: DEVICE_CODE,
+          userCode: `CODE-${DEVICE_CODE}`,
+          verificationUri: `https://app.omnara.com/device?code=${DEVICE_CODE}`,
+          verificationUriComplete: `https://app.omnara.com/device?user_code=${DEVICE_CODE}`,
+          expiresInSeconds: 600,
+          intervalSeconds: 5,
+          tokenEndpoint: 'https://app.omnara.com/oauth/token',
+          clientId: options.clientId,
+        }),
+      }),
+    });
+    const result = await harness.invoke('login');
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').toContain('[REDACTED]');
+    expect(result.text ?? '').not.toContain(DEVICE_CODE);
+    expect(result.text ?? '').not.toContain(PAT);
+    expect(result.text ?? '').not.toContain(MASKED);
+  });
+
+  it('redacts device codes and tokens returned by the login flow before rendering', async () => {
+    const unregister = registerEphemeralSecret(DEVICE_CODE);
+    try {
+      const harness = createCommandHarness();
+      vi.spyOn(harness.service, 'startLogin').mockResolvedValueOnce({
+        loginSessionId: 'login_raw',
+        userCode: `CODE-${DEVICE_CODE}`,
+        verificationUri: `https://app.omnara.com/device?code=${DEVICE_CODE}`,
+        verificationUriComplete: `https://app.omnara.com/device?user_code=${DEVICE_CODE}&token=${PAT}`,
+        expiresAt: new Date(NOW + 600_000).toISOString(),
+        expiresInSeconds: 600,
+        intervalSeconds: 5,
+        writable: true,
+        warning: `read-only ${MASKED}`,
+      });
+      const result = await harness.invoke('login');
+      expect(result.kind).toBe('success');
+      const text = result.text ?? '';
+      expect(text).toContain('[REDACTED]');
+      expect(text).not.toContain(DEVICE_CODE);
+      expect(text).not.toContain(PAT);
+      expect(text).not.toContain(MASKED);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('redacts errors thrown by login start and never throws', async () => {
+    const unregister = registerEphemeralSecret(DEVICE_CODE);
+    try {
+      const harness = createCommandHarness({
+        deps: startDeps({
+          startDeviceAuth: async () => {
+            throw new Error(`start failed Bearer ${PAT} ${MASKED} ${DEVICE_CODE}`);
+          },
+        }),
+      });
+      const result = await harness.invoke('login');
+      expect(result.kind).toBe('error');
+      expect(result.text ?? '').toContain('[REDACTED]');
+      expect(result.text ?? '').not.toContain(PAT);
+      expect(result.text ?? '').not.toContain(MASKED);
+      expect(result.text ?? '').not.toContain(DEVICE_CODE);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('honors a pre-aborted signal without starting a login', async () => {
+    const startDeviceAuth = vi.fn();
+    const harness = createCommandHarness({
+      deps: startDeps({ startDeviceAuth: startDeviceAuth as never }),
+    });
+    const controller = new AbortController();
+    controller.abort();
+    const result = await harness.invoke('login', controller.signal);
+    expect(result.kind).toBe('error');
+    expect(result.text ?? '').toMatch(/abort/i);
+    expect(startDeviceAuth).not.toHaveBeenCalled();
+    expect(harness.service.loginStore.size).toBe(0);
+  });
+});
+
+describe('/omnara logout', () => {
+  it('removes the credential, clears pending logins, and renders the revocation note', async () => {
+    const harness = createCommandHarness({ stored: { value: PAT, source: 'env' } });
+    harness.service.loginStore.add({
+      deviceCode: DEVICE_CODE,
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: NOW + 60_000,
+    });
+    const result = await harness.invoke('logout');
+    expect(result.kind).toBe('success');
+    const text = result.text;
+    expect(text).toContain('Removed the host credential');
+    expect(text).toContain('Pending logins cleared: 1');
+    expect(text).toContain('dashboard');
+    expect(text).toContain('revokePersonalAccessToken');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(harness.fake.spies.unset).toHaveBeenCalledTimes(1);
+    expect(harness.service.loginStore.size).toBe(0);
+  });
+
+  it('redacts secrets returned by the logout flow before rendering', async () => {
+    const harness = createCommandHarness();
+    vi.spyOn(harness.service, 'logout').mockResolvedValueOnce({
+      status: 'logged_out',
+      credentialRefName: 'OMNARA_TOKEN',
+      pendingLoginsCleared: 0,
+      revokedRemotely: false,
+      note: `Removed token Bearer ${PAT} and ${MASKED}`,
+    });
+    const result = await harness.invoke('logout');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('redacts logout failures and still clears pending logins', async () => {
+    const harness = createCommandHarness({ stored: { value: PAT, source: 'env' } });
+    harness.fake.spies.unset.mockRejectedValueOnce(
+      new Error(`unset failed Bearer ${PAT} ${MASKED} Bearer ${PAT2}`),
+    );
+    const result = await harness.invoke('logout');
+    expect(result.kind).toBe('error');
+    expect(result.text ?? '').toContain('[REDACTED]');
+    expect(result.text ?? '').not.toContain(PAT);
+    expect(result.text ?? '').not.toContain(PAT2);
+    expect(result.text ?? '').not.toContain(MASKED);
+  });
+
+  it('honors a pre-aborted signal without unsetting', async () => {
+    const harness = createCommandHarness({ stored: { value: PAT, source: 'env' } });
+    const controller = new AbortController();
+    controller.abort();
+    const result = await harness.invoke('logout', controller.signal);
+    expect(result.kind).toBe('error');
+    expect(result.text ?? '').toMatch(/abort/i);
+    expect(harness.fake.spies.unset).not.toHaveBeenCalled();
+  });
+});
+
+describe('/omnara watches', () => {
+  it('prints a clear no-watches message when nothing is watched', async () => {
+    const fetchSpy = vi.fn();
+    const harness = createCommandHarness({ deps: { fetch: fetchSpy as never } });
+    const result = await harness.invoke('watches');
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').toMatch(/no omnara watches/i);
+    expect(result.text ?? '').toContain('omnara_watch_agent');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(harness.service.listWatches()).toEqual([]);
+  });
+
+  it('lists live and retained watches with status, sequence, buffer, and interaction fields', async () => {
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const harness = createCommandHarness({
+      deps: {
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+      },
+    });
+    const hub = harness.service.streamHub;
+    hub.startWatch({ client: {} as never, orgId: ORG_A, projectId: 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa', agentId: AGT_A });
+    hub.startWatch({ client: {} as never, orgId: ORG_A, projectId: 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa', agentId: AGT_B });
+    await flush();
+
+    fakeStream.stream(0).emitConnection({ state: 'connected', reconnected: false });
+    fakeStream.stream(0).push(inputEvent(5));
+    fakeStream.stream(0).push(toolCallUpdate('running', { id: INT_A, interaction_kind: 'question', state: 'open' }));
+    fakeStream.stream(1).push(inputEvent(7));
+    await flush();
+    await flush();
+    hub.stopWatch(AGT_B);
+
+    const entries = harness.service.listWatches();
+    expect(entries.map((entry) => entry.agentId)).toEqual([AGT_A, AGT_B]);
+    expect(entries[0]).toMatchObject({
+      agentId: AGT_A,
+      active: true,
+      connectionState: 'connected',
+      lastSavedSequence: 5,
+      bufferedEvents: 1,
+      pendingInteraction: true,
+    });
+    expect(entries[1]).toMatchObject({
+      agentId: AGT_B,
+      active: false,
+      connectionState: 'not_started',
+      lastSavedSequence: 7,
+      bufferedEvents: 1,
+      pendingInteraction: false,
+    });
+    expect(entries[0]?.wakeMode).toBeUndefined();
+
+    const result = await harness.invoke('watches');
+    expect(result.kind).toBe('success');
+    const text = result.text;
+    expect(text).toContain(AGT_A);
+    expect(text).toContain(AGT_B);
+    expect(text).toMatch(/active/i);
+    expect(text).toMatch(/connected/i);
+    expect(text).toMatch(/inactive/i);
+    expect(text).toMatch(/not_started/i);
+    expect(text).toContain('5');
+    expect(text).toContain('7');
+    expect(text).toMatch(/pending/i);
+    expect(text).toMatch(/2/);
+    harness.service.dispose();
+  });
+
+  it('includes paused wake mode and redacts secrets in agent IDs and pause reasons', async () => {
+    const secretAgentId = `agt_${PAT}`;
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const harness = createCommandHarness({
+      config: Config({ notifyDebounceMs: 0, maxAutoWakesPerHour: 30 }),
+      deps: {
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+      },
+    });
+    const hub = harness.service.streamHub;
+    hub.startWatch({ client: {} as never, orgId: ORG_A, projectId: 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa', agentId: secretAgentId });
+    const agent = fakeAgent('dsh_agent_1');
+    agent.inject.mockImplementation(() => {
+      throw new Error(`delivery failed Bearer ${PAT}`);
+    });
+    harness.service.wakeBridge.arm({ agentId: secretAgentId, mode: 'inject', agent });
+    harness.service.wakeBridge.handleSignal({
+      agentId: secretAgentId,
+      kind: 'model_output',
+      sequence: 1,
+      afterSequence: 0,
+      summary: `summary ${PAT}`,
+    });
+
+    const entries = harness.service.listWatches();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      active: true,
+      wakeMode: 'inject',
+      wakePaused: true,
+    });
+    expect(entries[0]?.wakePausedReason).toContain('[REDACTED]');
+    expect(entries[0]?.agentId).not.toContain(PAT);
+    expect(JSON.stringify(entries)).not.toContain(PAT);
+
+    const result = await harness.invoke('watches');
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').toMatch(/inject/i);
+    expect(result.text ?? '').toMatch(/paused/i);
+    expect(result.text ?? '').toContain('[REDACTED]');
+    expect(result.text ?? '').not.toContain(PAT);
+    harness.service.dispose();
+  });
+
+  it('lists errored watches with redacted status and omits lastError details', async () => {
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const harness = createCommandHarness({
+      deps: {
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+      },
+    });
+    harness.service.streamHub.startWatch({
+      client: {} as never,
+      orgId: ORG_A,
+      projectId: 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+      agentId: AGT_A,
+    });
+    await flush();
+    fakeStream.stream(0).fail(new Error(`stream failed with Bearer ${PAT}`));
+    await flush();
+    await flush();
+
+    const entries = harness.service.listWatches();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      agentId: AGT_A,
+      active: false,
+      connectionState: 'error',
+      lastSavedSequence: 0,
+      bufferedEvents: 0,
+      pendingInteraction: false,
+    });
+    expect('lastError' in (entries[0] ?? {})).toBe(false);
+    expect(JSON.stringify(entries)).not.toContain('lastError');
+    expect(JSON.stringify(entries)).not.toContain(PAT);
+
+    const result = await harness.invoke('watches');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('error');
+    expect(text).not.toContain('lastError');
+    expect(text).not.toContain(PAT);
+    harness.service.dispose();
+  });
+
+  it('bounds watches output by maxRenderTextChars', async () => {
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const harness = createCommandHarness({
+      config: Config({ maxRenderTextChars: 64 }),
+      deps: {
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+      },
+    });
+    for (const id of [AGT_A, AGT_B]) {
+      harness.service.streamHub.startWatch({
+        client: {} as never,
+        orgId: ORG_A,
+        projectId: 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        agentId: id,
+      });
+    }
+    const result = await harness.invoke('watches');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text.length).toBeLessThanOrEqual(64);
+    expect(text).toContain('[truncated]');
+    harness.service.dispose();
+  });
+
+  it('returns an error when listing watches is pre-aborted', async () => {
+    const harness = createCommandHarness();
+    const controller = new AbortController();
+    controller.abort();
+    const result = await harness.invoke('watches', controller.signal);
+    expect(result.kind).toBe('error');
+    expect(result.text ?? '').toMatch(/abort/i);
+  });
+});
+
+describe('/omnara signal forwarding and redacted errors', () => {
+  it('forwards the invocation signal to status, login, and logout service flows', async () => {
+    const harness = createCommandHarness();
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const statusSpy = vi.spyOn(harness.service, 'checkStatus').mockResolvedValue({
+      configured: false,
+      authenticated: false,
+      credentialRefName: 'OMNARA_TOKEN',
+      writable: true,
+      reason: 'unconfigured',
+    });
+    const loginSpy = vi.spyOn(harness.service, 'startLogin').mockResolvedValue({
+      loginSessionId: 'login_cmd',
+      userCode: 'ABCD-EFGH',
+      verificationUri: 'https://app.omnara.com/device',
+      verificationUriComplete: 'https://app.omnara.com/device?user_code=ABCD-EFGH',
+      expiresAt: new Date(NOW + 600_000).toISOString(),
+      expiresInSeconds: 600,
+      intervalSeconds: 5,
+      writable: true,
+    });
+    const logoutSpy = vi.spyOn(harness.service, 'logout').mockResolvedValue({
+      status: 'logged_out',
+      credentialRefName: 'OMNARA_TOKEN',
+      pendingLoginsCleared: 0,
+      revokedRemotely: false,
+      note: 'done',
+    });
+
+    expect((await harness.invoke('status', signal)).kind).toBe('success');
+    expect(statusSpy).toHaveBeenCalledWith(harness.fake.ctx, signal);
+    expect((await harness.invoke('login', signal)).kind).toBe('success');
+    expect(loginSpy).toHaveBeenCalledWith(harness.fake.ctx, signal);
+    expect((await harness.invoke('logout', signal)).kind).toBe('success');
+    expect(logoutSpy).toHaveBeenCalledWith(harness.fake.ctx, signal);
+  });
+
+  it.each(['status', 'login', 'logout'])('pre-aborted %s returns an abort error without calling service flows', async (subcommand) => {
+    const harness = createCommandHarness();
+    const statusSpy = vi.spyOn(harness.service, 'checkStatus');
+    const loginSpy = vi.spyOn(harness.service, 'startLogin');
+    const logoutSpy = vi.spyOn(harness.service, 'logout');
+    const controller = new AbortController();
+    controller.abort();
+    const result = await harness.invoke(subcommand, controller.signal);
+    expect(result.kind).toBe('error');
+    expect(result.text ?? '').toMatch(/abort/i);
+    expect(statusSpy).not.toHaveBeenCalled();
+    expect(loginSpy).not.toHaveBeenCalled();
+    expect(logoutSpy).not.toHaveBeenCalled();
+  });
+
+  it('normalizes thrown non-Error values and bounds redacted error text', async () => {
+    const harness = createCommandHarness({ config: Config({ maxRenderTextChars: 64 }) });
+    vi.spyOn(harness.service, 'checkStatus').mockRejectedValueOnce(
+      `boom Bearer ${PAT} ${'x'.repeat(200)}`,
+    );
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('error');
+    const text = result.text ?? '';
+    expect(text).toContain('[REDACTED]');
+    expect(text).toContain('[truncated]');
+    expect(text.length).toBeLessThanOrEqual(64);
+    expect(text).not.toContain(PAT);
+  });
+
+  it('renders AbortError thrown mid-flow as a redacted error', async () => {
+    const harness = createCommandHarness();
+    const abortError = new Error(`Operation aborted Bearer ${PAT}`);
+    abortError.name = 'AbortError';
+    vi.spyOn(harness.service, 'checkStatus').mockRejectedValueOnce(abortError);
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('error');
+    expect(result.text ?? '').toMatch(/abort/i);
+    expect(result.text ?? '').not.toContain(PAT);
+  });
+
+  it('does not register any extra model tool when mounted with commands', async () => {
+    const ctx = new Context();
+    const tools: Array<{ name: string }> = [];
+    ctx.provide('tools', {
+      register(tool: { name: string }): () => void {
+        tools.push(tool);
+        return () => {};
+      },
+    });
+    const fake = createFakeCredentials();
+    ctx.provide('credentials', fake.ctx.credentials);
+    const register = vi.fn(() => vi.fn());
+    ctx.provide('commands', { register } as never);
+    const plugin = { name, inject, Config: exportedConfig, apply };
+    const fiber = (await ctx.plugin(plugin as never, Config({}) as never)) as unknown as {
+      dispose(): Promise<void>;
+    };
+    await flush();
+    expect(tools).toHaveLength(19);
+    expect(tools.some((tool) => tool.name === 'omnara')).toBe(false);
+    expect(register).toHaveBeenCalledTimes(1);
+    await fiber.dispose();
+  });
+});
+
+describe('real CommandRuntime contract', () => {
+  it('registers, lists, executes, rejects attachments, and disposes through a real CommandRuntime', async () => {
+    const ctx = new Context();
+    const runtime = new CommandRuntime(ctx);
+    const harness = createCommandHarness();
+    const dispose = runtime.register(
+      buildOmnaraCommand(harness.fake.ctx as never, harness.config, harness.service),
+    );
+    const appends: Array<{ type: string; data: unknown }> = [];
+    const agent = {
+      id: 'dsh_agent_1',
+      session: {
+        append: vi.fn((type: string, data: unknown) => {
+          appends.push({ type, data });
+          return { type, data };
+        }),
+      },
+    } as unknown as CommandInvocation['agent'];
+    const signal = new AbortController().signal;
+
+    expect(parseCommand('/omnara status')).toEqual({ name: 'omnara', rawInput: ' status' });
+    expect(runtime.list(agent).map((descriptor) => descriptor.name)).toContain('omnara');
+    expect(runtime.find(agent, 'omnara')?.name).toBe('omnara');
+
+    const statusSpy = vi.spyOn(harness.service, 'checkStatus');
+    const execution = await runtime.execute(agent, '/omnara status', [], signal);
+    expect(execution?.result.kind).toBe('success');
+    expect(execution?.result.text ?? '').toContain('OMNARA_TOKEN');
+    expect(statusSpy).toHaveBeenCalledTimes(1);
+    expect(appends.map((entry) => entry.type)).toEqual(['command/run', 'command/done']);
+    expect(appends[0]?.data).toMatchObject({
+      commandId: execution?.commandId,
+      name: 'omnara',
+      args: ' status',
+      source: { kind: 'user' },
+    });
+    expect(appends[1]?.data).toMatchObject({
+      commandId: execution?.commandId,
+      kind: 'success',
+      text: execution?.result.text,
+    });
+
+    appends.length = 0;
+    statusSpy.mockClear();
+    const rejected = await runtime.execute(
+      agent,
+      '/omnara status',
+      [{ type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' } as never],
+      signal,
+    );
+    expect(rejected?.result).toEqual({
+      kind: 'error',
+      text: '/omnara does not accept attachments',
+    });
+    expect(statusSpy).not.toHaveBeenCalled();
+    expect(appends.map((entry) => entry.type)).toEqual(['command/run', 'command/done']);
+    expect(appends[1]?.data).toMatchObject({
+      kind: 'error',
+      text: '/omnara does not accept attachments',
+    });
+
+    dispose();
+    expect(runtime.find(agent, 'omnara')).toBeUndefined();
+    expect(runtime.list(agent).some((descriptor) => descriptor.name === 'omnara')).toBe(false);
+  });
+});

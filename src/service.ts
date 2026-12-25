@@ -22,10 +22,25 @@ import type {
   LoginStartResult,
   LogoutResult,
 } from './auth.js';
+import type { AgentStreamStatus } from './stream-hub.js';
+import type { NotifyMode } from './wake-bridge.js';
 
 export interface OmnaraServiceDeps extends AuthFlowDeps, StreamHubDeps, WakeBridgeDeps {
   /** Override generated per-call idempotency keys in tests. */
   generateIdempotencyKey?: () => string;
+}
+
+/** Bounded, redacted view of one live or retained host-side watch. */
+export interface WatchSummary {
+  agentId: string;
+  active: boolean;
+  connectionState: AgentStreamStatus['connectionState'];
+  lastSavedSequence: number;
+  bufferedEvents: number;
+  pendingInteraction: boolean;
+  wakeMode?: NotifyMode;
+  wakePaused?: boolean;
+  wakePausedReason?: string;
 }
 
 /**
@@ -100,6 +115,34 @@ export class OmnaraService {
     const options = this.deps.fetch !== undefined ? { fetch: this.deps.fetch } : {};
     const { client } = await resolveScopedClient(ctx, this.config, options);
     return client;
+  }
+
+  /** List live and retained host-side watches without network access. */
+  listWatches(): WatchSummary[] {
+    return this.streamHub
+      .listAgentIds()
+      .map((agentId) => {
+        const status = this.streamHub.status(agentId);
+        const wake = this.wakeBridge.status(agentId);
+        return {
+          agentId: status.agentId,
+          active: status.active,
+          connectionState: status.connectionState,
+          lastSavedSequence: status.lastSavedSequence,
+          bufferedEvents: status.bufferedEvents,
+          pendingInteraction: status.pendingInteraction,
+          ...(wake.mode !== 'off'
+            ? {
+                wakeMode: wake.mode,
+                wakePaused: wake.paused,
+                ...(wake.paused && wake.pausedReason !== undefined
+                  ? { wakePausedReason: wake.pausedReason }
+                  : {}),
+              }
+            : {}),
+        };
+      })
+      .sort((left, right) => left.agentId.localeCompare(right.agentId));
   }
 
   /** Generate a per-call idempotency key (never configured on the client). */

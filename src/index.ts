@@ -12,6 +12,7 @@ import { registerEventTools } from './tools/events.js';
 import { registerInteractionTools } from './tools/interactions.js';
 import { registerArtifactTools } from './tools/artifacts.js';
 import { registerMemoryTools } from './tools/memory.js';
+import { registerOmnaraCommand } from './commands.js';
 
 export { Config };
 
@@ -61,4 +62,11 @@ export function apply(ctx: Context, config: ConfigType): void {
       service.dispose();
     };
   });
+  // `/omnara` is optional: only hosts that compose `@deepseek-ai/dsh-commands`
+  // activate this child fiber; headless/ACP profiles skip it gracefully.
+  if (typeof (ctx as { inject?: unknown }).inject === 'function') {
+    ctx.inject(['commands'], (commandCtx) => {
+      commandCtx.effect(() => registerOmnaraCommand(commandCtx, ctx, config, service));
+    });
+  }
 }

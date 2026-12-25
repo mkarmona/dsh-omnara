@@ -230,6 +230,14 @@ export class StreamHub {
     return count;
   }
 
+  /**
+   * Raw agent IDs currently held in live or retained state. Callers that
+   * display them must redact and bound the result.
+   */
+  listAgentIds(): string[] {
+    return [...new Set<string>([...this.states.keys(), ...this.retained.keys()])];
+  }
+
   status(agentId: string): AgentStreamStatus {
     const state = this.states.get(agentId);
     if (state === undefined) {

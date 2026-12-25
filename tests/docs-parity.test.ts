@@ -84,16 +84,22 @@ describe('docs parity', () => {
       readme.indexOf('## Install (use in dsh)'),
       readme.indexOf('## Development install'),
     );
-    expect(installSection).toMatch(/first release \(\*\*v0\.1\.0\*\*\)/i);
-    expect(installSection).toMatch(/not yet published to npm/i);
+    expect(installSection).toMatch(/\*\*v0\.2\.0\*\*[^\n]*current release/i);
+    expect(installSection).toContain('`v0.1.0` remains an immutable earlier tag at `4b00de5`');
+    expect(installSection).toMatch(/published to npm yet/i);
+    expect(installSection).not.toMatch(/first release \(\*\*v0\.1\.0\*\*\)/i);
+    expect(installSection).not.toMatch(/first release/i);
   });
 
   it('states the truthful live implementation status and exact 19-tool table in the README', () => {
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.1\.0 — first release \(tagged on `main`\)\.$/m,
+      /^\*\*Version:\*\* v0\.2\.0 — current release \(tagged on `main`\)\.$/m,
     );
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
-    expect(readme).toMatch(/This is the first release, \*\*v0\.1\.0\*\*/);
+    expect(readme).toMatch(/all planned v0\.1\.0 batches \(0–6\) are complete/);
+    expect(readme).toMatch(
+      /all planned batches \(v0\.1\.0 Batches 0–6 and v0\.2\.0 Batches 7–9\) are complete/,
+    );
     expect(readme).toMatch(/not yet published to npm/i);
     expect(readme).toMatch(
       /Batch 0 .*Batch 1 .*Batch 2 .*Batch 3 .*Batch 4 .*Batch 4b .*merged on `main`/,
@@ -102,10 +108,13 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Batch 6 .*merged on `main` in PR #8/);
     expect(readme).toMatch(/Batch 6 is merged on `main` in PR #8/);
     expect(readme).toMatch(/Batch 7 .*merged on `main` in PR #11/);
-    expect(readme).toMatch(/Batch 8 .*implemented in PR #12/);
-    expect(readme).toMatch(/v0\.2\.0 is in development under/);
-    expect(readme).toMatch(/not yet released or tagged/);
-    expect(readme).not.toMatch(/implemented in (?:this PR|PR #8)/i);
+    expect(readme).toMatch(/Batch 8 .*merged on `main` in PR #12/);
+    expect(readme).toMatch(/Batch 9 .*implemented in PR #13/);
+    expect(readme).toMatch(/\*\*v0\.2\.0\*\* is the current release/);
+    expect(readme).toMatch(/`v0\.1\.0` remains an immutable earlier tag/);
+    expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
+    expect(readme).not.toMatch(/not yet released or tagged/i);
+    expect(readme).not.toMatch(/implemented in (?:this PR|PR #8|PR #12)/i);
     expect(readme).not.toMatch(/Batch 6 .*not implemented/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*wake bridge/i);
     expect(readme).toContain('## Shipped tools (19 of the planned 19)');
@@ -241,6 +250,11 @@ describe('docs parity', () => {
     expect(description).toMatch(/no daemon, webhook, or Apple APNs push/i);
     expect(description).toMatch(/suspended iPhone/i);
     expect(description).toMatch(/resume/i);
+    expect(description).toContain('/omnara');
+    expect(description).toMatch(/optional/i);
+    expect(description).toMatch(/commands service/i);
+    expect(description).toMatch(/skipped gracefully/i);
+    expect(description).toMatch(/no model tools or model tokens/i);
     expect(description).not.toMatch(/Batch 5|Batch 6/i);
     expect(description).not.toMatch(/sends? (?:push|APNs) notifications?/i);
 
@@ -433,17 +447,17 @@ describe('docs parity', () => {
     expect(readme).toContain('`tests/permissions.test.ts` (notify gating)');
   });
 
-  it('pins README version, changelog/versioning/staged-CI pointers, and v0.2.0-in-development wording', () => {
+  it('pins README version, changelog/versioning/staged-CI pointers, and v0.2.0 release wording', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
-    expect(pkg.version).toBe('0.1.0');
+    expect(pkg.version).toBe('0.2.0');
     const escapedVersion = (pkg.version ?? '').replace(/\./g, '\\.');
     expect(readme).toMatch(
       new RegExp(
         '^\\*\\*Version:\\*\\* v' +
           escapedVersion +
-          ' — first release \\(tagged on `main`\\)\\.$',
+          ' — current release \\(tagged on `main`\\)\\.$',
         'm',
       ),
     );
@@ -452,16 +466,43 @@ describe('docs parity', () => {
     expect(readme).toContain('[`VERSIONING.md`](VERSIONING.md)');
     expect(readme).toContain('[`docs/ci/README.md`](docs/ci/README.md)');
     expect(readme).toMatch(/\[Unreleased\]/);
-    expect(readme).toMatch(/v0\.2\.0 is in development/i);
+    expect(readme).toMatch(/reserved for future/i);
     expect(readme).toMatch(/staged (?:CI\/release )?workflow templates/i);
-    expect(readme).toMatch(/not yet released or tagged/i);
-    expect(readme).not.toMatch(/released v0\.2\.0/i);
-    expect(readme).not.toMatch(/v0\.2\.0 (?:is )?tagged/i);
-    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.2\.0/);
-    expect(readme).not.toMatch(/^## (?:\[)?v?0\.2\.0/m);
+    expect(readme).toMatch(/all planned batches \(v0\.1\.0 Batches 0–6 and v0\.2\.0 Batches 7–9\) are complete/);
+    expect(readme).toMatch(/`v0\.1\.0` remains an immutable earlier tag at `4b00de5`/);
+    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.1\.0/);
+    expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
+    expect(readme).not.toMatch(/not yet released or tagged/i);
   });
 
-  it('records the released 0.1.0 entry and v0.2.0 planned work in CHANGELOG.md', () => {
+  it('keeps package-lock.json version and dsh-commands pins in sync with package.json', () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      version?: string;
+      peerDependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
+      version?: string;
+      packages?: Record<
+        string,
+        {
+          version?: string;
+          devDependencies?: Record<string, string>;
+          peerDependencies?: Record<string, string>;
+        }
+      >;
+    };
+    expect(pkg.version).toBe('0.2.0');
+    expect(lock.version).toBe(pkg.version);
+    expect(lock.packages?.['']?.version).toBe(pkg.version);
+    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(pkg.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(lock.packages?.['']?.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(lock.packages?.['']?.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(lock.packages?.['node_modules/@deepseek-ai/dsh-commands']?.version).toBe('0.3.0-rc.4');
+  });
+
+  it('records the released 0.2.0 and 0.1.0 entries in CHANGELOG.md', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
@@ -471,32 +512,47 @@ describe('docs parity', () => {
     expect(changelog).toContain('## [Unreleased]');
     const releasedHeading = /^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - (\d{4}-\d{2}-\d{2})$/gm;
     const released = [...changelog.matchAll(releasedHeading)];
-    expect(released.length).toBe(1);
+    expect(released.length).toBe(2);
     expect(released[0]?.[1]).toBe(pkg.version);
+    expect(released[0]?.[1]).toBe('0.2.0');
     expect(released[0]?.[2]).toBe('2026-12-25');
+    expect(released[1]?.[1]).toBe('0.1.0');
+    expect(released[1]?.[2]).toBe('2026-12-25');
     const unreleasedStart = changelog.indexOf('## [Unreleased]');
-    const releasedStart = changelog.indexOf('## [0.1.0]');
+    const v020Start = changelog.indexOf('## [0.2.0]');
+    const v010Start = changelog.indexOf('## [0.1.0]');
     expect(unreleasedStart).toBeGreaterThan(0);
-    expect(releasedStart).toBeGreaterThan(unreleasedStart);
+    expect(v020Start).toBeGreaterThan(unreleasedStart);
+    expect(v010Start).toBeGreaterThan(v020Start);
 
-    const unreleased = changelog.slice(unreleasedStart, releasedStart);
-    expect(unreleased).toMatch(/Batch 7/);
-    expect(unreleased).toContain('VERSIONING.md');
-    expect(unreleased).toMatch(/docs\/ci\//);
-    expect(unreleased).toMatch(/Batch 7 \(PR #11, merged on `main`\)/);
-    expect(unreleased).toMatch(/Batch 8/);
-    expect(unreleased).toMatch(/JSON artifact preview/i);
-    expect(unreleased).toContain('scripts/live-smoke.mjs');
-    expect(unreleased).toMatch(/Batch 8 \(PR #12, implemented\)/);
-    expect(unreleased).toMatch(/no SDK blocker/i);
-    expect(unreleased).toMatch(/manual-only/i);
-    expect(unreleased).toMatch(/Batch 9/);
-    expect(unreleased).toMatch(/\/omnara/);
-    expect(unreleased).toMatch(/maintainer sign-off/i);
+    const unreleased = changelog.slice(unreleasedStart, v020Start);
+    expect(unreleased).toMatch(/future/i);
+    expect(unreleased).not.toMatch(/Batch [789]/);
     expect(unreleased).not.toMatch(/^## \[0\.2\.0\]/m);
-    expect(unreleased).not.toMatch(/v0\.2\.0 (?:is )?(?:released|tagged)/i);
 
-    const releasedNotes = changelog.slice(releasedStart);
+    const v020 = changelog.slice(v020Start, v010Start);
+    for (const required of [
+      'Batch 7 (PR #11',
+      'VERSIONING.md',
+      'docs/ci/',
+      'Batch 8 (PR #12',
+      'JSON artifact preview',
+      'scripts/live-smoke.mjs',
+      'no SDK blocker',
+      'manual-only',
+      'Batch 9 (PR #13',
+      '/omnara',
+      '@deepseek-ai/dsh-commands@0.3.0-rc.4',
+      'maintainer sign-off',
+      '129',
+      '20,929',
+      '5,239',
+    ]) {
+      expect(v020, `0.2.0 entry must mention ${required}`).toContain(required);
+    }
+    expect(v020).not.toMatch(/v0\.2\.0 (?:is )?in development/i);
+
+    const releasedNotes = changelog.slice(v010Start);
     for (const required of [
       '19 typed tools',
       'RFC 8628 OAuth device login',
@@ -646,7 +702,7 @@ describe('docs parity', () => {
     }
   });
 
-  it('documents the v0.2.0 Batch 7–9 roadmap, Batch 7 completion, and pending Batch 8/9 in the plan', () => {
+  it('documents the v0.2.0 Batch 7–9 roadmap, Batch 7/8 merged completion, and implemented Batch 9 in the plan', () => {
     expect(existsSync(join(repoRoot, 'VERSIONING.md'))).toBe(true);
     expect(existsSync(join(repoRoot, 'CHANGELOG.md'))).toBe(true);
     expect(existsSync(join(repoRoot, 'docs/ci/proposed-ci.yml'))).toBe(true);
@@ -677,9 +733,11 @@ describe('docs parity', () => {
       /^\| \*\*Batch 7\*\* \| `PR-11` \|[^\n]*\| \*\*merged on `main` in PR #11\*\* \|$/m,
     );
     expect(roadmap).toMatch(
-      /^\| \*\*Batch 8\*\* \| `PR-12` \|[^\n]*\| \*\*implemented in PR #12 \(review\/merge pending\)\*\* \|$/m,
+      /^\| \*\*Batch 8\*\* \| `PR-12` \|[^\n]*\| \*\*merged on `main` in PR #12\*\* \|$/m,
     );
-    expect(roadmap).toMatch(/^\| \*\*Batch 9\*\* \| `PR-13` \|[^\n]*\| \*\*pending\*\* \|$/m);
+    expect(roadmap).toMatch(
+      /^\| \*\*Batch 9\*\* \| `PR-13` \|[^\n]*\| \*\*implemented in PR #13 \(v0\.2\.0 release; review\/merge pending\)\*\* \|$/m,
+    );
 
     const batch7 = plan.slice(plan.indexOf('### Batch 7 — '), plan.indexOf('### Batch 8 — '));
     expect(batch7.length).toBeGreaterThan(0);
@@ -710,8 +768,21 @@ describe('docs parity', () => {
 
     const batch9 = plan.slice(plan.indexOf('### Batch 9 — '), roadmapEnd);
     expect(batch9.length).toBeGreaterThan(0);
-    expect(batch9).toMatch(/^- \[ \] \*\*Step 1:\*\*/mu);
-    expect(batch9).toMatch(/\*\*Status:\*\* pending/);
+    expect(batch9).toMatch(
+      /^### Batch 9 — Optional `\/omnara` Command & v0\.2\.0 Release \(`PR-13`\) — implemented \(review and merge pending\)/m,
+    );
+    expect(batch9).toMatch(/^- \[x\] \*\*Step 1:\*\*/mu);
+    expect(batch9).toMatch(/^- \[x\] \*\*Step 2:\*\*/mu);
+    expect(batch9).toMatch(/^- \[ \] \*\*Step 3:\*\*/mu);
+    expect(batch9).not.toMatch(/^- \[ \] \*\*Step [12]:\*\*/mu);
+    expect(batch9).toContain('src/commands.ts');
+    expect(batch9).toContain('tests/commands.test.ts');
+    expect(batch9).toContain('@deepseek-ai/dsh-commands@0.3.0-rc.4');
+    expect(batch9).toContain("ctx.inject(['commands']");
+    expect(batch9).toContain('ctx.commands.register');
+    expect(batch9).toContain('service.listWatches()');
+    expect(batch9).toContain('/omnara');
+    expect(batch9).toMatch(/controller creates[^\n]*v0\.2\.0[^\n]*after merge|post-merge/i);
 
     const logStart = plan.indexOf('### Batch 7 — PR #11');
     expect(logStart).toBeGreaterThan(plan.indexOf('### Final residuals'));
@@ -748,6 +819,20 @@ describe('docs parity', () => {
     expect(plan).toMatch(
       /### Batch 8 — PR #12 \(branch `batch-8\/json-artifacts-smoke`; review and merge pending\)/,
     );
+    const batch9LogStart = plan.indexOf('### Batch 9 — PR #13');
+    expect(batch9LogStart).toBeGreaterThan(batch8LogStart);
+    const batch9Log = plan.slice(batch9LogStart);
+    expect(batch9Log).toContain('batch-9/omnara-command-release');
+    expect(batch9Log).toContain('@deepseek-ai/dsh-commands@0.3.0-rc.4');
+    expect(batch9Log).toMatch(/ctx\.inject\(\['commands'\]/);
+    expect(batch9Log).toMatch(/ctx\.commands\.register/);
+    expect(batch9Log).toMatch(/probes/i);
+    expect(batch9Log).toMatch(/\d+ tests? across \d+ files/);
+    expect(batch9Log).toContain('129 files');
+    expect(batch9Log).toContain('20,929');
+    expect(batch9Log).toContain('5,239');
+    expect(batch9Log).toMatch(/tag[^\n]*pending/i);
+    expect(batch9Log).not.toMatch(/exact-SHA (?:fresh )?review pending/i);
     expect(plan).toMatch(/### Batch 9 — PR #13[^\n]*pending/i);
   });
 
@@ -825,18 +910,70 @@ describe('docs parity', () => {
     expect(releaseYaml).not.toMatch(/live-smoke|scripts\//i);
   });
 
-  it('scopes the README completion claim to the v0.1.0 release alongside the v0.2.0-in-development pins', () => {
+  it('records the completed v0.1.0 and v0.2.0 batches and reserves [Unreleased] for future work', () => {
     const statusLine =
       readme
         .split(/\r?\n/u)
         .find((line) => line.startsWith('**Status (live on `main`):**')) ?? '';
     expect(statusLine, 'status line must exist').not.toBe('');
     expect(statusLine).toContain('all planned v0.1.0 batches (0–6) are complete');
-    expect(readme).not.toMatch(/\ball planned batches\b/i);
-    expect(readme).not.toMatch(/all planned batches are complete/i);
-    expect(readme).not.toMatch(/all batches are complete/i);
-    expect(readme).toMatch(/v0\.2\.0 is in development/i);
+    expect(statusLine).toContain(
+      'all planned batches (v0.1.0 Batches 0–6 and v0.2.0 Batches 7–9) are complete',
+    );
+    expect(statusLine).toContain('**v0.2.0** is the current release');
+    expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
+    expect(readme).not.toMatch(/not yet released or tagged/i);
     expect(readme).toMatch(/\[Unreleased\]/);
+    expect(readme).toMatch(/\[Unreleased\][^\n]*reserved for future|reserved for future work/i);
+  });
+
+  it('documents the optional UI-only /omnara command, its subcommands, graceful absence, and unverified live UI', () => {
+    expect(existsSync(join(repoRoot, 'src/commands.ts'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'tests/commands.test.ts'))).toBe(true);
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      peerDependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(pkg.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    const heading = '## `/omnara` command (optional, UI-only)';
+    expect(readme).toContain(heading);
+    const section = readme.slice(
+      readme.indexOf(heading),
+      readme.indexOf('## Opt-in reactive wake bridge'),
+    );
+    expect(section).toContain('@deepseek-ai/dsh-commands');
+    expect(section).toContain('ctx.commands');
+    expect(section).toMatch(/optional/i);
+    expect(section).toMatch(/headless|ACP/i);
+    expect(section).toMatch(/skip registration gracefully/i);
+    expect(section).toMatch(/UI command plane|UI-only/i);
+    expect(section).toMatch(/never reaches the model/i);
+    expect(section).toMatch(/zero model tokens/i);
+    expect(section).toMatch(/19 tools/i);
+    expect(section).toMatch(/20,929/);
+    expect(section).toMatch(/5,239/);
+    expect(section).toContain('command/run');
+    expect(section).toContain('command/done');
+    expect(section).toContain('/omnara');
+    expect(section).toContain('/omnara help');
+    expect(section).toContain('/omnara status');
+    expect(section).toContain('/omnara login');
+    expect(section).toContain('/omnara logout');
+    expect(section).toContain('/omnara watches');
+    expect(section).toContain('omnara_login_poll');
+    expect(section).toMatch(/never prints the device code or token/i);
+    expect(section).toMatch(/opens no browser/i);
+    expect(section).toMatch(/abort signal/i);
+    expect(section).toMatch(/bounded redacted text/i);
+    expect(section).toMatch(/UNVERIFIED/i);
+    // The command must not masquerade as a model tool in the README tool table.
+    expect(readmeRow('omnara')).toBe('');
+    expect(readme.match(/\| `omnara_/g)?.length ?? 0).toBeGreaterThanOrEqual(19);
+    const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
+    expect(knownLimits).toMatch(/Optional `\/omnara` command UI is UNVERIFIED live/);
+    expect(knownLimits).toMatch(/live `dsh` command discovery\/rendering/);
+    expect(knownLimits).toMatch(/129 files/);
   });
 
 });
