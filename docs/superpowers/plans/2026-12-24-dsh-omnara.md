@@ -196,6 +196,65 @@
 
 ---
 
+## v0.2.0 Roadmap — Batch 7–9 (PR-11…PR-13)
+
+**Versioning policy for v0.2.0:** `v0.1.0` is an immutable annotated tag at `4b00de5` (never moved, deleted, or rewritten); `package.json` stays at `0.1.0` until the final v0.2.0 release PR, so `main` never claims an unreleased tag while v0.2.0 work sits under `## [Unreleased]` in `CHANGELOG.md`. There is a **single version bump** (`0.1.0` → `0.2.0`) in the Batch 9 release PR together with the annotated `v0.2.0` tag. `1.0.0` is gated strictly on live checks: live `dsh` host install + live Omnara API/OAuth/SSE + real iPhone checks (see `VERSIONING.md`). npm publish happens only with explicit maintainer sign-off, and CI/release workflow templates stay staged under `docs/ci/` (no `.github/` edits) until an operator with `workflows` permission copies them.
+
+| Batch | PR | Scope | Depends On | Exit Gate |
+|---|---|---|---|---|
+| **Batch 7** | `PR-11` | `VERSIONING.md`, `CHANGELOG.md`, staged CI/release templates in `docs/ci/`, README roadmap pointers, docs-parity/pack pins | Batch 0–6 (`v0.1.0`) | Docs-parity + pack checks green; local `npm run verify`; no `.github/` edits |
+| **Batch 8** | `PR-12` | JSON artifact previews (bounded, redacted `application/json` content) + opt-in `scripts/live-smoke.mjs` (manual-only, excluded from pack, no CI wiring, no hardcoded tokens) | Batch 7 | Artifact tests + script self-check without live network or CI wiring; `npm run verify` |
+| **Batch 9** | `PR-13` | Conditional optional `/omnara status\|login\|logout\|watches` command via `@deepseek-ai/dsh-commands@0.3.0-rc.4` when the host provides it + final v0.2.0 release bump/tag | Batch 7–8 | Full suite + `npm run verify`; npm publish only with explicit maintainer sign-off |
+
+### Batch 7 — Versioning, CHANGELOG & Staged CI/Release Workflows (`PR-11`)
+
+**Files:**
+- Create: `VERSIONING.md`, `CHANGELOG.md`, `docs/ci/proposed-ci.yml`, `docs/ci/proposed-release.yml`, `docs/ci/README.md`
+- Modify: `README.md`, `package.json` (`files`: `!docs/ci`, `CHANGELOG.md`), `tests/docs-parity.test.ts`, `tests/scaffold.test.ts`, this plan (roadmap + log)
+
+**Rulings:**
+- Version bump timing: `package.json` stays `0.1.0` through Batches 7–8; the single bump to `0.2.0` lands in the Batch 9 release PR so `main` never claims an unreleased tag.
+- Packaging: `docs/ci/` (`!docs/ci`) and `VERSIONING.md` stay repo-only; `CHANGELOG.md` is packed intentionally (125-file pack; `v0.1.0` packed 124).
+- Staged CI: templates live in `docs/ci/` only; no `.github/` files are created or modified (the token lacks `workflows` permission).
+
+**Steps:**
+- [x] **Step 1:** Write `VERSIONING.md` (SemVer + pre-1.0 rules, immutable annotated tags with `v0.1.0` at `4b00de5`, `engines.dsh` `^0.3.0-rc.4` + dsh-doc prerelease-lower-bound rule, strict `1.0.0` live release gate, npm publish sign-off policy, staged CI policy) and `CHANGELOG.md` (Keep a Changelog: `[Unreleased]` v0.2.0 plan + released `[0.1.0] - 2026-12-25`).
+- [x] **Step 2:** Add staged workflow templates `docs/ci/proposed-ci.yml` (push `main` + PR, `npm ci`, `npm run verify`, Node 22/24 matrix, least-privilege `contents: read`, concurrency cancel, repo-root working directory) and `docs/ci/proposed-release.yml` (`workflow_dispatch` + `v*` tags, `npm ci`, `npm run verify`, `npm pack --dry-run`, tarball artifact upload, no publish step) plus `docs/ci/README.md` copy instructions.
+- [x] **Step 3:** Refresh README (version line stays `v0.1.0 — first release (tagged on main)`, CHANGELOG/VERSIONING/docs-ci pointers, v0.2.0 in development wording, staged CI limit note), update `package.json` `files`, and add docs-parity/scaffold pins.
+- [ ] **Step 4:** Full `rm -rf dist && npm run verify` in the final PR state, fresh exact-SHA review, and merge (pending).
+
+### Batch 8 — JSON Artifact Previews & Manual Live-Smoke Script (`PR-12`) — pending
+
+**Status:** pending (not started).
+
+**Planned files:** modify `src/tools/artifacts.ts` (+ tests), create opt-in `scripts/live-smoke.mjs`.
+
+**Planned scope:**
+- Bounded, redacted JSON previews for timeline-derived artifact content (`application/json` / `+json`) replacing the current explicit refusal, still byte-bounded and secret-redacted with zero local filesystem I/O.
+- Opt-in `scripts/live-smoke.mjs` for manual maintainer live checks: manual-only (never invoked by `npm test`/`npm run verify`), excluded from the npm pack, no CI wiring, and **no hardcoded tokens** (reads an operator-provided env/credential at run time).
+
+**Steps:**
+- [ ] **Step 1:** Write failing artifact tests for bounded/redacted JSON previews, then implement.
+- [ ] **Step 2:** Add opt-in `scripts/live-smoke.mjs` (excluded from pack, manual-only, no CI wiring, no hardcoded tokens) and docs.
+- [ ] **Step 3:** Full `npm run verify` + review + merge (pending).
+
+### Batch 9 — Optional `/omnara` Command & v0.2.0 Release (`PR-13`) — pending
+
+**Status:** pending (not started).
+
+**Planned files:** conditional command registration (`src/commands.ts` or equivalent) + tests, `package.json`/lock version bump, `CHANGELOG.md` release section, `README.md`, docs-parity pins.
+
+**Planned scope:**
+- Conditional optional `/omnara status|login|logout|watches` command via `@deepseek-ai/dsh-commands@0.3.0-rc.4` when the host provides it (no hard dependency; the 19 tools remain the primary interface).
+- Final v0.2.0 release: single version bump (`0.1.0` → `0.2.0`) in `package.json`/lock, `CHANGELOG.md` `## [0.2.0] - <date>` section, README version line update, annotated `v0.2.0` tag; npm publish only with explicit maintainer sign-off. `1.0.0` remains gated on live checks.
+
+**Steps:**
+- [ ] **Step 1:** Conditional `/omnara` command with failing tests first, gated on host support.
+- [ ] **Step 2:** v0.2.0 release PR: bump version, finalize CHANGELOG, run `npm run verify` (pending).
+- [ ] **Step 3:** Update README/docs-parity pins; post-merge annotated tag `v0.2.0` and optional npm publish with maintainer sign-off (pending).
+
+---
+
 ## Verified Deltas, Rulings & Deferred Findings Log (per merged PR)
 
 ### Batch 0 — PR #1, merged `bfb8b53` (head `b90ac42`)
@@ -324,3 +383,19 @@
 - **R2 (plan honesty):** Batch 4/4b log headings now read `merged on \`main\`` and their review bullets are `**Review completed / deferred (merged on \`main\` in PR #5/#6):**` with UNVERIFIED/deferred detail preserved; stale Batch 2/3 pending-review phrasing records completion before merge instead. `tests/docs-parity.test.ts` pins the merged Batch 4/4b headings/bullets and rejects stale exact-SHA pending-review wording anywhere in the plan.
 - **First release v0.1.0:** `package.json`/lock stay at `0.1.0` with no dependency drift. README adds the `**Version:** v0.1.0 — first release (tagged on \`main\`).` line, states in status/install/known-limits that this is the first release, is tagged `v0.1.0` on `main`, and is **not yet published to npm** (git/local install path remains supported); docs-parity pins the version line and npm status. The git tag `v0.1.0` is created by the controller after merge (not by this branch).
 - **Tests & verification:** full suite **480 tests across 23 files** (`wake-bridge-tool` 38, `docs-parity` 8; other counts unchanged); `rm -rf dist && npm run verify` green (typecheck clean, vitest 480/480, build clean, `npm pack --dry-run` **124 files**). Token totals unchanged (20,929 serialized chars / 5,239 estimated tokens; no tool schema/copy change). Scratch-copy probes: R1 disarm branch reverted → new rate-cap terminal test fails; R2 Batch 4/4b heading/bullet reverted to pending → docs-parity fails; Batch 3 stale pending restored → docs-parity guard fails; README v0.1.0 version line/npm status reverted → docs-parity fails.
+
+### Batch 7 — PR #11 (branch `batch-7/versioning-ci`; review and merge pending)
+
+- **Deliverables (documentation/release-engineering only; zero runtime changes):** created `VERSIONING.md` (SemVer + pre-1.0 rules, immutable annotated tags with `v0.1.0` at `4b00de5`, `engines.dsh` `^0.3.0-rc.4` + dsh-doc prerelease-lower-bound rule, strict `1.0.0` live release gate, npm publish sign-off policy, staged CI policy), `CHANGELOG.md` (Keep a Changelog: `[Unreleased]` v0.2.0 plan for Batches 7–9 + released `[0.1.0] - 2026-12-25`), and staged templates `docs/ci/proposed-ci.yml` (push `main` + `pull_request`, `npm ci`, `npm run verify`, Node 22/24 matrix, `permissions: contents: read`, `cancel-in-progress: true`, `working-directory: .`), `docs/ci/proposed-release.yml` (`workflow_dispatch` + `v*` tag push, `npm ci`, `npm run verify`, `npm pack --dry-run`, `npm pack`, `actions/upload-artifact` tarball, no publish step) and `docs/ci/README.md` (copy instructions with `cp docs/ci/proposed-ci.yml .github/workflows/ci.yml` and `cp docs/ci/proposed-release.yml .github/workflows/release.yml`). No `.github/` files were created or modified. README refreshed with CHANGELOG/VERSIONING/docs-ci pointers, a v0.2.0-in-development/roadmap paragraph, and the staged-CI known limit while keeping `**Version:** v0.1.0 — first release (tagged on `main`).`, the 19-tool table, config table, token tables, and unchanged token pins (20,929 chars / 5,239 tokens).
+- **Rulings:** (1) Version bump timing — `package.json` stays `0.1.0` through Batch 7/8; the single bump to `0.2.0` happens in the Batch 9 release PR so `main` never claims an unreleased tag. (2) Packaging — `docs/ci/` excluded (`!docs/ci` in `files`) and `VERSIONING.md` repo-only (not listed in `files`); `CHANGELOG.md` packed intentionally so the published tarball carries release history; pack total is now **125 files** (was 124 at `v0.1.0`), still excluding tests, helpers, `docs/superpowers`, `docs/ci`, `VERSIONING.md`, and secrets. (3) README version line stays `v0.1.0 — first release (tagged on `main`)` with v0.2.0 described as in development under `[Unreleased]`, not released or tagged.
+- **Docs parity:** `tests/docs-parity.test.ts` now pins the README version line against `package.json` (`0.1.0`) with tagged-on-main wording, CHANGELOG `[Unreleased]`/`[0.1.0] - 2026-12-25` headings and v0.2.0 plan content, VERSIONING key rules, staged CI/release templates (Node 22/24, `npm ci`, `npm run verify`, no publish step, `workflows` permission copy instructions), README CHANGELOG/VERSIONING/docs-ci links + v0.2.0-in-development wording (rejecting released/tagged v0.2.0 claims), absence of `.github/workflows/**`, and the plan's v0.2.0 Batch 7–9 roadmap/Step states/log. `tests/scaffold.test.ts` pins `CHANGELOG.md` in `files`/pack plus `!docs/ci` and the `VERSIONING.md`/`docs/ci` pack exclusions.
+- **Tests & verification:** full suite **485 tests across 23 files** (`docs-parity` 13 (+5), `scaffold` 23; other counts unchanged); `rm -rf dist && npm run verify` green (typecheck clean, vitest 485/485, build clean, `npm pack --dry-run` **125 files**). Token totals unchanged (20,929 serialized chars / 5,239 estimated tokens; no tool schema/copy change). Scratch-copy probes (10/10 killed, unmutated baseline green): P1 revert README version line → docs-parity fails; P2 remove CHANGELOG `## [Unreleased]`/`## [0.1.0]` headings → docs-parity fails; P3a drop the immutable-tag rule from VERSIONING.md → docs-parity fails; P3b drop the `engines.dsh` prerelease lower-bound rule → docs-parity fails; P3c drop the explicit maintainer sign-off rule → docs-parity fails; P4 change `proposed-ci.yml` Node matrix to `[22]` → docs-parity fails (`expected [ '22' ] to deeply equal [ '22', '24' ]`); P5 add a publish step to `proposed-release.yml` → docs-parity fails; P6 remove the README `CHANGELOG.md` link → docs-parity fails; P7 remove the v0.2.0 roadmap section from the plan → docs-parity fails; P8 create `.github/workflows/ci.yml` in the scratch copy → docs-parity fails.
+- **Review status:** not yet reviewed at an exact SHA; fresh exact-SHA review and merge are Step 4 (pending).
+
+### Batch 8 — PR #12 (branch pending; not started)
+
+- **Status:** pending; no files or tests yet. Planned: JSON artifact previews + opt-in `scripts/live-smoke.mjs` (manual-only, excluded from pack, no CI wiring, no hardcoded tokens) — see roadmap above.
+
+### Batch 9 — PR #13 (branch pending; not started)
+
+- **Status:** pending; no files or tests yet. Planned: conditional optional `/omnara` command via `@deepseek-ai/dsh-commands@0.3.0-rc.4` + final v0.2.0 release bump/tag (npm publish only with maintainer sign-off) — see roadmap above.
