@@ -72,9 +72,12 @@ function renderAuthStatus(value, maxChars) {
 export function formatLoginStartText(value) {
     const lines = [
         'Approve this Omnara login in a browser:',
-        `Code: ${value.userCode}`,
-        `Open: ${value.verificationUriComplete}`,
-        `Or open: ${value.verificationUri}`,
+        'Open this link (single tap):',
+        value.verificationUriComplete,
+        'Fallback link:',
+        value.verificationUri,
+        'Or enter this code:',
+        value.userCode,
         `Expires: ${value.expiresAt} (${value.expiresInSeconds}s, poll every ${value.intervalSeconds}s)`,
     ];
     if (value.warning)

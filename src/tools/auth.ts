@@ -92,9 +92,12 @@ function renderAuthStatus(value: AuthStatusResult, maxChars: number): RenderBloc
 export function formatLoginStartText(value: LoginStartResult): string {
   const lines = [
     'Approve this Omnara login in a browser:',
-    `Code: ${value.userCode}`,
-    `Open: ${value.verificationUriComplete}`,
-    `Or open: ${value.verificationUri}`,
+    'Open this link (single tap):',
+    value.verificationUriComplete,
+    'Fallback link:',
+    value.verificationUri,
+    'Or enter this code:',
+    value.userCode,
     `Expires: ${value.expiresAt} (${value.expiresInSeconds}s, poll every ${value.intervalSeconds}s)`,
   ];
   if (value.warning) lines.push(`Warning: ${value.warning}`);

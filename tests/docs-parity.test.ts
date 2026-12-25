@@ -806,6 +806,8 @@ describe('docs parity', () => {
       '5,239',
       'release notes below are unchanged',
       'pnpm-without-npm',
+      'mobile-friendly bare URI lines',
+      'Fish Pocket',
     ]) {
       expect(v030, `0.3.0 entry must mention ${required}`).toContain(required);
     }
@@ -1451,6 +1453,10 @@ describe('docs parity', () => {
     expect(section).toContain('/omnara help');
     expect(section).toContain('/omnara status');
     expect(section).toContain('/omnara login');
+    expect(section).toMatch(/verificationUriComplete` and `verificationUri` each appear alone on their own line/i);
+    expect(section).toMatch(/no label or trailing punctuation/i);
+    expect(section).toMatch(/userCode` appears alone on its own line/i);
+    expect(section).toMatch(/Fish Pocket/i);
     expect(section).toContain('/omnara poll [loginSessionId]');
     expect(section).toContain('/omnara logout');
     expect(section).toContain('/omnara watches');
