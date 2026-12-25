@@ -395,6 +395,38 @@ describe('wake bridge anti-loop guardrails', () => {
     harness.dispose();
   });
 
+  it('disarms on terminal stream error arriving at the rate cap instead of leaving a paused arm', async () => {
+    const { harness, fakeStream, clock, listeners, listenerDisposers } = createWakeHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        notifyDebounceMs: 0,
+        maxAutoWakesPerHour: 1,
+      }),
+    });
+    const agent = fakeAgent();
+    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
+    expect(listeners.size).toBe(1);
+    await pushFrame(fakeStream.stream(), modelOutputRaw(1));
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    fakeStream.stream(0).fail(new Error('terminal stream error at cap'));
+    await flush();
+    expect(listeners.size).toBe(0);
+    expect(listenerDisposers[0]).toHaveBeenCalledTimes(1);
+    expect(clock.pending()).toBe(0);
+    const status = (await watchTool(harness).execute(
+      { action: 'status', agentId: AGT_A },
+      execWithAgent(),
+    )) as Record<string, unknown>;
+    expect(status.wake).toMatchObject({ mode: 'off' });
+    expect(status.wake).not.toMatchObject({ paused: true });
+    clock.advance(5_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
   it('re-arms a paused watch on a new start or stop/start and resets the pause', async () => {
     const { harness, fakeStream, clock } = createWakeHarness({
       config: Config({
