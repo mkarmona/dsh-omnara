@@ -1433,3 +1433,51 @@ describe('v0.4.0 review round 1: login approval URI safety', () => {
   });
 
 });
+
+describe('v0.4.0 review round 3: safeUserCode trim behavior', () => {
+  const NOW_MS = 1_700_000_000_000;
+  function depsFor(userCode: string): AuthFlowDeps {
+    return {
+      now: () => NOW_MS,
+      hostname: () => 'laptop',
+      startDeviceAuth: async (options) => ({
+        deviceCode: DEVICE_CODE,
+        userCode,
+        verificationUri: 'https://app.omnara.com/device',
+        verificationUriComplete: 'https://app.omnara.com/device?user_code=ABCD-EFGH',
+        expiresInSeconds: 600,
+        intervalSeconds: 5,
+        tokenEndpoint: 'https://app.omnara.com/oauth/token',
+        clientId: options.clientId,
+      }),
+    };
+  }
+
+  it('trims padded safe user codes and treats spaces-only/padded-unsafe codes as unavailable', async () => {
+    const safeHarness = createHarness({ deps: depsFor('  ABCD-EFGH  ') });
+    const safeTool = safeHarness.byName.get('omnara_login_start')!;
+    const safeResult = (await safeTool.execute({}, execFor())) as Record<string, unknown>;
+    validateOutput(safeTool, safeResult);
+    expect(safeResult.userCode).toBe('ABCD-EFGH');
+    const safeText = renderText(safeTool, {}, safeResult, safeHarness.config.maxRenderTextChars);
+    expect(safeText.split('\n')).toContain('ABCD-EFGH');
+    expect(safeText.split('\n').filter((line) => line === 'ABCD-EFGH')).toHaveLength(1);
+    expect(safeText).not.toContain('Code unavailable');
+    expect(safeText).toContain('Or enter this code:');
+    expect(safeText).toContain('Expires:');
+    expect(safeText).toContain('Then run /omnara poll');
+
+    for (const unsafePadded of ['   ', '  AB CD  ', '  <script>x</script>  ']) {
+      const harness = createHarness({ deps: depsFor(unsafePadded) });
+      const tool = harness.byName.get('omnara_login_start')!;
+      const result = (await tool.execute({}, execFor())) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result.userCode, unsafePadded).toBe('');
+      const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+      expect(text, unsafePadded).toContain('Code unavailable: the Omnara server returned an unsafe user code. Run /omnara login again.');
+      expect(text, unsafePadded).not.toContain('<script>');
+      expect(text.split('\n'), unsafePadded).not.toContain('AB CD');
+      expect(text.split('\n'), unsafePadded).not.toContain('ABCD-EFGH');
+    }
+  });
+});
