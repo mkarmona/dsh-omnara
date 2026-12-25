@@ -1,0 +1,56 @@
+import type { OmnaraClient } from '@omnara/sdk';
+import type { Config } from './config.js';
+import { DeviceLoginStore } from './auth.js';
+import { StreamHub } from './stream-hub.js';
+import type { StreamHubDeps } from './stream-hub.js';
+import { WakeBridge } from './wake-bridge.js';
+import type { WakeBridgeDeps } from './wake-bridge.js';
+import type { AuthContext, AuthFlowDeps, AuthStatusResult, LoginPollResult, LoginStartResult, LogoutResult } from './auth.js';
+import type { AgentStreamStatus } from './stream-hub.js';
+import type { NotifyMode } from './wake-bridge.js';
+export interface OmnaraServiceDeps extends AuthFlowDeps, StreamHubDeps, WakeBridgeDeps {
+    /** Override generated per-call idempotency keys in tests. */
+    generateIdempotencyKey?: () => string;
+}
+/** Bounded, redacted view of one live or retained host-side watch. */
+export interface WatchSummary {
+    agentId: string;
+    active: boolean;
+    connectionState: AgentStreamStatus['connectionState'];
+    lastSavedSequence: number;
+    bufferedEvents: number;
+    pendingInteraction: boolean;
+    wakeMode?: NotifyMode;
+    wakePaused?: boolean;
+    wakePausedReason?: string;
+}
+/**
+ * In-process Omnara service mounted as `ctx.omnara`. It owns the in-memory
+ * pending-login store and delegates every operation to the auth flows so
+ * credentials are resolved per call by the caller's `ctx.credentials`.
+ */
+export declare class OmnaraService {
+    readonly config: Config;
+    readonly loginStore: DeviceLoginStore;
+    readonly wakeBridge: WakeBridge;
+    readonly streamHub: StreamHub;
+    private readonly deps;
+    constructor(config: Config, deps?: OmnaraServiceDeps);
+    startLogin(ctx: AuthContext, signal?: AbortSignal): Promise<LoginStartResult>;
+    pollLogin(ctx: AuthContext, loginSessionId: string, signal?: AbortSignal): Promise<LoginPollResult>;
+    checkStatus(ctx: AuthContext, signal?: AbortSignal): Promise<AuthStatusResult>;
+    logout(ctx: AuthContext, signal?: AbortSignal): Promise<LogoutResult>;
+    /** Resolve the credential and build a fresh client for one tool call. */
+    resolveClient(ctx: AuthContext): Promise<OmnaraClient>;
+    /** List live and retained host-side watches without network access. */
+    listWatches(): WatchSummary[];
+    /** Generate a per-call idempotency key (never configured on the client). */
+    nextIdempotencyKey(): string;
+    dispose(): void;
+}
+declare module '@deepseek-ai/cordis' {
+    interface Context {
+        omnara: OmnaraService;
+    }
+}
+//# sourceMappingURL=service.d.ts.map

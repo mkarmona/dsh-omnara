@@ -41,7 +41,6 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json",
     "build": "tsc -p tsconfig.build.json",
-    "prepack": "npm run build",
     "verify": "npm run typecheck && npm test && npm run build && npm pack --dry-run"
   },
   "peerDependencies": {
