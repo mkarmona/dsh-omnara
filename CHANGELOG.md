@@ -138,7 +138,7 @@ media attachments, and admin surfaces are permanently out of scope by maintainer
 
 ### Verification
 
-- Full suite **773 tests across 29 files** (new `tests/sdk-drift.test.ts`, `tests/tools-agent-backlog.test.ts`,
+- Full suite **774 tests across 29 files** (new `tests/sdk-drift.test.ts`, `tests/tools-agent-backlog.test.ts`,
   `tests/tools-tokens.test.ts`); `rm -rf dist && npm run verify` green (typecheck main + scripts clean,
   build clean, vitest, `npm pack --dry-run` **137 files**, `dsh-omnara-0.7.0.tgz`); committed `dist/**`
   rebuilt (**128 tracked LF files**, dist-freshness green); **Total: 26,997 serialized chars → 6,758
