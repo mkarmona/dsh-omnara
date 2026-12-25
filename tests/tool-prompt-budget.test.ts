@@ -15,7 +15,7 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     omnara_cancel_agent: { tokens: 220, chars: 879 },
     omnara_get_agent: { tokens: 215, chars: 858 },
     omnara_interactions: { tokens: 542, chars: 2_165 },
-    omnara_launch_agent: { tokens: 299, chars: 1_196 },
+    omnara_launch_agent: { tokens: 312, chars: 1_248 },
     omnara_list_agents: { tokens: 421, chars: 1_684 },
     omnara_list_projects: { tokens: 155, chars: 617 },
     omnara_list_resources: { tokens: 421, chars: 1_681 },
@@ -24,21 +24,21 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     omnara_logout: { tokens: 52, chars: 205 },
     omnara_memory_files: { tokens: 476, chars: 1_901 },
     omnara_memory_stores: { tokens: 442, chars: 1_765 },
-    omnara_read_timeline: { tokens: 426, chars: 1_701 },
-    omnara_send_message: { tokens: 289, chars: 1_153 },
+    omnara_read_timeline: { tokens: 527, chars: 2_105 },
+    omnara_send_message: { tokens: 302, chars: 1_205 },
     omnara_wait_for_update: { tokens: 206, chars: 822 },
     omnara_watch_agent: { tokens: 579, chars: 2_316 },
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
     Auth: 286,
-    'Projects & agents': 2_188,
-    'Timeline, watch & wait': 1_211,
+    'Projects & agents': 2_214,
+    'Timeline, watch & wait': 1_312,
     'Interactions & artifact': 968,
     Memory: 918,
   };
-  const EXPECTED_CHARS = 22_251;
-  const EXPECTED_TOTAL_TOKENS = 5_571;
-  const EXPECTED_TOTAL_SENTENCE = `**Total: 22,251 serialized chars → 5,571 estimated tokens**`;
+  const EXPECTED_CHARS = 22_759;
+  const EXPECTED_TOTAL_TOKENS = 5_698;
+  const EXPECTED_TOTAL_SENTENCE = `**Total: 22,759 serialized chars → 5,698 estimated tokens**`;
 
   it('projects model-facing schemas with projectToolSchema and pins the recorded README/plan total exactly', async () => {
     const mounted = await mountPluginWithCordis({
@@ -126,12 +126,14 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     for (const sentence of historicalTotals) {
       expect(sentence).toBe('Total: 20,929 serialized chars → 5,239 estimated tokens');
     }
-    const v040Log = plan.slice(v040LogStart);
-    expect(v040Log).toContain(EXPECTED_TOTAL_SENTENCE);
+    const v040Log = plan.slice(v040LogStart, plan.indexOf('### v0.5.0 Minor Release — '));
+    expect(v040Log).toContain('**Total: 22,251 serialized chars → 5,571 estimated tokens**');
+    const v050Log = plan.slice(plan.indexOf('### v0.5.0 Minor Release — '));
+    expect(v050Log).toContain(EXPECTED_TOTAL_SENTENCE);
     const v040Totals = v040Log.match(totalSentencePattern) ?? [];
     expect(v040Totals.length).toBeGreaterThan(0);
     for (const sentence of v040Totals) {
-      expect(sentence).toBe(expectedPlainTotal);
+      expect(sentence).toBe('Total: 22,251 serialized chars → 5,571 estimated tokens');
     }
 
     const tokenSection = readme.slice(

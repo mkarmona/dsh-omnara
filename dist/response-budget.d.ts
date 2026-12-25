@@ -10,10 +10,22 @@ export interface TrimToBudgetOptions<T> {
     /** Drop trailing items first (forward pagination); default when popFront is unset. */
     popBack?: boolean;
     /** Text projected from one item for byte-budget shortening. */
-    textOf: (item: T) => string;
+    textOf?: (item: T) => string;
     /** Return a copy of an item with its text clipped to at most targetBytes UTF-8 bytes. */
-    shortenLast: (item: T, targetBytes: number) => T;
+    shortenLast?: (item: T, targetBytes: number) => T;
+    /**
+     * Optional reasoning-aware shrinker: returns a smaller item that satisfies
+     * `fits` or undefined when the item cannot fit even after shrinking.
+     */
+    shrinkLastToFit?: (item: T, fits: (candidate: T) => boolean) => T | undefined;
+    /** Optional pre-drop shrinker (for example drop supplemental reasoning before dropping an item). */
+    shrinkBeforeDrop?: (item: T) => T | undefined;
 }
+/**
+ * Find the longest prefix of `value` whose UTF-8 byte-bounded truncation
+ * satisfies `fits`, measured against actual serialized bytes (escape-aware).
+ */
+export declare function fitSerializedString(value: string, fits: (candidate: string) => boolean): string | undefined;
 /**
  * Trim a paginated item list to a canonical JSON byte budget without opening a
  * gap. Items are dropped from the configured end until either the result fits

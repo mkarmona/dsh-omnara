@@ -8,6 +8,7 @@ import {
   assertNotAborted,
   normalizeToolError,
   redactDeep,
+  renderFullTextBlock,
   renderTextBlock,
   resolveScope,
   validateScopeArgs,
@@ -31,6 +32,7 @@ import {
   invalidArgument,
   parseNonNegativeSequence,
   renderEventLine,
+  renderSingleEvent,
   requireId,
   timelineEventSchema,
 } from './timeline.js';
@@ -293,12 +295,17 @@ function renderWait(value: WaitOutput, maxChars: number): RenderBlock[] {
     appendWaitWakeLines(lines, value.wake);
     return renderTextBlock(lines.join('\n'), maxChars);
   }
+  const singleEvent = value.events.length === 1;
   if (value.events.length > 0) {
     lines.push(
       `Update for agent ${value.agentId}: ${value.events.length} saved event(s) (${value.reason}).`,
     );
-    for (const event of value.events) {
-      lines.push(renderEventLine(event));
+    if (singleEvent) {
+      for (const event of value.events) lines.push(renderSingleEvent(event));
+    } else {
+      for (const event of value.events) {
+        lines.push(renderEventLine(event));
+      }
     }
   } else {
     lines.push(
@@ -315,7 +322,7 @@ function renderWait(value: WaitOutput, maxChars: number): RenderBlock[] {
     lines.push('Output truncated; narrow the read or use omnara_read_timeline.');
   }
   if (value.events.some((event) => event.truncated)) {
-    lines.push('Event text truncated to the per-event byte limit.');
+    lines.push('Event content truncated to fit the per-event or response byte limit.');
   }
   lines.push(
     `Next cursor: call omnara_wait_for_update with afterSequence ${value.nextSequence} (nextSequence).`,
@@ -326,7 +333,9 @@ function renderWait(value: WaitOutput, maxChars: number): RenderBlock[] {
     );
   }
   appendWaitWakeLines(lines, value.wake);
-  return renderTextBlock(lines.join('\n'), maxChars);
+  return singleEvent
+    ? renderFullTextBlock(lines.join('\n'))
+    : renderTextBlock(lines.join('\n'), maxChars);
 }
 
 function pushWakeStatusLines(lines: string[], wake: WakeStatus, detailed = false): void {

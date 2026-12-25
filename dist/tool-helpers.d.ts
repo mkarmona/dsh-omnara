@@ -1,7 +1,7 @@
 import type { OmnaraClient } from '@omnara/sdk';
 import type { Config } from './config.js';
-export declare const READ_TIMEOUT_MS = 15000;
-export declare const MUTATION_TIMEOUT_MS = 20000;
+export declare const READ_TIMEOUT_MS = 30000;
+export declare const MUTATION_TIMEOUT_MS = 30000;
 export declare const PAGE_LIMIT_MIN = 1;
 export declare const PAGE_LIMIT_MAX = 100;
 export declare const MAX_CURSOR_LENGTH = 1024;
@@ -13,6 +13,11 @@ export type RenderBlock = {
 };
 /** Redact a complete text block and bound it by the configured render budget. */
 export declare function renderTextBlock(text: string, maxChars: number): RenderBlock[];
+/**
+ * Redact a complete text block without the compact list render budget. Used
+ * only for single-event full reads whose safety ceiling is maxEventTextBytes.
+ */
+export declare function renderFullTextBlock(text: string): RenderBlock[];
 /**
  * Recursively mask secrets in every string value while preserving shape. Used
  * on canonical tool results so echoed upstream strings can never leak tokens.
@@ -26,6 +31,11 @@ export declare class OmnaraMissingIdError extends Error {
 /** Typed failure for a tool argument that fails a documented range rule. */
 export declare class OmnaraInvalidArgumentError extends Error {
     readonly code = "omnara_invalid_argument";
+    constructor(message: string);
+}
+/** Typed failure when a requested saved record (for example one event) does not exist. */
+export declare class OmnaraNotFoundError extends Error {
+    readonly code = "omnara_not_found";
     constructor(message: string);
 }
 /**

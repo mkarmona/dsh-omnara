@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appendDeltaPreview, projectAgentEvent } from '../src/event-projection.js';
+import { appendDeltaPreview, projectAgentEvent, projectBlocks } from '../src/event-projection.js';
 import { AGT_A, CREATED } from './helpers/omnara-tools.js';
 
 describe('projectAgentEvent', () => {
@@ -52,5 +52,87 @@ describe('appendDeltaPreview', () => {
       bytes: 0,
       truncated: false,
     });
+  });
+});
+
+
+describe('projectBlocks reasoning separation and ordering', () => {
+  it('omits reasoning by default, preserves newlines, and orders answer text/error before other blocks', () => {
+    const projected = projectBlocks(
+      [
+        { type: 'reasoning', text: 'internal scratchpad must stay hidden' },
+        { type: 'tool_call', name: 'bash', tool_call_id: 'tcl_1', input: { cmd: 'ls' } },
+        { type: 'text', text: 'Final answer line 1\nFinal answer line 2' },
+        { type: 'media_ref', artifact_id: 'art_1' },
+        { type: 'error', text: 'visible error note' },
+        { type: 'structured_data', value: { b: 1, a: 2 } },
+      ],
+      10_000,
+    );
+    expect(projected.text.startsWith('Final answer line 1\nFinal answer line 2')).toBe(true);
+    expect(projected.text.indexOf('Final answer line 1')).toBeLessThan(
+      projected.text.indexOf('visible error note'),
+    );
+    expect(projected.text.indexOf('visible error note')).toBeLessThan(
+      projected.text.indexOf('[tool call bash'),
+    );
+    expect(projected.text.indexOf('[tool call bash')).toBeLessThan(
+      projected.text.indexOf('[artifact art_1]'),
+    );
+    expect(projected.text).toContain('{"a":2,"b":1}');
+    expect(projected.text).not.toContain('internal scratchpad');
+    expect(projected.reasoning).toBeUndefined();
+    expect(projected.artifactId).toBe('art_1');
+    expect(projected.blockCount).toBe(6);
+    expect(projected.truncated).toBe(false);
+  });
+
+  it('returns labeled/separate redacted reasoning only with includeReasoning and keeps text answer-only', () => {
+    const projected = projectBlocks(
+      [
+        { type: 'reasoning', text: 'scratch Bearer secret-token-value tail' },
+        { type: 'text', text: 'answer with\nnewlines' },
+      ],
+      10_000,
+      { includeReasoning: true },
+    );
+    expect(projected.text).toBe('answer with\nnewlines');
+    expect(projected.reasoning).toContain('scratch Bearer [REDACTED] tail');
+    expect(projected.reasoning).not.toContain('secret-token-value');
+    expect(projected.truncated).toBe(false);
+  });
+
+  it('keeps reasoning-only events empty by default and bounded/redacted with includeReasoning', () => {
+    const event = projectAgentEvent(
+      {
+        id: 'evt_reasoning_only',
+        sequence: 9,
+        event_kind: 'model_output',
+        agent_id: AGT_A,
+        created_at: CREATED,
+        content_blocks: [{ type: 'reasoning', text: 'only scratchpad here' }],
+      },
+      1_024,
+    );
+    expect(event.text).toBe('');
+    expect(event.reasoning).toBeUndefined();
+    expect(event.blockCount).toBe(1);
+    expect(event.truncated).toBe(false);
+
+    const withReasoning = projectAgentEvent(
+      {
+        id: 'evt_reasoning_only',
+        sequence: 9,
+        event_kind: 'model_output',
+        agent_id: AGT_A,
+        created_at: CREATED,
+        content_blocks: [{ type: 'reasoning', text: 'r'.repeat(100) }],
+      },
+      32,
+      { includeReasoning: true },
+    );
+    expect(withReasoning.text).toBe('');
+    expect(withReasoning.reasoning).toBe('r'.repeat(32));
+    expect(withReasoning.truncated).toBe(true);
   });
 });

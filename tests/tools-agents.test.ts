@@ -187,6 +187,7 @@ describe('registerAgentTools metadata', () => {
       'omnara_archive_agent',
     ]) {
       const tool = harness.byName.get(name)!;
+      expect(tool.timeoutMs, `${name} mutation timeout`).toBe(30_000);
       expect(tool.isConcurrencySafe?.(VALID_ARGS[name]), `${name} must be exclusive`).toBe(false);
       expect(tool.isConcurrencySafe?.({}), `${name} invalid args`).toBe(false);
     }
@@ -1616,5 +1617,50 @@ describe('agent tools input validation and managed flag', () => {
       expect((caught as Error).message, name).toMatch(label);
     }
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('v0.5.0 watch/wait next-step guidance', () => {
+  it('renders watch/notify + wait next-step guidance for launch and send and mentions it in descriptions', () => {
+    const harness = createAgentHarness();
+    const launchTool = harness.byName.get('omnara_launch_agent')!;
+    const sendTool = harness.byName.get('omnara_send_message')!;
+    for (const tool of [launchTool, sendTool]) {
+      expect(tool.description).toMatch(/watch\/notify \+ wait/i);
+      expect(tool.description).toMatch(/sleep\/poll/i);
+    }
+    const launch = {
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      agentName: 'Builder',
+      agentState: 'active',
+      createdAt: CREATED,
+      updatedAt: UPDATED,
+      idempotencyKey: 'k',
+      replayed: false,
+    };
+    const send = {
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      inputId: AIN_A,
+      inputState: 'received',
+      deliveryMode: 'queued',
+      queuedAt: CREATED,
+      idempotencyKey: 'k',
+      replayed: false,
+    };
+    for (const [tool, args, value] of [
+      [launchTool, { profile: APRF_A }, launch],
+      [sendTool, { agentId: AGT_A, message: 'hi' }, send],
+    ] as const) {
+      const text = renderText(tool, args, value, 4_096);
+      expect(text).toContain(
+        `Next: call omnara_watch_agent(action: "start", agentId: "${AGT_A}", notify: "followup") to wake on reply, or omnara_wait_for_update if watching — do not sleep/poll with bash.`,
+      );
+    }
+    harness.dispose();
   });
 });

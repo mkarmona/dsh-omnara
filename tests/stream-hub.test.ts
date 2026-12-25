@@ -1454,3 +1454,25 @@ describe('StreamHub retained snapshots and wait budget', () => {
     hub.dispose();
   });
 });
+
+
+describe('v0.5.0 review round 1 retained cap', () => {
+  it('caps retained events and delta previews at 200 even when maxEventsPerRead is 500', async () => {
+    const { hub, fake } = createHub({ maxEventsPerRead: 500 });
+    startAgent(hub);
+    for (let sequence = 1; sequence <= 250; sequence += 1) {
+      fake.stream().push(inputEvent(sequence, `message ${sequence}`));
+    }
+    for (let index = 1; index <= 230; index += 1) {
+      fake.stream().push(
+        deltaFrame(index, `preview-${index}`, { modelCallContextId: `mcc_${index}` }),
+      );
+    }
+    await flush();
+    const status = hub.status(AGT_A);
+    expect(status.bufferedEvents).toBe(200);
+    expect(status.deltaPreviewCount).toBe(200);
+    expect(status.lastSavedSequence).toBe(250);
+    hub.dispose();
+  });
+});

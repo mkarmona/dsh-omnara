@@ -116,7 +116,7 @@ describe('omnara_interactions metadata', () => {
     expect(tool.isConcurrencySafe?.({ action: 'resolve' })).toBe(false);
     expect(tool.isConcurrencySafe?.({ action: 42 })).toBe(false);
     expect(tool.isConcurrencySafe?.({})).toBe(false);
-    expect(tool.timeoutMs).toBeGreaterThan(0);
+    expect(tool.timeoutMs).toBe(30_000);
     expect(Number.isFinite(tool.timeoutMs)).toBe(true);
     expect(typeof tool.presentCall).toBe('function');
     expect(typeof tool.presentResult).toBe('function');
@@ -1207,5 +1207,277 @@ describe('omnara_interactions resolve', () => {
     } finally {
       unregister();
     }
+  });
+});
+
+describe('omnara_interactions truncation honesty', () => {
+  it('reports omitted context, question, option, and answer counts in results and renders', async () => {
+    const hugeForm = {
+      title: 'Big form',
+      context: Array.from({ length: 22 }, (_, index) => ({
+        label: `ctx-${index}`,
+        value: `value-${index}`,
+      })),
+      questions: Array.from({ length: 22 }, (_, questionIndex) => ({
+        prompt: `Question ${questionIndex}?`,
+        options: Array.from({ length: 21 }, (_, optionIndex) => ({
+          label: `Option ${questionIndex}-${optionIndex}`,
+          allows_text: false,
+        })),
+      })),
+    };
+    const openRaw = interactionFixture({ id: INT_A, request: hugeForm });
+    const resolvedRaw = interactionFixture({
+      id: INT_B,
+      state: 'resolved',
+      request: hugeForm,
+      resolution: {
+        answers: Array.from({ length: 22 }, (_, index) => ({
+          option_indices: [0],
+          text: `answer-${index}`,
+        })),
+      },
+    });
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ data: [openRaw, resolvedRaw], next_cursor: null }),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    const result = (await tool.execute(
+      { action: 'list', projectId: PROJ_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    const interactions = result.interactions as Array<{
+      request: {
+        omittedContext?: number;
+        omittedQuestions?: number;
+        questions: Array<{ omittedOptions?: number }>;
+      };
+      resolution?: { omittedAnswers?: number };
+    }>;
+    expect(interactions[0]!.request.omittedContext).toBe(2);
+    expect(interactions[0]!.request.omittedQuestions).toBe(2);
+    expect(interactions[0]!.request.questions.every((q) => q.omittedOptions === 1)).toBe(true);
+    expect(interactions[1]!.resolution?.omittedAnswers).toBe(2);
+
+    const rendered = renderText(
+      tool,
+      { action: 'list', projectId: PROJ_A },
+      result,
+      harness.config.maxRenderTextChars,
+    );
+    expect(rendered).toContain('(22 more context items omitted)');
+    expect(rendered).toContain('(21 more questions omitted)');
+    expect(rendered).toContain('(1 more options omitted)');
+    expect(rendered).toContain('(20 more options omitted)');
+    expect(rendered).toContain('(22 more answers omitted)');
+
+    const resolveBlocks = tool.output.render(
+      { action: 'resolve' },
+      {
+        action: 'resolve',
+        orgId: ORG_A,
+        projectId: PROJ_A,
+        agentId: AGT_A,
+        interactionId: INT_B,
+        interaction: (() => {
+          const map = mapInteraction(resolvedRaw, harness.config.maxEventTextBytes);
+          return map;
+        })(),
+        truncated: true,
+      } as never,
+    );
+    const resolveText = Array.isArray(resolveBlocks)
+      ? resolveBlocks.map((block) => (block.type === 'text' ? block.text : '')).join('')
+      : '';
+    expect(resolveText).toContain('(22 more context items omitted)');
+    expect(resolveText).toContain('(22 more questions omitted)');
+    expect(resolveText).toContain('(20 more options omitted)');
+    expect(resolveText).toContain('(2 more answers omitted)');
+    harness.dispose();
+  });
+});
+
+
+describe('v0.5.0 review round 1 interactions budget fixes', () => {
+  it('preserves and increments omittedAnswers when answer budget trimming shrinks 22 large answers', async () => {
+    const answers = Array.from({ length: 22 }, (_, index) => ({
+      option_indices: [0],
+      text: `${index}-${'A'.repeat(600)}`,
+    }));
+    const resolved = interactionFixture({
+      state: 'resolved',
+      resolution: { answers },
+    });
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(resolved));
+    const harness = createInteractionHarness({
+      config: Config({
+        defaultOrgId: ORG_DEFAULT,
+        defaultProjectId: PROJ_DEFAULT,
+        maxResponseBytes: 1_600,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    const result = (await tool.execute(
+      {
+        action: 'resolve',
+        agentId: AGT_A,
+        interactionId: INT_A,
+        answers: [{ optionIndices: [0] }],
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(1_600);
+    const interaction = result.interaction as {
+      resolution?: { answers: unknown[]; omittedAnswers?: number };
+    };
+    const keptAnswers = interaction.resolution?.answers.length ?? 0;
+    const omittedAnswers = interaction.resolution?.omittedAnswers ?? 0;
+    expect(keptAnswers).toBeGreaterThan(0);
+    expect(keptAnswers).toBeLessThan(22);
+    expect(omittedAnswers).toBeGreaterThanOrEqual(2);
+    expect(keptAnswers + omittedAnswers).toBe(22);
+    const text = renderText(
+      tool,
+      { action: 'resolve' },
+      result,
+      harness.config.maxRenderTextChars,
+    );
+    expect(text).toContain(`(${omittedAnswers} more answers omitted)`);
+    harness.dispose();
+  });
+
+  it('increments omittedContext/omittedQuestions/omittedOptions when resolve cap drops fields', async () => {
+    const context = Array.from({ length: 20 }, (_, index) => ({
+      label: `ctx-${index}`,
+      value: `v-${'x'.repeat(200)}`,
+    }));
+    const questions = Array.from({ length: 20 }, (_, index) => ({
+      prompt: `q-${'y'.repeat(200)}`,
+      options: [{ label: `Option ${index}`, allows_text: false }],
+    }));
+    const resolved = interactionFixture({
+      state: 'resolved',
+      request: { title: 'Budget form', context, questions },
+      resolution: { answers: [{ option_indices: [0], text: 'ok' }] },
+    });
+    const { fetchImpl } = createRecordingFetch(() => jsonResponse(resolved));
+    const harness = createInteractionHarness({
+      config: Config({
+        defaultOrgId: ORG_DEFAULT,
+        defaultProjectId: PROJ_DEFAULT,
+        maxResponseBytes: 1_000,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    const result = (await tool.execute(
+      {
+        action: 'resolve',
+        agentId: AGT_A,
+        interactionId: INT_A,
+        answers: [{ optionIndices: [0] }],
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(1_000);
+    const interaction = result.interaction as {
+      request: {
+        context?: unknown[];
+        omittedContext?: number;
+        questions: unknown[];
+        omittedQuestions?: number;
+        omittedOptions?: number;
+      };
+    };
+    expect(interaction.request.context).toBeUndefined();
+    expect(interaction.request.omittedContext).toBe(20);
+    expect(interaction.request.questions.length).toBeLessThan(20);
+    expect(interaction.request.omittedQuestions).toBe(20 - interaction.request.questions.length);
+    expect(interaction.request.omittedOptions).toBeGreaterThanOrEqual(
+      20 - interaction.request.questions.length,
+    );
+    const text = renderText(
+      tool,
+      { action: 'resolve' },
+      result,
+      harness.config.maxRenderTextChars,
+    );
+    expect(text).toContain('(20 more context items omitted)');
+    expect(text).toContain(
+      `(${(interaction.request.omittedQuestions ?? 0) + interaction.request.questions.length} more questions omitted)`,
+    );
+    expect(text).toContain(
+      `(${interaction.request.omittedOptions} more options omitted)`,
+    );
+    harness.dispose();
+  });
+
+  it('emits option markers for resolved/canceled list rows when omittedOptions exist', async () => {
+    const resolved = interactionFixture({
+      id: INT_A,
+      state: 'resolved',
+      request: {
+        title: 'Resolved with caps',
+        questions: [
+          {
+            prompt: 'Pick?',
+            options: Array.from({ length: 21 }, (_, index) => ({
+              label: `Option ${index}`,
+              allows_text: false,
+            })),
+          },
+        ],
+      },
+      resolution: { answers: [{ option_indices: [0], text: 'ok' }] },
+    });
+    const canceled = interactionFixture({
+      id: INT_B,
+      state: 'canceled',
+      request: {
+        title: 'Canceled with caps',
+        questions: [
+          {
+            prompt: 'Pick?',
+            options: Array.from({ length: 22 }, (_, index) => ({
+              label: `Option ${index}`,
+              allows_text: false,
+            })),
+          },
+        ],
+      },
+    });
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ data: [resolved, canceled], next_cursor: null }),
+    );
+    const harness = createInteractionHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    const result = (await tool.execute(
+      { action: 'list', projectId: PROJ_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    const text = renderText(
+      tool,
+      { action: 'list', projectId: PROJ_A },
+      result,
+      harness.config.maxRenderTextChars,
+    );
+    expect(text).toContain('(1 more options omitted)');
+    expect(text).toContain('(2 more options omitted)');
+    expect(text).not.toContain('Q: Pick?');
+    harness.dispose();
   });
 });

@@ -25,12 +25,27 @@ export interface TimelineEvent {
   turnSequence?: number;
   createdAt: string;
   text: string;
+  /** Optional redacted, byte-bounded internal reasoning (only with includeReasoning). */
+  reasoning?: string;
   truncated: boolean;
   artifactId?: string;
   blockCount: number;
   toolCallId?: string;
   toolOutcome?: string;
   inputKind?: string;
+}
+
+export interface ProjectBlocksOptions {
+  /** Include `reasoning` content blocks separately instead of omitting them. Default false. */
+  includeReasoning?: boolean;
+}
+
+export interface ProjectedBlocks {
+  text: string;
+  reasoning?: string;
+  truncated: boolean;
+  artifactId?: string;
+  blockCount: number;
 }
 
 /** Incrementally accumulated, byte-bounded ephemeral delta preview state. */
@@ -85,6 +100,22 @@ export function jsonByteLength(value: unknown): number {
   return utf8ByteLength(canonicalJson(value));
 }
 
+/**
+ * Slice at most maxChars UTF-16 code units without splitting a surrogate pair
+ * (returns a shorter prefix when the boundary lands inside an astral code point).
+ */
+export function sliceCharsSafe(text: string, maxChars: number): string {
+  if (maxChars <= 0) return '';
+  if (text.length <= maxChars) return text;
+  let end = maxChars;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) {
+    const next = text.charCodeAt(end);
+    if (next >= 0xdc00 && next <= 0xdfff) end -= 1;
+  }
+  return text.slice(0, end);
+}
+
 /** Truncate text to at most maxBytes UTF-8 bytes without splitting a code point. */
 export function truncateToBytes(
   text: string,
@@ -126,21 +157,35 @@ export function appendDeltaPreview(
   };
 }
 
-/** Project raw content blocks into bounded, redacted event text. */
+/**
+ * Project raw content blocks into bounded, redacted event text. Answer text
+ * (and `error` blocks) come first with real newlines preserved; `reasoning`
+ * scratchpad content blocks are omitted by default and only returned in the
+ * separate `reasoning` field when `includeReasoning` is true, so internal
+ * reasoning can never crowd out or masquerade as the answer.
+ */
 export function projectBlocks(
   blocks: unknown,
   maxEventTextBytes: number,
-): { text: string; truncated: boolean; artifactId?: string; blockCount: number } {
+  options: ProjectBlocksOptions = {},
+): ProjectedBlocks {
   const list = Array.isArray(blocks) ? blocks : [];
-  const parts: string[] = [];
+  const answerParts: string[] = [];
+  const otherParts: string[] = [];
+  const reasoningParts: string[] = [];
   let artifactId: string | undefined;
   for (const item of list) {
     const block = asRecord(item);
     if (block === undefined) continue;
     const type = asString(block.type);
-    if (type === 'text' || type === 'reasoning' || type === 'error') {
+    if (type === 'text' || type === 'error') {
       const text = asString(block.text);
-      if (text !== undefined) parts.push(redactSecrets(text));
+      if (text !== undefined) answerParts.push(redactSecrets(text));
+      continue;
+    }
+    if (type === 'reasoning') {
+      const text = asString(block.text);
+      if (text !== undefined) reasoningParts.push(redactSecrets(text));
       continue;
     }
     if (type === 'media_ref') {
@@ -148,7 +193,7 @@ export function projectBlocks(
       if (id !== undefined) {
         const safeId = redactSecrets(id);
         artifactId ??= safeId;
-        parts.push(`[artifact ${safeId}]`);
+        otherParts.push(`[artifact ${safeId}]`);
       }
       continue;
     }
@@ -163,7 +208,7 @@ export function projectBlocks(
       }
       const call = `[tool call ${name}${id !== undefined ? ` (${redactSecrets(id)})` : ''}]`;
       const safeInput = redactSecrets(inputText);
-      parts.push(safeInput.length > 0 ? `${call} ${safeInput}` : call);
+      otherParts.push(safeInput.length > 0 ? `${call} ${safeInput}` : call);
       continue;
     }
     if (type === 'structured_data') {
@@ -173,22 +218,35 @@ export function projectBlocks(
       } catch {
         valueText = '[structured data]';
       }
-      parts.push(redactSecrets(valueText));
+      otherParts.push(redactSecrets(valueText));
       continue;
     }
-    parts.push('[unsupported content block]');
+    otherParts.push('[unsupported content block]');
   }
-  const limited = truncateToBytes(parts.join('\n'), maxEventTextBytes);
+  const mainParts = [...answerParts, ...otherParts];
+  const limited = truncateToBytes(mainParts.join('\n'), maxEventTextBytes);
+  let reasoning: string | undefined;
+  let reasoningTruncated = false;
+  if (options.includeReasoning === true && reasoningParts.length > 0) {
+    const reasoningLimited = truncateToBytes(reasoningParts.join('\n'), maxEventTextBytes);
+    if (reasoningLimited.text.length > 0) reasoning = reasoningLimited.text;
+    reasoningTruncated = reasoningLimited.truncated;
+  }
   return {
     text: limited.text,
-    truncated: limited.truncated,
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    truncated: limited.truncated || reasoningTruncated,
     ...(artifactId !== undefined ? { artifactId } : {}),
     blockCount: list.length,
   };
 }
 
 /** Project one durable saved event into a bounded, redacted timeline entry. */
-export function projectAgentEvent(raw: unknown, maxEventTextBytes: number): TimelineEvent {
+export function projectAgentEvent(
+  raw: unknown,
+  maxEventTextBytes: number,
+  options: ProjectBlocksOptions = {},
+): TimelineEvent {
   const event = asRecord(raw) ?? {};
   const rawKind = asString(event.event_kind) ?? 'context_checkpoint';
   const eventKind: EventKind = (EVENT_KINDS as readonly string[]).includes(rawKind)
@@ -199,7 +257,7 @@ export function projectAgentEvent(raw: unknown, maxEventTextBytes: number): Time
     const summary = asString(event.summary);
     blocks = summary !== undefined ? [{ type: 'text', text: summary }] : [];
   }
-  const projected = projectBlocks(blocks, maxEventTextBytes);
+  const projected = projectBlocks(blocks, maxEventTextBytes, options);
   const sequence = asNumber(event.sequence) ?? 0;
   const rawId = asString(event.id);
   const rawTurnId = asString(event.turn_id);
@@ -214,6 +272,7 @@ export function projectAgentEvent(raw: unknown, maxEventTextBytes: number): Time
     agentId: redactSecrets(asString(event.agent_id) ?? ''),
     createdAt: redactSecrets(asString(event.created_at) ?? ''),
     text: projected.text,
+    ...(projected.reasoning !== undefined ? { reasoning: projected.reasoning } : {}),
     truncated: projected.truncated,
     blockCount: projected.blockCount,
     ...(rawTurnId !== undefined ? { turnId: redactSecrets(rawTurnId) } : {}),

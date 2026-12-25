@@ -129,7 +129,7 @@ describe('omnara_artifact metadata', () => {
     );
     expect(tool.isConcurrencySafe?.({ action: 'list_from_timeline', agentId: AGT_A })).toBe(true);
     expect(tool.isConcurrencySafe?.({ action: 'bogus', agentId: AGT_A })).toBe(false);
-    expect(tool.timeoutMs).toBeGreaterThan(0);
+    expect(tool.timeoutMs).toBe(30_000);
     expect(Number.isFinite(tool.timeoutMs)).toBe(true);
     expect(typeof tool.presentCall).toBe('function');
     expect(typeof tool.presentResult).toBe('function');
@@ -1907,5 +1907,31 @@ describe('v0.4.0 review round 1: artifact fallback redaction/truncation and exte
       expect('text' in result, filename).toBe(false);
       expect('previewFallback' in result, filename).toBe(false);
     }
+  });
+});
+
+
+describe('v0.5.0 artifact timeline scan limit cap', () => {
+  it('accepts limit 500 and rejects 501 when maxEventsPerRead is raised to the Omnara hard cap', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxEventsPerRead: 500,
+    });
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_after_sequence: 0, next_before_sequence: null, has_more: false }),
+    );
+    const harness = createArtifactHarness({
+      config,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_artifact')!;
+    await tool.execute({ action: 'list_from_timeline', agentId: AGT_A, limit: 500 } as never, execFor());
+    expect(spy).toHaveBeenCalledTimes(1);
+    await expect(
+      tool.execute({ action: 'list_from_timeline', agentId: AGT_A, limit: 501 } as never, execFor()),
+    ).rejects.toMatchObject({ code: 'omnara_invalid_argument' });
+    harness.dispose();
   });
 });

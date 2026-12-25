@@ -16,6 +16,7 @@ interface InteractionQuestionSummary {
         label: string;
         allowsText?: boolean;
     }>;
+    omittedOptions?: number;
 }
 interface InteractionFormSummary {
     title: string;
@@ -23,7 +24,14 @@ interface InteractionFormSummary {
         label: string;
         value: string;
     }>;
+    omittedContext?: number;
     questions: InteractionQuestionSummary[];
+    omittedQuestions?: number;
+    omittedOptions?: number;
+}
+interface InteractionResolutionSummary {
+    answers: InteractionAnswerSummary[];
+    omittedAnswers?: number;
 }
 interface InteractionSummary {
     id: string;
@@ -37,9 +45,7 @@ interface InteractionSummary {
     interactionKind: InteractionKind;
     state: InteractionState;
     request: InteractionFormSummary;
-    resolution?: {
-        answers: InteractionAnswerSummary[];
-    };
+    resolution?: InteractionResolutionSummary;
     resolvedByInputId?: string;
     resolvedByActorId?: string;
     createdAt: string;

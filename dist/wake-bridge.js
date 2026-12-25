@@ -1,5 +1,6 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { redactSecrets } from './redact.js';
+import { sliceCharsSafe } from './event-projection.js';
 export const NOTIFY_MODES = ['off', 'inject', 'followup', 'steer'];
 export const NOTIFY_EVENTS = [
     'model_output',
@@ -25,8 +26,8 @@ function truncateText(text, maxChars) {
         return text;
     const marker = '\n[truncated]';
     if (maxChars <= marker.length)
-        return text.slice(0, Math.max(0, maxChars));
-    return `${text.slice(0, maxChars - marker.length)}${marker}`;
+        return sliceCharsSafe(text, Math.max(0, maxChars));
+    return `${sliceCharsSafe(text, maxChars - marker.length)}${marker}`;
 }
 function boundSnippet(text) {
     if (text === undefined)
@@ -36,7 +37,7 @@ function boundSnippet(text) {
         return undefined;
     if (safe.length <= MAX_WAKE_SNIPPET_CHARS)
         return safe;
-    return `${safe.slice(0, MAX_WAKE_SNIPPET_CHARS - 1)}…`;
+    return `${sliceCharsSafe(safe, MAX_WAKE_SNIPPET_CHARS - 1)}…`;
 }
 function safeInteger(value) {
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0

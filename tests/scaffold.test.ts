@@ -115,7 +115,7 @@ describe('batch 0 bundle manifest', () => {
     expect(pkg.name).toBe('dsh-omnara');
     expect(pkg.type).toBe('module');
     expect(semver.valid(pkg.version)).not.toBeNull();
-    expect(pkg.version).toBe('0.4.0');
+    expect(pkg.version).toBe('0.5.0');
     expect(pkg.dsh).toEqual({ bundle: { patch: './cordis.patch.yml' } });
     expect(pkg.main).toBe('./dist/index.js');
     expect(pkg.types).toBe('./dist/index.d.ts');
@@ -338,6 +338,13 @@ describe('batch 0 bundle manifest', () => {
     expect(row).toBeDefined();
     expect(typeof row?.id).toBe('string');
     expect(row?.id.length).toBeGreaterThan(0);
+    expect(pkg.dsh?.bundle?.patch).toBe('./cordis.patch.yml');
+    expect(existsSync(join(repoRoot, 'cordis.patch.yml'))).toBe(true);
+    const indexSource = readFileSync(join(repoRoot, 'src/index.ts'), 'utf8');
+    const pluginName = /export const name = '([^']+)';/.exec(indexSource)?.[1];
+    expect(pluginName).toBe('dsh-omnara');
+    expect(row?.name).toBe(pluginName);
+    expect(row?.id).toBe(pluginName);
   });
 });
 
@@ -389,8 +396,8 @@ describe('batch 0 dsh-doc metadata and artwork', () => {
       version?: string;
       packages?: Record<string, { version?: string; description?: string }>;
     };
-    expect(lock.version).toBe('0.4.0');
-    expect(lock.packages?.['']?.version).toBe('0.4.0');
+    expect(lock.version).toBe('0.5.0');
+    expect(lock.packages?.['']?.version).toBe('0.5.0');
     expect(lock.packages?.['']?.description).toBeUndefined();
   });
 
@@ -600,7 +607,9 @@ describe('batch 0 config schema', () => {
     expect(() => Config({ permissionMode: 'bogus' } as never)).toThrow();
     expect(() => Config({ credentialRefName: 'not-a-valid-ref' })).toThrow();
     expect(() => Config({ tokenName: 'x'.repeat(65) })).toThrow();
-    expect(() => Config({ maxEventsPerRead: 201 })).toThrow();
+    expect(Config({ maxEventsPerRead: 500 }).maxEventsPerRead).toBe(500);
+    expect(Config({}).maxEventsPerRead).toBe(50);
+    expect(() => Config({ maxEventsPerRead: 501 })).toThrow();
     expect(() => Config({ defaultWaitTimeoutMs: 120_001 })).toThrow();
     expect(() => Config({ maxPollWaitMs: 120_001 })).toThrow();
     expect(() => Config({ maxPendingLogins: 21 })).toThrow();

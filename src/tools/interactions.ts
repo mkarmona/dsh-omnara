@@ -5,6 +5,7 @@ import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
 import { jsonByteLength, truncateToBytes, utf8ByteLength } from '../event-projection.js';
+import { fitSerializedString } from '../response-budget.js';
 import { presentersFor } from '../presentation.js';
 import {
   MUTATION_TIMEOUT_MS,
@@ -45,12 +46,21 @@ interface InteractionQuestionSummary {
   prompt: string;
   multiple?: boolean;
   options: Array<{ label: string; allowsText?: boolean }>;
+  omittedOptions?: number;
 }
 
 interface InteractionFormSummary {
   title: string;
   context?: Array<{ label: string; value: string }>;
+  omittedContext?: number;
   questions: InteractionQuestionSummary[];
+  omittedQuestions?: number;
+  omittedOptions?: number;
+}
+
+interface InteractionResolutionSummary {
+  answers: InteractionAnswerSummary[];
+  omittedAnswers?: number;
 }
 
 interface InteractionSummary {
@@ -65,7 +75,7 @@ interface InteractionSummary {
   interactionKind: InteractionKind;
   state: InteractionState;
   request: InteractionFormSummary;
-  resolution?: { answers: InteractionAnswerSummary[] };
+  resolution?: InteractionResolutionSummary;
   resolvedByInputId?: string;
   resolvedByActorId?: string;
   createdAt: string;
@@ -137,6 +147,10 @@ function mapAnswer(raw: unknown, maxBytes: number): InteractionAnswerSummary | u
 function mapForm(raw: unknown, maxBytes: number): InteractionFormSummary {
   const form = isRecord(raw) ? raw : {};
   const rawContext = Array.isArray(form.context) ? form.context : [];
+  const omittedContext =
+    rawContext.length > MAX_FORM_CONTEXT_ITEMS
+      ? rawContext.length - MAX_FORM_CONTEXT_ITEMS
+      : undefined;
   const context = rawContext
     .slice(0, MAX_FORM_CONTEXT_ITEMS)
     .flatMap((item) => {
@@ -147,11 +161,19 @@ function mapForm(raw: unknown, maxBytes: number): InteractionFormSummary {
       return [{ label: boundText(label, maxBytes), value: boundText(value, maxBytes) }];
     });
   const rawQuestions = Array.isArray(form.questions) ? form.questions : [];
+  const omittedQuestions =
+    rawQuestions.length > MAX_FORM_QUESTIONS
+      ? rawQuestions.length - MAX_FORM_QUESTIONS
+      : undefined;
   const questions = rawQuestions
     .slice(0, MAX_FORM_QUESTIONS)
     .flatMap((item): InteractionQuestionSummary[] => {
       if (!isRecord(item)) return [];
       const rawOptions = Array.isArray(item.options) ? item.options : [];
+      const omittedOptions =
+        rawOptions.length > MAX_FORM_OPTIONS
+          ? rawOptions.length - MAX_FORM_OPTIONS
+          : undefined;
       const options = rawOptions.slice(0, MAX_FORM_OPTIONS).flatMap((option) => {
         if (!isRecord(option)) return [];
         const label = asString(option.label);
@@ -168,26 +190,34 @@ function mapForm(raw: unknown, maxBytes: number): InteractionFormSummary {
           prompt: boundText(asString(item.prompt) ?? '', maxBytes),
           ...(typeof item.multiple === 'boolean' ? { multiple: item.multiple } : {}),
           options,
+          ...(omittedOptions !== undefined ? { omittedOptions } : {}),
         },
       ];
     });
   return {
     title: boundText(asString(form.title) ?? '', maxBytes),
     ...(context.length > 0 ? { context } : {}),
+    ...(omittedContext !== undefined ? { omittedContext } : {}),
     questions,
+    ...(omittedQuestions !== undefined ? { omittedQuestions } : {}),
   };
 }
 
 function mapResolution(
   raw: unknown,
   maxBytes: number,
-): { answers: InteractionAnswerSummary[] } | undefined {
+): InteractionResolutionSummary | undefined {
   if (!isRecord(raw) || !Array.isArray(raw.answers)) return undefined;
+  const omittedAnswers =
+    raw.answers.length > MAX_FORM_QUESTIONS
+      ? raw.answers.length - MAX_FORM_QUESTIONS
+      : undefined;
   return {
     answers: raw.answers
       .slice(0, MAX_FORM_QUESTIONS)
       .map((item) => mapAnswer(item, maxBytes))
       .filter((item): item is InteractionAnswerSummary => item !== undefined),
+    ...(omittedAnswers !== undefined ? { omittedAnswers } : {}),
   };
 }
 
@@ -268,21 +298,38 @@ function capResolveResult(result: InteractionResolveResult, maxBytes: number): I
     interaction: candidate,
     truncated: true,
   });
-  const fits = (): boolean => jsonByteLength(build(interaction)) <= maxBytes;
+  const fitsInteraction = (candidate: InteractionSummary): boolean =>
+    jsonByteLength(build(candidate)) <= maxBytes;
+  const fits = (): boolean => fitsInteraction(interaction);
+  let omittedAnswers = interaction.resolution?.omittedAnswers ?? 0;
+  const withResolution = (
+    resolution: NonNullable<InteractionSummary['resolution']>,
+  ): NonNullable<InteractionSummary['resolution']> => ({
+    answers: resolution.answers,
+    ...(omittedAnswers > 0 ? { omittedAnswers } : {}),
+  });
 
   while (!fits() && interaction.resolution !== undefined && interaction.resolution.answers.length > 0) {
+    omittedAnswers += 1;
     interaction = {
       ...interaction,
-      resolution: { answers: interaction.resolution.answers.slice(0, -1) },
+      resolution: withResolution({
+        answers: interaction.resolution.answers.slice(0, -1),
+      }),
     };
   }
-  if (!fits() && interaction.resolution !== undefined) {
+  if (!fits() && interaction.resolution !== undefined && omittedAnswers === 0) {
     const { resolution: _dropped, ...rest } = interaction;
     interaction = rest;
   }
   if (!fits() && interaction.request.context !== undefined) {
+    const omittedContext =
+      (interaction.request.omittedContext ?? 0) + interaction.request.context.length;
     const { context: _dropped, ...restRequest } = interaction.request;
-    interaction = { ...interaction, request: restRequest };
+    interaction = {
+      ...interaction,
+      request: { ...restRequest, ...(omittedContext > 0 ? { omittedContext } : {}) },
+    };
   }
   if (!fits() && interaction.resolvedAt !== undefined) {
     const { resolvedAt: _dropped, ...rest } = interaction;
@@ -309,21 +356,49 @@ function capResolveResult(result: InteractionResolveResult, maxBytes: number): I
     interaction = rest;
   }
   while (!fits() && interaction.request.questions.length > 0) {
+    const questions = interaction.request.questions;
+    const dropped = questions[questions.length - 1];
+    const omittedQuestions = (interaction.request.omittedQuestions ?? 0) + 1;
+    const hiddenOptions = dropped
+      ? dropped.options.length + (dropped.omittedOptions ?? 0)
+      : 0;
+    const omittedOptions =
+      hiddenOptions > 0
+        ? (interaction.request.omittedOptions ?? 0) + hiddenOptions
+        : interaction.request.omittedOptions;
     interaction = {
       ...interaction,
-      request: { ...interaction.request, questions: interaction.request.questions.slice(0, -1) },
+      request: {
+        ...interaction.request,
+        questions: questions.slice(0, -1),
+        ...(omittedQuestions > 0 ? { omittedQuestions } : {}),
+        ...(omittedOptions !== undefined ? { omittedOptions } : {}),
+      },
     };
   }
   while (!fits() && interaction.request.title.length > 0) {
-    const overflow = jsonByteLength(build(interaction)) - maxBytes;
-    const currentBytes = utf8ByteLength(interaction.request.title);
-    const targetBytes = Math.max(0, currentBytes - Math.max(overflow, 1));
-    const nextTitle = truncateToBytes(interaction.request.title, targetBytes).text;
-    const title =
-      nextTitle.length < interaction.request.title.length
-        ? nextTitle
-        : interaction.request.title.slice(0, -1);
-    interaction = { ...interaction, request: { ...interaction.request, title } };
+    const fitted = fitSerializedString(interaction.request.title, (title) =>
+      fitsInteraction({
+        ...interaction,
+        request: { ...interaction.request, title },
+      }),
+    );
+    if (fitted === undefined) {
+      interaction = {
+        ...interaction,
+        request: {
+          ...interaction.request,
+          title: interaction.request.title.slice(0, -1),
+        },
+      };
+    } else if (fitted === interaction.request.title) {
+      break;
+    } else {
+      interaction = {
+        ...interaction,
+        request: { ...interaction.request, title: fitted },
+      };
+    }
   }
   return build(interaction);
 }
@@ -371,6 +446,9 @@ function interactionSummarySchema() {
               },
             },
           },
+          omittedContext: { type: 'integer' },
+          omittedQuestions: { type: 'integer' },
+          omittedOptions: { type: 'integer' },
           questions: {
             type: 'array',
             required: true,
@@ -392,6 +470,7 @@ function interactionSummarySchema() {
                     },
                   },
                 },
+                omittedOptions: { type: 'integer' },
               },
             },
           },
@@ -402,6 +481,7 @@ function interactionSummarySchema() {
         additionalProperties: false,
         properties: {
           answers: { type: 'array', required: true, items: answerSchema() },
+          omittedAnswers: { type: 'integer' },
         },
       },
       resolvedByInputId: { type: 'string' },
@@ -412,26 +492,68 @@ function interactionSummarySchema() {
   } as const;
 }
 
+function contextHidden(request: InteractionFormSummary): number {
+  return (request.omittedContext ?? 0) + (request.context?.length ?? 0);
+}
+
+function questionsHidden(request: InteractionFormSummary, renderedQuestions: number): number {
+  return (request.omittedQuestions ?? 0) + Math.max(0, request.questions.length - renderedQuestions);
+}
+
+function optionsOmitted(request: InteractionFormSummary): number {
+  return (
+    (request.omittedOptions ?? 0) +
+    request.questions.reduce((total, question) => total + (question.omittedOptions ?? 0), 0)
+  );
+}
+
 function renderList(value: InteractionListResult, maxChars: number): RenderBlock[] {
   const lines = [
     `Omnara ${value.source} interactions in project ${value.projectId}${value.agentId ? ` for agent ${value.agentId}${value.includeSubagents ? ' (including subagents)' : ''}` : ''} (${value.interactions.length}):`,
   ];
   if (value.interactions.length === 0) lines.push('No interactions found.');
   for (const interaction of value.interactions) {
+    const request = interaction.request;
     const title =
-      interaction.request.title.length > 0
-        ? ` — ${interaction.request.title}`
+      request.title.length > 0
+        ? ` — ${request.title}`
         : '';
     lines.push(
       `- [${interaction.state}] ${interaction.interactionKind} ${interaction.id} for ${interaction.agentId}${title}`,
     );
-    if (interaction.state === 'open') {
-      const question = interaction.request.questions[0];
-      if (question !== undefined) {
-        const options = question.options
-          .map((option, optionIndex) => `${optionIndex}=${option.label}`)
-          .join(' | ');
-        lines.push(`  Q: ${question.prompt} [${options}]`);
+    const hiddenContext = contextHidden(request);
+    if (hiddenContext > 0) {
+      lines.push(`  (${hiddenContext} more context items omitted)`);
+    }
+    const openQuestion =
+      interaction.state === 'open' ? request.questions[0] : undefined;
+    if (openQuestion !== undefined) {
+      const options = openQuestion.options
+        .map((option, optionIndex) => `${optionIndex}=${option.label}`)
+        .join(' | ');
+      lines.push(`  Q: ${openQuestion.prompt} [${options}]`);
+      if ((openQuestion.omittedOptions ?? 0) > 0) {
+        lines.push(`  (${openQuestion.omittedOptions} more options omitted)`);
+      }
+    } else {
+      const hiddenOptions = optionsOmitted(request);
+      if (hiddenOptions > 0) {
+        lines.push(`  (${hiddenOptions} more options omitted)`);
+      }
+    }
+    const hiddenQuestions = questionsHidden(
+      request,
+      openQuestion !== undefined ? 1 : 0,
+    );
+    if (hiddenQuestions > 0) {
+      lines.push(`  (${hiddenQuestions} more questions omitted)`);
+    }
+    if (interaction.resolution !== undefined) {
+      const hiddenAnswers =
+        (interaction.resolution.omittedAnswers ?? 0) +
+        interaction.resolution.answers.length;
+      if (hiddenAnswers > 0) {
+        lines.push(`  (${hiddenAnswers} more answers omitted)`);
       }
     }
   }
@@ -446,16 +568,32 @@ function renderList(value: InteractionListResult, maxChars: number): RenderBlock
 
 function renderResolve(value: InteractionResolveResult, maxChars: number): RenderBlock[] {
   const interaction = value.interaction;
+  const request = interaction.request;
   const lines = [
     `Resolved Omnara interaction ${value.interactionId} (${interaction.state}) for agent ${value.agentId}.`,
-    `Form: ${interaction.request.title || interaction.interactionKind}`,
+    `Form: ${request.title || interaction.interactionKind}`,
   ];
+  const hiddenContext = contextHidden(request);
+  if (hiddenContext > 0) {
+    lines.push(`(${hiddenContext} more context items omitted)`);
+  }
+  const hiddenQuestions = questionsHidden(request, 0);
+  if (hiddenQuestions > 0) {
+    lines.push(`(${hiddenQuestions} more questions omitted)`);
+  }
+  const hiddenOptions = optionsOmitted(request);
+  if (hiddenOptions > 0) {
+    lines.push(`(${hiddenOptions} more options omitted)`);
+  }
   if (interaction.resolution !== undefined) {
+    if ((interaction.resolution.omittedAnswers ?? 0) > 0) {
+      lines.push(`(${interaction.resolution.omittedAnswers} more answers omitted)`);
+    }
     interaction.resolution.answers.forEach((answer, answerIndex) => {
       const question =
-        interaction.request.questions[answerIndex] ??
-        (interaction.request.questions.length === 1
-          ? interaction.request.questions[0]
+        request.questions[answerIndex] ??
+        (request.questions.length === 1
+          ? request.questions[0]
           : undefined);
       const choice = (() => {
         if (answer.optionIndices.length === 0) return '(no options selected)';

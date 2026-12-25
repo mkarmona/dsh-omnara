@@ -43,7 +43,7 @@ export function registerAgentLifecycleTools(
     name: 'omnara_launch_agent',
     ...presentersFor('omnara_launch_agent', config.maxRenderTextChars),
     description:
-      'Launch a new Omnara agent from an agent profile, optionally with a name and initial message. Returns the stable agent ID and whether an earlier request was replayed.',
+      'Launch a new Omnara agent from an agent profile, optionally with a name and initial message. Returns the stable agent ID and whether an earlier request was replayed; prefer watch/notify + wait over bash sleep/polling.',
     parameters: {
       orgId: {
         type: 'string',
@@ -152,7 +152,7 @@ export function registerAgentLifecycleTools(
     name: 'omnara_send_message',
     ...presentersFor('omnara_send_message', config.maxRenderTextChars),
     description:
-      'Send a text message to an Omnara agent and return the stable input ID, delivery state, and whether the request was replayed.',
+      'Send a text message to an Omnara agent and return the stable input ID, delivery state, and whether the request was replayed; prefer watch/notify + wait over bash sleep/polling.',
     parameters: {
       orgId: {
         type: 'string',

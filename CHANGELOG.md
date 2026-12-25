@@ -8,7 +8,109 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.4.0` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.5.0` is the current release.
+
+## [0.5.0] - 2026-12-25
+
+Readable-events minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules: it adds/changes
+tool inputs and output schemas (`view: "event"`, required `sequence`, optional `includeReasoning`,
+optional `reasoning`, additive interactions omitted counts), changes rendered text and wire behavior
+(reasoning separated from answer `text` in event projection and wait/wake summaries, full
+single-event renders, compact multi-event hints, `maxEventsPerRead` hard cap `500`, `30,000 ms`
+read/mutation timeouts), so it is **`0.5.0`** (not `0.4.1`; patch is reserved for changes that do
+not change schemas or wire behavior). Motivated by a maintainer live Fish Pocket v0.4.0 observation:
+a `dsh` agent tried to read `atlas`'s finished final answer (`model_output` event `#1875`) and could
+see only ~400 chars of `atlas`'s internal `reasoning` scratchpad — verified root causes were (1)
+`projectBlocks` concatenated `reasoning` right before `text` with no label and (2) every event was
+rendered through `previewLine` with a 400-char single-line preview even for a single event. Tagged
+`v0.5.0` on `main` (the `v0.4.0` tag at `1a97fdb`/tag object `b6ee3d44`, `v0.3.0` tag at `1c8ba53`,
+`v0.2.2` tag at `efe0d9f`, `v0.2.1` tag at `f3f63a4`, `v0.2.0` tag at `a4b76c7`, and `v0.1.0` tag at
+`4b00de5` remain immutable); not yet published to npm (npm publish remains manual pending explicit
+maintainer sign-off).
+
+### Fixed
+
+- **Reasoning no longer crowds out or masquerades as the answer:** `projectBlocks`/`projectAgentEvent`
+  order `text` (and `error`) blocks first with real newlines preserved, omit internal `reasoning`
+  blocks by default, and collect reasoning separately (redacted, byte-bounded) exposed only via
+  `includeReasoning: true` as an optional `reasoning` field rendered under `Reasoning (internal
+  scratchpad):`; reasoning-only events return empty `text` by default. The same projection feeds
+  `omnara_wait_for_update` and wake-bridge summaries, so waits/wakes always carry the real answer
+  `text`, never scratchpad reasoning.
+- **Full single replies are no longer crushed to 400 chars or flattened to one line:** `view: "event"`
+  reads one durable event in full via sequence pagination (`after_sequence: seq - 1` / `before_sequence:
+  1` for sequence 0, `limit: 1`, exact-sequence verification, typed `omnara_not_found` error), and
+  single-event reads (`view: "event"`, `limit: 1`, single settled wait) render full text with real
+  newlines/Markdown bounded by `maxEventTextBytes` (65,536 B) rather than a 400-char preview or the
+  4,096-char multi-item list budget; `truncated: true` is set only when a single event actually
+  exceeds `maxEventTextBytes`/`maxResponseBytes`. Multi-event lists/turns stay compact with
+  `previewLine` plus `Read full event with omnara_read_timeline(view: "event", sequence: <N>)`.
+- **Interactions no longer silently drop bounded form items:** lists/forms/resolutions beyond 20
+  context items, questions, options, or answers expose additive `omittedContext`/`omittedQuestions`/
+  `omittedOptions`/`omittedAnswers` counts and `(N more ... omitted)` render markers.
+- **Review round 1 budget/cursor honesty fixes:** `capTimelineResult` and `trimToBudget` now fit/trim supplemental `reasoning` first (dropping it before touching answer `text`), binary-search actual canonical JSON bytes (escape-heavy `\u0001`/newline text no longer wipes the answer), mark `truncated: true` whenever answer or reasoning is cut, preserve non-stale forward/backward cursors when items are dropped, keep reasoning-heavy events/turn_events/turns instead of returning empty pages, and preserve the server `nextBeforeTurnSequence` when all turns drop; `capResolveResult` preserves/increments `omittedAnswers`/`omittedContext`/`omittedQuestions`/`omittedOptions` while trimming; interaction renders report total hidden context/question/answer counts and emit option markers for resolved/canceled rows; string previews/render caps/wake snippets slice on code-point boundaries (no lone surrogates); `view: "event"` returns an error instead of an empty page when `maxResponseBytes` cannot fit one event. Durable watch ring/delta retention is capped at `RETAINED_EVENT_CAP = 200` (`min(maxEventsPerRead, 200)`), keeping reads up to 500 page size without multiplying per-watch memory.
+- **Review round 2 backward-cursor and render honesty fixes:** when `maxResponseBytes` drops every event on a backward (`beforeSequence`/`turn_events`) page, `nextBeforeSequence` now retries the same window (`context.beforeSequence` when explicit, `lastSequence + 1` for a newest-page read with no `beforeSequence`, `null` stays `null`) instead of falling below the dropped page and skipping it; forward all-dropped `afterSequence` behavior is unchanged (`firstDropped.sequence - 1`). No-fit event renders (`events: []` with `truncated`/`hasMore`) now say `No events fit within maxResponseBytes; raise maxResponseBytes to read them.` and suppress the no-progress `More results:`/`Older events:` cursor hints (hints remain when events render). Truncation footers are neutral about which limit applied (`[truncated] Event content truncated to fit the per-event or response byte limit.` for single events; `Event content truncated to fit the per-event or response byte limit.` for lists/turns; `Output truncated by maxResponseBytes.` stays budget-specific).
+- **Review round 3 render honesty, CI-template, and live-CI fixes:** wait renders now use the neutral `Event content truncated to fit the per-event or response byte limit.` footer (no stale per-event-only claim when `maxResponseBytes` shrinks an event); no-fit event renders no longer append the generic `Output truncated; narrow the read with limit or a sequence cursor.` sentence alongside `No events fit within maxResponseBytes; raise maxResponseBytes to read them.`; and the forward partial-drop cursor test now covers a 3-event page keeping 2 events (`[10,11]`, `nextAfterSequence: 11`). Maintainer-installed `.github/workflows/ci.yml` (PR #20 `073d635`) and `.github/workflows/release.yml` (PR #21 `8859958`) are now present on `main` and merged via `origin/main` `8859958`; live GitHub Actions CI (Node 22 + 24) passed **672/673** tests, with the sole failure the obsolete docs-parity assertion expecting `.github/workflows` to be absent, fixed by allowing maintainer-installed workflows and validating installed YAMLs without requiring equality to `docs/ci`. Staged `docs/ci/proposed-ci.yml`/`proposed-release.yml` now carry newer v0.5.0 upgrades: `git diff --exit-code` dist/lock freshness after `npm run verify`, a fast pnpm-without-npm smoke job (pnpm/action-setup `12.30.1`, temp node/pnpm bin with `npm` hidden, packed tarball + `0.2.2-rc.5`/`0.3.0-rc.4` consumer `pnpm peers check` and `Config`/`apply`/`inject`/`name` export check in `$RUNNER_TEMP`), early release tag/version guard failing tag pushes unless `GITHUB_REF_NAME` matches `v<package.json version>` (manual `workflow_dispatch` skipped), and removal of the duplicate `Pack dry-run` step; pushing tag `v0.5.0` triggers packaging only (no npm publish; manual maintainer sign-off remains). `cordis.patch.yml`, `docs/ci/proposed-{ci,release}.yml`, and `.github/workflows/{ci,release}.yml` all parse cleanly (`.github/**` untouched on this branch). Tests now **714 across 26 files**; tokens unchanged **22,759/5,698**; descriptions 272/272.
+- **Watch/wait instead of bash sleep/polling:** `omnara_launch_agent` and `omnara_send_message`
+  renders now print `Next: call omnara_watch_agent(action: "start", agentId: "<id>", notify:
+  "followup") to wake on reply, or omnara_wait_for_update if watching — do not sleep/poll with bash.`
+  and their descriptions prefer watch/notify + wait over bash sleep/polling.
+
+### Added
+
+- **`omnara_read_timeline(view: "event", sequence: <N>, includeReasoning?: boolean)`:** returns one
+  full durable event in `events` (strict schema with optional `reasoning`), rejects incompatible view
+  arguments (`afterSequence`/`beforeSequence`/`beforeTurnSequence`/`turnId`/`limit`) and rejects
+  `sequence` on other views before credentials/network, and preserves real newlines/Markdown.
+- **`includeReasoning` on timeline reads:** optional labeled reasoning separated from answer `text`
+  (`Reasoning (internal scratchpad):` in renders) with strict schema negative tests; redaction runs
+  before slicing/truncation everywhere.
+- **Full single-event rendering:** `events.length === 1`, `view: "event"`, and single settled wait
+  replies render full durable text up to `maxEventTextBytes`, including >12,000-char Markdown/emoji
+  replies, while multi-event summaries stay within `maxRenderTextChars`; compact rows include the
+  full-event hint.
+
+### Changed
+
+- **Limits audit against Omnara OpenAPI 3.1.2 / `dsh-doc`:** `maxEventsPerRead` hard cap raised
+  `200` → `500` in config and timeline/artifact list tools (default stays `50`; `maxResponseBytes`
+  remains `131,072`); shared `READ_TIMEOUT_MS`/`MUTATION_TIMEOUT_MS` raised `15,000`/`20,000` ms →
+  `30,000 ms` so SDK retries/`Retry-After` can complete; `maxRenderTextChars` (4,096) applies only
+  to compact multi-item summaries and `/omnara` command listings while single-event full reads use
+  `maxEventTextBytes` (65,536 B). Spot-on limits unchanged (`defaultWaitTimeoutMs` 30,000,
+  `maxActiveStreams` 8, `streamIdleTtlMs` 900,000, `maxPendingLogins` 5/max 20, `notifyDebounceMs`
+  1,500, `maxAutoWakesPerHour` 30/max 1,000, `WAKE_DEDUPE_LIMIT` 512, `MAX_WAKE_SNIPPET_CHARS` 200,
+  `MAX_TOKEN_NAME_LENGTH` 64, `MAX_STORE_NAME_CHARS` 64, `MAX_MEMORY_FILE_BYTES` 10 MiB,
+  `MAX_IDEMPOTENCY_KEY_LENGTH` 255, `MAX_WAIT_TIMEOUT_MS` 120,000, `maxPollWaitMs` 30,000).
+- **Model-facing descriptions/tokens:** new `view: "event"`/`sequence`/`includeReasoning` timeline
+  parameters and watch/wait guidance in `omnara_launch_agent`/`omnara_send_message` descriptions moved
+  the projected total from **22,251 serialized chars → 5,571 estimated tokens** to **22,759
+  serialized chars → 5,698 estimated tokens** (Projects & agents 2,214; Timeline, watch & wait 1,312;
+  other families unchanged); `locale/en.json`/`package.json` descriptions stay 272 chars/2 sentences
+  and dual engines/peers/dev pins are unchanged.
+- **Docs/version:** README `Version: v0.5.0 — current release (tagged on main)` with immutable earlier
+  tags `v0.4.0 @ 1a97fdb`, `v0.3.0 @ 1c8ba53`, `v0.2.2 @ efe0d9f`, `v0.2.1 @ f3f63a4`, `v0.2.0 @
+  a4b76c7`, `v0.1.0 @ 4b00de5`; VERSIONING immutable tag list adds `v0.4.0 @ 1a97fdb` and the 0.5.0
+  minor ruling; plan records v0.4.0 released/tagged at merge `1a97fdb` (tag object `b6ee3d44`) and a
+  v0.5.0 release log; historical entries below are unchanged.
+
+### Verification
+
+- Full suite **714 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main +
+  scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.5.0.tgz`);
+  committed `dist/**` rebuilt (**120 tracked LF files**, dist-freshness green); tokens **22,759
+  chars / 5,698 estimated tokens**; descriptions 272 chars/2 sentences; all YAML files
+  (`cordis.patch.yml`, `docs/ci/proposed-{ci,release}.yml`, `.github/workflows/{ci,release}.yml`)
+  parse cleanly and inline CI/release shell blocks pass `bash -n`; `.github/**` unchanged vs
+  `origin/main` `8859958`.
+- pnpm-without-npm install proof repeated on the `dsh-omnara-0.5.0.tgz` tarball (Node 24.24.0 /
+  pnpm 12.30.1 with `npm`/`tsc` NOT FOUND): `+ dsh-omnara 0.5.0`, no prepare/build scripts,
+  `import('dsh-omnara')` exports `["Config","apply","inject","name"]`, `import.meta.resolve` →
+  installed `dist/index.js`, and `pnpm peers check` clean for both `0.2.2-rc.5` and `0.3.0-rc.4`
+  consumers (peer-clean); probes kill all new regressions; tags `v0.1.0`–`v0.4.0` untouched, no
+  `v0.5.0` tag/no push/PR. Remaining live Fish Pocket reasoning-crowding re-verification, mobile
+  layout, rendered Plugin Manager/tool/interaction cards, and Markdown-link rendering remain
+  UNVERIFIED.
 
 ## [0.4.0] - 2026-12-25
 

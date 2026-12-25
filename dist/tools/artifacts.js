@@ -6,7 +6,7 @@ import { presentersFor } from '../presentation.js';
 import { METADATA_TEXT_MAX_BYTES, asNonNegativeInteger, asString, boundString, isRecord, readBlobPreview, } from './binary-preview.js';
 import { READ_TIMEOUT_MS, OmnaraInvalidArgumentError, assertNotAborted, explicitId, normalizeToolError, redactDeep, renderTextBlock, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
 const ARTIFACT_ACTIONS = ['get', 'read', 'list_from_timeline'];
-const MAX_EVENTS_HARD_MAX = 200;
+const MAX_EVENTS_HARD_MAX = 500;
 function invalid(message) {
     return new OmnaraInvalidArgumentError(message);
 }

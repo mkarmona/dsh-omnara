@@ -1,17 +1,53 @@
 import { jsonByteLength, truncateToBytes, utf8ByteLength } from './event-projection.js';
 /**
+ * Find the longest prefix of `value` whose UTF-8 byte-bounded truncation
+ * satisfies `fits`, measured against actual serialized bytes (escape-aware).
+ */
+export function fitSerializedString(value, fits) {
+    if (fits(value))
+        return value;
+    if (!fits(''))
+        return undefined;
+    let lo = 0;
+    let hi = utf8ByteLength(value);
+    let best = '';
+    while (lo <= hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        const candidate = truncateToBytes(value, mid).text;
+        if (fits(candidate)) {
+            best = candidate;
+            lo = mid + 1;
+        }
+        else {
+            hi = mid - 1;
+        }
+    }
+    return best;
+}
+/**
  * Trim a paginated item list to a canonical JSON byte budget without opening a
  * gap. Items are dropped from the configured end until either the result fits
  * or one item remains, then the remaining item's text is shortened; the last
  * resort drops even that item when its text is exhausted or cannot shrink.
  */
 export function trimToBudget(items, options) {
-    const { maxBytes, serialize, cursorOf, textOf, shortenLast } = options;
+    const { maxBytes, serialize, cursorOf } = options;
     const popFront = options.popFront === true && options.popBack !== true;
     let kept = [...items];
     const size = (candidate) => jsonByteLength(serialize(candidate, cursorOf(candidate)));
     const drop = (candidate) => popFront ? candidate.slice(1) : candidate.slice(0, -1);
     while (kept.length > 1 && size(kept) > maxBytes) {
+        const dropIndex = popFront ? 0 : kept.length - 1;
+        const candidate = kept[dropIndex];
+        if (candidate !== undefined && options.shrinkBeforeDrop !== undefined) {
+            const shrunk = options.shrinkBeforeDrop(candidate);
+            if (shrunk !== undefined && shrunk !== candidate) {
+                const next = [...kept];
+                next[dropIndex] = shrunk;
+                kept = next;
+                continue;
+            }
+        }
         kept = drop(kept);
     }
     while (kept.length > 0 && size(kept) > maxBytes) {
@@ -19,23 +55,55 @@ export function trimToBudget(items, options) {
         const item = kept[index];
         if (item === undefined)
             break;
+        const replace = (candidate) => {
+            const next = [...kept];
+            next[index] = candidate;
+            return next;
+        };
+        if (options.shrinkLastToFit !== undefined) {
+            const shrunk = options.shrinkLastToFit(item, (candidate) => size(replace(candidate)) <= maxBytes);
+            if (shrunk === undefined || shrunk === item) {
+                kept = drop(kept);
+                continue;
+            }
+            kept = replace(shrunk);
+            continue;
+        }
+        const textOf = options.textOf;
+        const shortenLast = options.shortenLast;
+        if (textOf === undefined || shortenLast === undefined)
+            break;
         const text = textOf(item);
         if (text.length === 0) {
             kept = drop(kept);
             continue;
         }
-        const overflow = size(kept) - maxBytes;
         const currentBytes = utf8ByteLength(text);
-        const targetBytes = Math.max(0, currentBytes - Math.max(overflow, 1));
-        const shortened = shortenLast(item, targetBytes);
-        const shortenedBytes = utf8ByteLength(textOf(shortened));
-        if (shortenedBytes >= currentBytes) {
+        const fits = (targetBytes) => {
+            const candidate = shortenLast(item, targetBytes);
+            return size(replace(candidate)) <= maxBytes ? candidate : undefined;
+        };
+        let best = fits(currentBytes);
+        if (best === undefined) {
+            let lo = 0;
+            let hi = Math.max(0, currentBytes - 1);
+            while (lo <= hi) {
+                const mid = Math.floor((lo + hi) / 2);
+                const candidate = fits(mid);
+                if (candidate !== undefined) {
+                    best = candidate;
+                    lo = mid + 1;
+                }
+                else {
+                    hi = mid - 1;
+                }
+            }
+        }
+        if (best === undefined) {
             kept = drop(kept);
             continue;
         }
-        const next = [...kept];
-        next[index] = shortened;
-        kept = next;
+        kept = replace(best);
     }
     return kept;
 }

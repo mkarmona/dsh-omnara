@@ -11,9 +11,10 @@ import {
   sanitizeErrorCode,
 } from './client.js';
 import { redactSecrets } from './redact.js';
+import { sliceCharsSafe } from './event-projection.js';
 
-export const READ_TIMEOUT_MS = 15_000;
-export const MUTATION_TIMEOUT_MS = 20_000;
+export const READ_TIMEOUT_MS = 30_000;
+export const MUTATION_TIMEOUT_MS = 30_000;
 export const PAGE_LIMIT_MIN = 1;
 export const PAGE_LIMIT_MAX = 100;
 export const MAX_CURSOR_LENGTH = 1_024;
@@ -32,13 +33,21 @@ export type RenderBlock = { type: 'text'; text: string };
 function truncateRender(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   const marker = '\n[truncated]';
-  if (maxChars <= marker.length) return text.slice(0, maxChars);
-  return `${text.slice(0, maxChars - marker.length)}${marker}`;
+  if (maxChars <= marker.length) return sliceCharsSafe(text, maxChars);
+  return `${sliceCharsSafe(text, maxChars - marker.length)}${marker}`;
 }
 
 /** Redact a complete text block and bound it by the configured render budget. */
 export function renderTextBlock(text: string, maxChars: number): RenderBlock[] {
   return [{ type: 'text', text: truncateRender(redactSecrets(text), maxChars) }];
+}
+
+/**
+ * Redact a complete text block without the compact list render budget. Used
+ * only for single-event full reads whose safety ceiling is maxEventTextBytes.
+ */
+export function renderFullTextBlock(text: string): RenderBlock[] {
+  return [{ type: 'text', text: redactSecrets(text) }];
 }
 
 /**
@@ -80,13 +89,27 @@ export class OmnaraInvalidArgumentError extends Error {
   }
 }
 
+/** Typed failure when a requested saved record (for example one event) does not exist. */
+export class OmnaraNotFoundError extends Error {
+  readonly code = 'omnara_not_found';
+
+  constructor(message: string) {
+    super(redactSecrets(message));
+    this.name = 'OmnaraNotFoundError';
+  }
+}
+
 /**
  * Normalize any upstream, transport, or validation failure into a safe error.
  * Conflict responses get an actionable suffix while keeping status, code, and
  * redacted server detail.
  */
 export function normalizeToolError(error: unknown, conflictHint?: string): Error {
-  if (error instanceof OmnaraMissingIdError || error instanceof OmnaraInvalidArgumentError) {
+  if (
+    error instanceof OmnaraMissingIdError ||
+    error instanceof OmnaraInvalidArgumentError ||
+    error instanceof OmnaraNotFoundError
+  ) {
     return error;
   }
   const normalized = normalizeOmnaraError(error);
