@@ -1,6 +1,7 @@
 # Proposed CI workflow for dsh-omnara.
 # Staged in docs/ci/ because the available GitHub App token lacks the `workflows` permission.
-# Copy with: cp docs/ci/proposed-ci.yml .github/workflows/ci.yml
+# Maintainer-installed copies may already exist under .github/workflows/; copy with:
+#   cp docs/ci/proposed-ci.yml .github/workflows/ci.yml
 name: CI
 
 on:
@@ -28,9 +29,9 @@ jobs:
         working-directory: .
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Node.js ${{ matrix.node }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -38,3 +39,70 @@ jobs:
         run: npm ci
       - name: Verify (typecheck + build + tests + pack dry-run)
         run: npm run verify
+      - name: Ensure committed dist and lockfile are fresh
+        run: git diff --exit-code
+
+  pnpm-without-npm:
+    name: pnpm without npm smoke (rc5 + rc4 peers)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12.30.1
+      - name: Pack and smoke-test without npm (rc5 + rc4 peers)
+        shell: bash
+        run: |
+          set -euo pipefail
+          smoke_dir="$RUNNER_TEMP/pnpm-without-npm-smoke"
+          bin_dir="$RUNNER_TEMP/pnpm-without-npm-bin"
+          rm -rf "$smoke_dir" "$bin_dir"
+          mkdir -p "$smoke_dir/consumer-rc5" "$smoke_dir/consumer-rc4" "$bin_dir"
+          ln -sf "$(command -v node)" "$bin_dir/node"
+          ln -sf "$(command -v pnpm)" "$bin_dir/pnpm"
+          printf '%s\n' '{"name":"consumer-rc5","private":true,"type":"module"}' > "$smoke_dir/consumer-rc5/package.json"
+          printf '%s\n' '{"name":"consumer-rc4","private":true,"type":"module"}' > "$smoke_dir/consumer-rc4/package.json"
+          export PATH="$bin_dir"
+          if command -v npm >/dev/null 2>&1; then
+            echo "npm must be absent for the pnpm-without-npm smoke test" >&2
+            exit 1
+          fi
+          pnpm pack --pack-destination "$smoke_dir"
+          shopt -s nullglob
+          tgz=("$smoke_dir"/dsh-omnara-*.tgz)
+          if [ "${#tgz[@]}" -ne 1 ]; then
+            echo "expected exactly one packed dsh-omnara tarball" >&2
+            exit 1
+          fi
+          tarball="${tgz[0]}"
+          (cd "$smoke_dir/consumer-rc5" && pnpm add --save-exact \
+            "$tarball" \
+            @deepseek-ai/cordis@4.1.0 \
+            @deepseek-ai/schemastery@3.19.0 \
+            @deepseek-ai/dsh-agent@0.2.2-rc.5 \
+            @deepseek-ai/dsh-commands@0.2.2-rc.5 \
+            @deepseek-ai/dsh-credentials@0.2.2-rc.5 \
+            @deepseek-ai/dsh-llm@0.2.2-rc.5 \
+            @deepseek-ai/dsh-tools@0.2.2-rc.5)
+          (cd "$smoke_dir/consumer-rc4" && pnpm add --save-exact \
+            "$tarball" \
+            @deepseek-ai/cordis@4.2.1 \
+            @deepseek-ai/schemastery@3.20.1 \
+            @deepseek-ai/dsh-agent@0.3.0-rc.4 \
+            @deepseek-ai/dsh-commands@0.3.0-rc.4 \
+            @deepseek-ai/dsh-credentials@0.3.0-rc.4 \
+            @deepseek-ai/dsh-llm@0.3.0-rc.4 \
+            @deepseek-ai/dsh-tools@0.3.0-rc.4)
+          for consumer in consumer-rc5 consumer-rc4; do
+            (cd "$smoke_dir/$consumer" && pnpm peers check)
+            (cd "$smoke_dir/$consumer" && node --input-type=module -e "const m = await import('dsh-omnara'); const keys = Object.keys(m).sort(); if (JSON.stringify(keys) !== JSON.stringify(['Config','apply','inject','name'])) { console.error(keys); process.exit(1); } console.log('$consumer exports', keys.join(','));")
+          done
