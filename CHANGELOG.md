@@ -43,7 +43,7 @@ published to npm.
 
 ### Verification
 
-- Full suite: **557 tests across 25 files** (including 46 new `tests/commands.test.ts` tests and the updated docs-parity pins); `npm run verify` green (typecheck main + `scripts/live-smoke.mjs`, build, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.2.0.tgz`), with the `v0.1.0` tag packed 124 files. First-turn model-facing token totals unchanged at **20,929 serialized chars → 5,239 estimated tokens**.
+- Full suite: **564 tests across 25 files** (including 51 new `tests/commands.test.ts` tests and the updated docs-parity pins); `npm run verify` green (typecheck main + `scripts/live-smoke.mjs`, build, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.2.0.tgz`), with the `v0.1.0` tag packed 124 files. First-turn model-facing token totals unchanged at **20,929 serialized chars → 5,239 estimated tokens**.
 
 ## [0.1.0] - 2026-12-25
 

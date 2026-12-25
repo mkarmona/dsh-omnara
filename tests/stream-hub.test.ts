@@ -1050,6 +1050,29 @@ describe('StreamHub robustness', () => {
   });
 });
 
+describe('StreamHub watch listing', () => {
+  it('lists live, errored, and retained agent IDs without mutating internal state', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub, AGT_A);
+    startAgent(hub, AGT_B);
+    startAgent(hub, AGT_X);
+    await flush();
+    fake.stream(1).fail(new Error('stream boom'));
+    await flush();
+    hub.stopWatch(AGT_X);
+
+    expect(new Set(hub.listAgentIds())).toEqual(new Set([AGT_A, AGT_B, AGT_X]));
+    const ids = hub.listAgentIds();
+    ids.length = 0;
+    ids.push('agt_mutated_outside');
+    expect(new Set(hub.listAgentIds())).toEqual(new Set([AGT_A, AGT_B, AGT_X]));
+    expect(hub.status(AGT_A).active).toBe(true);
+    expect(hub.status(AGT_B)).toMatchObject({ active: false, connectionState: 'error' });
+    expect(hub.status(AGT_X)).toMatchObject({ active: false, connectionState: 'not_started' });
+    hub.dispose();
+  });
+});
+
 describe('StreamHub retained snapshots and wait budget', () => {
   it('shortens oversized wait event text within maxResponseBytes instead of dropping the event', async () => {
     // Minimum canonical schema-valid WaitResult with one event is 479 bytes

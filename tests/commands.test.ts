@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Context } from '@deepseek-ai/cordis';
+import { CommandRuntime, parseCommand } from '@deepseek-ai/dsh-commands';
 import type { CommandDefinition, CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands';
 import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials';
 import { Config } from '../src/config.js';
@@ -136,6 +137,7 @@ describe('optional /omnara command registration', () => {
     expect(definition.input?.hint).toMatch(/login/);
     expect(definition.input?.hint).toMatch(/logout/);
     expect(definition.input?.hint).toMatch(/watches/);
+    expect(definition.input?.attachments).toBeUndefined();
     expect(typeof definition.handler).toBe('function');
     expect(definition.definitionId).toBeUndefined();
   });
@@ -240,6 +242,82 @@ describe('optional /omnara command registration', () => {
     await fiber.dispose();
     expect(unregister).toHaveBeenCalledTimes(1);
     release();
+  });
+
+  function timerAndNetworkSpies() {
+    return [
+      vi.spyOn(globalThis, 'setTimeout'),
+      vi.spyOn(globalThis, 'setInterval'),
+      vi.spyOn(globalThis, 'setImmediate'),
+      vi.spyOn(globalThis, 'fetch'),
+    ];
+  }
+
+  function processListeners(): Array<[string | symbol, number]> {
+    return process.eventNames().map((event) => [event, process.listenerCount(event)] as const);
+  }
+
+  it('registers when commands is present with zero timers, network calls, or process listeners', async () => {
+    const unregister = vi.fn();
+    const register = vi.fn(() => unregister);
+    const mounted = createMountContext({ register });
+    const listenersBefore = processListeners();
+    const spies = timerAndNetworkSpies();
+    try {
+      const fiber = await mountPlugin(mounted.ctx);
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(register).toHaveBeenCalledTimes(1);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(processListeners()).toEqual(listenersBefore);
+      await fiber.dispose();
+      expect(unregister).toHaveBeenCalledTimes(1);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(processListeners()).toEqual(listenersBefore);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it('activates late-provided commands with zero timers, network calls, or process listeners', async () => {
+    const unregister = vi.fn();
+    const register = vi.fn(() => unregister);
+    const mounted = createMountContext();
+    const listenersBefore = processListeners();
+    const spies = timerAndNetworkSpies();
+    let release: (() => unknown) | undefined;
+    try {
+      const fiber = await mountPlugin(mounted.ctx);
+      expect(register).not.toHaveBeenCalled();
+      release = mounted.ctx.provide('commands', { register } as never);
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(register).toHaveBeenCalledTimes(1);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(processListeners()).toEqual(listenersBefore);
+      await fiber.dispose();
+      expect(unregister).toHaveBeenCalledTimes(1);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(processListeners()).toEqual(listenersBefore);
+    } finally {
+      release?.();
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it('tolerates non-empty attachments in the direct handler without disclosing their payload', async () => {
+    const harness = createCommandHarness();
+    const sentinel = 'attachment_payload_sentinel_must_not_leak';
+    const result = await harness.definition.handler({
+      ...invocation('help'),
+      attachments: [
+        {
+          type: 'image',
+          attachment: { mediaType: 'image/png', digest: sentinel },
+        },
+      ] as never,
+    });
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').not.toContain(sentinel);
+    expect(harness.service.loginStore.size).toBe(0);
   });
 
   it('does not touch commands when a headless fake context has no inject surface', () => {
@@ -750,6 +828,51 @@ describe('/omnara watches', () => {
     harness.service.dispose();
   });
 
+  it('lists errored watches with redacted status and omits lastError details', async () => {
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const harness = createCommandHarness({
+      deps: {
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+      },
+    });
+    harness.service.streamHub.startWatch({
+      client: {} as never,
+      orgId: ORG_A,
+      projectId: 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+      agentId: AGT_A,
+    });
+    await flush();
+    fakeStream.stream(0).fail(new Error(`stream failed with Bearer ${PAT}`));
+    await flush();
+    await flush();
+
+    const entries = harness.service.listWatches();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      agentId: AGT_A,
+      active: false,
+      connectionState: 'error',
+      lastSavedSequence: 0,
+      bufferedEvents: 0,
+      pendingInteraction: false,
+    });
+    expect('lastError' in (entries[0] ?? {})).toBe(false);
+    expect(JSON.stringify(entries)).not.toContain('lastError');
+    expect(JSON.stringify(entries)).not.toContain(PAT);
+
+    const result = await harness.invoke('watches');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('error');
+    expect(text).not.toContain('lastError');
+    expect(text).not.toContain(PAT);
+    harness.service.dispose();
+  });
+
   it('bounds watches output by maxRenderTextChars', async () => {
     const fakeStream = createFakeOpenStream();
     const clock = createFakeClock();
@@ -888,5 +1011,72 @@ describe('/omnara signal forwarding and redacted errors', () => {
     expect(tools.some((tool) => tool.name === 'omnara')).toBe(false);
     expect(register).toHaveBeenCalledTimes(1);
     await fiber.dispose();
+  });
+});
+
+describe('real CommandRuntime contract', () => {
+  it('registers, lists, executes, rejects attachments, and disposes through a real CommandRuntime', async () => {
+    const ctx = new Context();
+    const runtime = new CommandRuntime(ctx);
+    const harness = createCommandHarness();
+    const dispose = runtime.register(
+      buildOmnaraCommand(harness.fake.ctx as never, harness.config, harness.service),
+    );
+    const appends: Array<{ type: string; data: unknown }> = [];
+    const agent = {
+      id: 'dsh_agent_1',
+      session: {
+        append: vi.fn((type: string, data: unknown) => {
+          appends.push({ type, data });
+          return { type, data };
+        }),
+      },
+    } as unknown as CommandInvocation['agent'];
+    const signal = new AbortController().signal;
+
+    expect(parseCommand('/omnara status')).toEqual({ name: 'omnara', rawInput: ' status' });
+    expect(runtime.list(agent).map((descriptor) => descriptor.name)).toContain('omnara');
+    expect(runtime.find(agent, 'omnara')?.name).toBe('omnara');
+
+    const statusSpy = vi.spyOn(harness.service, 'checkStatus');
+    const execution = await runtime.execute(agent, '/omnara status', [], signal);
+    expect(execution?.result.kind).toBe('success');
+    expect(execution?.result.text ?? '').toContain('OMNARA_TOKEN');
+    expect(statusSpy).toHaveBeenCalledTimes(1);
+    expect(appends.map((entry) => entry.type)).toEqual(['command/run', 'command/done']);
+    expect(appends[0]?.data).toMatchObject({
+      commandId: execution?.commandId,
+      name: 'omnara',
+      args: ' status',
+      source: { kind: 'user' },
+    });
+    expect(appends[1]?.data).toMatchObject({
+      commandId: execution?.commandId,
+      kind: 'success',
+      text: execution?.result.text,
+    });
+
+    appends.length = 0;
+    statusSpy.mockClear();
+    const rejected = await runtime.execute(
+      agent,
+      '/omnara status',
+      [{ type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' } as never],
+      signal,
+    );
+    expect(rejected?.result).toEqual({
+      kind: 'error',
+      text: '/omnara does not accept attachments',
+    });
+    expect(statusSpy).not.toHaveBeenCalled();
+    expect(appends.map((entry) => entry.type)).toEqual(['command/run', 'command/done']);
+    expect(appends[1]?.data).toMatchObject({
+      kind: 'error',
+      text: '/omnara does not accept attachments',
+    });
+
+    dispose();
+    expect(runtime.find(agent, 'omnara')).toBeUndefined();
+    expect(runtime.list(agent).some((descriptor) => descriptor.name === 'omnara')).toBe(false);
   });
 });

@@ -475,6 +475,33 @@ describe('docs parity', () => {
     expect(readme).not.toMatch(/not yet released or tagged/i);
   });
 
+  it('keeps package-lock.json version and dsh-commands pins in sync with package.json', () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      version?: string;
+      peerDependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
+      version?: string;
+      packages?: Record<
+        string,
+        {
+          version?: string;
+          devDependencies?: Record<string, string>;
+          peerDependencies?: Record<string, string>;
+        }
+      >;
+    };
+    expect(pkg.version).toBe('0.2.0');
+    expect(lock.version).toBe(pkg.version);
+    expect(lock.packages?.['']?.version).toBe(pkg.version);
+    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(pkg.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(lock.packages?.['']?.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(lock.packages?.['']?.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(lock.packages?.['node_modules/@deepseek-ai/dsh-commands']?.version).toBe('0.3.0-rc.4');
+  });
+
   it('records the released 0.2.0 and 0.1.0 entries in CHANGELOG.md', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
