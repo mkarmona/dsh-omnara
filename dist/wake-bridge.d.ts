@@ -18,6 +18,16 @@ export declare const MAX_WAKE_SNIPPET_CHARS = 200;
 export declare const MAX_PENDING_SIGNALS = 64;
 export declare const WAKE_RATE_WINDOW_MS = 3600000;
 export declare const WAKE_UNTRUSTED_TAG = "[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]";
+/** Terminal/attention-needed model_output stop reasons that wake by default. */
+export declare const WAKE_TERMINAL_STOP_REASONS: readonly ["end_turn", "refusal", "content_filter", "error"];
+/** Intermediate step stop reason re-enabled by includeIntermediateToolUse. */
+export declare const WAKE_INTERMEDIATE_TOOL_STOP_REASON = "tool_use";
+/**
+ * Strict stop-reason whitelist for model_output wakes. Missing, empty, unknown,
+ * and max_tokens stop reasons never wake by default; includeIntermediateToolUse
+ * re-enables only tool_use (still never max_tokens or unknown reasons).
+ */
+export declare function isWakingModelOutputStopReason(stopReason: string | undefined, includeIntermediateToolUse?: boolean): boolean;
 declare const WAKE_TARGET_METHODS: readonly ["inject", "followup", "steer"];
 /** Structural dsh agent target: the subset of `Agent` the wake bridge calls. */
 export type WakeAgentTarget = Pick<Agent, typeof WAKE_TARGET_METHODS[number]> & {
@@ -44,6 +54,8 @@ export interface WakeStatus {
     paused: boolean;
     pausedReason?: string;
     events?: NotifyEventKind[];
+    includeIntermediateToolUse?: boolean;
+    acknowledgedSequence?: number;
     pending: boolean;
     wakesSent: number;
 }
@@ -113,12 +125,24 @@ export declare class WakeBridge {
         agentId: string;
         mode: ActiveNotifyMode;
         events?: readonly NotifyEventKind[];
+        includeIntermediateToolUse?: boolean;
+        acknowledgedSequence?: number;
         agent: WakeAgentTarget;
     }): WakeStatus;
     disarm(agentId: string): void;
     disarmAll(): void;
     dispose(): void;
     handleSignal(signal: WakeSignal): void;
+    /**
+     * Advance the active arm's acknowledged saved-event watermark for events that
+     * were actually delivered to dsh (for example via omnara_read_timeline or
+     * omnara_wait_for_update). Records each sequence in the arm dedupe map and
+     * drops queued durable signals at or below the new watermark. Ephemeral
+     * interaction/stream_error signals are preserved. No-op when the arm is
+     * absent, disposed, or has no valid sequences.
+     */
+    acknowledgeSavedEvents(agentId: string, sequences: readonly number[]): number;
+    private recordSeen;
     private ensureRateBudget;
     private flushArm;
     private pauseArm;

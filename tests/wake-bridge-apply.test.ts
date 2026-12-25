@@ -110,7 +110,7 @@ describe('plugin-level agent/disposed adapter wired by apply()', () => {
       if (tool === undefined) throw new Error('missing omnara_watch_agent');
       const agent = fakeAgent('dsh_agent_1');
       const startedResult = (await tool.execute(
-        { action: 'start', agentId: AGT_A, notify: 'followup' },
+        { action: 'start', agentId: AGT_A, notify: 'followup', afterSequence: 0 },
         execWithAgent(agent),
       )) as Record<string, unknown>;
       expect(startedResult.wake).toMatchObject({
@@ -129,6 +129,7 @@ describe('plugin-level agent/disposed adapter wired by apply()', () => {
         sequence: 1,
         afterSequence: 0,
         summary: 'pending signal',
+        stopReason: 'end_turn',
       });
       expect(service.wakeBridge.status(AGT_A)).toMatchObject({
         mode: 'followup',

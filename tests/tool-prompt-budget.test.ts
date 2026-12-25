@@ -27,18 +27,19 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     omnara_read_timeline: { tokens: 527, chars: 2_105 },
     omnara_send_message: { tokens: 302, chars: 1_205 },
     omnara_wait_for_update: { tokens: 206, chars: 822 },
-    omnara_watch_agent: { tokens: 579, chars: 2_316 },
+    omnara_watch_agent: { tokens: 686, chars: 2_744 },
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
     Auth: 286,
     'Projects & agents': 2_214,
-    'Timeline, watch & wait': 1_312,
+    'Timeline, watch & wait': 1_419,
     'Interactions & artifact': 968,
     Memory: 918,
   };
-  const EXPECTED_CHARS = 22_759;
-  const EXPECTED_TOTAL_TOKENS = 5_698;
-  const EXPECTED_TOTAL_SENTENCE = `**Total: 22,759 serialized chars → 5,698 estimated tokens**`;
+  const EXPECTED_CHARS = 23_187;
+  const EXPECTED_TOTAL_TOKENS = 5_805;
+  const EXPECTED_TOTAL_SENTENCE = `**Total: 23,187 serialized chars → 5,805 estimated tokens**`;
+  const PREVIOUS_TOTAL_SENTENCE = `**Total: 22,759 serialized chars → 5,698 estimated tokens**`;
 
   it('projects model-facing schemas with projectToolSchema and pins the recorded README/plan total exactly', async () => {
     const mounted = await mountPluginWithCordis({
@@ -132,9 +133,13 @@ describe('Batch 5 first-turn prompt token measurement for the 19-tool surface', 
     const v051LogStart = plan.indexOf('### v0.5.1 Patch Release — ');
     expect(v051LogStart).toBeGreaterThan(v050LogStart);
     const v050Log = plan.slice(v050LogStart, v051LogStart);
-    expect(v050Log).toContain(EXPECTED_TOTAL_SENTENCE);
-    const v051Log = plan.slice(v051LogStart);
-    expect(v051Log).toContain(EXPECTED_TOTAL_SENTENCE);
+    expect(v050Log).toContain(PREVIOUS_TOTAL_SENTENCE);
+    const v060LogStart = plan.indexOf('### v0.6.0 Minor Release — ');
+    expect(v060LogStart).toBeGreaterThan(v051LogStart);
+    const v051Log = plan.slice(v051LogStart, v060LogStart);
+    expect(v051Log).toContain(PREVIOUS_TOTAL_SENTENCE);
+    const v060Log = plan.slice(v060LogStart);
+    expect(v060Log).toContain(EXPECTED_TOTAL_SENTENCE);
     const v040Totals = v040Log.match(totalSentencePattern) ?? [];
     expect(v040Totals.length).toBeGreaterThan(0);
     for (const sentence of v040Totals) {

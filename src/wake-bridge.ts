@@ -28,6 +28,31 @@ export const MAX_WAKE_SNIPPET_CHARS = 200;
 export const MAX_PENDING_SIGNALS = 64;
 export const WAKE_RATE_WINDOW_MS = 3_600_000;
 export const WAKE_UNTRUSTED_TAG = '[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]';
+/** Terminal/attention-needed model_output stop reasons that wake by default. */
+export const WAKE_TERMINAL_STOP_REASONS = [
+  'end_turn',
+  'refusal',
+  'content_filter',
+  'error',
+] as const;
+/** Intermediate step stop reason re-enabled by includeIntermediateToolUse. */
+export const WAKE_INTERMEDIATE_TOOL_STOP_REASON = 'tool_use';
+
+const WAKE_TERMINAL_STOP_REASON_SET = new Set<string>(WAKE_TERMINAL_STOP_REASONS);
+
+/**
+ * Strict stop-reason whitelist for model_output wakes. Missing, empty, unknown,
+ * and max_tokens stop reasons never wake by default; includeIntermediateToolUse
+ * re-enables only tool_use (still never max_tokens or unknown reasons).
+ */
+export function isWakingModelOutputStopReason(
+  stopReason: string | undefined,
+  includeIntermediateToolUse = false,
+): boolean {
+  if (typeof stopReason !== 'string' || stopReason.length === 0) return false;
+  if (WAKE_TERMINAL_STOP_REASON_SET.has(stopReason)) return true;
+  return includeIntermediateToolUse && stopReason === WAKE_INTERMEDIATE_TOOL_STOP_REASON;
+}
 
 const INTERACTION_STATES = new Set(['open', 'resolved', 'canceled']);
 const WAKE_TARGET_METHODS = ['inject', 'followup', 'steer'] as const;
@@ -59,6 +84,8 @@ export interface WakeStatus {
   paused: boolean;
   pausedReason?: string;
   events?: NotifyEventKind[];
+  includeIntermediateToolUse?: boolean;
+  acknowledgedSequence?: number;
   pending: boolean;
   wakesSent: number;
 }
@@ -93,6 +120,8 @@ interface WakeArm {
   agentId: string;
   mode: ActiveNotifyMode;
   events: Set<NotifyEventKind>;
+  includeIntermediateToolUse: boolean;
+  acknowledgedSequence: number;
   agent: WakeAgentTarget;
   targetAgentId: string;
   disposeSubscription?: () => void;
@@ -364,6 +393,10 @@ export class WakeBridge {
         ? { pausedReason: redactSecrets(arm.pausedReason) }
         : {}),
       events: NOTIFY_EVENTS.filter((event) => arm.events.has(event)),
+      ...(arm.includeIntermediateToolUse ? { includeIntermediateToolUse: true } : {}),
+      ...(arm.acknowledgedSequence > 0
+        ? { acknowledgedSequence: arm.acknowledgedSequence }
+        : {}),
       pending: arm.pendingTimer !== undefined,
       wakesSent: arm.wakesSent,
     };
@@ -373,6 +406,8 @@ export class WakeBridge {
     agentId: string;
     mode: ActiveNotifyMode;
     events?: readonly NotifyEventKind[];
+    includeIntermediateToolUse?: boolean;
+    acknowledgedSequence?: number;
     agent: WakeAgentTarget;
   }): WakeStatus {
     if (this.disposed) return this.status(params.agentId);
@@ -380,10 +415,13 @@ export class WakeBridge {
     const events = new Set<NotifyEventKind>(
       params.events !== undefined && params.events.length > 0 ? params.events : NOTIFY_EVENTS,
     );
+    const acknowledgedSequence = safeInteger(params.acknowledgedSequence) ?? -1;
     const arm: WakeArm = {
       agentId: params.agentId,
       mode: params.mode,
       events,
+      includeIntermediateToolUse: params.includeIntermediateToolUse === true,
+      acknowledgedSequence,
       agent: params.agent,
       targetAgentId: String(params.agent.id),
       paused: false,
@@ -395,6 +433,9 @@ export class WakeBridge {
       seen: new Map(),
       wakesSent: 0,
     };
+    if (acknowledgedSequence > 0) {
+      this.recordSeen(arm, `saved:${params.agentId}:${acknowledgedSequence}`);
+    }
     this.arms.set(params.agentId, arm);
     if (this.subscribeAgentDisposed !== undefined) {
       try {
@@ -461,14 +502,19 @@ export class WakeBridge {
     if (!arm.events.has(signal.kind)) return;
     const normalized = normalizeSignal(signal);
     if (normalized === undefined) return;
+    if (
+      normalized.kind === 'model_output' &&
+      !isWakingModelOutputStopReason(normalized.stopReason, arm.includeIntermediateToolUse)
+    ) {
+      return;
+    }
+    if (isDurableSignal(normalized)) {
+      const sequence = safeInteger(normalized.sequence);
+      if (sequence !== undefined && sequence <= arm.acknowledgedSequence) return;
+    }
     const key = dedupeKeyOf(normalized);
     if (key === undefined || arm.seen.has(key)) return;
-    arm.seen.set(key, true);
-    while (arm.seen.size > this.dedupeLimit) {
-      const oldest = arm.seen.keys().next().value as string | undefined;
-      if (oldest === undefined) break;
-      arm.seen.delete(oldest);
-    }
+    this.recordSeen(arm, key);
     if (!this.ensureRateBudget(arm)) {
       if (normalized.kind === 'stream_error') this.disarm(signal.agentId);
       return;
@@ -502,6 +548,61 @@ export class WakeBridge {
       if (this.arms.get(arm.agentId) !== arm) return;
       this.flushArm(arm);
     }, this.config.notifyDebounceMs);
+  }
+
+  /**
+   * Advance the active arm's acknowledged saved-event watermark for events that
+   * were actually delivered to dsh (for example via omnara_read_timeline or
+   * omnara_wait_for_update). Records each sequence in the arm dedupe map and
+   * drops queued durable signals at or below the new watermark. Ephemeral
+   * interaction/stream_error signals are preserved. No-op when the arm is
+   * absent, disposed, or has no valid sequences.
+   */
+  acknowledgeSavedEvents(agentId: string, sequences: readonly number[]): number {
+    if (this.disposed) return 0;
+    const arm = this.arms.get(agentId);
+    if (arm === undefined) return 0;
+    const valid: number[] = [];
+    for (const value of sequences) {
+      const sequence = safeInteger(value);
+      if (sequence !== undefined) valid.push(sequence);
+    }
+    if (valid.length === 0) return Math.max(0, arm.acknowledgedSequence);
+    let next = arm.acknowledgedSequence;
+    for (const sequence of valid) {
+      if (sequence > next) next = sequence;
+      this.recordSeen(arm, `saved:${agentId}:${sequence}`);
+    }
+    arm.acknowledgedSequence = next;
+    const remaining = arm.pending.filter((signal) => {
+      if (!isDurableSignal(signal)) return true;
+      const sequence = safeInteger(signal.sequence);
+      return sequence === undefined || sequence > arm.acknowledgedSequence;
+    });
+    if (remaining.length !== arm.pending.length) {
+      arm.pending = remaining;
+      if (arm.pending.length === 0) {
+        if (arm.pendingTimer !== undefined) {
+          this.cancelTimeout(arm.pendingTimer);
+          arm.pendingTimer = undefined;
+        }
+        arm.droppedPending = 0;
+        arm.droppedDurablePending = 0;
+        arm.droppedEphemeralPending = 0;
+        arm.oldestDroppedAfterSequence = undefined;
+        arm.oldestDroppedDurableAfterSequence = undefined;
+      }
+    }
+    return Math.max(0, arm.acknowledgedSequence);
+  }
+
+  private recordSeen(arm: WakeArm, key: string): void {
+    arm.seen.set(key, true);
+    while (arm.seen.size > this.dedupeLimit) {
+      const oldest = arm.seen.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      arm.seen.delete(oldest);
+    }
   }
 
   private ensureRateBudget(arm: WakeArm): boolean {

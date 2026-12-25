@@ -6,6 +6,7 @@ export type ActiveWakeReconcileAction = 'disarm' | 'rearm' | 'unchanged' | 'reje
 export interface ActiveWakeReconcileResult {
     action: ActiveWakeReconcileAction;
     events?: NotifyEventKind[];
+    includeIntermediateToolUse?: boolean;
     reason?: string;
 }
 /**
@@ -17,6 +18,7 @@ export declare function reconcileActiveWakeArm(params: {
     notify: NotifyMode;
     notifyProvided: boolean;
     notifyEvents: readonly NotifyEventKind[] | undefined;
+    includeIntermediateToolUse?: boolean;
     currentWake: WakeStatus;
 }): ActiveWakeReconcileResult;
 /** Register the Batch 3 watch tool and return its disposer. */

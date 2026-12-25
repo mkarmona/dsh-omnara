@@ -8,7 +8,106 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.5.1` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.6.0` is the current release.
+
+## [0.6.0] - 2026-12-25
+
+Minor wake-bridge and watch-baseline release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules: it
+adds a new watch input (`includeIntermediateToolUse`), changes wake filtering and wire behavior
+(model_output wakes default to terminal stop reasons; intermediate `tool_use`/`max_tokens` are
+filtered), and changes watch start cursor/acknowledgement behavior (latest saved-event baseline
+lookup plus delivered timeline/wait acknowledgement watermarks), so it is **`0.6.0`** (not `0.5.2`;
+patch is reserved for changes that do not change schemas or wire behavior). Motivated by a
+maintainer live Fish Pocket v0.5.0 report: (1) event `#2122` (`[tool call run_command ...]`) with
+`stop_reason: "tool_use"` woke `dsh` mid-turn and flooded chat with
+`[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]` messages while `atlas` was still working, and (2) after
+`dsh` processed events `#2122` and `#2125`, the wake bridge still fired stale duplicate wakes for
+those already-seen sequences. Package and lockfile versions move to `0.6.0`; `v0.6.0` tag remains
+pending controller post-merge (not created on this branch); earlier tags `v0.5.1` (`26e8b90`,
+tag object `ae37d3ec094d9c928bc47dc871a772f7b96868d8`) through `v0.1.0` (`4b00de5`) remain immutable;
+not published to npm (npm publish remains manual pending explicit maintainer sign-off).
+
+### Added
+
+- **Opt-in intermediate wake steps:** `omnara_watch_agent(action: "start")` accepts optional
+  `includeIntermediateToolUse: true` (strict boolean, start-only, requires `notify` other than
+  `off`; default false). It re-enables `model_output` wakes for `stop_reason: "tool_use"` steps
+  only; `max_tokens`, missing, empty, and unknown stop reasons still never wake. `WakeStatus`
+  exposes the flag only when enabled and retains `acknowledgedSequence`.
+- **Watch acknowledgement API:** `WakeBridge.acknowledgeSavedEvents(agentId, sequences)` advances the
+  active arm's `acknowledgedSequence = max(current, N)` for delivered durable events, records
+  `saved:${agentId}:${N}` in the bounded dedupe map, drops queued durable signals with
+  `sequence <= acknowledgedSequence` while preserving ephemeral `interaction`/`stream_error`
+  signals, cancels the debounce timer and resets overflow counters when pending becomes empty, and
+  is a no-op for absent arms, wrong agent IDs, or malformed sequences.
+
+### Changed
+
+- **Default watch baseline (no historical replay):** `omnara_watch_agent(action: "start")`
+  without `afterSequence` resolves the agent's current latest saved-event sequence with one bounded
+  `listEvents` lookup (`before_sequence: 0`, `limit: 1`, verified against the SDK contract) and uses
+  it as both the SSE resume cursor (`after_sequence`/`Last-Event-ID`) and the wake arm
+  `acknowledgedSequence`/dedupe baseline; starting a watch never replays old historical events.
+  Explicit `afterSequence` skips the lookup, overrides the cursor, and can deliberately replay. If
+  the latest lookup fails, `start` fails closed with a clear error before opening a stream or arming
+  a wake and never silently falls back to history.
+- **Default `model_output` stop-reason filtering:** wake only on terminal/attention-needed stop
+  reasons `end_turn`, `refusal`, `content_filter`, and `error`; `tool_use` and `max_tokens` are
+  skipped by default, and missing, empty, unknown, or unexpected stop reasons never wake (strict
+  whitelist). `interaction`, `turn_error`, and `stream_error` keep waking immediately and
+  `notifyEvents` filtering is retained; the `[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]` tag is
+  unchanged. `WakeStatus`/watch renders expose the terminal-filter behavior and opt-in flag.
+- **Delivered-event acknowledgement hooks:** `omnara_read_timeline` (only durable events actually
+  delivered in `result.events` for `events`, `turn_events`, and `event`; turns summaries alone do
+  not) and `omnara_wait_for_update` (only delivered `result.events`; no acknowledgement on timeout
+  or empty events) advance the active arm's `acknowledgedSequence` for the matching `agentId`.
+  Future durable signals at or below the watermark are dropped before dedupe, rate-limit, or wake
+  evaluation. Wrong-agent, unread, dropped, limited, or cursor-only events never advance it; an
+  absent arm is a no-op.
+- **Docs/version:** README `Version: v0.6.0 — current release (tagged on main)` with immutable
+  earlier tags `v0.5.1 @ 26e8b90`, `v0.5.0 @ e9ef0d4`, `v0.4.0 @ 1a97fdb`, `v0.3.0 @ 1c8ba53`,
+  `v0.2.2 @ efe0d9f`, `v0.2.1 @ f3f63a4`, `v0.2.0 @ a4b76c7`, `v0.1.0 @ 4b00de5`; README wake
+  bridge/tool/timeline/wait docs carry the stop-reason matrix, opt-in, latest baseline,
+  acknowledgement/dedupe, and new token totals; `VERSIONING.md` adds `v0.5.1 @ 26e8b90` to the
+  immutable tag list and records the `0.6.0` minor ruling; plan records v0.5.1 released/tagged at
+  merge `26e8b902360153cb6975389c2204c091a9cc7556` (tag object
+  `ae37d3ec094d9c928bc47dc871a772f7b96868d8`; PR #22/#24/#23) and the v0.6.0 log. Known limits keep
+  the live Fish Pocket v0.5.0 observation truthful while remaining live rendering/API/iPhone checks
+  and real provider tokenizer counts stay UNVERIFIED. Historical `[0.5.1]`–`[0.1.0]` entries below
+  are unchanged.
+
+### Fixed
+
+- **Intermediate `tool_use` wake spam:** default `model_output` wakes now fire only on terminal stop
+  reasons (`end_turn`, `refusal`, `content_filter`, `error`); `stop_reason: "tool_use"` steps
+  (such as event `#2122`) no longer wake `dsh` mid-turn unless `includeIntermediateToolUse: true`
+  explicitly opts in; `max_tokens`, missing, and unknown reasons stay suppressed.
+- **Stale duplicate wakes after already-read events:** delivering saved events through
+  `omnara_read_timeline` or `omnara_wait_for_update` now advances `acknowledgedSequence`, records
+  `saved:${agentId}:${N}` dedupe keys, drops queued durable signals at or below the watermark,
+  cancels the debounce timer when pending becomes empty (clearing overflow counters), and drops
+  replayed/future durable signals at or below the watermark before rate-limit or wake. Starting a
+  watch without `afterSequence` starts at the current latest saved-event baseline instead of
+  replaying history, so old events such as `#2122`/`#2125` cannot re-wake a fresh arm.
+
+### Verification
+
+- Version ruling: `0.6.0` minor per `VERSIONING.md` pre-1.0 rules (new watch option
+  `includeIntermediateToolUse`, changed wake filtering/wire behavior, watch baseline and
+  acknowledgement behavior); patch stays reserved for changes that do not change schemas/wire
+  behavior; `1.0.0` remains gated on full live checks.
+- Full suite **735 tests across 26 files**; `rm -rf dist && npm run verify` green (typecheck main +
+  scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.6.0.tgz`);
+  committed `dist/**` rebuilt (**120 tracked LF files**, dist-freshness green); tokens moved from
+  **22,759 serialized chars → 5,698 estimated tokens** to **23,187 serialized chars → 5,805 estimated tokens** (`omnara_watch_agent` 686/2,744; family Timeline/watch/wait 1,419); descriptions unchanged **272/272** (272 chars/≤2 sentences); `locale/en.json` unchanged;
+  docs-parity/scaffold/tool-prompt-budget pins updated; YAML parsing of existing
+  `.github/workflows/*.yml`, `docs/ci/cordis` unchanged; `.github/**`, `docs/DETAIL.md`,
+  `docs/superpowers/specs/**`, and `docs/ci/**` untouched; no `node:fs`/`child_process`/http beyond
+  SDK; no timers/streams/loopback added at apply; pnpm-without-npm proof on Node 24.24.0 / pnpm
+  12.30.1 with `npm`/`tsc` NOT FOUND (`+ dsh-omnara 0.6.0`, lifecycle `[]`, rc5/rc4 consumers
+  exports/resolve + `pnpm peers check` clean); probes killed all targeted mutants; tags
+  `v0.1.0`–`v0.5.1` intact, no `v0.6.0` tag, no push/PR/npm publish; live Fish Pocket re-verification,
+  remaining live rendering/API/iPhone checks, and real tokenizer counts remain UNVERIFIED.
 
 ## [0.5.1] - 2026-12-25
 

@@ -34,7 +34,14 @@ While the major version is `0`, the public surface is still settling:
   tool timeouts), so it is **`0.5.0`**; `1.0.0` still waits on the full live checks listed below.
   Likewise `0.5.1` is a **patch** release (not `0.6.0`) because it only updates the staged CI/release
   workflow templates to Node-24 action majors and release bookkeeping, with no tool schema, permission,
-  rendered-text, or wire-behavior change.
+  rendered-text, or wire-behavior change. Likewise `0.6.0` is a **minor** release (not `0.5.2`)
+  because it adds a new watch input (`includeIntermediateToolUse`), changes wake filtering and wire
+  behavior (default `model_output` wakes only on terminal stop reasons `end_turn`/`refusal`/
+  `content_filter`/`error`, filtering intermediate `tool_use` and `max_tokens` unless opted in), and
+  changes watch start cursor and acknowledgement behavior (latest saved-event baseline lookup and
+  `acknowledgedSequence` delivery watermarks from timeline/wait), so it is **`0.6.0`**; a patch release stays
+  reserved for changes that do not change tool schemas or wire behavior. `1.0.0` still waits on the
+  full live checks listed below.
 - `package.json` and `package-lock.json` move together; dependency pins only change when verified.
 
 ## Tags are immutable annotated tags
@@ -45,8 +52,9 @@ While the major version is `0`, the public surface is still settling:
   `main`, "Merge pull request #10 from mkarmona/fix/residuals-release"); `v0.2.0` stays at `a4b76c7`,
   `v0.2.1` stays at `f3f63a4`, `v0.2.2` stays at `efe0d9f`, `v0.3.0` stays at `1c8ba53` (the `v0.3.0`
   release merge on `main`, tag object `198d1a21b89e66c77c2aeed094f239a0c8dc88f8`), `v0.4.0` stays at `1a97fdb` (the
-  `v0.4.0` release merge on `main`, tag object `b6ee3d4485b2c43065f4880d5d54cde3eb5b9bd2`), and `v0.5.0` stays at `e9ef0d4` (the
-  `v0.5.0` release merge on `main`, tag object `d2bb5675f89d35aea216c02d49ce1fc07b20d2fe`). Tags are never moved,
+  `v0.4.0` release merge on `main`, tag object `b6ee3d4485b2c43065f4880d5d54cde3eb5b9bd2`), `v0.5.0` stays at `e9ef0d4` (the
+  `v0.5.0` release merge on `main`, tag object `d2bb5675f89d35aea216c02d49ce1fc07b20d2fe`), and `v0.5.1` stays at `26e8b90` (the
+  `v0.5.1` release merge on `main`, tag object `ae37d3ec094d9c928bc47dc871a772f7b96868d8`). Tags are never moved,
   deleted, retagged, or rewritten — a fix ships as a new version with a new tag.
 - Do not force-push or rewrite history that a tag points at.
 

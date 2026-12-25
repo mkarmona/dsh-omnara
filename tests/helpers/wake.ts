@@ -265,6 +265,7 @@ export function signalOf(overrides: Partial<WakeSignal> = {}): WakeSignal {
     sequence: 1,
     afterSequence: 0,
     summary: 'hello',
+    stopReason: 'end_turn',
     ...overrides,
   };
 }

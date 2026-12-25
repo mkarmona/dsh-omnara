@@ -576,6 +576,20 @@ export function createMockOmnaraServer(): MockOmnaraServer {
         return;
       }
       if (method === 'GET' && path === `${apiPrefix}/agents/${AGT_A}/events`) {
+        // The watch-start baseline lookup (before_sequence=0&limit=1) runs
+        // before the SSE events below are streamed, so no history is replayed.
+        if (
+          url.searchParams.get('before_sequence') === '0' &&
+          url.searchParams.get('limit') === '1'
+        ) {
+          json(200, {
+            data: [],
+            next_after_sequence: 0,
+            next_before_sequence: null,
+            has_more: false,
+          });
+          return;
+        }
         json(200, {
           data: [
             buildAgentInputEvent(1, 'Event one'),
