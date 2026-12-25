@@ -42,6 +42,23 @@ export class OmnaraApiError extends Error {
 
 const SAFE_ERROR_CODE = /^[a-z0-9_.-]{1,64}$/iu;
 
+/** Maximum characters stored or surfaced from redacted error text. */
+export const MAX_ERROR_TEXT_CHARS = 4096;
+const ERROR_TRUNCATION_MARKER = '...[truncated]';
+
+/**
+ * Redact secrets, then bound error text to `maxChars`. Redaction always runs
+ * before truncation so a secret straddling the truncation boundary is masked
+ * instead of leaking a prefix.
+ */
+export function boundErrorText(text: string, maxChars = MAX_ERROR_TEXT_CHARS): string {
+  const redacted = redactSecrets(text);
+  if (!Number.isFinite(maxChars) || maxChars <= 0) return '';
+  if (redacted.length <= maxChars) return redacted;
+  if (maxChars <= ERROR_TRUNCATION_MARKER.length) return redacted.slice(0, maxChars);
+  return `${redacted.slice(0, maxChars - ERROR_TRUNCATION_MARKER.length)}${ERROR_TRUNCATION_MARKER}`;
+}
+
 /** Keep only a short identifier-shaped upstream error code; mask anything else. */
 export function sanitizeErrorCode(code: unknown): string | undefined {
   if (code === undefined) return undefined;
@@ -56,9 +73,9 @@ export function sanitizeErrorCode(code: unknown): string | undefined {
 }
 
 function safeMessage(error: unknown): string {
-  if (error instanceof Error) return redactSecrets(error.message);
-  if (typeof error === 'string') return redactSecrets(error);
-  return redactSecrets(String(error));
+  if (error instanceof Error) return boundErrorText(error.message);
+  if (typeof error === 'string') return boundErrorText(error);
+  return boundErrorText(String(error));
 }
 
 /**
@@ -66,8 +83,12 @@ function safeMessage(error: unknown): string {
  * safe to show to a model or UI, preserving non-secret status and code fields.
  */
 export function normalizeOmnaraError(error: unknown): Error {
-  if (error instanceof OmnaraNotAuthenticatedError || error instanceof OmnaraApiError) {
-    return error;
+  if (error instanceof OmnaraNotAuthenticatedError) return error;
+  if (error instanceof OmnaraApiError) {
+    const message = boundErrorText(error.message);
+    return message === error.message
+      ? error
+      : new OmnaraApiError(error.status, message, error.code, error.retryAfterMs);
   }
   if (error instanceof Error && error.name === 'OmnaraAuthError') {
     return error;

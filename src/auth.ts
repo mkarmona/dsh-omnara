@@ -22,6 +22,8 @@ import type {
 } from '@deepseek-ai/dsh-credentials';
 import type { Config } from './config.js';
 import {
+  MAX_ERROR_TEXT_CHARS,
+  boundErrorText,
   createClientForToken,
   normalizeOmnaraError,
   OmnaraApiError,
@@ -589,10 +591,14 @@ export async function pollLoginFlow(
     try {
       await ctx.credentials.set(ref, token);
     } catch (error) {
-      const reason = redactSecrets(error instanceof Error ? error.message : String(error));
+      const prefix = `Omnara login succeeded, but storing the credential at ${config.credentialRefName} failed: `;
+      const suffix = '. Remove any read-only source shadowing it and try again.';
+      const available = Math.max(1, MAX_ERROR_TEXT_CHARS - prefix.length - suffix.length);
+      const rawReason = error instanceof Error ? error.message : String(error);
+      const reason = boundErrorText(rawReason, available);
       throw new AuthFlowError(
         'credential_store_failed',
-        `Omnara login succeeded, but storing the credential at ${config.credentialRefName} failed: ${reason}. Remove any read-only source shadowing it and try again.`,
+        `${prefix}${reason}${suffix}`,
         { cause: normalizeOmnaraError(error) },
       );
     }

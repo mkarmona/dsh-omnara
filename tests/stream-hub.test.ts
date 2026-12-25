@@ -1,10 +1,13 @@
 import { getEventListeners } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { AgentEventStreamError } from '@omnara/sdk';
+import { MAX_ERROR_TEXT_CHARS } from '../src/client.js';
 import { Config } from '../src/config.js';
+import { registerEphemeralSecret } from '../src/redact.js';
 import { jsonByteLength } from '../src/event-projection.js';
 import { StreamHub } from '../src/stream-hub.js';
 import type { WaitResult } from '../src/stream-hub.js';
+import type { WakeSignal } from '../src/wake-bridge.js';
 import {
   AGT_A,
   AGT_B,
@@ -1204,6 +1207,227 @@ describe('StreamHub retained snapshots and wait budget', () => {
     expect(fake.stream(4).options.query).toEqual({ stream_deltas: true, after_sequence: 5 });
     expect(fake.stream(4).options.headers).toEqual({ 'Last-Event-ID': 5 });
     expect(restartedB.status).toMatchObject({ lastSavedSequence: 5, bufferedEvents: 1 });
+    hub.dispose();
+  });
+  it('bounds huge terminal/reconnecting stream errors with redaction before truncation and bounded wake summary', async () => {
+    const config = hubConfig();
+    const fake = createFakeOpenStream();
+    const clock = createFakeClock();
+    const signals: WakeSignal[] = [];
+    const hub = new StreamHub(config, {
+      openAgentEventStream: fake.open,
+      now: clock.now,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+      onWakeSignal: (signal) => {
+        signals.push(signal);
+      },
+    });
+    startAgent(hub);
+    const secret = 'devcode_error_boundary_secret_123';
+    const unregister = registerEphemeralSecret(secret);
+    try {
+    const huge = `${'a'.repeat(MAX_ERROR_TEXT_CHARS - 40)}${secret} ${'b'.repeat(100_000)}`;
+    fake.stream().emitConnection({
+      state: 'reconnecting',
+      attempt: 1,
+      delayMs: 100,
+      error: new AgentEventStreamError({ kind: 'transport', message: huge }),
+    });
+    const reconnecting = hub.status(AGT_A).lastError ?? '';
+    expect(reconnecting.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(reconnecting).toContain('...[truncated]');
+    expect(reconnecting).toContain('[REDACTED]');
+    expect(reconnecting).not.toContain('devcode_');
+    expect(reconnecting).not.toContain(secret);
+
+    fake
+      .stream()
+      .fail(new AgentEventStreamError({ kind: 'api', message: huge }));
+    await flush();
+    const status = hub.status(AGT_A);
+    expect(status).toMatchObject({ active: false, connectionState: 'error' });
+    const lastError = status.lastError ?? '';
+    expect(lastError.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(lastError).toContain('...[truncated]');
+    expect(lastError).toContain('[REDACTED]');
+    expect(lastError).not.toContain('devcode_');
+    expect(lastError).not.toContain(secret);
+    const wake = signals.find((signal) => signal.kind === 'stream_error');
+    expect(wake?.summary?.length ?? 0).toBeLessThanOrEqual(200);
+    expect(wake?.summary).not.toContain('devcode_');
+    hub.dispose();
+    } finally {
+      unregister();
+    }
+  });
+
+  it('bounds retained inactive errored states at twice maxActiveStreams, evicts oldest, and preserves restart continuity', async () => {
+    const config = hubConfig({ maxActiveStreams: 1, maxEventsPerRead: 2 });
+    const fake = createFakeOpenStream();
+    const clock = createFakeClock();
+    const stopped: string[] = [];
+    const hub = new StreamHub(config, {
+      openAgentEventStream: fake.open,
+      now: clock.now,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+      onWatchStopped: (agentId) => {
+        stopped.push(agentId);
+      },
+    });
+    const agents = ['a', 'b', 'c', 'd', 'e'].map((letter) => `agt_${letter.repeat(26)}`);
+    for (const [index, agentId] of agents.entries()) {
+      startAgent(hub, agentId);
+      fake.stream(index).push(inputEvent(1));
+      await flush();
+      fake
+        .stream(index)
+        .fail(new AgentEventStreamError({ kind: 'transport', message: `failed ${index}` }));
+      await flush();
+      expect(hub.activeCount()).toBe(0);
+    }
+
+    const errored = agents.filter((agentId) => hub.status(agentId).connectionState === 'error');
+    expect(errored).toEqual(agents.slice(-2));
+    expect(stopped).toEqual(agents.slice(0, -2));
+    for (const evicted of agents.slice(0, -2)) {
+      expect(hub.status(evicted)).toMatchObject({
+        active: false,
+        connectionState: 'not_started',
+        lastSavedSequence: 0,
+        bufferedEvents: 0,
+        needsAuthoritativeRefresh: false,
+      });
+      expect(hub.status(evicted).lastError).toBeUndefined();
+    }
+    for (const kept of agents.slice(-2)) {
+      expect(hub.status(kept)).toMatchObject({
+        active: false,
+        connectionState: 'error',
+        lastSavedSequence: 1,
+        bufferedEvents: 1,
+        needsAuthoritativeRefresh: true,
+      });
+      expect(hub.status(kept).lastError).toBeTruthy();
+    }
+    expect(clock.pending()).toBe(0);
+
+    const restarted = startAgent(hub, agents.at(-1)!);
+    expect(fake.stream(5).options.query).toEqual({ stream_deltas: true, after_sequence: 1 });
+    expect(fake.stream(5).options.headers).toEqual({ 'Last-Event-ID': 1 });
+    expect(restarted.status).toMatchObject({
+      active: true,
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+      needsAuthoritativeRefresh: true,
+    });
+    hub.stopWatch(agents.at(-1)!);
+    const evictedRestart = startAgent(hub, agents[0]!);
+    expect(fake.stream(6).options.query).toEqual({ stream_deltas: true });
+    expect(fake.stream(6).options.headers).toBeUndefined();
+    expect(evictedRestart.status).toMatchObject({
+      lastSavedSequence: 0,
+      bufferedEvents: 0,
+    });
+    hub.dispose();
+  });
+
+  it('clears ephemeral delta previews on terminal stream error while keeping durable state', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(inputEvent(1));
+    fake.stream().push(deltaFrame(1, 'preview'));
+    await flush();
+    expect(hub.status(AGT_A).deltaPreviewCount).toBe(1);
+    fake
+      .stream()
+      .fail(new AgentEventStreamError({ kind: 'transport', message: 'lost' }));
+    await flush();
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'error',
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+      deltaPreviewCount: 0,
+    });
+    hub.dispose();
+  });
+
+  it('mirrors retained snapshot metadata in wait results with no live watch without replaying events', async () => {
+    const { hub, fake, clock } = createHub({ streamIdleTtlMs: 1_000 });
+    startAgent(hub, AGT_A);
+    fake.stream().push(inputEvent(1));
+    fake.stream().push(toolCallUpdate('running'));
+    await flush();
+    hub.stopWatch(AGT_A);
+    const statusA = hub.status(AGT_A);
+    const afterStop = await hub.waitForUpdate({
+      agentId: AGT_A,
+      afterSequence: 0,
+      timeoutMs: 5_000,
+    });
+    expect(afterStop).toMatchObject({
+      status: 'timeout',
+      reason: 'not_watching',
+      events: [],
+      nextSequence: 0,
+      watchActive: false,
+      connectionState: 'not_started',
+      lastSavedSequence: statusA.lastSavedSequence,
+      needsAuthoritativeRefresh: statusA.needsAuthoritativeRefresh,
+    });
+    expect(afterStop.lastSavedSequence).toBe(1);
+    expect(afterStop.needsAuthoritativeRefresh).toBe(true);
+
+    startAgent(hub, AGT_B);
+    fake.stream(1).push(inputEvent(2));
+    await flush();
+    clock.advance(1_000);
+    const statusB = hub.status(AGT_B);
+    const afterEviction = await hub.waitForUpdate({
+      agentId: AGT_B,
+      afterSequence: 0,
+      timeoutMs: 5_000,
+    });
+    expect(afterEviction).toMatchObject({
+      status: 'timeout',
+      reason: 'not_watching',
+      events: [],
+      nextSequence: 0,
+      watchActive: false,
+      connectionState: 'not_started',
+      lastSavedSequence: statusB.lastSavedSequence,
+      needsAuthoritativeRefresh: statusB.needsAuthoritativeRefresh,
+    });
+    expect(afterEviction.lastSavedSequence).toBe(2);
+    expect(afterEviction.events).toEqual([]);
+    hub.dispose();
+  });
+
+  it('returns a budget_too_small timeout instead of an empty update when maxResponseBytes cannot fit one event', async () => {
+    const { hub, fake } = createHub({ maxResponseBytes: 400, maxEventsPerRead: 20 });
+    startAgent(hub);
+    fake.stream().push(inputEvent(1, 'payload'));
+    await flush();
+    const result = await hub.waitForUpdate({ agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 });
+    expect(result).toMatchObject({
+      status: 'timeout',
+      reason: 'budget_too_small',
+      events: [],
+      nextSequence: 0,
+      lastSavedSequence: 1,
+      truncated: true,
+      watchActive: true,
+    });
+    const repeat = await hub.waitForUpdate({
+      agentId: AGT_A,
+      afterSequence: result.nextSequence,
+      timeoutMs: 1_000,
+    });
+    expect(repeat.status).toBe('timeout');
+    expect(repeat.reason).toBe('budget_too_small');
+    expect(repeat.nextSequence).toBe(0);
     hub.dispose();
   });
 });

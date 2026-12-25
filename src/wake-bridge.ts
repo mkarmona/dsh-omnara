@@ -450,7 +450,13 @@ export class WakeBridge {
   handleSignal(signal: WakeSignal): void {
     if (this.disposed) return;
     const arm = this.arms.get(signal.agentId);
-    if (arm === undefined || arm.paused) return;
+    if (arm === undefined) return;
+    if (signal.kind === 'stream_error' && (arm.paused || !arm.events.has(signal.kind))) {
+      // A terminal stream failure emits no further signals, so drop the arm now.
+      this.disarm(signal.agentId);
+      return;
+    }
+    if (arm.paused) return;
     if (!arm.events.has(signal.kind)) return;
     const normalized = normalizeSignal(signal);
     if (normalized === undefined) return;
@@ -521,7 +527,13 @@ export class WakeBridge {
     arm.oldestDroppedAfterSequence = undefined;
     arm.oldestDroppedDurableAfterSequence = undefined;
     if (signals.length === 0) return;
-    if (!this.ensureRateBudget(arm)) return;
+    if (!this.ensureRateBudget(arm)) {
+      if (signals.some((signal) => signal.kind === 'stream_error')) {
+        this.disarm(arm.agentId);
+      }
+      return;
+    }
+    const terminal = signals.some((signal) => signal.kind === 'stream_error');
     try {
       const text = buildWakeMessageText(
         arm.agentId,
@@ -547,12 +559,14 @@ export class WakeBridge {
       else arm.agent.steer(message);
       arm.timestamps.push(this.now());
       arm.wakesSent += 1;
+      if (terminal) this.disarm(arm.agentId);
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error);
       this.pauseArm(
         arm,
         `Wake delivery failed: ${redactSecrets(raw)}. Re-arm with a new start or stop and start the watch.`,
       );
+      if (terminal) this.disarm(arm.agentId);
     }
   }
 

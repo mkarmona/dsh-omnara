@@ -14,23 +14,16 @@ import type {
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
 import { presentersFor } from '../presentation.js';
+import { renderTextBlock } from '../tool-helpers.js';
+import type { RenderBlock } from '../tool-helpers.js';
 
 const AUTH_STATUS_TIMEOUT_MS = 15_000;
 const LOGIN_START_TIMEOUT_MS = 20_000;
 const LOGOUT_TIMEOUT_MS = 15_000;
 const POLL_TIMEOUT_OVERHEAD_MS = 5_000;
 
-type RenderBlock = { type: 'text'; text: string };
-
-function truncateRender(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  const marker = '\n[truncated]';
-  if (maxChars <= marker.length) return text.slice(0, maxChars);
-  return `${text.slice(0, maxChars - marker.length)}${marker}`;
-}
-
 function renderBlock(text: string, maxChars: number): RenderBlock[] {
-  return [{ type: 'text', text: truncateRender(redactSecrets(text), maxChars) }];
+  return renderTextBlock(text, maxChars);
 }
 
 async function safely<T>(work: () => Promise<T>): Promise<T> {

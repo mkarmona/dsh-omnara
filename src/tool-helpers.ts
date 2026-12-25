@@ -1,7 +1,13 @@
 import { sdk as omnaraSdk } from '@omnara/sdk';
 import type { OmnaraClient } from '@omnara/sdk';
 import type { Config } from './config.js';
-import { normalizeOmnaraError, OmnaraApiError, sanitizeErrorCode } from './client.js';
+import {
+  MAX_ERROR_TEXT_CHARS,
+  boundErrorText,
+  normalizeOmnaraError,
+  OmnaraApiError,
+  sanitizeErrorCode,
+} from './client.js';
 import { redactSecrets } from './redact.js';
 
 export const READ_TIMEOUT_MS = 15_000;
@@ -82,11 +88,17 @@ export function normalizeToolError(error: unknown, conflictHint?: string): Error
     return error;
   }
   const normalized = normalizeOmnaraError(error);
+  const withHint = (message: string, hint: string): string => {
+    const suffix = ` ${hint}`;
+    const budget = Math.max(1, MAX_ERROR_TEXT_CHARS - suffix.length);
+    return `${boundErrorText(message, budget)}${suffix}`;
+  };
   if (normalized instanceof OmnaraApiError && normalized.status === 401) {
     return new OmnaraApiError(
       normalized.status,
-      redactSecrets(
-        `${normalized.message} The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.`,
+      withHint(
+        normalized.message,
+        'The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.',
       ),
       sanitizeErrorCode(normalized.code),
       normalized.retryAfterMs,
@@ -100,7 +112,7 @@ export function normalizeToolError(error: unknown, conflictHint?: string): Error
           'The resource may already be in a terminal state; refresh it with omnara_get_agent before retrying.');
     return new OmnaraApiError(
       normalized.status,
-      redactSecrets(`${normalized.message} ${hint}`),
+      withHint(normalized.message, hint),
       sanitizeErrorCode(normalized.code),
       normalized.retryAfterMs,
     );

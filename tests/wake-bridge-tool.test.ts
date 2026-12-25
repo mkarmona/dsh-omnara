@@ -1053,6 +1053,97 @@ describe('wake bridge lifecycle and independence', () => {
     harness.dispose();
   });
 
+  it('bounds errored-watch wake arms at twice maxActiveStreams and disposes evicted listeners/timers', async () => {
+    const { harness, fakeStream, clock, listeners, listenerDisposers } = createWakeHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxActiveStreams: 1,
+        notifyDebounceMs: 1_000,
+        maxAutoWakesPerHour: 30,
+      }),
+    });
+    const agents = ['a', 'b', 'c', 'd', 'e'].map((letter) => `agt_${letter.repeat(26)}`);
+    const targets = agents.map((_, index) => fakeAgent(`dsh_agent_${index}`));
+    for (const [index, agentId] of agents.entries()) {
+      await startWatch(
+        harness,
+        { action: 'start', agentId, notify: 'followup' },
+        targets[index],
+      );
+      fakeStream.stream(index).fail(new Error('terminal stream error'));
+      await flush();
+    }
+    expect(listeners.size).toBe(2);
+    expect(clock.pending()).toBe(2);
+    for (const dispose of listenerDisposers.slice(0, 3)) {
+      expect(dispose).toHaveBeenCalledTimes(1);
+    }
+    clock.advance(1_000);
+    await flush();
+    expect(listeners.size).toBe(0);
+    expect(clock.pending()).toBe(0);
+    for (const dispose of listenerDisposers) expect(dispose).toHaveBeenCalledTimes(1);
+    expect(targets.map((target) => target.followup.mock.calls.length)).toEqual([0, 0, 0, 1, 1]);
+    const status = await watchTool(harness).execute(
+      { action: 'status', agentId: agents[4]! },
+      execWithAgent(),
+    );
+    expect((status as Record<string, unknown>).wake).toMatchObject({ mode: 'off' });
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('disarms a terminal-errored wake arm after delivering the final stream_error wake', async () => {
+    const { harness, fakeStream, clock, listeners, listenerDisposers } = createWakeHarness();
+    const agent = fakeAgent();
+    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
+    expect(listeners.size).toBe(1);
+    fakeStream.stream(0).fail(new Error('terminal stream error'));
+    await flush();
+    expect(listeners.size).toBe(1);
+    expect(clock.pending()).toBe(1);
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
+    expect(listenerDisposers[0]).toHaveBeenCalledTimes(1);
+    expect(clock.pending()).toBe(0);
+    const status = await watchTool(harness).execute(
+      { action: 'status', agentId: AGT_A },
+      execWithAgent(),
+    );
+    expect((status as Record<string, unknown>).wake).toMatchObject({ mode: 'off' });
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('disarms immediately on terminal stream error when stream_error is not selected', async () => {
+    const { harness, fakeStream, clock, listeners, listenerDisposers } = createWakeHarness();
+    const agent = fakeAgent();
+    await startWatch(
+      harness,
+      { action: 'start', agentId: AGT_A, notify: 'followup', notifyEvents: ['model_output'] },
+      agent,
+    );
+    expect(listeners.size).toBe(1);
+    fakeStream.stream(0).fail(new Error('terminal stream error'));
+    await flush();
+    expect(listeners.size).toBe(0);
+    expect(listenerDisposers[0]).toHaveBeenCalledTimes(1);
+    expect(clock.pending()).toBe(0);
+    clock.advance(5_000);
+    await flush();
+    expect(agent.followup).not.toHaveBeenCalled();
+    const status = await watchTool(harness).execute(
+      { action: 'status', agentId: AGT_A },
+      execWithAgent(),
+    );
+    expect((status as Record<string, unknown>).wake).toMatchObject({ mode: 'off' });
+    harness.service.dispose();
+    harness.dispose();
+  });
+
   it('disposes an armed wake bridge directly on service.dispose even with no stream state', () => {
     const { harness, clock, listeners, listenerDisposers } = createWakeHarness();
     const agent = fakeAgent();

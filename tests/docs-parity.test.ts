@@ -86,8 +86,10 @@ describe('docs parity', () => {
     expect(readme).toMatch(
       /Batch 0 .*Batch 1 .*Batch 2 .*Batch 3 .*Batch 4 .*Batch 4b .*merged on `main`/,
     );
-    expect(readme).toMatch(/Batch 5 .*merged on `main`/);
-    expect(readme).toMatch(/Batch 6 .*implemented in this PR \(#8\)/);
+    expect(readme).toMatch(/Batch 5 .*merged on `main` in PR #7/);
+    expect(readme).toMatch(/Batch 6 .*merged on `main` in PR #8/);
+    expect(readme).toMatch(/Batch 6 is merged on `main` in PR #8/);
+    expect(readme).not.toMatch(/implemented in (?:this PR|PR #8)/i);
     expect(readme).not.toMatch(/Batch 6 .*not implemented/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*wake bridge/i);
     expect(readme).toContain('## Shipped tools (19 of the planned 19)');
@@ -125,6 +127,12 @@ describe('docs parity', () => {
     expect(readmeRow('omnara_watch_agent')).toMatch(/notify/i);
     expect(readmeRow('omnara_watch_agent')).toMatch(/notifyEvents/i);
     expect(readmeRow('omnara_watch_agent')).toMatch(/default/i);
+    expect(readmeRow('omnara_watch_agent')).toMatch(/retained cursor\/ring/i);
+    expect(readmeRow('omnara_watch_agent')).toMatch(/explicit value to override/i);
+    expect(readmeRow('omnara_watch_agent')).toMatch(/2 \* maxActiveStreams/);
+    expect(readme).toMatch(/budget_too_small/);
+    expect(readme).toMatch(/~480 bytes/);
+    expect(readme).toMatch(/MAX_ERROR_TEXT_CHARS/);
     expect(readmeRow('omnara_wait_for_update')).toContain(
       'default and maximum `defaultWaitTimeoutMs`, 30,000 ms by default; host ceiling 120,000 ms',
     );
@@ -237,8 +245,8 @@ describe('docs parity', () => {
     expect(readme).toContain('## First-turn prompt token estimate (19 tools)');
     expect(readme).toMatch(/projectToolSchema/);
     expect(readme).toMatch(/chars\s*\/\s*4/);
-    expect(readme).toMatch(/5,218/);
-    expect(readme).toMatch(/20,845/);
+    expect(readme).toMatch(/5,239/);
+    expect(readme).toMatch(/20,929/);
     const logStart = plan.indexOf('### Batch 5 — PR #7');
     const logEnd = plan.indexOf('### Batch 6 (v2) — PR #8', logStart);
     expect(logStart, 'Batch 5 log heading').toBeGreaterThan(0);
@@ -272,7 +280,7 @@ describe('docs parity', () => {
     expect(readme).toMatch(/self-hosted Omnara deployment/i);
   });
 
-  it('checks off Batch 6 steps 1-3 while Batch 6 step 4 stays unchecked and the wake bridge is present', () => {
+  it('checks off all Batch 5/6 steps including Step 4 and pins merged completion state', () => {
     // Batch 5 and Batch 6 deliverables exist on this branch.
     expect(existsSync(join(repoRoot, 'tests/e2e-mock-server.test.ts'))).toBe(true);
     expect(existsSync(join(repoRoot, 'tests/secret-leak-fuzz.test.ts'))).toBe(true);
@@ -286,15 +294,23 @@ describe('docs parity', () => {
     );
     expect(batch5).toMatch(/^- \[x\] \*\*Step 2:\*\* Write `tests\/secret-leak-fuzz\.test\.ts`/mu);
     expect(batch5).toMatch(/^- \[x\] \*\*Step 3:\*\* Run `npm pack --dry-run`/mu);
-    expect(batch5).toMatch(/^- \[ \] \*\*Step 4:\*\* Full `npm run verify`/mu);
+    expect(batch5).toMatch(/^- \[x\] \*\*Step 4:\*\* Full `npm run verify`/mu);
+    const batch5LogStart = plan.indexOf('### Batch 5 — PR #7');
+    const batch6LogStart = plan.indexOf('### Batch 6 (v2) — PR #8');
+    expect(batch5LogStart).toBeGreaterThan(0);
+    expect(batch6LogStart).toBeGreaterThan(batch5LogStart);
+    expect(plan.slice(batch5LogStart, batch6LogStart)).not.toMatch(/exact-SHA review pending/i);
 
     const batch6 = plan.slice(plan.indexOf('### Batch 6'));
     expect(batch6.length).toBeGreaterThan(0);
     expect(batch6).toMatch(/^- \[x\] \*\*Step 1:\*\* Extend config with `notifyDebounceMs`/mu);
     expect(batch6).toMatch(/^- \[x\] \*\*Step 2:\*\* Write failing `tests\/wake-bridge\.test\.ts`/mu);
     expect(batch6).toMatch(/^- \[x\] \*\*Step 3:\*\* Implement `src\/wake-bridge\.ts`/mu);
-    expect(batch6).toMatch(/^- \[ \] \*\*Step 4:\*\* Docs parity/mu);
+    expect(batch6).toMatch(/^- \[x\] \*\*Step 4:\*\* Docs parity/mu);
     expect(batch6).toMatch(/### Batch 6 \(v2\) — PR #8/);
+    expect(plan.slice(batch6LogStart)).not.toMatch(/exact-SHA review pending/i);
+    expect(plan).toMatch(/### Batch 5 — PR #7 \(branch `batch-5\/e2e`; merged on `main`\)/);
+    expect(plan).toMatch(/### Batch 6 \(v2\) — PR #8 \(branch `batch-6\/wake-bridge`; merged on `main`\)/);
 
     // Batch 4b implementation steps stay checked on this branch.
     const batch4b = plan.slice(plan.indexOf('### Batch 4b'), plan.indexOf('### Batch 5'));
@@ -378,7 +394,7 @@ describe('docs parity', () => {
     expect(dedupe).toMatch(/pending cap.*dedupe map/i);
     expect(readme).toContain('`tests/wake-bridge.test.ts` (direct API/lifecycle, 15)');
     expect(readme).toContain(
-      '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 34)',
+      '`tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 37)',
     );
     expect(readme).toContain('`tests/wake-bridge-apply.test.ts` (apply `agent/disposed` adapter, 1)');
     expect(readme).toContain('`tests/permissions.test.ts` (notify gating)');

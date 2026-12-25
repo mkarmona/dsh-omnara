@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
-import { clearEphemeralSecrets } from '../src/redact.js';
+import { MAX_ERROR_TEXT_CHARS } from '../src/client.js';
+import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import { registerProjectTools } from '../src/tools/projects.js';
 import {
   ACFG_A,
@@ -805,6 +806,48 @@ describe('omnara_list_resources tool', () => {
       code: 'omnara_invalid_argument',
     });
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('bounds a 100,000-character upstream 422 error_description and keeps boundary secrets redacted', async () => {
+    const secret = 'devcode_error_boundary_secret_123';
+    const unregister = registerEphemeralSecret(secret);
+    try {
+    const huge = `${'a'.repeat(MAX_ERROR_TEXT_CHARS - 40)}${secret} ${'b'.repeat(100_000)}`;
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse(
+        { error: 'unprocessable', code: 'unprocessable_entity', error_description: huge },
+        422,
+      ),
+    );
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_projects')!;
+
+    let caught: unknown;
+    try {
+      await tool.execute({}, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      name: 'OmnaraApiError',
+      status: 422,
+      code: 'unprocessable_entity',
+    });
+    const message = (caught as Error).message;
+    expect(message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(message).toContain('...[truncated]');
+    expect(message).toContain('[REDACTED]');
+    expect(message).not.toContain('devcode_');
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain('omnara_pat_v1_');
+    expect(message).not.toContain(PAT);
+    } finally {
+      unregister();
+    }
   });
 
   it('redacts secrets in resource results and rendered text, and bounds render output', async () => {
