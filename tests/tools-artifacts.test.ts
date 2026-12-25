@@ -1828,6 +1828,8 @@ describe('v0.4.0 review round 1: artifact fallback redaction/truncation and exte
     const serialized = JSON.stringify(result);
     expect(serialized).not.toContain(PAT);
     expect(serialized).not.toContain('omnara_pat_v1_');
+    expect(serialized).not.toContain('omnara_');
+    expect(result.text as string).toContain('[REDACTED');
     expect(Buffer.byteLength(result.text as string, 'utf8')).toBeLessThanOrEqual(64);
     const rendered = renderText(tool, {}, result, 2048);
     expect(rendered).not.toContain(PAT);
