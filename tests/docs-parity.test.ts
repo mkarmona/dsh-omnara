@@ -678,7 +678,7 @@ describe('docs parity', () => {
     }
   });
 
-  it('pins no install-time lifecycle scripts, committed dist freshness checks, and v0.2.1 git-install notes', () => {
+  it('pins no install-time lifecycle scripts, committed dist freshness checks, v0.2.1 git-install notes, and the plan patch log', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       scripts?: Record<string, string>;
     };
@@ -716,6 +716,30 @@ describe('docs parity', () => {
     expect(freshness).toContain("'check-ignore'");
     expect(freshness).toContain("'ls-files'");
     expect(freshness).toContain("'diff'");
+
+    const v021LogStart = plan.indexOf('### v0.2.1 Patch Release — ');
+    expect(v021LogStart).toBeGreaterThan(plan.indexOf('### Batch 9 — PR #13'));
+    const v021Log = plan.slice(v021LogStart);
+    expect(v021Log).toContain('fix/v0.2.1-git-install');
+    expect(v021Log).toContain('Root cause');
+    expect(v021Log).toContain('npm: command not found');
+    expect(v021Log).toContain('ERR_PNPM_PREPARE_PACKAGE');
+    expect(v021Log).toContain('ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED');
+    expect(v021Log).toContain('dist/');
+    expect(v021Log).toContain('prepack');
+    expect(v021Log).toContain('tests/dist-freshness.test.ts');
+    expect(v021Log).toContain('570 tests across 26 files');
+    expect(v021Log).toContain('dsh-omnara-0.2.1.tgz');
+    expect(v021Log).toContain('129 files');
+    expect(v021Log).toContain('20,929');
+    expect(v021Log).toContain('5,239');
+    expect(v021Log).toMatch(/probes/i);
+    expect(v021Log).toContain('14/14 killed');
+    expect(v021Log).toContain('4b00de5');
+    expect(v021Log).toContain('a4b76c7');
+    expect(v021Log).toMatch(/tag pending controller/i);
+    expect(v021Log).toMatch(/npm publish[^\n]*manual[^\n]*maintainer sign-off/i);
+    expect(v021Log).toMatch(/after-fix proof/i);
   });
 
   it('keeps the VERSIONING.md policy: immutable tags, engines.dsh rule, 1.0.0 gate, npm sign-off, staged CI', () => {
