@@ -109,10 +109,20 @@ keeps listing what is unverified.
 ## Staged CI and release workflow policy
 
 - **No `.github/` edits** are made by automation here: the GitHub App token available in this repository's
-  development environment lacks the `workflows` permission, so `.github/workflows/**` cannot be created
-  or updated programmatically.
-- Proposed workflows are staged as copy-ready templates under `docs/ci/` (`proposed-ci.yml`,
-  `proposed-release.yml`, `docs/ci/README.md`). An operator with `workflows` permission copies them into
-  `.github/workflows/` when available; the exact commands are in `docs/ci/README.md`.
+  development environment lacks the `workflows` permission, so automation cannot create or update
+  `.github/workflows/**` programmatically.
+- Maintainer-installed `.github/workflows/ci.yml` (PR #20 `073d635`) and `.github/workflows/release.yml`
+  (PR #21 `8859958`) are now present on `main`; `origin/main` `8859958` is merged into the v0.5.0 branch.
+  The installed copies are the older base templates; staged workflows under `docs/ci/`
+  (`proposed-ci.yml`, `proposed-release.yml`, `docs/ci/README.md`) carry newer v0.5.0 upgrades
+  (`git diff --exit-code` freshness, pnpm-without-npm rc5/rc4 peer smoke, release tag-match guard,
+  duplicate `Pack dry-run` removed). An operator with `workflows` permission updates the installed copies
+  with `cp docs/ci/proposed-ci.yml .github/workflows/ci.yml` and
+  `cp docs/ci/proposed-release.yml .github/workflows/release.yml`; the exact commands (including
+  `mkdir -p .github/workflows` for fresh copies) are in `docs/ci/README.md`.
+- Pushing tag `v0.5.0` triggers `release.yml` packaging only; there is no publish step, and npm publish
+  remains a manual maintainer action requiring explicit sign-off.
 - `docs/ci/` is repo-only (`!docs/ci` in `files`) and never ships in the npm tarball.
-- The local `npm run verify` gate remains the evidence source until a copied workflow has actually run.
+- The local `npm run verify` gate remains the branch evidence source; the live GitHub Actions CI run on
+  Node 22 + 24 passed 672/673 tests with the sole failure the obsolete `.github/workflows` absent
+  assertion fixed in v0.5.0.

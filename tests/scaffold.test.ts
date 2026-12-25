@@ -338,6 +338,13 @@ describe('batch 0 bundle manifest', () => {
     expect(row).toBeDefined();
     expect(typeof row?.id).toBe('string');
     expect(row?.id.length).toBeGreaterThan(0);
+    expect(pkg.dsh?.bundle?.patch).toBe('./cordis.patch.yml');
+    expect(existsSync(join(repoRoot, 'cordis.patch.yml'))).toBe(true);
+    const indexSource = readFileSync(join(repoRoot, 'src/index.ts'), 'utf8');
+    const pluginName = /export const name = '([^']+)';/.exec(indexSource)?.[1];
+    expect(pluginName).toBe('dsh-omnara');
+    expect(row?.name).toBe(pluginName);
+    expect(row?.id).toBe(pluginName);
   });
 });
 

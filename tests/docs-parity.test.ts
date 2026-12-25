@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -73,6 +74,8 @@ const KNOWN_DOC_SHAS = new Set<string>([
   ...Object.values(IMMUTABLE_TAG_SHAS),
   'dcc2a6e',
   'ed8cab3',
+  '073d635',
+  '8859958',
 ]);
 
 function sentenceCount(text: string): number {
@@ -407,7 +410,8 @@ describe('docs parity', () => {
     expect(readme).toMatch(/no `HOME` was changed/i);
     expect(readme).toMatch(/no browser profile was inspected/i);
     expect(readme).toMatch(/no SVG was extracted/i);
-    expect(readme).toMatch(/GitHub Actions CI workflow is not configured/i);
+    expect(readme).toContain('maintainer-installed `.github/workflows/ci.yml` and `.github/workflows/release.yml`');
+    expect(readme).toMatch(/672\/673/);
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toMatch(/First release \(v0\.1\.0\)/);
     expect(knownLimits).toMatch(/not yet published to npm/i);
@@ -800,11 +804,18 @@ describe('docs parity', () => {
       'UNVERIFIED',
       'maintainer sign-off',
       'Review round 2 backward-cursor and render honesty fixes',
+      'Review round 3 render honesty, CI-template, and live-CI fixes',
       'No events fit within maxResponseBytes; raise maxResponseBytes to read them.',
       'Event content truncated to fit the per-event or response byte limit.',
+      '8859958',
+      '672/673',
+      'git diff --exit-code',
+      'pnpm peers check',
+      'tag/version guard',
     ]) {
       expect(v050, `0.5.0 entry must mention ${required}`).toContain(required);
     }
+    expect(v050).toMatch(/714 tests across 26 files/i);
     expect(v050).toMatch(/### Added/);
     expect(v050).toMatch(/### Changed/);
     expect(v050).toMatch(/### Fixed/);
@@ -1135,9 +1146,12 @@ describe('docs parity', () => {
     expect(versioning).toMatch(/workflows/);
     expect(versioning).toMatch(/docs\/ci\//);
     expect(versioning).toContain('No `.github/` edits');
+    expect(versioning).toMatch(/maintainer-installed/i);
+    expect(versioning).toContain('8859958');
+    expect(versioning).toMatch(/v0\.5\.0 upgrades|newer v0\.5\.0/);
   });
 
-  it('stages least-privilege CI/release workflow templates under docs/ci with no .github edits', () => {
+  it('stages upgraded least-privilege CI/release templates under docs/ci and validates all YAMLs', () => {
     const ciYamlPath = join(repoRoot, 'docs/ci/proposed-ci.yml');
     const releaseYamlPath = join(repoRoot, 'docs/ci/proposed-release.yml');
     const ciDocsPath = join(repoRoot, 'docs/ci/README.md');
@@ -1148,13 +1162,22 @@ describe('docs parity', () => {
     const releaseYaml = readFileSync(releaseYamlPath, 'utf8');
     const ciDocs = readFileSync(ciDocsPath, 'utf8');
 
-    type WorkflowStep = { run?: string; uses?: string; with?: Record<string, unknown> };
+    type WorkflowStep = {
+      name?: string;
+      run?: string;
+      uses?: string;
+      shell?: string;
+      with?: Record<string, unknown>;
+    };
     type WorkflowJob = {
+      name?: string;
+      runsOn?: string;
       strategy?: { matrix?: { node?: Array<number | string> } };
       defaults?: { run?: { 'working-directory'?: string } };
       steps?: WorkflowStep[];
     };
     type Workflow = {
+      name?: string;
       on?: {
         push?: { branches?: string[]; tags?: string[] };
         pull_request?: unknown;
@@ -1165,24 +1188,107 @@ describe('docs parity', () => {
       jobs?: Record<string, WorkflowJob>;
     };
 
+    // Parse every YAML in the repo that CI/plugin validation depends on.
+    for (const [label, file] of [
+      ['cordis patch', 'cordis.patch.yml'],
+      ['proposed CI template', 'docs/ci/proposed-ci.yml'],
+      ['proposed release template', 'docs/ci/proposed-release.yml'],
+    ] as const) {
+      expect(() => parseYaml(readFileSync(join(repoRoot, file), 'utf8')), `${label} must parse`).not.toThrow();
+    }
+    // Maintainer-installed workflows may exist on main; parse them without requiring equality to docs/ci.
+    const workflowDir = join(repoRoot, '.github/workflows');
+    const installedWorkflowFiles = existsSync(workflowDir)
+      ? readdirSync(workflowDir)
+          .filter((name) => /\.ya?ml$/iu.test(String(name)))
+          .map(String)
+          .sort()
+      : [];
+    for (const file of installedWorkflowFiles) {
+      const text = readFileSync(join(workflowDir, file), 'utf8');
+      expect(() => parseYaml(text), `.github/workflows/${file} must parse`).not.toThrow();
+      const parsed = parseYaml(text) as Workflow;
+      expect(parsed.name, `.github/workflows/${file} must have a workflow name`).toBeTruthy();
+      expect(
+        Object.keys(parsed.jobs ?? {}).length,
+        `.github/workflows/${file} must define jobs`,
+      ).toBeGreaterThan(0);
+    }
+
     const ci = parseYaml(ciYaml) as Workflow;
+    expect(ci.name).toBe('CI');
     expect(ci.on?.push?.branches).toEqual(['main']);
     expect(ci.on?.pull_request).toBeDefined();
     expect(ci.permissions).toEqual({ contents: 'read' });
     expect(ci.concurrency?.['cancel-in-progress']).toBe(true);
-    const ciJobs = Object.values(ci.jobs ?? {});
-    expect(ciJobs.length).toBe(1);
-    const verifyJob = ciJobs[0];
+    expect(Object.keys(ci.jobs ?? {}).sort()).toEqual(['pnpm-without-npm', 'verify']);
+    const verifyJob = ci.jobs?.verify;
     const matrixNodes = (verifyJob?.strategy?.matrix?.node ?? []).map(String).sort();
     expect(matrixNodes).toEqual(['22', '24']);
     expect(verifyJob?.defaults?.run?.['working-directory']).toMatch(
       /^(?:\.|\$\{\{\s*github\.workspace\s*\}\})$/,
     );
-    const ciRunSteps = (verifyJob?.steps ?? [])
+    const verifySteps = verifyJob?.steps ?? [];
+    const verifyRuns = verifySteps
       .map((step) => step.run)
       .filter((run): run is string => typeof run === 'string');
-    expect(ciRunSteps).toContain('npm ci');
-    expect(ciRunSteps).toContain('npm run verify');
+    expect(verifyRuns).toContain('npm ci');
+    expect(verifyRuns).toContain('npm run verify');
+    expect(verifyRuns).toContain('git diff --exit-code');
+    const verifyRunIndex = verifyRuns.indexOf('npm run verify');
+    const verifyDiffIndex = verifyRuns.indexOf('git diff --exit-code');
+    expect(verifyDiffIndex).toBeGreaterThan(verifyRunIndex);
+    expect(
+      verifySteps.some((step) => step.name === 'Ensure committed dist and lockfile are fresh'),
+    ).toBe(true);
+
+    const pnpmJob = ci.jobs?.['pnpm-without-npm'];
+    expect(pnpmJob?.defaults?.run?.['working-directory']).toMatch(
+      /^(?:\.|\$\{\{\s*github\.workspace\s*\}\})$/,
+    );
+    expect(
+      pnpmJob?.steps?.some((step) => (step.uses ?? '').startsWith('actions/checkout@')),
+    ).toBe(true);
+    const pnpmSetup = pnpmJob?.steps?.find((step) =>
+      (step.uses ?? '').startsWith('pnpm/action-setup@'),
+    );
+    expect(pnpmSetup, 'pnpm/action-setup step').toBeDefined();
+    expect(String(pnpmSetup?.with?.version)).toBe('12.30.1');
+    const smokeStep = pnpmJob?.steps?.find(
+      (step) => typeof step.run === 'string' && step.run.includes('pnpm peers check'),
+    );
+    expect(smokeStep, 'pnpm-without-npm smoke step').toBeDefined();
+    expect(smokeStep?.shell).toBe('bash');
+    const smokeRun = smokeStep?.run ?? '';
+    for (const required of [
+      'RUNNER_TEMP',
+      'command -v npm',
+      'ln -sf "$(command -v node)"',
+      'ln -sf "$(command -v pnpm)"',
+      'export PATH=',
+      'pnpm pack --pack-destination',
+      "import('dsh-omnara')",
+      "['Config','apply','inject','name']",
+      'pnpm peers check',
+      '@deepseek-ai/cordis@4.1.0',
+      '@deepseek-ai/schemastery@3.19.0',
+      '@deepseek-ai/dsh-agent@0.2.2-rc.5',
+      '@deepseek-ai/dsh-commands@0.2.2-rc.5',
+      '@deepseek-ai/dsh-credentials@0.2.2-rc.5',
+      '@deepseek-ai/dsh-llm@0.2.2-rc.5',
+      '@deepseek-ai/dsh-tools@0.2.2-rc.5',
+      '@deepseek-ai/cordis@4.2.1',
+      '@deepseek-ai/schemastery@3.20.1',
+      '@deepseek-ai/dsh-agent@0.3.0-rc.4',
+      '@deepseek-ai/dsh-commands@0.3.0-rc.4',
+      '@deepseek-ai/dsh-credentials@0.3.0-rc.4',
+      '@deepseek-ai/dsh-llm@0.3.0-rc.4',
+      '@deepseek-ai/dsh-tools@0.3.0-rc.4',
+    ]) {
+      expect(smokeRun, `CI pnpm smoke step must include ${required}`).toContain(required);
+    }
+    expect(smokeRun).toMatch(/consumer-rc5/);
+    expect(smokeRun).toMatch(/consumer-rc4/);
 
     const release = parseYaml(releaseYaml) as Workflow;
     expect(release.on?.workflow_dispatch).toBeDefined();
@@ -1194,7 +1300,30 @@ describe('docs parity', () => {
       .filter((run): run is string => typeof run === 'string');
     expect(releaseRuns).toContain('npm ci');
     expect(releaseRuns).toContain('npm run verify');
-    expect(releaseRuns).toContain('npm pack --dry-run');
+    expect(releaseRuns).toContain('git diff --exit-code');
+    expect(releaseRuns).toContain('npm pack');
+    expect(releaseRuns).not.toContain('npm pack --dry-run');
+    expect(releaseYaml).not.toMatch(/^\s*run:\s*npm pack --dry-run\s*$/m);
+    const releaseVerifyIndex = releaseRuns.indexOf('npm run verify');
+    expect(releaseRuns.indexOf('git diff --exit-code')).toBeGreaterThan(releaseVerifyIndex);
+    const tagGuardStep = releaseSteps.find(
+      (step) => typeof step.run === 'string' && step.run.includes("require('./package.json').version"),
+    );
+    expect(tagGuardStep, 'release tag/version guard step').toBeDefined();
+    const tagGuardRun = tagGuardStep?.run ?? '';
+    for (const required of [
+      'GITHUB_REF_TYPE',
+      'GITHUB_REF_NAME',
+      "require('./package.json').version",
+      'exit 1',
+    ]) {
+      expect(tagGuardRun, `release tag guard must include ${required}`).toContain(required);
+    }
+    expect(tagGuardStep?.name).toMatch(/tag matches package\.json version/i);
+    const releaseStepsIndex = releaseSteps.indexOf(tagGuardStep as WorkflowStep);
+    const releaseVerifyStepIndex = releaseSteps.findIndex((step) => step.run === 'npm run verify');
+    expect(releaseStepsIndex).toBeGreaterThanOrEqual(0);
+    expect(releaseStepsIndex).toBeLessThan(releaseVerifyStepIndex);
     expect(releaseSteps.some((step) => (step.uses ?? '').startsWith('actions/upload-artifact@'))).toBe(
       true,
     );
@@ -1202,8 +1331,21 @@ describe('docs parity', () => {
     expect(releaseYaml).not.toMatch(/NODE_AUTH_TOKEN|NPM_TOKEN|NPM_CONFIG_REGISTRY|registry-url/i);
 
     expect(ciDocs).toContain('`workflows` permission');
+    expect(ciDocs).toContain('mkdir -p .github/workflows');
     expect(ciDocs).toContain('cp docs/ci/proposed-ci.yml .github/workflows/ci.yml');
     expect(ciDocs).toContain('cp docs/ci/proposed-release.yml .github/workflows/release.yml');
+    expect(ciDocs).toMatch(/maintainer-installed/i);
+    expect(ciDocs).toContain('.github/workflows/ci.yml');
+    expect(ciDocs).toContain('.github/workflows/release.yml');
+    expect(ciDocs).toContain('073d635');
+    expect(ciDocs).toContain('8859958');
+    expect(ciDocs).toMatch(/git diff --exit-code/);
+    expect(ciDocs).toMatch(/pnpm-without-npm|pnpm without npm/i);
+    expect(ciDocs).toMatch(/pnpm peers check/);
+    expect(ciDocs).toMatch(/0\.2\.2-rc\.5/);
+    expect(ciDocs).toMatch(/0\.3\.0-rc\.4/);
+    expect(ciDocs).toMatch(/tag(?:-| )match|matches package\.json version/i);
+    expect(ciDocs).toMatch(/duplicate.*pack dry-run.*removed|pack dry-run.*removed/i);
     expect(ciDocs).toMatch(/Node(?:\.js)? 22/);
     expect(ciDocs).toMatch(/Node(?:\.js)? 24/);
     expect(ciDocs).toMatch(/npm run verify/);
@@ -1220,13 +1362,15 @@ describe('docs parity', () => {
       );
     }
 
-    expect(existsSync(join(repoRoot, '.github/workflows'))).toBe(false);
-    const githubDir = join(repoRoot, '.github');
-    if (existsSync(githubDir)) {
-      const entries = (readdirSync(githubDir, { recursive: true }) as string[]).map(String);
-      expect(entries.some((entry) => entry.replace(/\\/g, '/').startsWith('workflows'))).toBe(
-        false,
-      );
+    // Validate inline shell syntax when bash is available (ubuntu CI and local Linux).
+    if (spawnSync('bash', ['-c', 'exit 0']).status === 0) {
+      for (const [label, script] of [
+        ['CI pnpm smoke step', smokeRun],
+        ['release tag guard step', tagGuardRun],
+      ] as const) {
+        const checked = spawnSync('bash', ['-n'], { input: script, encoding: 'utf8' });
+        expect(checked.status, `${label} bash -n: ${checked.stderr ?? ''}`).toBe(0);
+      }
     }
   });
 
@@ -2002,12 +2146,20 @@ describe('docs parity', () => {
     }
     expect(v050Log).toContain('Review round 1 fixes');
     expect(v050Log).toContain('RETAINED_EVENT_CAP = 200');
+    expect(v050Log).toContain('Review round 1 fixes');
+    expect(v050Log).toContain('RETAINED_EVENT_CAP = 200');
     expect(v050Log).toContain('Review round 2 fixes');
-    expect(v050Log).toContain('712 across 26 files');
+    expect(v050Log).toContain('Review round 3 fixes');
+    expect(v050Log).toContain('714 across 26 files');
     expect(v050Log).toContain('No events fit within maxResponseBytes; raise maxResponseBytes to read them.');
     expect(v050Log).toContain(
       'Event content truncated to fit the per-event or response byte limit.',
     );
+    expect(v050Log).toContain('8859958');
+    expect(v050Log).toContain('672/673');
+    expect(v050Log).toContain('git diff --exit-code');
+    expect(v050Log).toContain('pnpm peers check');
+    expect(v050Log).toContain('tag-match guard');
     expect(v050Log).not.toMatch(/__[A-Z_]+__/);
 
     // CHANGELOG changed default + new features + linkify/footer + concise descriptions.

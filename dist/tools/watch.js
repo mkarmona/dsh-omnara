@@ -231,7 +231,7 @@ function renderWait(value, maxChars) {
         lines.push('Output truncated; narrow the read or use omnara_read_timeline.');
     }
     if (value.events.some((event) => event.truncated)) {
-        lines.push('Event text truncated to the per-event byte limit.');
+        lines.push('Event content truncated to fit the per-event or response byte limit.');
     }
     lines.push(`Next cursor: call omnara_wait_for_update with afterSequence ${value.nextSequence} (nextSequence).`);
     if (!value.watchActive) {

@@ -266,7 +266,7 @@ export function renderTimeline(value: TimelineReadResult, maxChars: number): Ren
       lines.push(renderEventLine(event));
     }
   }
-  if (value.truncated) {
+  if (value.truncated && !noFit) {
     lines.push(
       value.view === 'event'
         ? 'Output truncated by maxResponseBytes.'

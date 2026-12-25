@@ -7,6 +7,7 @@ import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js
 import { registerEventTools } from '../src/tools/events.js';
 import { capTimelineResult, previewLine, renderTimeline } from '../src/tools/timeline.js';
 import type { TimelineReadResult } from '../src/tools/timeline.js';
+import { jsonByteLength } from '../src/event-projection.js';
 import type { TimelineEvent } from '../src/event-projection.js';
 import { renderTextBlock } from '../src/tool-helpers.js';
 import {
@@ -1750,11 +1751,42 @@ describe('restart continuity and truncated semantics through tools', () => {
     expect(events[0]?.truncated).toBe(true);
     expect(Buffer.byteLength(String(events[0]?.text ?? ''), 'utf8')).toBeLessThanOrEqual(32);
     const rendered = renderText(wait, { agentId: AGT_A }, result, harnessConfig.maxRenderTextChars);
-    expect(rendered).toContain('Event text truncated');
+    expect(rendered).toContain('Event content truncated to fit the per-event or response byte limit.');
+    expect(rendered).not.toContain('Event text truncated');
     expect(rendered).not.toContain('Output truncated');
     harness.service.dispose();
     harness.dispose();
   });
+
+  it('uses neutral truncation wording when wait budget shrinks a large event', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxEventTextBytes: 50_000,
+      maxResponseBytes: 600,
+    });
+    const { harness, fakeStream, config: harnessConfig } = createEventHarness({ config });
+    const watch = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    fakeStream.stream().push(inputEvent(1, 'R'.repeat(5_000)));
+    await flush();
+    const result = (await wait.execute(
+      { agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(wait, result);
+    const events = result.events as Array<Record<string, unknown>>;
+    expect(events).toHaveLength(1);
+    expect(events[0]?.truncated).toBe(true);
+    expect(String(events[0]?.text ?? '').length).toBeLessThan(5_000);
+    const rendered = renderText(wait, { agentId: AGT_A }, result, harnessConfig.maxRenderTextChars);
+    expect(rendered).toContain('Event content truncated to fit the per-event or response byte limit.');
+    expect(rendered).not.toContain('Event text truncated');
+    harness.service.dispose();
+    harness.dispose();
+  });
+
   it('resumes from the retained snapshot when afterSequence is omitted and honors an explicit override', async () => {
     const { harness, fakeStream } = createEventHarness();
     const watch = watchTool(harness);
@@ -2904,6 +2936,8 @@ describe('v0.5.0 review round 2 backward cursor and no-fit render fixes', () => 
       'No events fit within maxResponseBytes; raise maxResponseBytes to read them.',
     );
     expect(forwardText).not.toContain('retry with the cursor');
+    expect(forwardText).not.toContain('narrow the read');
+    expect(forwardText).not.toContain('sequence cursor');
     expect(forwardText).not.toContain('More results:');
     expect(forwardText).not.toContain('Older events:');
 
@@ -2917,6 +2951,8 @@ describe('v0.5.0 review round 2 backward cursor and no-fit render fixes', () => 
     expect(backwardText).toContain(
       'No events fit within maxResponseBytes; raise maxResponseBytes to read them.',
     );
+    expect(backwardText).not.toContain('narrow the read');
+    expect(backwardText).not.toContain('sequence cursor');
     expect(backwardText).not.toContain('More results:');
     expect(backwardText).not.toContain('Older events:');
 
@@ -3005,5 +3041,42 @@ describe('v0.5.0 review round 2 backward cursor and no-fit render fixes', () => 
       'Event content truncated to fit the per-event or response byte limit.',
     );
     expect(turnsText).not.toContain('Event text truncated');
+  });
+});
+
+
+describe('v0.5.0 review round 3 forward cursor and render honesty fixes', () => {
+  it('keeps the last kept event cursor when a forward page keeps multiple events', () => {
+    const event = (sequence: number): TimelineEvent => ({
+      id: `evt_${sequence}`,
+      sequence,
+      eventKind: 'model_output',
+      agentId: AGT_A,
+      createdAt: CREATED,
+      text: `forward-${sequence}-${'f'.repeat(400)}`,
+      truncated: false,
+      blockCount: 1,
+    });
+    const base: TimelineReadResult = {
+      view: 'events',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [10, 11, 12].map((sequence) => event(sequence)),
+      nextAfterSequence: 12,
+      nextBeforeSequence: null,
+      hasMore: false,
+      truncated: false,
+    };
+    const twoKept: TimelineReadResult = {
+      ...base,
+      events: base.events.slice(0, 2),
+      hasMore: true,
+      truncated: true,
+      nextAfterSequence: 11,
+    };
+    const capped = capTimelineResult(base, jsonByteLength(twoKept), {});
+    expect(capped.events.map((item) => item.sequence)).toEqual([10, 11]);
+    expect(capped.nextAfterSequence).toBe(11);
   });
 });
