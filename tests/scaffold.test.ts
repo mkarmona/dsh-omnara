@@ -18,6 +18,17 @@ const HOST_SHARED_PEERS = [
   ['@deepseek-ai/schemastery', '~3.20.1'],
 ] as const;
 
+function ensureDist(): void {
+  if (
+    existsSync(join(repoRoot, 'dist/index.js')) &&
+    existsSync(join(repoRoot, 'dist/index.d.ts'))
+  ) {
+    return;
+  }
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  execFileSync(npm, ['run', 'build'], { cwd: repoRoot, encoding: 'utf8' });
+}
+
 function listFiles(dir: string): string[] {
   const entries = readdirSync(dir, { withFileTypes: true });
   return entries.flatMap((entry) => {
@@ -135,6 +146,7 @@ describe('batch 0 bundle manifest', () => {
   });
 
   it('exports runtime metadata resources whose targets all exist', () => {
+    ensureDist();
     expect(pkg.exports).toMatchObject({
       '.': { types: './dist/index.d.ts', default: './dist/index.js' },
       './locale/*.json': './locale/*.json',
@@ -193,10 +205,8 @@ describe('batch 0 bundle manifest', () => {
   });
 
   it('packs only runtime/metadata files and never tests, internal docs, or secrets', () => {
+    ensureDist();
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    if (!existsSync(join(repoRoot, 'dist/index.js')) || !existsSync(join(repoRoot, 'dist/index.d.ts'))) {
-      execFileSync(npm, ['run', 'build'], { cwd: repoRoot, encoding: 'utf8' });
-    }
     const output = execFileSync(npm, ['pack', '--dry-run', '--json', '--ignore-scripts'], {
       cwd: repoRoot,
       encoding: 'utf8',
