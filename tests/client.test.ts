@@ -142,6 +142,12 @@ describe('v0.7.0 ApiError structured field preservation and redaction', () => {
         line: 2,
         column: 7,
       },
+      {
+        path: `/long/${'p'.repeat(600)}`,
+        message: `long path issue Bearer ${PAT}`,
+        line: 4,
+        column: 9,
+      },
       ...Array.from({ length: 30 }, (_, index) => ({
         path: `/extra/${index}`,
         message: `issue ${index} Bearer ${PAT}`,
@@ -163,13 +169,20 @@ describe('v0.7.0 ApiError structured field preservation and redaction', () => {
     expect(raw.currentDigest).toContain('sha256:');
     expect(raw.retryAfterMs).toBe(1500);
 
-    const normalized = normalizeOmnaraError(raw) as OmnaraApiError;
+    const normalized = normalizeToolError(raw) as OmnaraApiError;
     expect(normalized).toBeInstanceOf(OmnaraApiError);
     expect(normalized.status).toBe(422);
     expect(normalized.code).toBe('validation_failed');
     expect(normalized.retryAfterMs).toBe(1500);
     expect(normalized.currentDigest).toBe(`sha256:${'a'.repeat(64)}`);
     expect(normalized.issues.length).toBeLessThanOrEqual(20);
+    const longPathIssue = normalized.issues.find((issue) => issue.path.startsWith('/long/'));
+    expect(longPathIssue).toBeDefined();
+    expect(longPathIssue?.path.length ?? 0).toBeLessThanOrEqual(256);
+    expect(longPathIssue?.path).toContain('...[truncated]');
+    expect(normalized.message).toContain('Field issues:');
+    expect(normalized.message).toContain('Current digest:');
+    expect(normalized.message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
     expect(normalized.issues[0]).toMatchObject({ line: 2, column: 7 });
     expect(normalized.issues[0]?.path).toContain('[REDACTED]');
     expect(normalized.issues[0]?.path).not.toContain(PAT);

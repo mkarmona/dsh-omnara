@@ -1778,7 +1778,11 @@ describe('v0.7.0 omnara_send_message scheduling and cancelOpenInteractions', () 
     const cases: Array<Record<string, unknown>> = [
       { agentId: AGT_A, message: 'x', scheduledFor: 'tomorrow' },
       { agentId: AGT_A, message: 'x', scheduledFor: '2026-01-01T00:00:00' },
+      { agentId: AGT_A, message: 'x', scheduledFor: '2027-01-01T00:00:00' },
+      { agentId: AGT_A, message: 'x', scheduledFor: '2099-12-31T23:59:59+24:00' },
       { agentId: AGT_A, message: 'x', scheduledFor: '2026-02-30T00:00:00Z' },
+      { agentId: AGT_A, message: 'x', scheduledFor: '2027-02-30T00:00:00Z' },
+      { agentId: AGT_A, message: 'x', scheduledFor: '2027-01-01T24:00:00Z' },
       { agentId: AGT_A, message: 'x', scheduledFor: 123 },
       { agentId: AGT_A, message: 'x', scheduledFor: '2020-01-01T00:00:00.000Z' },
       { agentId: AGT_A, message: 'x', scheduledFor: new Date().toISOString() },

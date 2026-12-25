@@ -939,7 +939,7 @@ describe('docs parity', () => {
     expect(v070).toMatch(/### Added/);
     expect(v070).toMatch(/### Changed/);
     expect(v070).toMatch(/### Fixed/);
-    expect(v070).toMatch(/### Removed/);
+    expect(v070).toContain('### Removed\n');
     expect(v070).toMatch(/### Verification/);
     expect(v070).toMatch(/26,997\s+serialized chars → 6,758\s+estimated tokens/);
     expect(v070).not.toMatch(/verified with `0\.(?:2|3)/i);
@@ -995,6 +995,7 @@ describe('docs parity', () => {
     }
     expect(v060).toMatch(/### Added/);
     expect(v060).toMatch(/### Changed/);
+    expect(changelog).not.toMatch(/`?v0\.6\.0`? tag remains[\s\n]+pending/);
     expect(v060).toMatch(/### Fixed/);
     expect(v060).toMatch(/### Verification/);
     expect(v060).toMatch(/23,187\s+serialized chars → 5,805 estimated tokens/);
@@ -1999,11 +2000,11 @@ describe('docs parity', () => {
     expect(readme).toMatch(/failed.*denied.*canceled/);
     expect(readme).toMatch(/fails closed to `ask` for unknown\/unlisted `omnara_\*` tools or actions/);
     expect(readme).toMatch(/omnara_tokens\(action: "revoke"\)/);
+    expect(readme).toContain('`OmnaraApiError` also preserves SDK `ApiError.issues`');
     expect(readme).toMatch(/OmnaraApiError.*issues/is);
-    expect(readme).toMatch(/currentDigest/);
-    expect(readme).toMatch(/retryAfterMs/);
+    expect(readme).toContain('`currentDigest` (redacted, bounded to 256 chars), and `retryAfterMs`');
     expect(readme).toMatch(/issues.*path.*message.*line.*column/is);
-    expect(readme).toMatch(/sdk drift guard|SDK drift guard/i);
+    expect(readme).toContain('**SDK drift guard** (`tests/sdk-drift.test.ts`)');
     expect(readme).toMatch(/0\.1\.67/);
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('`omnara_tool_calls`');
@@ -2732,6 +2733,9 @@ describe('docs parity', () => {
     expect(v060Log).not.toContain('suppress pending/replayed <= ack');
     expect(v060Log).toContain('37a7394d60b9bf423dd526a2dc0ccb6a21e2c7d6');
     expect(v060Log).toContain('dc586fff3ff410853fedd5f9b7fdf265eedd7b6e');
+    expect(v060Log).toContain('`v0.6.0` was released/tagged on `main` at squash merge `37a7394d60b9bf423dd526a2dc0ccb6a21e2c7d6`');
+    expect(v060Log).not.toContain('v0.6.0 tag pending controller post-merge');
+    expect(v060Log).not.toContain('no `v0.6.0` tag created on this branch');
 
     const v070Log = plan.slice(v070LogStart);
     for (const required of [

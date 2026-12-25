@@ -35,7 +35,7 @@ import { presentersFor } from '../presentation.js';
 const DELIVERY_MODES = ['queued', 'steering'] as const;
 const MAX_SCHEDULED_FOR_AHEAD_MS = 90 * 24 * 60 * 60 * 1000;
 const ISO_TIMESTAMP_WITH_ZONE =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-](\d{2}):(\d{2}))$/u;
 
 function parseScheduledFor(value: unknown, nowMs: number): string | undefined {
   if (value === undefined) return undefined;
@@ -45,9 +45,34 @@ function parseScheduledFor(value: unknown, nowMs: number): string | undefined {
     );
   }
   const trimmed = value.trim();
-  if (!ISO_TIMESTAMP_WITH_ZONE.test(trimmed)) {
+  const match = ISO_TIMESTAMP_WITH_ZONE.exec(trimmed);
+  if (match === null) {
     throw new OmnaraInvalidArgumentError(
       'scheduledFor must be an ISO 8601 timestamp with a timezone (for example 2026-01-01T00:00:00Z).',
+    );
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const zone = match[7] ?? 'Z';
+  const offsetHour = match[8] !== undefined ? Number(match[8]) : 0;
+  const offsetMinute = match[9] !== undefined ? Number(match[9]) : 0;
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > daysInMonth ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59 ||
+    (zone !== 'Z' && (offsetHour > 23 || offsetMinute > 59))
+  ) {
+    throw new OmnaraInvalidArgumentError(
+      'scheduledFor must be a valid ISO 8601 calendar timestamp.',
     );
   }
   const timestamp = Date.parse(trimmed);

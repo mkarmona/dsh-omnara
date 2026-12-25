@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Config } from '../src/config.js';
 import { registerAgentTools } from '../src/tools/agents.js';
-import { mapBacklogInput } from '../src/tools/agent-backlog.js';
+import { MAX_BACKLOG_INPUT_TEXT_CHARS, mapBacklogInput } from '../src/tools/agent-backlog.js';
 import {
   AGT_A,
   AIN_A,
@@ -307,5 +307,17 @@ describe('omnara_agent_backlog tool', () => {
       deliveryMode: 'weird',
       inputKind: 'content',
     });
+    const direct = mapBacklogInput({
+      id: 'ain_y',
+      state: 'received',
+      delivery_mode: 'queued',
+      input_kind: 'content',
+      queued_at: CREATED,
+      content_blocks: [{ type: 'text', text: `Bearer ${PAT} ${'z'.repeat(1000)}` }],
+    });
+    expect(direct?.text).toContain('[REDACTED]');
+    expect(direct?.text).not.toContain(PAT);
+    expect(direct?.text?.length ?? 0).toBeLessThanOrEqual(MAX_BACKLOG_INPUT_TEXT_CHARS);
+    expect(direct?.text?.endsWith('…')).toBe(true);
   });
 });
