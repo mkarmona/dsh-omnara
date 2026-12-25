@@ -25,7 +25,9 @@ import {
   MAX_ERROR_TEXT_CHARS,
   boundErrorText,
   createClientForToken,
+  noCredentialMessage,
   normalizeOmnaraError,
+  omnaraSignInHint,
   OmnaraApiError,
 } from './client.js';
 import { redactSecrets, registerEphemeralSecret } from './redact.js';
@@ -110,6 +112,12 @@ interface PendingEntry extends PendingLoginRecord {
   readonly disposeSecret: () => void;
 }
 
+/** Secret-free metadata for one active pending device login. */
+export interface PendingLoginSummary {
+  loginSessionId: string;
+  expiresAt: string;
+}
+
 export interface DeviceLoginStoreOptions {
   now?: () => number;
   generateId?: () => string;
@@ -150,6 +158,27 @@ export class DeviceLoginStore {
     const disposeSecret = registerEphemeralSecret(input.deviceCode);
     this.entries.set(id, { ...input, disposeSecret });
     return id;
+  }
+
+  /**
+   * List active pending logins sorted by soonest expiry then session id.
+   * Expired entries are pruned first; device codes and tokens are never
+   * included, and the result is bounded by the store capacity.
+   */
+  listPending(): PendingLoginSummary[] {
+    this.purgeExpired();
+    const pending = [...this.entries.entries()].map(([loginSessionId, entry]) => ({
+      loginSessionId,
+      expiresAt: new Date(entry.expiresAt).toISOString(),
+    }));
+    pending.sort((left, right) => {
+      if (left.expiresAt !== right.expiresAt) {
+        return left.expiresAt < right.expiresAt ? -1 : 1;
+      }
+      if (left.loginSessionId === right.loginSessionId) return 0;
+      return left.loginSessionId < right.loginSessionId ? -1 : 1;
+    });
+    return pending.slice(0, this.maxEntries);
   }
 
   get(id: string): PendingLoginRecord | undefined {
@@ -263,6 +292,7 @@ export interface AuthStatusResult {
   message?: string;
   user?: AuthUserSummary;
   orgs?: AuthOrgSummary[];
+  pendingLogins: PendingLoginSummary[];
 }
 
 export interface LogoutResult {
@@ -412,7 +442,7 @@ export async function pollLoginFlow(
   if (!initial) {
     throw new AuthFlowError(
       'unknown_login_session',
-      'The Omnara login session was not found or has expired. Start a new login with omnara_login_start.',
+      `The Omnara login session was not found or has expired. Start a new login with ${omnaraSignInHint()}`,
     );
   }
 
@@ -444,7 +474,7 @@ export async function pollLoginFlow(
     if (!session) {
       throw new AuthFlowError(
         'unknown_login_session',
-        'The Omnara login session was not found or has expired. Start a new login with omnara_login_start.',
+        `The Omnara login session was not found or has expired. Start a new login with ${omnaraSignInHint()}`,
       );
     }
 
@@ -454,7 +484,7 @@ export async function pollLoginFlow(
         return {
           status: 'expired_token',
           loginSessionId,
-          message: 'The Omnara login session expired before it was approved. Start a new login with omnara_login_start.',
+          message: `The Omnara login session expired before it was approved. Start a new login with ${omnaraSignInHint()}`,
         };
       }
       return {
@@ -565,13 +595,13 @@ export async function pollLoginFlow(
           return {
             status: 'access_denied',
             loginSessionId,
-            message: 'The Omnara login request was denied in the browser. Start a new login to try again.',
+            message: `The Omnara login request was denied in the browser. Start a new login with ${omnaraSignInHint()}`,
           };
         }
         return {
           status: 'expired_token',
           loginSessionId,
-          message: 'The Omnara login request expired before it was approved. Start a new login to try again.',
+          message: `The Omnara login request expired before it was approved. Start a new login with ${omnaraSignInHint()}`,
         };
       }
       if (pollController.signal.aborted || isAbortLike(error)) {
@@ -579,7 +609,7 @@ export async function pollLoginFlow(
         if (!current) {
           throw new AuthFlowError(
             'unknown_login_session',
-            'The Omnara login session is no longer available. Start a new login with omnara_login_start.',
+            `The Omnara login session is no longer available. Start a new login with ${omnaraSignInHint()}`,
           );
         }
         return pendingResult(current);
@@ -646,15 +676,23 @@ export async function pollLoginFlow(
 export async function checkAuthStatus(
   ctx: AuthContext,
   config: Config,
-  options: AuthFlowDeps & { signal?: AbortSignal } = {},
+  options: AuthFlowDeps & {
+    signal?: AbortSignal;
+    pendingLogins?: () => PendingLoginSummary[];
+  } = {},
 ): Promise<AuthStatusResult> {
   const ref = credentialRef(config.credentialRefName);
   const info = await ctx.credentials.describe(ref);
+  const pendingLogins = (options.pendingLogins?.() ?? []).map((entry) => ({
+    loginSessionId: redactSecrets(entry.loginSessionId),
+    expiresAt: redactSecrets(entry.expiresAt),
+  }));
   const base = {
     configured: info.configured,
     credentialRefName: config.credentialRefName,
     writable: info.writable,
     ...(info.source ? { source: info.source } : {}),
+    pendingLogins,
   };
 
   if (!info.configured) {
@@ -662,7 +700,7 @@ export async function checkAuthStatus(
       ...base,
       authenticated: false,
       reason: 'unconfigured',
-      message: `No Omnara credential is configured at ${config.credentialRefName}. Use omnara_login_start to sign in.`,
+      message: noCredentialMessage(config.credentialRefName),
     };
   }
 
@@ -673,7 +711,7 @@ export async function checkAuthStatus(
       configured: false,
       authenticated: false,
       reason: 'unconfigured',
-      message: `No Omnara credential is configured at ${config.credentialRefName}. Use omnara_login_start to sign in.`,
+      message: noCredentialMessage(config.credentialRefName),
     };
   }
 
@@ -708,8 +746,7 @@ export async function checkAuthStatus(
         ...base,
         authenticated: false,
         reason: 'expired_or_revoked',
-        message:
-          'The stored Omnara credential was rejected (HTTP 401). It may be expired or revoked; start a new login with omnara_login_start.',
+        message: `The stored Omnara credential was rejected (HTTP 401). It may be expired or revoked; start a new login with ${omnaraSignInHint()}`,
       };
     }
     throw normalizeOmnaraError(error);

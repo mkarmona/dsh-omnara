@@ -1,17 +1,23 @@
 import { normalizeOmnaraError } from './client.js';
-import { formatAuthStatusText, formatLoginStartText, formatLogoutText, } from './tools/auth.js';
+import { formatAuthStatusText, formatLoginPollText, formatLoginStartText, formatLogoutText, } from './tools/auth.js';
 import { renderTextBlock } from './tool-helpers.js';
 export const OMNARA_COMMAND_NAME = 'omnara';
 export const OMNARA_COMMAND_USAGE = [
     'Usage: /omnara <subcommand>',
     'Subcommands:',
-    '  status - show Omnara credential and sign-in status',
-    '  login - start a device-code sign-in; finish with omnara_login_poll',
+    '  status - show Omnara credential, sign-in status, and pending logins',
+    '  login - start a device-code sign-in; finish with /omnara poll <loginSessionId>',
+    '  poll [loginSessionId] - check a pending login; picks the only pending session when omitted',
     '  logout - remove the host credential and clear pending logins',
     '  watches - list host-side Omnara watch states',
+    '',
+    'When interactive tool approvals are disabled (ask auto-denied), use /omnara login → /omnara poll',
+    '(or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all).',
+    'A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).',
 ].join('\n');
-const COMMAND_DESCRIPTION = 'Inspect Omnara sign-in status, start login or logout, and list host-side watches.';
-const COMMAND_INPUT_HINT = 'status | login | logout | watches';
+const COMMAND_DESCRIPTION = 'Inspect Omnara sign-in status, start login, poll a pending login, or logout, and list host-side watches.';
+const COMMAND_INPUT_HINT = 'status | login | poll [loginSessionId] | logout | watches';
+const LOGIN_SESSION_ID_PATTERN = /^login_[A-Za-z0-9_-]{1,128}$/u;
 function boundCommandText(text, maxChars) {
     return renderTextBlock(text, maxChars)[0]?.text ?? '';
 }
@@ -25,12 +31,63 @@ function failure(text, config) {
         text: bounded.trim().length > 0 ? bounded : '/omnara failed.',
     };
 }
-function parseSubcommand(rawInput) {
+function parseCommandInput(rawInput) {
     const trimmed = rawInput.trim();
     if (trimmed.length === 0)
-        return 'help';
-    const token = trimmed.split(/\s+/u)[0] ?? '';
-    return token.toLowerCase();
+        return { subcommand: 'help', args: [] };
+    const [token = '', ...args] = trimmed.split(/\s+/u);
+    return { subcommand: token.toLowerCase(), args };
+}
+function parsePollArgs(args) {
+    if (args.length === 0)
+        return { ok: true };
+    if (args.length > 1) {
+        return {
+            ok: false,
+            message: 'Pass one loginSessionId after /omnara poll; start a login with /omnara login if you need one.',
+        };
+    }
+    const candidate = args[0] ?? '';
+    if (candidate.length === 0 || !LOGIN_SESSION_ID_PATTERN.test(candidate)) {
+        return {
+            ok: false,
+            message: 'Invalid loginSessionId. Pass the opaque loginSessionId printed by /omnara login (or omnara_login_start); do not include spaces or tokens.',
+        };
+    }
+    return { ok: true, loginSessionId: candidate };
+}
+async function handlePollCommand(authCtx, config, service, invocation, args) {
+    const parsed = parsePollArgs(args);
+    if (!parsed.ok)
+        return failure(parsed.message, config);
+    let loginSessionId = parsed.loginSessionId;
+    if (loginSessionId === undefined) {
+        const pending = service.listPendingLogins();
+        if (pending.length === 0) {
+            return success('No pending Omnara login. Start one with /omnara login, approve it in the browser, and finish with /omnara poll.', config);
+        }
+        if (pending.length > 1) {
+            const lines = [
+                `Multiple pending Omnara logins (${pending.length}); pass one to /omnara poll <loginSessionId> (never guessed):`,
+            ];
+            for (const entry of pending) {
+                lines.push(`- ${entry.loginSessionId} (expires ${entry.expiresAt})`);
+            }
+            return success(lines.join('\n'), config);
+        }
+        loginSessionId = pending[0]?.loginSessionId;
+        if (loginSessionId === undefined) {
+            return success('No pending Omnara login. Start one with /omnara login, approve it in the browser, and finish with /omnara poll.', config);
+        }
+    }
+    if (invocation.signal.aborted) {
+        return failure('The /omnara command was aborted; the pending login session was preserved.', config);
+    }
+    const result = await service.pollLogin(authCtx, loginSessionId, invocation.signal);
+    if (invocation.signal.aborted && result.status === 'pending') {
+        return failure('The /omnara command was aborted; the pending login session was preserved.', config);
+    }
+    return success(formatLoginPollText(result), config);
 }
 function formatWatches(watches) {
     if (watches.length === 0) {
@@ -61,7 +118,7 @@ async function handleOmnaraCommand(authCtx, config, service, invocation) {
         if (invocation.signal.aborted) {
             return failure('The /omnara command was aborted.', config);
         }
-        const subcommand = parseSubcommand(invocation.rawInput);
+        const { subcommand, args } = parseCommandInput(invocation.rawInput);
         if (subcommand === 'help') {
             return success(OMNARA_COMMAND_USAGE, config);
         }
@@ -72,6 +129,9 @@ async function handleOmnaraCommand(authCtx, config, service, invocation) {
         if (subcommand === 'login') {
             const started = await service.startLogin(authCtx, invocation.signal);
             return success(formatLoginStartText(started), config);
+        }
+        if (subcommand === 'poll') {
+            return await handlePollCommand(authCtx, config, service, invocation, args);
         }
         if (subcommand === 'logout') {
             const loggedOut = await service.logout(authCtx, invocation.signal);

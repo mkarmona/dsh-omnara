@@ -58,6 +58,11 @@ export interface PendingLoginRecord {
     /** Absolute expiry in epoch milliseconds. */
     expiresAt: number;
 }
+/** Secret-free metadata for one active pending device login. */
+export interface PendingLoginSummary {
+    loginSessionId: string;
+    expiresAt: string;
+}
 export interface DeviceLoginStoreOptions {
     now?: () => number;
     generateId?: () => string;
@@ -76,6 +81,12 @@ export declare class DeviceLoginStore {
     constructor(maxEntries: number, options?: DeviceLoginStoreOptions);
     get size(): number;
     add(input: PendingLoginRecord): string;
+    /**
+     * List active pending logins sorted by soonest expiry then session id.
+     * Expired entries are pruned first; device codes and tokens are never
+     * included, and the result is bounded by the store capacity.
+     */
+    listPending(): PendingLoginSummary[];
     get(id: string): PendingLoginRecord | undefined;
     remove(id: string): boolean;
     purgeExpired(): number;
@@ -135,6 +146,7 @@ export interface AuthStatusResult {
     message?: string;
     user?: AuthUserSummary;
     orgs?: AuthOrgSummary[];
+    pendingLogins: PendingLoginSummary[];
 }
 export interface LogoutResult {
     status: 'logged_out';
@@ -164,6 +176,7 @@ export declare function pollLoginFlow(ctx: AuthContext, config: Config, store: D
  */
 export declare function checkAuthStatus(ctx: AuthContext, config: Config, options?: AuthFlowDeps & {
     signal?: AbortSignal;
+    pendingLogins?: () => PendingLoginSummary[];
 }): Promise<AuthStatusResult>;
 /**
  * Remove the host-stored credential and clear every pending device login.

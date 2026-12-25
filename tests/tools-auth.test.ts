@@ -214,6 +214,7 @@ describe('omnara_auth_status tool', () => {
       authenticated: false,
       reason: 'unconfigured',
       credentialRefName: 'OMNARA_TOKEN',
+      pendingLogins: [],
     });
     expect(spy).not.toHaveBeenCalled();
     expect(JSON.stringify(result)).not.toContain(MASKED);
@@ -221,6 +222,12 @@ describe('omnara_auth_status tool', () => {
     const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
     expect(text).toMatch(/not configured|no omnara credential/i);
     expect(text).toContain('omnara_login_start');
+    expect(text).toContain('/omnara login → /omnara poll');
+    expect(text).toContain('ask auto-denied');
+    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).toContain('ctx.credentials');
+    expect(text).toContain('Pending logins: none');
     expect(text).not.toContain(MASKED);
   });
 
@@ -244,6 +251,7 @@ describe('omnara_auth_status tool', () => {
       principalKind: 'user',
       user: { id: USER_ID, email: 'user@example.test', displayName: 'Test User' },
       orgs: [{ id: ORG_ID, name: 'Test Org', role: 'owner' }],
+      pendingLogins: [],
     });
     const serialized = JSON.stringify(result);
     expect(serialized).not.toContain(PAT);
@@ -295,6 +303,7 @@ describe('omnara_auth_status tool', () => {
       authenticated: true,
       principalKind: 'org_key_or_restricted',
       reason: 'restricted_principal',
+      pendingLogins: [],
     });
     const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
     expect(text).toMatch(/restricted|org.*key/i);
@@ -320,11 +329,114 @@ describe('omnara_auth_status tool', () => {
       configured: true,
       authenticated: false,
       reason: 'expired_or_revoked',
+      pendingLogins: [],
     });
     const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
     expect(text).toMatch(/401|expired|revoked/i);
+    expect(text).toContain('/omnara login → /omnara poll');
+    expect(text).toContain('ask auto-denied');
+    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).not.toContain(PAT);
     expect(JSON.stringify(result)).not.toContain(PAT);
+  });
+
+  it('surfaces ordered safe pending login metadata in result and render, pruning expired sessions', async () => {
+    let now = 1_700_000_000_000;
+    let counter = 0;
+    const harness = createHarness({
+      deps: { now: () => now, generateId: () => `login_${String(++counter).padStart(2, '0')}` },
+    });
+    const tool = harness.byName.get('omnara_auth_status')!;
+    const add = (expiresAt: number, code: string) =>
+      harness.service.loginStore.add({
+        deviceCode: code,
+        tokenEndpoint: 'https://app.omnara.com/oauth/token',
+        clientId: 'omnara-cli',
+        intervalSeconds: 5,
+        expiresAt,
+      });
+    const late = add(now + 120_000, DEVICE_CODE);
+    const early = add(now + 30_000, DEVICE_CODE);
+    add(now - 1, DEVICE_CODE);
+
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      configured: false,
+      authenticated: false,
+      pendingLogins: [
+        { loginSessionId: early, expiresAt: new Date(now + 30_000).toISOString() },
+        { loginSessionId: late, expiresAt: new Date(now + 120_000).toISOString() },
+      ],
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain(DEVICE_CODE);
+    expect(serialized).not.toContain('deviceCode');
+    expect(serialized).not.toContain('token');
+    expect(serialized).not.toContain(MASKED);
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toContain('Pending logins (2):');
+    expect(text).toContain(early);
+    expect(text).toContain(late);
+    expect(text).toContain(new Date(now + 30_000).toISOString());
+    expect(text).toContain(new Date(now + 120_000).toISOString());
+    expect(text).toContain('/omnara poll');
+    expect(text).toContain('omnara_login_poll');
+    expect(text.indexOf(early)).toBeLessThan(text.indexOf(late));
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(text).not.toContain(MASKED);
+
+    now += 31_000;
+    const pruned = await tool.execute({}, execFor());
+    validateOutput(tool, pruned);
+    expect(pruned).toMatchObject({
+      pendingLogins: [
+        { loginSessionId: late, expiresAt: new Date(1_700_000_000_000 + 120_000).toISOString() },
+      ],
+    });
+    const prunedText = renderText(tool, {}, pruned, harness.config.maxRenderTextChars);
+    expect(prunedText).toContain('Pending logins (1):');
+    expect(prunedText).not.toContain(early);
+    expect(prunedText).toContain(late);
+  });
+
+  it('redacts token-shaped pending login ids in the canonical result and render', async () => {
+    const harness = createHarness({
+      deps: { now: () => 1_700_000_000_000, generateId: () => `login_${PAT}` },
+    });
+    harness.service.loginStore.add({
+      deviceCode: DEVICE_CODE,
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: 1_700_000_060_000,
+    });
+    const tool = harness.byName.get('omnara_auth_status')!;
+    const result = await tool.execute({}, execFor());
+    validateOutput(tool, result);
+    expect(JSON.stringify(result)).not.toContain(PAT);
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).not.toContain(PAT);
+    expect(text).toContain('[REDACTED]');
+  });
+
+  it('bounds pending login rendering by maxRenderTextChars', async () => {
+    const harness = createHarness({
+      config: Config({ maxRenderTextChars: 48 }),
+      deps: { now: () => 1_700_000_000_000, generateId: () => 'login_bound' },
+    });
+    harness.service.loginStore.add({
+      deviceCode: DEVICE_CODE,
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: 1_700_000_060_000,
+    });
+    const tool = harness.byName.get('omnara_auth_status')!;
+    const result = await tool.execute({}, execFor());
+    const text = renderText(tool, {}, result, 48);
+    expect(text.length).toBeLessThanOrEqual(48);
+    expect(text).toContain('[truncated]');
   });
 
   it('redacts bearer tokens echoed by upstream errors thrown from the tool', async () => {
@@ -394,6 +506,7 @@ describe('omnara_auth_status tool', () => {
       principalKind: 'user',
       user: { id: USER_ID, email: 'user@example.test', displayName: `Test ${PAT}` },
       orgs: [{ id: ORG_ID, name: `Org ${PAT}`, role: 'owner' }],
+      pendingLogins: [{ loginSessionId: 'login_x', expiresAt: '2026-01-01T00:00:00.000Z' }],
     };
     const statusText = renderText(status, {}, statusValue, harness.config.maxRenderTextChars);
     expect(statusText).toContain('[REDACTED]');
@@ -469,10 +582,13 @@ describe('omnara_login_start tool', () => {
     expect(text).toContain('ABCD-EFGH');
     expect(text).toContain('https://app.omnara.com/device?user_code=ABCD-EFGH');
     expect(text).toContain('https://app.omnara.com/device');
-    expect(text).toContain(
-      `Then call omnara_login_poll with loginSessionId ${(result as { loginSessionId: string }).loginSessionId} until it reports authenticated.`,
-    );
-    expect(text.indexOf('Then call omnara_login_poll')).toBeLessThan(
+    const id = (result as { loginSessionId: string }).loginSessionId;
+    expect(text).toContain(`Then run /omnara poll ${id} until it reports authenticated`);
+    expect(text).toContain(`omnara_login_poll with loginSessionId ${id}`);
+    expect(text).toContain('ask auto-denied');
+    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).toContain('ctx.credentials');
+    expect(text.indexOf('Then run /omnara poll')).toBeLessThan(
       text.indexOf('Minted Omnara tokens'),
     );
     expect(text).toMatch(/revokePersonalAccessToken/);
@@ -569,6 +685,10 @@ describe('omnara_login_poll tool', () => {
     const text = renderText(tool, { loginSessionId }, result, harness.config.maxRenderTextChars);
     expect(text).toMatch(/pending/i);
     expect(text).toContain(loginSessionId);
+    expect(text).toContain(`/omnara poll ${loginSessionId}`);
+    expect(text).toContain(`omnara_login_poll with loginSessionId ${loginSessionId}`);
+    expect(text).toContain('ask auto-denied');
+    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
     expect(text).not.toContain(DEVICE_CODE);
     expect(harness.service.loginStore.get(loginSessionId)?.deviceCode).toBe(DEVICE_CODE);
   });
@@ -759,16 +879,54 @@ describe('auth tool output schemas are strict', () => {
     const poll = harness.byName.get('omnara_login_poll')!;
     const logout = harness.byName.get('omnara_logout')!;
 
+    const validStatus = {
+      configured: false,
+      authenticated: false,
+      credentialRefName: 'OMNARA_TOKEN',
+      writable: true,
+      reason: 'unconfigured',
+      pendingLogins: [],
+    };
+    expect(validateJsonSchemaValue(status.output.schema, validStatus)).toEqual([]);
     expect(
       validateJsonSchemaValue(status.output.schema, {
-        configured: false,
-        authenticated: false,
-        credentialRefName: 'OMNARA_TOKEN',
-        writable: true,
-        reason: 'unconfigured',
-        masked: 'masked-preview-must-not-validate',
-      }).length,
-    ).toBeGreaterThan(0);
+        ...validStatus,
+        pendingLogins: [
+          { loginSessionId: 'login_x', expiresAt: '2026-01-01T00:00:00.000Z' },
+        ],
+      }),
+    ).toEqual([]);
+    const { pendingLogins: _omitted, ...missingPending } = validStatus;
+    expect(validateJsonSchemaValue(status.output.schema, missingPending).length).toBeGreaterThan(0);
+    for (const extra of [
+      { masked: 'masked-preview-must-not-validate' },
+      { deviceCode: 'device-code-must-not-validate' },
+      { token: PAT },
+    ]) {
+      expect(
+        validateJsonSchemaValue(status.output.schema, { ...validStatus, ...extra }).length,
+        `status extra ${Object.keys(extra)[0]}`,
+      ).toBeGreaterThan(0);
+    }
+    for (const extra of [
+      { deviceCode: 'device-code-must-not-validate' },
+      { token: PAT },
+      { masked: 'masked-preview-must-not-validate' },
+    ]) {
+      expect(
+        validateJsonSchemaValue(status.output.schema, {
+          ...validStatus,
+          pendingLogins: [
+            {
+              loginSessionId: 'login_x',
+              expiresAt: '2026-01-01T00:00:00.000Z',
+              ...extra,
+            },
+          ],
+        }).length,
+        `pending login extra ${Object.keys(extra)[0]}`,
+      ).toBeGreaterThan(0);
+    }
 
     expect(
       validateJsonSchemaValue(start.output.schema, {

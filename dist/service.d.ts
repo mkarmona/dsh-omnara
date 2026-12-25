@@ -5,7 +5,7 @@ import { StreamHub } from './stream-hub.js';
 import type { StreamHubDeps } from './stream-hub.js';
 import { WakeBridge } from './wake-bridge.js';
 import type { WakeBridgeDeps } from './wake-bridge.js';
-import type { AuthContext, AuthFlowDeps, AuthStatusResult, LoginPollResult, LoginStartResult, LogoutResult } from './auth.js';
+import type { AuthContext, AuthFlowDeps, AuthStatusResult, LoginPollResult, LoginStartResult, LogoutResult, PendingLoginSummary } from './auth.js';
 import type { AgentStreamStatus } from './stream-hub.js';
 import type { NotifyMode } from './wake-bridge.js';
 export interface OmnaraServiceDeps extends AuthFlowDeps, StreamHubDeps, WakeBridgeDeps {
@@ -39,6 +39,8 @@ export declare class OmnaraService {
     startLogin(ctx: AuthContext, signal?: AbortSignal): Promise<LoginStartResult>;
     pollLogin(ctx: AuthContext, loginSessionId: string, signal?: AbortSignal): Promise<LoginPollResult>;
     checkStatus(ctx: AuthContext, signal?: AbortSignal): Promise<AuthStatusResult>;
+    /** Safe, ordered metadata for active pending device logins. */
+    listPendingLogins(): PendingLoginSummary[];
     logout(ctx: AuthContext, signal?: AbortSignal): Promise<LogoutResult>;
     /** Resolve the credential and build a fresh client for one tool call. */
     resolveClient(ctx: AuthContext): Promise<OmnaraClient>;

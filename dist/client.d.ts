@@ -7,6 +7,12 @@ export interface CredentialResolver {
 export interface ClientOptions {
     fetch?: typeof fetch;
 }
+export declare const APPROVALS_DISABLED_HINT = "If interactive tool approvals are disabled (ask auto-denied), use /omnara login \u2192 /omnara poll, or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all.";
+export declare const CLI_LOGIN_NOTE = "A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).";
+/** Concise, accurate sign-in guidance shared by auth errors and UI copy. */
+export declare function omnaraSignInHint(): string;
+/** Canonical unconfigured-credential message used by resolve and auth status. */
+export declare function noCredentialMessage(refName: string): string;
 /** Typed failure when no Omnara credential can be resolved for an operation. */
 export declare class OmnaraNotAuthenticatedError extends Error {
     readonly code = "omnara_not_authenticated";

@@ -34,8 +34,11 @@ describe('error code sanitization call sites', () => {
     expect(normalized.code).toBe('[REDACTED]');
     expect(normalized.retryAfterMs).toBe(1234);
     expect(normalized.message).toContain(
-      'The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.',
+      'The stored Omnara credential was rejected; call omnara_auth_status, then sign in again with /omnara login → /omnara poll (or omnara_login_start / omnara_login_poll).',
     );
+    expect(normalized.message).toContain('If interactive tool approvals are disabled (ask auto-denied)');
+    expect(normalized.message).toContain('permissionMode: allow-all');
+    expect(normalized.message).toContain('A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).');
     expect(normalized.message).not.toContain(PAT);
     expect(normalized.message).toContain('[REDACTED]');
 
@@ -46,7 +49,7 @@ describe('error code sanitization call sites', () => {
     expect(safe.code).toBe('unauthorized');
     expect(safe.retryAfterMs).toBe(55);
     expect(safe.message).toBe(
-      'denied The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.',
+      'denied The stored Omnara credential was rejected; call omnara_auth_status, then sign in again with /omnara login → /omnara poll (or omnara_login_start / omnara_login_poll). If interactive tool approvals are disabled (ask auto-denied), use /omnara login → /omnara poll, or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all. A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).',
     );
   });
 
@@ -109,8 +112,10 @@ describe('error code sanitization call sites', () => {
     expect(unauthorized.message).toContain('[REDACTED]');
     expect(unauthorized.message).not.toContain(PAT);
     expect(unauthorized.message).toContain(
-      'The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.',
+      'The stored Omnara credential was rejected; call omnara_auth_status, then sign in again with /omnara login → /omnara poll (or omnara_login_start / omnara_login_poll).',
     );
+    expect(unauthorized.message).toContain('ask auto-denied');
+    expect(unauthorized.message).toContain('A standalone omnara CLI login is not read by dsh-omnara');
 
     const conflict = normalizeToolError(
       new OmnaraApiError(409, `conflict Bearer ${PAT} ${'q'.repeat(100_000)}`, 'state_transition_conflict'),

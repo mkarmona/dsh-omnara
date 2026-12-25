@@ -8,7 +8,27 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.2.2` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.3.0` is the current release.
+
+## [0.3.0] - 2026-12-25
+
+Minor UX release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules: adding `pendingLogins` to `omnara_auth_status`'s `output.schema` is a change to tool outputs, and adding `/omnara poll` is a new command option/rendered-text change, so this is a minor bump to `0.3.0` (not `0.2.3`). Fixes the maintainer-reported live UX dead ends on dsh 0.2.2-rc.5: `/omnara login` previously told users to call `omnara_login_poll`, which is blocked when interactive tool approvals are disabled (`ask` auto-denied); `omnara_auth_status` / `/omnara status` did not surface the active in-memory pending login; and hint copy did not explain that a standalone `omnara` CLI login is not read by `dsh-omnara` (it reads only `ctx.credentials`). Tagged `v0.3.0` on `main` (the `v0.2.2` tag at `efe0d9f`, `v0.2.1` tag at `f3f63a4`, `v0.2.0` tag at `a4b76c7`, and `v0.1.0` tag at `4b00de5` remain immutable); not yet published to npm (npm publish remains manual pending explicit maintainer sign-off).
+
+### Added
+
+- **`/omnara poll [loginSessionId]`:** new UI-only command subcommand (hint/help now `status | login | poll [loginSessionId] | logout | watches`) that finishes a pending device login by reusing `service.pollLogin` (abort-safe, single-flight, keeps the session reusable on timeout/abort, persists the PAT via `ctx.credentials.set`, never prints the PAT or `deviceCode`). With `loginSessionId` omitted it prunes expired pending sessions and auto-selects the sole active pending login; with none it returns a crisp `/omnara login` hint; with more than one it lists every opaque `loginSessionId` and ISO `expiresAt` and asks the user to pass one (never guesses). Explicit IDs are trimmed and format-validated; malformed/unknown/expired IDs return a clear redacted error/hint. Results map to bounded redacted text: authenticated (user/orgs/`storedSource` + dashboard revocation note), pending (`nextPollAfterSeconds`/`expiresAt` + retry hint `/omnara poll <sessionId>` or `omnara_login_poll`), `access_denied`/`expired_token`, and errors including single-flight `login_poll_in_flight` as `kind: "error"`.
+- **Safe pending-login metadata:** add `DeviceLoginStore.listPending()` / `OmnaraService.listPendingLogins()` returning `{ loginSessionId, expiresAt }` sorted deterministically (soonest expiry, then session ID), pruning expired sessions first, bounded by `maxPendingLogins`, exposing zero `deviceCode`/token fields. `omnara_auth_status` output gains required `pendingLogins` (strict `additionalProperties: false` with required item fields, across every result variant), and both its render and `/omnara status` show the pending login count/session IDs/expiry or `Pending logins: none` (bounded/redacted). `/omnara login` now recommends `/omnara poll <loginSessionId>` (works even when tool approvals are disabled) and mentions `omnara_login_poll` as the tool alternative.
+- **Sign-in hint copy:** README, `locale/en.json`, `/omnara` help/status/login/poll text, `src/auth.ts` messages, the 401 tool hint (`src/tool-helpers.ts`), `OmnaraNotAuthenticatedError`, and the unconfigured auth-status message now state that when interactive tool approvals are disabled (`ask` auto-denied), use `/omnara login` → `/omnara poll` (or set `OMNARA_TOKEN` in dsh credentials, or set `permissionMode: allow-all`), and that a standalone `omnara` CLI login is not read by `dsh-omnara` (it reads only `ctx.credentials`).
+
+### Changed
+
+- **Model-facing token surface unchanged:** tool descriptions/parameters were not changed, and output schemas are excluded from the 19-tool prompt measurement; totals remain **20,929 serialized chars → 5,239 estimated tokens**.
+- **Compatibility/metadata unchanged:** dual `engines.dsh`/host peer ranges (`^0.2.2-rc.5 || ^0.3.0-rc.4`), Cordis/Schemastery peers and dev pins, lockfile dependency tree, and package files list are unchanged; only the package/lock version moves to `0.3.0`.
+
+### Verification
+
+- Full suite: **602 tests across 26 files** (new `/omnara poll` selection/mapping/abort/single-flight/redaction tests, `pendingLogins` store/schema/render tests, sign-in hint copy tests, and updated docs-parity/scaffold pins); `rm -rf dist && npm run verify` green (typecheck main + scripts clean, build clean, vitest, `npm pack --dry-run` **129 files**, `dsh-omnara-0.3.0.tgz`); committed `dist/**` rebuilt and matches HEAD (120 tracked LF files); tokens unchanged 20,929/5,239; `v0.2.2`, `v0.2.1`, `v0.2.0`, and `v0.1.0` release notes below are unchanged.
+- pnpm-without-npm proof repeated for the `dsh-omnara-0.3.0.tgz` tarball and a git snapshot of the release head on Node 24.24.0 / pnpm 12.30.1 with `npm`/`tsc` absent from `PATH`; install ran no npm/tsc/build script and `import('dsh-omnara')` exported `Config`, `apply`, `inject`, and `name`.
 
 ## [0.2.2] - 2026-12-25
 

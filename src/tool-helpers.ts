@@ -5,6 +5,7 @@ import {
   MAX_ERROR_TEXT_CHARS,
   boundErrorText,
   normalizeOmnaraError,
+  omnaraSignInHint,
   OmnaraApiError,
   sanitizeErrorCode,
 } from './client.js';
@@ -98,7 +99,7 @@ export function normalizeToolError(error: unknown, conflictHint?: string): Error
       normalized.status,
       withHint(
         normalized.message,
-        'The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.',
+        `The stored Omnara credential was rejected; call omnara_auth_status, then sign in again with ${omnaraSignInHint()}`,
       ),
       sanitizeErrorCode(normalized.code),
       normalized.retryAfterMs,

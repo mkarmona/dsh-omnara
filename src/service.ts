@@ -21,6 +21,7 @@ import type {
   LoginPollResult,
   LoginStartResult,
   LogoutResult,
+  PendingLoginSummary,
 } from './auth.js';
 import type { AgentStreamStatus } from './stream-hub.js';
 import type { NotifyMode } from './wake-bridge.js';
@@ -102,7 +103,16 @@ export class OmnaraService {
   }
 
   checkStatus(ctx: AuthContext, signal?: AbortSignal): Promise<AuthStatusResult> {
-    return checkAuthStatus(ctx, this.config, { ...this.deps, signal });
+    return checkAuthStatus(ctx, this.config, {
+      ...this.deps,
+      signal,
+      pendingLogins: () => this.listPendingLogins(),
+    });
+  }
+
+  /** Safe, ordered metadata for active pending device logins. */
+  listPendingLogins(): PendingLoginSummary[] {
+    return this.loginStore.listPending();
   }
 
   logout(ctx: AuthContext, signal?: AbortSignal): Promise<LogoutResult> {
