@@ -84,8 +84,11 @@ describe('docs parity', () => {
       readme.indexOf('## Install (use in dsh)'),
       readme.indexOf('## Development install'),
     );
-    expect(installSection).toMatch(/first release \(\*\*v0\.1\.0\*\*\)/i);
-    expect(installSection).toMatch(/not yet published to npm/i);
+    expect(installSection).toMatch(/\*\*v0\.2\.0\*\*[^\n]*current release/i);
+    expect(installSection).toContain('`v0.1.0` remains an immutable earlier tag at `4b00de5`');
+    expect(installSection).toMatch(/published to npm yet/i);
+    expect(installSection).not.toMatch(/first release \(\*\*v0\.1\.0\*\*\)/i);
+    expect(installSection).not.toMatch(/first release/i);
   });
 
   it('states the truthful live implementation status and exact 19-tool table in the README', () => {

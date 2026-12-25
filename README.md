@@ -147,7 +147,7 @@ Batch 6 extends `omnara_watch_agent` (no new tool; still 19 tools) with a strict
 
 ## Install (use in dsh)
 
-This is the first release (**v0.1.0**), tagged on `main`, and is not yet published to npm. Install it into a `dsh` profile from the git repository or a local checkout:
+This is **v0.2.0**, the current release (tagged on `main`; the annotated tag is created immediately after this release PR merges). `v0.1.0` remains an immutable earlier tag at `4b00de5`. Neither release is published to npm yet, so install into a `dsh` profile from the git repository or a local checkout:
 
 ```sh
 # git spec (recommended until published to npm)
