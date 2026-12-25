@@ -85,10 +85,12 @@ describe('docs parity', () => {
       readme.indexOf('## Development install'),
     );
     expect(installSection).toMatch(/\*\*v0\.2\.0\*\*[^\n]*current release/i);
+    expect(installSection).toContain('annotated tag `v0.2.0` at `a4b76c7`');
     expect(installSection).toContain('`v0.1.0` remains an immutable earlier tag at `4b00de5`');
     expect(installSection).toMatch(/published to npm yet/i);
     expect(installSection).not.toMatch(/first release \(\*\*v0\.1\.0\*\*\)/i);
     expect(installSection).not.toMatch(/first release/i);
+    expect(installSection).not.toMatch(/created immediately after this release PR merges/i);
   });
 
   it('states the truthful live implementation status and exact 19-tool table in the README', () => {
@@ -109,7 +111,7 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Batch 6 is merged on `main` in PR #8/);
     expect(readme).toMatch(/Batch 7 .*merged on `main` in PR #11/);
     expect(readme).toMatch(/Batch 8 .*merged on `main` in PR #12/);
-    expect(readme).toMatch(/Batch 9 .*implemented in PR #13/);
+    expect(readme).toMatch(/Batch 9 .*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/);
     expect(readme).toMatch(/\*\*v0\.2\.0\*\* is the current release/);
     expect(readme).toMatch(/`v0\.1\.0` remains an immutable earlier tag/);
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
@@ -470,6 +472,10 @@ describe('docs parity', () => {
     expect(readme).toMatch(/staged (?:CI\/release )?workflow templates/i);
     expect(readme).toMatch(/all planned batches \(v0\.1\.0 Batches 0–6 and v0\.2\.0 Batches 7–9\) are complete/);
     expect(readme).toMatch(/`v0\.1\.0` remains an immutable earlier tag at `4b00de5`/);
+    expect(readme).toContain('annotated tag `v0.2.0` at `a4b76c7`');
+    expect(readme).toMatch(
+      /Batch 9 \([^\n]*\) is merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
+    );
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.1\.0/);
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
     expect(readme).not.toMatch(/not yet released or tagged/i);
@@ -702,7 +708,7 @@ describe('docs parity', () => {
     }
   });
 
-  it('documents the v0.2.0 Batch 7–9 roadmap, Batch 7/8 merged completion, and implemented Batch 9 in the plan', () => {
+  it('documents the v0.2.0 Batch 7–9 roadmap, merged Batch 7–9 completion, and the applied v0.2.0 tag in the plan', () => {
     expect(existsSync(join(repoRoot, 'VERSIONING.md'))).toBe(true);
     expect(existsSync(join(repoRoot, 'CHANGELOG.md'))).toBe(true);
     expect(existsSync(join(repoRoot, 'docs/ci/proposed-ci.yml'))).toBe(true);
@@ -728,6 +734,8 @@ describe('docs parity', () => {
     expect(roadmap).toMatch(/single version bump/i);
     expect(roadmap).toMatch(/1\.0\.0/);
     expect(roadmap).toMatch(/live `dsh` host install/i);
+    expect(roadmap).toContain('applied on `main` at `a4b76c7`');
+    expect(roadmap).toContain('41e2cda7ce66d9c1dd01f4fc708e76c6e3cb2c4a');
 
     expect(roadmap).toMatch(
       /^\| \*\*Batch 7\*\* \| `PR-11` \|[^\n]*\| \*\*merged on `main` in PR #11\*\* \|$/m,
@@ -736,7 +744,7 @@ describe('docs parity', () => {
       /^\| \*\*Batch 8\*\* \| `PR-12` \|[^\n]*\| \*\*merged on `main` in PR #12\*\* \|$/m,
     );
     expect(roadmap).toMatch(
-      /^\| \*\*Batch 9\*\* \| `PR-13` \|[^\n]*\| \*\*implemented in PR #13 \(v0\.2\.0 release; review\/merge pending\)\*\* \|$/m,
+      /^\| \*\*Batch 9\*\* \| `PR-13` \|[^\n]*\| \*\*merged on `main` in PR #13 \(`a4b76c7`\); tagged `v0\.2\.0`\*\* \|$/m,
     );
 
     const batch7 = plan.slice(plan.indexOf('### Batch 7 — '), plan.indexOf('### Batch 8 — '));
@@ -744,18 +752,20 @@ describe('docs parity', () => {
     expect(batch7).toMatch(/^- \[x\] \*\*Step 1:\*\*/mu);
     expect(batch7).toMatch(/^- \[x\] \*\*Step 2:\*\*/mu);
     expect(batch7).toMatch(/^- \[x\] \*\*Step 3:\*\*/mu);
-    expect(batch7).toMatch(/^- \[ \] \*\*Step 4:\*\*/mu);
-    expect(batch7).not.toMatch(/^- \[ \] \*\*Step [123]:\*\*/mu);
+    expect(batch7).toMatch(/^- \[x\] \*\*Step 4:\*\*/mu);
+    expect(batch7).not.toMatch(/^- \[ \] \*\*Step [1234]:\*\*/mu);
+    expect(batch7).toContain('merged on `main` in PR #11');
+    expect(batch7).toContain('dcc2a6e');
 
     const batch8 = plan.slice(plan.indexOf('### Batch 8 — '), plan.indexOf('### Batch 9 — '));
     expect(batch8.length).toBeGreaterThan(0);
     expect(batch8).toMatch(
-      /^### Batch 8 — JSON Artifact Previews & Manual Live-Smoke Script \(`PR-12`\) — implemented \(review and merge pending\)/m,
+      /^### Batch 8 — JSON Artifact Previews & Manual Live-Smoke Script \(`PR-12`\) — merged on `main` in PR #12 \(`ed8cab3`\)/m,
     );
     expect(batch8).toMatch(/^- \[x\] \*\*Step 1:\*\*/mu);
     expect(batch8).toMatch(/^- \[x\] \*\*Step 2:\*\*/mu);
-    expect(batch8).toMatch(/^- \[ \] \*\*Step 3:\*\*/mu);
-    expect(batch8).not.toMatch(/^- \[ \] \*\*Step [12]:\*\*/mu);
+    expect(batch8).toMatch(/^- \[x\] \*\*Step 3:\*\*/mu);
+    expect(batch8).not.toMatch(/^- \[ \] \*\*Step [123]:\*\*/mu);
     expect(batch8).toContain('parseAs');
     expect(batch8).toContain('rejectJsonError');
     expect(batch8).toContain('isJsonContentType');
@@ -764,17 +774,18 @@ describe('docs parity', () => {
     expect(batch8).toMatch(/manual-only/i);
     expect(batch8).toMatch(/no hardcoded tokens/i);
     expect(batch8).toContain('tests/live-smoke.test.ts');
-    expect(batch8).toMatch(/review and merge pending|Step 3 .*pending/i);
+    expect(batch8).toContain('merged on `main` in PR #12');
+    expect(batch8).toContain('ed8cab3');
 
     const batch9 = plan.slice(plan.indexOf('### Batch 9 — '), roadmapEnd);
     expect(batch9.length).toBeGreaterThan(0);
     expect(batch9).toMatch(
-      /^### Batch 9 — Optional `\/omnara` Command & v0\.2\.0 Release \(`PR-13`\) — implemented \(review and merge pending\)/m,
+      /^### Batch 9 — Optional `\/omnara` Command & v0\.2\.0 Release \(`PR-13`\) — merged on `main` in PR #13 \(`a4b76c7`\); tagged `v0\.2\.0`/m,
     );
     expect(batch9).toMatch(/^- \[x\] \*\*Step 1:\*\*/mu);
     expect(batch9).toMatch(/^- \[x\] \*\*Step 2:\*\*/mu);
-    expect(batch9).toMatch(/^- \[ \] \*\*Step 3:\*\*/mu);
-    expect(batch9).not.toMatch(/^- \[ \] \*\*Step [12]:\*\*/mu);
+    expect(batch9).toMatch(/^- \[x\] \*\*Step 3:\*\*/mu);
+    expect(batch9).not.toMatch(/^- \[ \] \*\*Step [123]:\*\*/mu);
     expect(batch9).toContain('src/commands.ts');
     expect(batch9).toContain('tests/commands.test.ts');
     expect(batch9).toContain('@deepseek-ai/dsh-commands@0.3.0-rc.4');
@@ -782,7 +793,10 @@ describe('docs parity', () => {
     expect(batch9).toContain('ctx.commands.register');
     expect(batch9).toContain('service.listWatches()');
     expect(batch9).toContain('/omnara');
-    expect(batch9).toMatch(/controller creates[^\n]*v0\.2\.0[^\n]*after merge|post-merge/i);
+    expect(batch9).toContain('a4b76c7');
+    expect(batch9).toContain('41e2cda7ce66d9c1dd01f4fc708e76c6e3cb2c4a');
+    expect(batch9).toMatch(/npm publish remains manual pending explicit maintainer sign-off/i);
+    expect(batch9).toMatch(/post-merge annotated tag `v0\.2\.0` applied on `main`/i);
 
     const logStart = plan.indexOf('### Batch 7 — PR #11');
     expect(logStart).toBeGreaterThan(plan.indexOf('### Final residuals'));
@@ -795,6 +809,7 @@ describe('docs parity', () => {
     expect(batch7Log).toMatch(/probes/i);
     expect(batch7Log).toMatch(/\d+ tests? across 23 files/);
     expect(batch7Log).toMatch(/125 files/);
+    expect(batch7Log).toContain('dcc2a6e');
     expect(batch7Log).not.toMatch(/exact-SHA review pending/i);
     expect(batch7Log).toMatch(/Batch 8/);
     expect(batch7Log).toMatch(/Batch 9/);
@@ -814,10 +829,11 @@ describe('docs parity', () => {
     expect(batch8Log).toMatch(/125 files/);
     expect(batch8Log).toContain('20,929');
     expect(batch8Log).toContain('5,239');
-    expect(batch8Log).toMatch(/review[^\n]*pending/i);
+    expect(batch8Log).toContain('ed8cab3');
+    expect(batch8Log).toMatch(/merged on `main` in `ed8cab3`/);
     expect(batch8Log).not.toMatch(/exact-SHA (?:fresh )?review pending/i);
     expect(plan).toMatch(
-      /### Batch 8 — PR #12 \(branch `batch-8\/json-artifacts-smoke`; review and merge pending\)/,
+      /### Batch 8 — PR #12 \(branch `batch-8\/json-artifacts-smoke`; merged on `main` in `ed8cab3`\)/,
     );
     const batch9LogStart = plan.indexOf('### Batch 9 — PR #13');
     expect(batch9LogStart).toBeGreaterThan(batch8LogStart);
@@ -831,9 +847,33 @@ describe('docs parity', () => {
     expect(batch9Log).toContain('129 files');
     expect(batch9Log).toContain('20,929');
     expect(batch9Log).toContain('5,239');
-    expect(batch9Log).toMatch(/tag[^\n]*pending/i);
+    expect(batch9Log).toContain('a4b76c7');
+    expect(batch9Log).toContain('41e2cda7ce66d9c1dd01f4fc708e76c6e3cb2c4a');
+    expect(batch9Log).toMatch(/tagged `v0\.2\.0`/);
+    expect(batch9Log).toMatch(/npm publish[^\n]*manual[^\n]*maintainer sign-off/i);
     expect(batch9Log).not.toMatch(/exact-SHA (?:fresh )?review pending/i);
-    expect(plan).toMatch(/### Batch 9 — PR #13[^\n]*pending/i);
+    expect(plan).toMatch(
+      /### Batch 9 — PR #13 \(branch `batch-9\/omnara-command-release`; merged on `main` in `a4b76c7`; tagged `v0\.2\.0`\)/,
+    );
+  });
+
+  it('rejects stale post-release pending wording in README.md and the plan', () => {
+    const staleReleaseWording = [
+      /review\/merge pending/i,
+      /review and merge pending/i,
+      /tag creation is post-merge and pending/i,
+      /tag creation (?:is )?pending/i,
+      /after this release PR merges/i,
+      /created immediately after this release PR merges/i,
+      /is implemented in PR #1[123]\b/i,
+      /implemented in PR #13/i,
+    ];
+    for (const pattern of staleReleaseWording) {
+      expect(readme, `README.md must not contain stale release wording ${pattern}`).not.toMatch(
+        pattern,
+      );
+      expect(plan, `plan must not contain stale release wording ${pattern}`).not.toMatch(pattern);
+    }
   });
 
 
@@ -919,6 +959,11 @@ describe('docs parity', () => {
     expect(statusLine).toContain('all planned v0.1.0 batches (0–6) are complete');
     expect(statusLine).toContain(
       'all planned batches (v0.1.0 Batches 0–6 and v0.2.0 Batches 7–9) are complete',
+    );
+    expect(statusLine).toMatch(/Batch 7[^\n]*merged on `main` in PR #11 \(`dcc2a6e`\)/);
+    expect(statusLine).toMatch(/Batch 8[^\n]*merged on `main` in PR #12 \(`ed8cab3`\)/);
+    expect(statusLine).toMatch(
+      /Batch 9[^\n]*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
     );
     expect(statusLine).toContain('**v0.2.0** is the current release');
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
