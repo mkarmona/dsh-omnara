@@ -181,25 +181,24 @@ describe('docs parity', () => {
     expect(installSection).toMatch(/hosts that have `pnpm` and `node` but no `npm`/i);
     expect(installSection).toMatch(/published to npm yet/i);
     expect(installSection).toContain(
-      'supports the dsh `0.2.2-rc.5` line (verified with `0.2.2-rc.5` and `0.2.2`; the range also accepts later `0.2.x` releases such as `0.2.2-rc.6` and `0.2.3`) and the `0.3.0-rc.4` line (verified with `0.3.0-rc.4`, `0.3.0-rc.5`, and `0.3.0`; the range also accepts `0.3.1` and later `0.3.x` releases) through `engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`)',
+      'supports the dsh `0.2.2-rc.5` and `0.3.0-rc.4` lines through `engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`) and host peer ranges (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`, `@deepseek-ai/schemastery` `^3.19.0`)',
     );
-    for (const version of [
-      '0.2.2-rc.5',
-      '0.2.2',
-      '0.2.2-rc.6',
-      '0.2.3',
-      '0.3.0-rc.4',
-      '0.3.0-rc.5',
-      '0.3.0',
-      '0.3.1',
-    ]) {
+    expect(installSection).toContain(
+      'The range accepts `0.2.2-rc.5`/`0.2.2`/later `0.2.x` and `0.3.0-rc.4`/`0.3.0-rc.5`/`0.3.0`/later `0.3.x` (semver-verified in tests).',
+    );
+    expect(installSection).toContain(
+      '**Actual verification:** an isolated install/typecheck/test run against `dsh-*@0.2.2-rc.5` (with cordis 4.1.0/schemastery 3.19.0) plus the `0.3.0-rc.4` dev-pin/pnpm gate (both the `0.2.2-rc.5` and `0.3.0-rc.4` pnpm consumers are peer-clean); live `dsh` host activation remains UNVERIFIED.',
+    );
+    expect(installSection).toMatch(/Development pins stay on the tested `0\.3\.0-rc\.4` line/i);
+    expect(installSection).not.toMatch(/verified with `0\.(?:2|3)/i);
+    expect(installSection).not.toMatch(/0\.2\.2-rc\.6|0\.2\.3|0\.3\.1/);
+    for (const version of ['0.2.2-rc.5', '0.2.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.3.0']) {
       expect(
         semver.satisfies(version, CURRENT_DSH_RANGE),
         `README compatibility note lists accepted version ${version}`,
       ).toBe(true);
     }
-    expect(installSection).toMatch(/development pins stay on the tested `0\.3\.0-rc\.4` line/);
-    expect(installSection).toMatch(/live `dsh` `0\.2\.2-rc\.5` host activation remains UNVERIFIED/i);
+    expect(installSection).toMatch(/live `dsh` host activation remains UNVERIFIED/i);
     expect(installSection).not.toMatch(/first release \(\*\*v0\.1\.0\*\*\)/i);
     expect(installSection).not.toMatch(/first release/i);
     expect(installSection).not.toMatch(/created immediately after this release PR merges/i);
@@ -792,6 +791,10 @@ describe('docs parity', () => {
     );
     expect(v022).toContain('`@deepseek-ai/cordis` `^4.1.0`');
     expect(v022).toContain('`@deepseek-ai/schemastery` `^3.19.0`');
+    expect(v022).toContain(
+      '`engines.dsh` `^0.2.2-rc.5 || ^0.3.0-rc.4` accepts `0.2.2-rc.5`/`0.2.2`/later `0.2.x` and `0.3.0-rc.4`/`0.3.0-rc.5`/`0.3.0`/later `0.3.x`; runtime verification was an isolated `0.2.2-rc.5` install plus the `0.3.0-rc.4` dev-pin/pnpm gate (live host activation remains UNVERIFIED).',
+    );
+    expect(v022).not.toMatch(/verified with `0\.(?:2|3)/i);
 
     const v021 = changelog.slice(v021Start, v020Start);
     for (const required of [
@@ -1439,6 +1442,8 @@ describe('docs parity', () => {
     expect(v022Log).toContain('577 tests across 26 files');
     expect(v022Log).toContain('Q1');
     expect(v022Log).toContain('Q2');
+    expect(v022Log).toContain('Round 2 spec-review fix (S1)');
+    expect(v022Log).toContain('semver range membership');
 
     const roadmap = plan.slice(plan.indexOf('## v0.2.0 Roadmap'), plan.indexOf('## Verified Deltas'));
     expect(roadmap).toContain('**v0.2.2** is the current release');
@@ -1448,9 +1453,11 @@ describe('docs parity', () => {
     expect(roadmap).toMatch(/^\| \*\*Batch 9\*\* .*merged on `main` in PR #13 \(`a4b76c7`\); tagged `v0\.2\.0`\*\* \|$/m);
 
     expect(readme).toMatch(/dsh compatibility \(v0\.2\.2\)/i);
-    expect(readme).toMatch(/verified against an isolated `0\.2\.2-rc\.5` install/i);
+    expect(readme).toMatch(/semver-verified in tests/i);
+    expect(readme).toContain('**Actual verification:**');
     expect(readme).toMatch(/peer-clean/i);
-    expect(readme).toMatch(/live `dsh` `0\.2\.2-rc\.5` host activation remains UNVERIFIED/i);
+    expect(readme).toMatch(/live `dsh` host activation remains UNVERIFIED/i);
+    expect(readme).not.toMatch(/verified with `0\.(?:2|3)/i);
 
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
     expect(versioning).toContain('^0.2.2-rc.5 || ^0.3.0-rc.4');
@@ -1461,6 +1468,10 @@ describe('docs parity', () => {
     expect(versioning).toContain('^4.1.0');
     expect(versioning).toContain('^3.19.0');
     expect(versioning).toContain('f3f63a4');
+    expect(versioning).toMatch(/\(range\s+membership; not a claim of runtime verification\)/);
+    expect(versioning).toMatch(/isolated install\/typecheck\/test run/i);
+    expect(versioning).toMatch(/dev-pin\/pnpm gate/i);
+    expect(versioning).not.toMatch(/verified with `0\.(?:2|3)/i);
   });
 
   it('pins immutable tags and the dual engines range occurrence-by-occurrence in current-release docs', () => {
@@ -1476,7 +1487,7 @@ describe('docs parity', () => {
       changelog.indexOf('## [Unreleased]'),
       changelog.indexOf('## [0.2.1]'),
     );
-    assertDualRangePolicy('CHANGELOG.md current entries', currentChangelog, 2, {
+    assertDualRangePolicy('CHANGELOG.md current entries', currentChangelog, 3, {
       allowHistoricalSingleRanges: true,
     });
 
@@ -1486,6 +1497,8 @@ describe('docs parity', () => {
     assertDualRangePolicy('v0.2.2 plan log', v022Log, undefined, {
       allowHistoricalSingleRanges: true,
     });
+
+    expect(`${readme}\n${currentChangelog}`).not.toMatch(/verified with `0\.(?:2|3)/i);
   });
 
   it('executes the VERSIONING engines.dsh accept/reject list against package.json engines.dsh', () => {
@@ -1497,6 +1510,7 @@ describe('docs parity', () => {
     expect(engineRange).toBe(CURRENT_DSH_RANGE);
 
     const normalized = versioning.replace(/\s+/gu, ' ');
+    expect(normalized).toContain('(range membership; not a claim of runtime verification)');
     const match = /The current dual range `([^`]+)` accepts (.+?), and rejects (.+?)\. A plain/u.exec(
       normalized,
     );

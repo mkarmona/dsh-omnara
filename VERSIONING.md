@@ -39,10 +39,12 @@ While the major version is `0`, the public surface is still settling:
   matching accepts the tested prerelease and later compatible releases. The current dual range
   `^0.2.2-rc.5 || ^0.3.0-rc.4` accepts `0.2.2-rc.5`, `0.2.2-rc.6`, `0.2.2`, `0.2.3`,
   `0.3.0-rc.4`, `0.3.0-rc.5`, `0.3.0`, `0.3.1`, and later compatible `0.2.x`/`0.3.x` releases, and
-  rejects `0.2.0`, `0.2.1`, `0.2.2-rc.4`, `0.3.0-rc.3`, `0.4.0-alpha.1`, and `0.4.0`. A plain
-  `^0.3.0` range would exclude the very prerelease that was tested.
-- **Dual supported/tested range:** both the `0.2.2-rc.5` line and the `0.3.0-rc.4` line are supported
-  and tested (the `0.2.2-rc.5` line was verified against an isolated install). Widen or move the range
+  rejects `0.2.0`, `0.2.1`, `0.2.2-rc.4`, `0.3.0-rc.3`, `0.4.0-alpha.1`, and `0.4.0` (range
+  membership; not a claim of runtime verification). A plain `^0.3.0` range would exclude the very
+  prerelease that was tested.
+- **Dual supported/tested range:** both the `0.2.2-rc.5` line and the `0.3.0-rc.4` line are supported;
+  the `0.2.2-rc.5` line was verified with an isolated install/typecheck/test run, and the `0.3.0-rc.4`
+  line is the dev-pin/pnpm gate (live `dsh` host activation remains UNVERIFIED). Widen or move the range
   only after verifying the plugin against that `dsh` line; `tests/scaffold.test.ts` pins the current
   range and its prerelease/lower-bound behavior.
 - **Peer and dev pin policy:** `peerDependencies` declare broad compatible ranges for both supported

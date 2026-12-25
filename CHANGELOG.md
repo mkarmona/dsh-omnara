@@ -12,7 +12,7 @@ No unreleased changes yet. Future work is tracked here; `v0.2.2` is the current 
 
 ## [0.2.2] - 2026-12-25
 
-Compatibility patch for the `dsh` `0.2.2-rc.5` and `0.3.0-rc.4` lines (verified with `0.2.2-rc.5`/`0.2.2` and `0.3.0-rc.4`/`0.3.0-rc.5`/`0.3.0`; the range also accepts later `0.2.x`/`0.3.x` releases). Tagged `v0.2.2` on `main` (the `v0.2.1` tag at `f3f63a4`, `v0.2.0` tag at `a4b76c7`, and `v0.1.0` tag at `4b00de5` remain immutable); not yet published to npm (npm publish remains manual pending explicit maintainer sign-off).
+Compatibility patch for the `dsh` `0.2.2-rc.5` and `0.3.0-rc.4` lines: `engines.dsh` `^0.2.2-rc.5 || ^0.3.0-rc.4` accepts `0.2.2-rc.5`/`0.2.2`/later `0.2.x` and `0.3.0-rc.4`/`0.3.0-rc.5`/`0.3.0`/later `0.3.x`; runtime verification was an isolated `0.2.2-rc.5` install plus the `0.3.0-rc.4` dev-pin/pnpm gate (live host activation remains UNVERIFIED). Tagged `v0.2.2` on `main` (the `v0.2.1` tag at `f3f63a4`, `v0.2.0` tag at `a4b76c7`, and `v0.1.0` tag at `4b00de5` remain immutable); not yet published to npm (npm publish remains manual pending explicit maintainer sign-off).
 
 ### Fixed
 
