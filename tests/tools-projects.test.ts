@@ -466,8 +466,10 @@ describe('omnara_list_projects tool', () => {
     });
     const message = (caught as Error).message;
     expect(message).toContain(
-      'The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.',
+      'The stored Omnara credential was rejected; call omnara_auth_status, then sign in again with /omnara login → /omnara poll (or omnara_login_start / omnara_login_poll).',
     );
+    expect(message).toContain('If interactive tool approvals are disabled (ask auto-denied)');
+    expect(message).toContain('A standalone omnara CLI login is not read by dsh-omnara');
     expect(message).toContain('[REDACTED]');
     expect(message).not.toContain(PAT);
   });

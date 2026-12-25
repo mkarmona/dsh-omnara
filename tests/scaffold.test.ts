@@ -110,7 +110,7 @@ describe('batch 0 bundle manifest', () => {
     expect(pkg.name).toBe('dsh-omnara');
     expect(pkg.type).toBe('module');
     expect(semver.valid(pkg.version)).not.toBeNull();
-    expect(pkg.version).toBe('0.2.2');
+    expect(pkg.version).toBe('0.3.0');
     expect(pkg.dsh).toEqual({ bundle: { patch: './cordis.patch.yml' } });
     expect(pkg.main).toBe('./dist/index.js');
     expect(pkg.types).toBe('./dist/index.d.ts');

@@ -10,6 +10,7 @@ import type {
   LoginPollResult,
   LoginStartResult,
   LogoutResult,
+  PendingLoginSummary,
 } from '../auth.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
@@ -46,6 +47,22 @@ function formatUser(user: AuthUserSummary | undefined): string | undefined {
   return `Signed in as ${user.displayName} <${user.email}>`;
 }
 
+export const SIGN_IN_HELP_LINE =
+  'Sign-in help: /omnara login → /omnara poll works when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).';
+
+export function formatPendingLoginsText(
+  pending: readonly PendingLoginSummary[] | undefined,
+): string {
+  const entries = pending ?? [];
+  if (entries.length === 0) return 'Pending logins: none.';
+  const lines = [`Pending logins (${entries.length}):`];
+  for (const entry of entries) {
+    lines.push(`- ${entry.loginSessionId} (expires ${entry.expiresAt})`);
+  }
+  lines.push('Poll one with /omnara poll <loginSessionId> (or omnara_login_poll).');
+  return lines.join('\n');
+}
+
 export function formatAuthStatusText(value: AuthStatusResult): string {
   const lines: string[] = [
     `Credential: ${value.credentialRefName} (writable: ${String(value.writable)}${value.source ? `, source: ${value.source}` : ''})`,
@@ -63,6 +80,8 @@ export function formatAuthStatusText(value: AuthStatusResult): string {
     lines.push('Omnara: not authenticated.');
     if (value.message) lines.push(value.message);
   }
+  lines.push(formatPendingLoginsText(value.pendingLogins));
+  lines.push(SIGN_IN_HELP_LINE);
   return lines.join('\n');
 }
 
@@ -73,14 +92,20 @@ function renderAuthStatus(value: AuthStatusResult, maxChars: number): RenderBloc
 export function formatLoginStartText(value: LoginStartResult): string {
   const lines = [
     'Approve this Omnara login in a browser:',
-    `Code: ${value.userCode}`,
-    `Open: ${value.verificationUriComplete}`,
-    `Or open: ${value.verificationUri}`,
+    'Open this link (single tap):',
+    value.verificationUriComplete,
+    'Fallback link:',
+    value.verificationUri,
+    'Or enter this code:',
+    value.userCode,
     `Expires: ${value.expiresAt} (${value.expiresInSeconds}s, poll every ${value.intervalSeconds}s)`,
   ];
   if (value.warning) lines.push(`Warning: ${value.warning}`);
   lines.push(
-    `Then call omnara_login_poll with loginSessionId ${value.loginSessionId} until it reports authenticated.`,
+    `Then run /omnara poll ${value.loginSessionId} until it reports authenticated (or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative).`,
+  );
+  lines.push(
+    '/omnara is a UI command shortcut that works even when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all). A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).',
   );
   lines.push(TOKEN_REVOCATION_NOTE);
   return lines.join('\n');
@@ -90,29 +115,30 @@ function renderLoginStart(value: LoginStartResult, maxChars: number): RenderBloc
   return renderBlock(formatLoginStartText(value), maxChars);
 }
 
-function renderLoginPoll(value: LoginPollResult, maxChars: number): RenderBlock[] {
+export function formatLoginPollText(value: LoginPollResult): string {
   switch (value.status) {
     case 'pending':
-      return renderBlock(
-        `Omnara login is still pending. Approve it in the browser, then call omnara_login_poll again with loginSessionId ${value.loginSessionId} in about ${value.nextPollAfterSeconds}s (expires ${value.expiresAt}).`,
-        maxChars,
-      );
+      return `Omnara login is still pending. Approve it in the browser, then run /omnara poll ${value.loginSessionId} in about ${value.nextPollAfterSeconds}s (expires ${value.expiresAt}); or call omnara_login_poll with loginSessionId ${value.loginSessionId} as the tool alternative. /omnara works even when interactive tool approvals are disabled (ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all); a standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).`;
     case 'authenticated': {
       const lines = [`Omnara login complete. Credential stored (source: ${value.storedSource}).`];
       const userLine = formatUser(value.user);
       if (userLine) lines.push(`${userLine}.`);
       if (value.orgs) lines.push(formatOrgs(value.orgs));
       lines.push(TOKEN_REVOCATION_NOTE);
-      return renderBlock(lines.join('\n'), maxChars);
+      return lines.join('\n');
     }
     case 'access_denied':
     case 'expired_token':
-      return renderBlock(value.message, maxChars);
+      return value.message;
     default: {
       const neverValue: never = value;
-      return renderBlock(String(neverValue), maxChars);
+      return String(neverValue);
     }
   }
+}
+
+function renderLoginPoll(value: LoginPollResult, maxChars: number): RenderBlock[] {
+  return renderBlock(formatLoginPollText(value), maxChars);
 }
 
 export function formatLogoutText(value: LogoutResult): string {
@@ -185,6 +211,18 @@ export function registerAuthTools(
           message: { type: 'string' },
           user: userValueSchema(),
           orgs: orgListValueSchema(),
+          pendingLogins: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                loginSessionId: { type: 'string', required: true },
+                expiresAt: { type: 'string', required: true },
+              },
+            },
+          },
         },
       },
       render(_args, value) {

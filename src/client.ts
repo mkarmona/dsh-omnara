@@ -13,14 +13,28 @@ export interface ClientOptions {
   fetch?: typeof fetch;
 }
 
+export const APPROVALS_DISABLED_HINT =
+  'If interactive tool approvals are disabled (ask auto-denied), use /omnara login → /omnara poll, or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all.';
+
+export const CLI_LOGIN_NOTE =
+  'A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).';
+
+/** Concise, accurate sign-in guidance shared by auth errors and UI copy. */
+export function omnaraSignInHint(): string {
+  return `/omnara login → /omnara poll (or omnara_login_start / omnara_login_poll). ${APPROVALS_DISABLED_HINT} ${CLI_LOGIN_NOTE}`;
+}
+
+/** Canonical unconfigured-credential message used by resolve and auth status. */
+export function noCredentialMessage(refName: string): string {
+  return `No Omnara credential is configured at ${refName}. Start a device login with ${omnaraSignInHint()}`;
+}
+
 /** Typed failure when no Omnara credential can be resolved for an operation. */
 export class OmnaraNotAuthenticatedError extends Error {
   readonly code = 'omnara_not_authenticated';
 
   constructor(refName: string) {
-    super(
-      `No Omnara credential is configured at ${refName}. Start a device login with omnara_login_start.`,
-    );
+    super(noCredentialMessage(refName));
     this.name = 'OmnaraNotAuthenticatedError';
   }
 }

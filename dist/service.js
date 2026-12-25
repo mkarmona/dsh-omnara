@@ -54,7 +54,15 @@ export class OmnaraService {
         return pollLoginFlow(ctx, this.config, this.loginStore, loginSessionId, { signal }, this.deps);
     }
     checkStatus(ctx, signal) {
-        return checkAuthStatus(ctx, this.config, { ...this.deps, signal });
+        return checkAuthStatus(ctx, this.config, {
+            ...this.deps,
+            signal,
+            pendingLogins: () => this.listPendingLogins(),
+        });
+    }
+    /** Safe, ordered metadata for active pending device logins. */
+    listPendingLogins() {
+        return this.loginStore.listPending();
     }
     logout(ctx, signal) {
         this.wakeBridge.disarmAll();

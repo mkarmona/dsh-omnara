@@ -17,7 +17,10 @@ While the major version is `0`, the public surface is still settling:
   that do not change tool schemas, permission decisions, or wire behavior.
 - Version bumps happen **once**, in the final release PR for that version (Batch 9 / PR-13 for `0.2.0`),
   so `main` never claims an unreleased tag: work in progress stays under `## [Unreleased]` in
-  `CHANGELOG.md` and `package.json` keeps the last released version until the release PR bumps it.
+  `CHANGELOG.md` and `package.json` keeps the last released version until the release PR bumps it. The
+  pre-1.0 policy is unchanged: `0.3.0` is a **minor** release (not `0.2.3`) because adding `pendingLogins`
+  to `omnara_auth_status`'s `output.schema` changes tool outputs and `/omnara poll` adds a new command
+  option/rendered text.
 - `package.json` and `package-lock.json` move together; dependency pins only change when verified.
 
 ## Tags are immutable annotated tags
@@ -25,9 +28,9 @@ While the major version is `0`, the public surface is still settling:
 - Every release is an annotated git tag named `v<version>` (for example `v0.1.0`) created on the release
   commit on `main` by the maintainer after the release PR merges.
 - Published tags are **immutable**: `v0.1.0` stays at commit `4b00de5` (the `v0.1.0` release merge on
-  `main`, "Merge pull request #10 from mkarmona/fix/residuals-release"); `v0.2.0` stays at `a4b76c7` and
-  `v0.2.1` stays at `f3f63a4`. Tags are never moved, deleted, retagged, or rewritten — a fix ships as a
-  new version with a new tag.
+  `main`, "Merge pull request #10 from mkarmona/fix/residuals-release"); `v0.2.0` stays at `a4b76c7`,
+  `v0.2.1` stays at `f3f63a4`, and `v0.2.2` stays at `efe0d9f`. Tags are never moved, deleted, retagged,
+  or rewritten — a fix ships as a new version with a new tag.
 - Do not force-push or rewrite history that a tag points at.
 
 ## `engines.dsh` rules
@@ -43,10 +46,12 @@ While the major version is `0`, the public surface is still settling:
   membership; not a claim of runtime verification). A plain `^0.3.0` range would exclude the very
   prerelease that was tested.
 - **Dual supported/tested range:** both the `0.2.2-rc.5` line and the `0.3.0-rc.4` line are supported;
-  the `0.2.2-rc.5` line was verified with an isolated install/typecheck/test run, and the `0.3.0-rc.4`
-  line is the dev-pin/pnpm gate (live `dsh` host activation remains UNVERIFIED). Widen or move the range
-  only after verifying the plugin against that `dsh` line; `tests/scaffold.test.ts` pins the current
-  range and its prerelease/lower-bound behavior.
+  the `0.2.2-rc.5` line was verified with an isolated install/typecheck/test run plus the maintainer's
+  live `dsh` 0.2.2-rc.5 install/activation of v0.2.2 and `/omnara login` start (device code +
+  `loginSessionId`), and the `0.3.0-rc.4` line is the dev-pin/pnpm gate (remaining full live host
+  verification, Plugin Manager UI/icon/detail, rendered tool/command cards, and `/omnara poll` live
+  rendering remain UNVERIFIED). Widen or move the range only after verifying the plugin against that
+  `dsh` line; `tests/scaffold.test.ts` pins the current range and its prerelease/lower-bound behavior.
 - **Peer and dev pin policy:** `peerDependencies` declare broad compatible ranges for both supported
   lines (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`,
   `@deepseek-ai/schemastery` `^3.19.0`, with `@deepseek-ai/dsh-commands` optional via
@@ -61,6 +66,9 @@ While the major version is `0`, the public surface is still settling:
 
 1. **live `dsh` host install** — install the packed bundle into a real `dsh` profile, run
    `dsh --profile … --dump-config`, and exercise the Plugin Manager UI/icon/detail and rendered tool cards.
+   The maintainer exercised a live `dsh` 0.2.2-rc.5 install/activation of v0.2.2 and `/omnara login` start
+   (device code + `loginSessionId`), but the Plugin Manager UI/icon/detail, rendered tool/command cards,
+   and `/omnara poll` live rendering remain UNVERIFIED, so this gate is still open.
 2. **live Omnara API** — real authenticated calls against `api.omnara.com`, including **OAuth** device
    login (RFC 8628) and **SSE** timeline/watch streaming, not just the loopback mock server.
 3. **real iPhone checks** — device login from a real iPhone browser, suspended/resumed session behavior,

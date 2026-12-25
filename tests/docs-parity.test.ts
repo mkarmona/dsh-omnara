@@ -62,6 +62,7 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
 
 const CURRENT_DSH_RANGE = '^0.2.2-rc.5 || ^0.3.0-rc.4';
 const IMMUTABLE_TAG_SHAS = {
+  'v0.2.2': 'efe0d9f',
   'v0.2.1': 'f3f63a4',
   'v0.2.0': 'a4b76c7',
   'v0.1.0': '4b00de5',
@@ -172,7 +173,8 @@ describe('docs parity', () => {
       readme.indexOf('## Install (use in dsh)'),
       readme.indexOf('## Development install'),
     );
-    expect(installSection).toMatch(/\*\*v0\.2\.2\*\*[^\n]*current release/i);
+    expect(installSection).toMatch(/\*\*v0\.3\.0\*\*[^\n]*current release/i);
+    expect(installSection).toContain('annotated tag `v0.2.2` at `efe0d9f`');
     expect(installSection).toContain('annotated tag `v0.2.1` at `f3f63a4`');
     expect(installSection).toContain('annotated tag `v0.2.0` at `a4b76c7`');
     expect(installSection).toContain('`v0.1.0` remains an immutable earlier tag at `4b00de5`');
@@ -187,7 +189,7 @@ describe('docs parity', () => {
       'The range accepts `0.2.2-rc.5`/`0.2.2`/later `0.2.x` and `0.3.0-rc.4`/`0.3.0-rc.5`/`0.3.0`/later `0.3.x` (semver-verified in tests).',
     );
     expect(installSection).toContain(
-      '**Actual verification:** an isolated install/typecheck/test run against `dsh-*@0.2.2-rc.5` (with cordis 4.1.0/schemastery 3.19.0) plus the `0.3.0-rc.4` dev-pin/pnpm gate (both the `0.2.2-rc.5` and `0.3.0-rc.4` pnpm consumers are peer-clean); live `dsh` host activation remains UNVERIFIED.',
+      '**Actual verification:** an isolated install/typecheck/test run against `dsh-*@0.2.2-rc.5` (with cordis 4.1.0/schemastery 3.19.0) plus the `0.3.0-rc.4` dev-pin/pnpm gate (both the `0.2.2-rc.5` and `0.3.0-rc.4` pnpm consumers are peer-clean); the maintainer installed/loaded v0.2.2 on dsh 0.2.2-rc.5 and exercised `/omnara login` start (device code + `loginSessionId`), while live Omnara API/OAuth/SSE calls, real iPhone checks, Plugin Manager UI, and `/omnara poll` live rendering remain UNVERIFIED.',
     );
     expect(installSection).toMatch(/Development pins stay on the tested `0\.3\.0-rc\.4` line/i);
     expect(installSection).not.toMatch(/verified with `0\.(?:2|3)/i);
@@ -198,7 +200,7 @@ describe('docs parity', () => {
         `README compatibility note lists accepted version ${version}`,
       ).toBe(true);
     }
-    expect(installSection).toMatch(/live `dsh` host activation remains UNVERIFIED/i);
+    expect(installSection).toMatch(/live Omnara API\/OAuth\/SSE calls, real iPhone checks, Plugin Manager UI, and `\/omnara poll` live rendering remain UNVERIFIED/i);
     expect(installSection).not.toMatch(/first release \(\*\*v0\.1\.0\*\*\)/i);
     expect(installSection).not.toMatch(/first release/i);
     expect(installSection).not.toMatch(/created immediately after this release PR merges/i);
@@ -206,7 +208,7 @@ describe('docs parity', () => {
 
   it('states the truthful live implementation status and exact 19-tool table in the README', () => {
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.2\.2 — current release \(tagged on `main`\)\.$/m,
+      /^\*\*Version:\*\* v0\.3\.0 — current release \(tagged on `main`\)\.$/m,
     );
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
     expect(readme).toMatch(/all planned v0\.1\.0 batches \(0–6\) are complete/);
@@ -223,9 +225,9 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Batch 7 .*merged on `main` in PR #11/);
     expect(readme).toMatch(/Batch 8 .*merged on `main` in PR #12/);
     expect(readme).toMatch(/Batch 9 .*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/);
-    expect(readme).toMatch(/\*\*v0\.2\.2\*\* is the current release/);
+    expect(readme).toMatch(/\*\*v0\.3\.0\*\* is the current release/);
     expect(readme).toMatch(
-      /\*\*v0\.2\.1\*\* at `f3f63a4`, \*\*v0\.2\.0\*\* at `a4b76c7`, and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/,
+      /\*\*v0\.2\.2\*\* at `efe0d9f`, \*\*v0\.2\.1\*\* at `f3f63a4`, \*\*v0\.2\.0\*\* at `a4b76c7`, and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/,
     );
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
     expect(readme).not.toMatch(/not yet released or tagged/i);
@@ -370,6 +372,13 @@ describe('docs parity', () => {
     expect(description).toMatch(/commands service/i);
     expect(description).toMatch(/skipped gracefully/i);
     expect(description).toMatch(/no model tools or model tokens/i);
+    expect(description).toContain('poll [loginSessionId]');
+    expect(description).toMatch(/pending-login metadata/i);
+    expect(description).toMatch(/ask auto-denied/i);
+    expect(description).toContain('OMNARA_TOKEN');
+    expect(description).toContain('permissionMode: allow-all');
+    expect(description).toMatch(/standalone omnara CLI login is not read by dsh-omnara/i);
+    expect(description).toMatch(/ctx\.credentials/);
     expect(description).not.toMatch(/Batch 5|Batch 6/i);
     expect(description).not.toMatch(/sends? (?:push|APNs) notifications?/i);
 
@@ -566,7 +575,7 @@ describe('docs parity', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
-    expect(pkg.version).toBe('0.2.2');
+    expect(pkg.version).toBe('0.3.0');
     const escapedVersion = (pkg.version ?? '').replace(/\./g, '\\.');
     expect(readme).toMatch(
       new RegExp(
@@ -592,11 +601,14 @@ describe('docs parity', () => {
     expect(readme).toMatch(
       /Batch 9 \([^\n]*\) is merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
     );
+    expect(readme).toContain('annotated tag `v0.2.2` at `efe0d9f`');
     expect(readme).toMatch(/v0\.2\.1 is a patch release fixing git-hosted installs on hosts without `npm`/);
     expect(readme).toMatch(/v0\.2\.2 is a compatibility patch for dsh/i);
+    expect(readme).toMatch(/v0\.3\.0 is a UX minor release\/minor release|v0\.3\.0[^\n]*UX minor release|v0\.3\.0`? is the current release/i);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.1\.0/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.2\.0/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.2\.1/);
+    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.2\.2/);
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
     expect(readme).not.toMatch(/not yet released or tagged/i);
   });
@@ -624,7 +636,7 @@ describe('docs parity', () => {
         }
       >;
     };
-    expect(pkg.version).toBe('0.2.2');
+    expect(pkg.version).toBe('0.3.0');
     expect(lock.version).toBe(pkg.version);
     const root = lock.packages?.[''] ?? {};
     expect(root.version).toBe(pkg.version);
@@ -719,7 +731,7 @@ describe('docs parity', () => {
     expect(pkg.engines?.dsh).toBe('^0.2.2-rc.5 || ^0.3.0-rc.4');
   });
 
-  it('records the released 0.2.2, 0.2.1, 0.2.0, and 0.1.0 entries in CHANGELOG.md', () => {
+  it('records the released 0.3.0, 0.2.2, 0.2.1, 0.2.0, and 0.1.0 entries in CHANGELOG.md', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
@@ -729,34 +741,80 @@ describe('docs parity', () => {
     expect(changelog).toContain('## [Unreleased]');
     const releasedHeading = /^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - (\d{4}-\d{2}-\d{2})$/gm;
     const released = [...changelog.matchAll(releasedHeading)];
-    expect(released.length).toBe(4);
+    expect(released.length).toBe(5);
     expect(released[0]?.[1]).toBe(pkg.version);
-    expect(released[0]?.[1]).toBe('0.2.2');
+    expect(released[0]?.[1]).toBe('0.3.0');
     expect(released[0]?.[2]).toBe('2026-12-25');
-    expect(released[1]?.[1]).toBe('0.2.1');
+    expect(released[1]?.[1]).toBe('0.2.2');
     expect(released[1]?.[2]).toBe('2026-12-25');
-    expect(released[2]?.[1]).toBe('0.2.0');
+    expect(released[2]?.[1]).toBe('0.2.1');
     expect(released[2]?.[2]).toBe('2026-12-25');
-    expect(released[3]?.[1]).toBe('0.1.0');
+    expect(released[3]?.[1]).toBe('0.2.0');
     expect(released[3]?.[2]).toBe('2026-12-25');
+    expect(released[4]?.[1]).toBe('0.1.0');
+    expect(released[4]?.[2]).toBe('2026-12-25');
     const unreleasedStart = changelog.indexOf('## [Unreleased]');
+    const v030Start = changelog.indexOf('## [0.3.0]');
     const v022Start = changelog.indexOf('## [0.2.2]');
     const v021Start = changelog.indexOf('## [0.2.1]');
     const v020Start = changelog.indexOf('## [0.2.0]');
     const v010Start = changelog.indexOf('## [0.1.0]');
     expect(unreleasedStart).toBeGreaterThan(0);
-    expect(v022Start).toBeGreaterThan(unreleasedStart);
+    expect(v030Start).toBeGreaterThan(unreleasedStart);
+    expect(v022Start).toBeGreaterThan(v030Start);
     expect(v021Start).toBeGreaterThan(v022Start);
     expect(v020Start).toBeGreaterThan(v021Start);
     expect(v010Start).toBeGreaterThan(v020Start);
 
-    const unreleased = changelog.slice(unreleasedStart, v022Start);
+    const unreleased = changelog.slice(unreleasedStart, v030Start);
     expect(unreleased).toMatch(/future/i);
-    expect(unreleased).toMatch(/v0\.2\.2[^\n]*current release/);
+    expect(unreleased).toMatch(/v0\.3\.0[^\n]*current release/);
     expect(unreleased).not.toMatch(/Batch [789]/);
+    expect(unreleased).not.toMatch(/^## \[0\.3\.0\]/m);
     expect(unreleased).not.toMatch(/^## \[0\.2\.2\]/m);
     expect(unreleased).not.toMatch(/^## \[0\.2\.1\]/m);
     expect(unreleased).not.toMatch(/^## \[0\.2\.0\]/m);
+
+    const v030 = changelog.slice(v030Start, v022Start);
+    for (const required of [
+      '0.3.0',
+      'VERSIONING.md',
+      'pendingLogins',
+      'omnara_auth_status',
+      'output.schema',
+      'minor',
+      '0.2.3',
+      '/omnara poll',
+      'loginSessionId',
+      'permissionMode: allow-all',
+      'OMNARA_TOKEN',
+      'ctx.credentials',
+      'DeviceLoginStore.listPending',
+      'OmnaraService.listPendingLogins',
+      'access_denied',
+      'expired_token',
+      'login_poll_in_flight',
+      'single-flight',
+      'efe0d9f',
+      'f3f63a4',
+      'a4b76c7',
+      '4b00de5',
+      'maintainer sign-off',
+      '129 files',
+      'dsh-omnara-0.3.0.tgz',
+      '20,929',
+      '5,239',
+      'release notes below are unchanged',
+      'pnpm-without-npm',
+      'mobile-friendly bare URI lines',
+      'Fish Pocket',
+    ]) {
+      expect(v030, `0.3.0 entry must mention ${required}`).toContain(required);
+    }
+    expect(v030).toMatch(/Minor UX release/i);
+    expect(v030).toMatch(/`ask` auto-denied/i);
+    expect(v030).toMatch(/standalone `omnara` CLI login is not read by `dsh-omnara`/i);
+    expect(v030).not.toMatch(/verified with `0\.(?:2|3)/i);
 
     const v022 = changelog.slice(v022Start, v021Start);
     for (const required of [
@@ -1347,9 +1405,9 @@ describe('docs parity', () => {
     expect(statusLine).toMatch(
       /Batch 9[^\n]*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
     );
-    expect(statusLine).toContain('**v0.2.2** is the current release');
+    expect(statusLine).toContain('**v0.3.0** is the current release');
     expect(statusLine).toContain(
-      '**v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags',
+      '**v0.2.2** at `efe0d9f`, **v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags',
     );
     expect(statusLine).toMatch(/v0\.2\.1[^\n]*patch release commits the built `dist\/` output/);
     expect(statusLine).toMatch(/v0\.2\.2[^\n]*compatibility patch/);
@@ -1395,9 +1453,32 @@ describe('docs parity', () => {
     expect(section).toContain('/omnara help');
     expect(section).toContain('/omnara status');
     expect(section).toContain('/omnara login');
+    expect(section).toMatch(/verificationUriComplete` and `verificationUri` each appear alone on their own line/i);
+    expect(section).toMatch(/no label or trailing punctuation/i);
+    expect(section).toMatch(/userCode` appears alone on its own line/i);
+    expect(section).toMatch(/Fish Pocket/i);
+    expect(section).toContain('/omnara poll [loginSessionId]');
     expect(section).toContain('/omnara logout');
     expect(section).toContain('/omnara watches');
     expect(section).toContain('omnara_login_poll');
+    expect(section).toContain('pendingLogins');
+    expect(section).toContain('DeviceLoginStore.listPending()');
+    expect(section).toContain('OmnaraService.listPendingLogins()');
+    expect(section).toMatch(/expiresAt/);
+    expect(section).toMatch(/auto-selects the sole active pending login/i);
+    expect(section).toMatch(/never guesses/i);
+    expect(section).toMatch(/lists every opaque `loginSessionId`/i);
+    expect(section).toMatch(/service\.pollLogin/);
+    expect(section).toMatch(/single-flight/i);
+    expect(section).toMatch(/login_poll_in_flight/);
+    expect(section).toMatch(/access_denied/);
+    expect(section).toMatch(/expired_token/);
+    expect(section).toMatch(/never prints the PAT or `deviceCode`/i);
+    expect(section).toContain('/omnara login` → `/omnara poll');
+    expect(section).toMatch(/`ask` auto-denied/i);
+    expect(section).toMatch(/permissionMode: allow-all/);
+    expect(section).toMatch(/standalone `omnara` CLI login is not read by `dsh-omnara`/i);
+    expect(section).toMatch(/reads only `ctx\.credentials`/i);
     expect(section).toMatch(/never prints the device code or token/i);
     expect(section).toMatch(/opens no browser/i);
     expect(section).toMatch(/abort signal/i);
@@ -1407,7 +1488,7 @@ describe('docs parity', () => {
     expect(readmeRow('omnara')).toBe('');
     expect(readme.match(/\| `omnara_/g)?.length ?? 0).toBeGreaterThanOrEqual(19);
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
-    expect(knownLimits).toMatch(/Optional `\/omnara` command UI is UNVERIFIED live/);
+    expect(knownLimits).toMatch(/Optional `\/omnara` command UI is only partially live-verified/);
     expect(knownLimits).toMatch(/live `dsh` command discovery\/rendering/);
     expect(knownLimits).toMatch(/129 files/);
   });
@@ -1416,7 +1497,9 @@ describe('docs parity', () => {
   it('records the v0.2.2 compatibility patch log, current/previous tag pins, and dual-range policy', () => {
     const v022LogStart = plan.indexOf('### v0.2.2 Patch Release — ');
     expect(v022LogStart).toBeGreaterThan(plan.indexOf('### v0.2.1 Patch Release — '));
-    const v022Log = plan.slice(v022LogStart);
+    const v030LogStart = plan.indexOf('### v0.3.0 Minor Release — ');
+    expect(v030LogStart).toBeGreaterThan(v022LogStart);
+    const v022Log = plan.slice(v022LogStart, v030LogStart);
     expect(v022Log).toContain('fix/v0.2.2-dsh-0.2.2-compat');
     expect(v022Log).toContain('Root cause');
     expect(v022Log).toContain('Plugin dsh-omnara@0.2.1 is incompatible with dsh 0.2.2-rc.5');
@@ -1446,17 +1529,17 @@ describe('docs parity', () => {
     expect(v022Log).toContain('semver range membership');
 
     const roadmap = plan.slice(plan.indexOf('## v0.2.0 Roadmap'), plan.indexOf('## Verified Deltas'));
-    expect(roadmap).toContain('**v0.2.2** is the current release');
+    expect(roadmap).toContain('**v0.3.0** is the current release');
     expect(roadmap).toMatch(
-      /\*\*v0\.2\.1\*\* at `f3f63a4`, \*\*v0\.2\.0\*\* at `a4b76c7`, and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/,
+      /\*\*v0\.2\.2\*\* at `efe0d9f`, \*\*v0\.2\.1\*\* at `f3f63a4`, \*\*v0\.2\.0\*\* at `a4b76c7`, and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/,
     );
     expect(roadmap).toMatch(/^\| \*\*Batch 9\*\* .*merged on `main` in PR #13 \(`a4b76c7`\); tagged `v0\.2\.0`\*\* \|$/m);
 
-    expect(readme).toMatch(/dsh compatibility \(v0\.2\.2\)/i);
+    expect(readme).toMatch(/dsh compatibility \(v0\.3\.0\)/i);
     expect(readme).toMatch(/semver-verified in tests/i);
     expect(readme).toContain('**Actual verification:**');
     expect(readme).toMatch(/peer-clean/i);
-    expect(readme).toMatch(/live `dsh` host activation remains UNVERIFIED/i);
+    expect(readme).toMatch(/live Omnara API\/OAuth\/SSE calls, real iPhone checks, Plugin Manager UI, and `\/omnara poll` live rendering remain UNVERIFIED/i);
     expect(readme).not.toMatch(/verified with `0\.(?:2|3)/i);
 
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
@@ -1468,10 +1551,137 @@ describe('docs parity', () => {
     expect(versioning).toContain('^4.1.0');
     expect(versioning).toContain('^3.19.0');
     expect(versioning).toContain('f3f63a4');
+    expect(versioning).toContain('efe0d9f');
     expect(versioning).toMatch(/\(range\s+membership; not a claim of runtime verification\)/);
     expect(versioning).toMatch(/isolated install\/typecheck\/test run/i);
     expect(versioning).toMatch(/dev-pin\/pnpm gate/i);
     expect(versioning).not.toMatch(/verified with `0\.(?:2|3)/i);
+  });
+
+  it('records the v0.3.0 minor release log, version ruling, /omnara poll, pendingLogins, hints, and tags', () => {
+    const v030Start = plan.indexOf('### v0.3.0 Minor Release — ');
+    expect(v030Start).toBeGreaterThan(plan.indexOf('### v0.2.2 Patch Release — '));
+    const v030 = plan.slice(v030Start);
+    expect(v030).toContain('feat/v0.3.0-omnara-poll');
+    expect(v030).toContain('VERSIONING.md');
+    expect(v030).toContain('Minor (`0.y.0`)');
+    expect(v030).toContain('tool inputs/outputs');
+    expect(v030).toContain('0.3.0');
+    expect(v030).toContain('0.2.3');
+    expect(v030).toContain('/omnara poll [loginSessionId]');
+    expect(v030).toContain('pendingLogins');
+    expect(v030).toContain('output.schema');
+    expect(v030).toContain('DeviceLoginStore.listPending()');
+    expect(v030).toContain('OmnaraService.listPendingLogins()');
+    expect(v030).toMatch(/never guesses/i);
+    expect(v030).toContain('access_denied');
+    expect(v030).toContain('expired_token');
+    expect(v030).toContain('login_poll_in_flight');
+    expect(v030).toMatch(/`ask` auto-denied/i);
+    expect(v030).toContain('permissionMode: allow-all');
+    expect(v030).toContain('ctx.credentials');
+    expect(v030).toContain('standalone');
+    expect(v030).toContain('20,929');
+    expect(v030).toContain('5,239');
+    expect(v030).toContain('129 files');
+    expect(v030).toContain('dsh-omnara-0.3.0.tgz');
+    expect(v030).toContain('120 tracked LF files');
+    expect(v030).toMatch(/probes/i);
+    expect(v030).toContain('28/28 killed');
+    expect(v030).toContain('220/220 green');
+    expect(v030).toContain('No peer dependency issues found');
+    expect(v030).toContain('4b00de5');
+    expect(v030).toContain('a4b76c7');
+    expect(v030).toContain('f3f63a4');
+    expect(v030).toContain('efe0d9f');
+    expect(v030).toContain('v0.3.0` tag pending controller');
+    expect(v030).toMatch(/npm publish[^\n]*manual[^\n]*maintainer sign-off/i);
+    expect(v030).not.toMatch(/__[A-Z_]+__/);
+    expect(readme).toContain('pendingLogins');
+    expect(readme).toMatch(/\/omnara poll \[loginSessionId\]/);
+    expect(readme).toMatch(/standalone `omnara` CLI login is not read by `dsh-omnara`/i);
+    const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
+    expect(commandsSrc).toContain("COMMAND_INPUT_HINT = 'status | login | poll [loginSessionId] | logout | watches'");
+    expect(commandsSrc).toContain("subcommand === 'poll'");
+    expect(commandsSrc).toContain('service.pollLogin');
+    expect(commandsSrc).toContain('service.listPendingLogins()');
+    const authToolsSrc = readFileSync(join(repoRoot, 'src/tools/auth.ts'), 'utf8');
+    expect(authToolsSrc).toContain('pendingLogins');
+    expect(authToolsSrc).toContain('additionalProperties: false');
+    expect(authToolsSrc).toContain('formatLoginPollText');
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    expect(versioning).toContain('`v0.2.2` stays at `efe0d9f`');
+    expect(versioning).toMatch(/0\.3\.0.*minor.*not `0\.2\.3`/s);
+    expect(versioning).toContain('pre-1.0 policy is unchanged');
+    expect(authToolsSrc).toContain('SIGN_IN_HELP_LINE');
+    expect(authToolsSrc).toContain('ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all');
+  });
+
+  it('keeps live-host verification wording truthful and free of stale blanket UNVERIFIED claims', () => {
+    expect(readme).not.toMatch(/live `dsh` host activation remains UNVERIFIED/i);
+    expect(readme).not.toContain('No real Omnara API or live `dsh` host has been verified');
+    expect(readme).not.toMatch(/live `dsh` host installation\/activation,\s*live Omnara API/);
+    expect(readme).not.toMatch(/^\*\*UNVERIFIED:\*\* live `dsh plugin add`/m);
+    expect(readme).toContain('**UNVERIFIED in this development environment:**');
+    expect(readme).toContain(
+      "the maintainer's separate live 0.2.2-rc.5 install/login start is recorded under Known limits",
+    );
+    expect(readme).toContain(
+      "No real Omnara API has been verified here; the maintainer's live `dsh` install/login start is recorded above, while full live host UI/command rendering remains UNVERIFIED.",
+    );
+    expect(readme).toContain(
+      "the remaining live `dsh` host flow beyond the maintainer's v0.2.2 install/login start (Plugin Manager UI/icon/detail, rendered `/omnara poll` cards),",
+    );
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    expect(versioning).not.toMatch(/live `dsh` host activation remains UNVERIFIED/i);
+    const normalizedVersioning = versioning.replace(/\s+/gu, ' ');
+    expect(normalizedVersioning).toMatch(/maintainer's live `dsh` 0\.2\.2-rc\.5 install\/activation/i);
+    expect(normalizedVersioning).toMatch(/remaining full live host verification/i);
+    const authToolsSrc = readFileSync(join(repoRoot, 'src/tools/auth.ts'), 'utf8');
+    const localeText = readFileSync(join(repoRoot, 'locale/en.json'), 'utf8');
+    for (const source of [authToolsSrc, localeText]) {
+      expect(source).toContain('OMNARA_TOKEN');
+      expect(source).toContain('permissionMode: allow-all');
+    }
+    expect(authToolsSrc.match(/ask auto-denied; or set OMNARA_TOKEN in dsh credentials, or set permissionMode: allow-all/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
+  });
+
+  it('guards the Fish Pocket mobile-linkify UNVERIFIED qualifier in CHANGELOG, README, and plan', () => {
+    const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
+    const v030 = changelog.slice(
+      changelog.indexOf('## [0.3.0]'),
+      changelog.indexOf('## [0.2.2]'),
+    );
+    const readmeKnownLimits = readme.slice(
+      readme.indexOf('## Known limits and unverified items'),
+    );
+    const round2Start = plan.indexOf('- **Fix round 2 (');
+    expect(round2Start, 'plan v0.3.0 round-2 bullet must exist').toBeGreaterThan(0);
+    const round3Start = plan.indexOf('- **Fix round 3 (', round2Start);
+    const round2 = plan.slice(round2Start, round3Start > round2Start ? round3Start : undefined);
+
+    const overclaimPatterns = [
+      /(?:all\s+)?(?:other\s+)?mobile\/device\/iPhone\/UI\s+checks\s+(?:are|is|have been)\s+(?:now\s+)?verified/i,
+      /all\s+(?:mobile|device|iPhone|UI)[^.\n]*\s+(?:are|is|have been)\s+(?:now\s+)?verified/i,
+      /(?:other\s+)?mobile\/device\/iPhone\/UI\s+checks\s+(?:are|is)\s+now\s+verified/i,
+      /(?:mobile|device|iPhone|UI)\s+checks\s+(?:are|is)\s+(?:now\s+)?verified/i,
+    ];
+    for (const [label, section] of [
+      ['CHANGELOG 0.3.0', v030],
+      ['README known limits', readmeKnownLimits],
+      ['plan round-2 bullet', round2],
+    ] as const) {
+      expect(section, `${label} must mention Fish Pocket`).toMatch(/Fish Pocket/i);
+      expect(
+        section,
+        `${label} must keep the other mobile/device/iPhone/UI UNVERIFIED qualifier`,
+      ).toMatch(/other mobile\/device\/iPhone\/UI checks remain UNVERIFIED/i);
+      for (const pattern of overclaimPatterns) {
+        expect(section, `${label} must not overclaim mobile/device/iPhone/UI verification`).not.toMatch(
+          pattern,
+        );
+      }
+    }
   });
 
   it('pins immutable tags and the dual engines range occurrence-by-occurrence in current-release docs', () => {
@@ -1485,15 +1695,17 @@ describe('docs parity', () => {
     const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
     const currentChangelog = changelog.slice(
       changelog.indexOf('## [Unreleased]'),
-      changelog.indexOf('## [0.2.1]'),
+      changelog.indexOf('## [0.2.2]'),
     );
-    assertDualRangePolicy('CHANGELOG.md current entries', currentChangelog, 3, {
+    assertDualRangePolicy('CHANGELOG.md current entries', currentChangelog, 1, {
       allowHistoricalSingleRanges: true,
     });
 
     const v022LogStart = plan.indexOf('### v0.2.2 Patch Release — ');
     expect(v022LogStart).toBeGreaterThan(plan.indexOf('### v0.2.1 Patch Release — '));
-    const v022Log = plan.slice(v022LogStart);
+    const v030LogSliceStart = plan.indexOf('### v0.3.0 Minor Release — ');
+    expect(v030LogSliceStart).toBeGreaterThan(v022LogStart);
+    const v022Log = plan.slice(v022LogStart, v030LogSliceStart);
     assertDualRangePolicy('v0.2.2 plan log', v022Log, undefined, {
       allowHistoricalSingleRanges: true,
     });

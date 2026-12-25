@@ -1,5 +1,5 @@
 import { sdk as omnaraSdk } from '@omnara/sdk';
-import { MAX_ERROR_TEXT_CHARS, boundErrorText, normalizeOmnaraError, OmnaraApiError, sanitizeErrorCode, } from './client.js';
+import { MAX_ERROR_TEXT_CHARS, boundErrorText, normalizeOmnaraError, omnaraSignInHint, OmnaraApiError, sanitizeErrorCode, } from './client.js';
 import { redactSecrets } from './redact.js';
 export const READ_TIMEOUT_MS = 15_000;
 export const MUTATION_TIMEOUT_MS = 20_000;
@@ -79,7 +79,7 @@ export function normalizeToolError(error, conflictHint) {
         return `${boundErrorText(message, budget)}${suffix}`;
     };
     if (normalized instanceof OmnaraApiError && normalized.status === 401) {
-        return new OmnaraApiError(normalized.status, withHint(normalized.message, 'The stored Omnara credential was rejected; call omnara_auth_status, then omnara_login_start to sign in again.'), sanitizeErrorCode(normalized.code), normalized.retryAfterMs);
+        return new OmnaraApiError(normalized.status, withHint(normalized.message, `The stored Omnara credential was rejected; call omnara_auth_status, then sign in again with ${omnaraSignInHint()}`), sanitizeErrorCode(normalized.code), normalized.retryAfterMs);
     }
     if (normalized instanceof OmnaraApiError && normalized.status === 409) {
         const hint = normalized.code === 'idempotency_key_conflict'

@@ -159,6 +159,17 @@ describe('client factory and credential resolution', () => {
     await expect(resolveScopedClient(fake.ctx, config)).rejects.toMatchObject({
       code: 'omnara_not_authenticated',
     });
+    let caught: unknown;
+    try {
+      await resolveScopedClient(fake.ctx, config);
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as Error).message).toContain('/omnara login → /omnara poll');
+    expect((caught as Error).message).toContain('ask auto-denied');
+    expect((caught as Error).message).toContain('permissionMode: allow-all');
+    expect((caught as Error).message).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect((caught as Error).message).toContain('ctx.credentials');
   });
 
   it('normalizes API errors with redacted messages and preserved status/code', () => {
@@ -225,6 +236,99 @@ describe('DeviceLoginStore', () => {
     expect(store.get(addedId)?.deviceCode).toBe('device_code_added_secret');
     expect(store.get(oldestEvicted)?.deviceCode).toBe('device_code_new_secret');
     expect(redactSecrets('code=device_code_kept_secret')).toBe('code=device_code_kept_secret');
+  });
+
+  it('lists safe pending metadata sorted deterministically, prunes expired sessions, and caps at maxEntries', () => {
+    let now = 1_000_000;
+    let counter = 0;
+    const store = new DeviceLoginStore(4, {
+      now: () => now,
+      generateId: () => `login_${String(++counter).padStart(2, '0')}`,
+    });
+    const late = store.add({
+      deviceCode: 'device_code_list_late',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 120_000,
+    });
+    const early = store.add({
+      deviceCode: 'device_code_list_early',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 30_000,
+    });
+    const expired = store.add({
+      deviceCode: 'device_code_list_expired',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 10_000,
+    });
+    const tie = store.add({
+      deviceCode: 'device_code_list_tie',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 30_000,
+    });
+
+    now += 20_000;
+    const pending = store.listPending();
+    expect(pending).toEqual([
+      { loginSessionId: early, expiresAt: new Date(1_000_000 + 30_000).toISOString() },
+      { loginSessionId: tie, expiresAt: new Date(1_000_000 + 30_000).toISOString() },
+      { loginSessionId: late, expiresAt: new Date(1_000_000 + 120_000).toISOString() },
+    ]);
+    expect(pending.length).toBeLessThanOrEqual(4);
+    expect(store.get(expired)).toBeUndefined();
+    expect(pending.some((entry) => entry.loginSessionId === expired)).toBe(false);
+    const serialized = JSON.stringify(pending);
+    expect(serialized).not.toContain('device_code');
+    expect(serialized).not.toContain('tokenEndpoint');
+    expect(serialized).not.toContain('clientId');
+    expect(serialized).not.toContain('intervalSeconds');
+    for (const entry of pending) {
+      expect(Object.keys(entry).sort()).toEqual(['expiresAt', 'loginSessionId']);
+    }
+    expect(redactSecrets('code=device_code_list_early')).toBe('code=[REDACTED]');
+  });
+
+  it('skips poisoned non-finite or out-of-range expiry entries in listPending without RangeError', () => {
+    const now = 1_000_000;
+    let counter = 0;
+    const store = new DeviceLoginStore(5, {
+      now: () => now,
+      generateId: () => `login_${String(++counter).padStart(2, '0')}`,
+    });
+    const valid = store.add({
+      deviceCode: 'device_code_valid_expiry',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 60_000,
+    });
+    for (const badExpiry of [Number.NaN, Number.POSITIVE_INFINITY, 1e18]) {
+      store.add({
+        deviceCode: `device_code_bad_${String(badExpiry)}`,
+        tokenEndpoint: 'https://app.omnara.com/oauth/token',
+        clientId: 'omnara-cli',
+        intervalSeconds: 5,
+        expiresAt: badExpiry,
+      });
+    }
+    let pending: ReturnType<DeviceLoginStore['listPending']> = [];
+    expect(() => {
+      pending = store.listPending();
+    }).not.toThrow(RangeError);
+    expect(pending).toEqual([
+      { loginSessionId: valid, expiresAt: new Date(now + 60_000).toISOString() },
+    ]);
+    for (const entry of pending) {
+      expect(Number.isNaN(Date.parse(entry.expiresAt))).toBe(false);
+    }
+    store.clear();
   });
 
   it('clears every pending session and registered secret', () => {
@@ -323,6 +427,48 @@ describe('startLoginFlow', () => {
       'device_code=[REDACTED]',
     );
   });
+
+  it.each([1e15, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects an invalid device-login expiry %p before adding a pending session',
+    async (expiresInSeconds) => {
+      const fake = createFakeCredentials();
+      const now = 1_700_000_000_000;
+      const config = Config({});
+      const store = new DeviceLoginStore(config.maxPendingLogins, { now: () => now });
+      const deviceCode = `device_code_bad_expiry_${String(expiresInSeconds)}`;
+      const startDeviceAuth = vi.fn(async (options: { clientId: string }) => ({
+        deviceCode,
+        userCode: 'BAD-EXPIRY',
+        verificationUri: 'https://app.omnara.com/device',
+        verificationUriComplete: 'https://app.omnara.com/device?user_code=BAD-EXPIRY',
+        expiresInSeconds,
+        intervalSeconds: 5,
+        tokenEndpoint: 'https://app.omnara.com/oauth/token',
+        clientId: options.clientId,
+      }));
+      let caught: unknown;
+      try {
+        await startLoginFlow(
+          fake.ctx,
+          config,
+          store,
+          {},
+          {
+            now: () => now,
+            hostname: () => 'laptop',
+            startDeviceAuth: startDeviceAuth as unknown as AuthFlowDeps['startDeviceAuth'],
+          },
+        );
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect((caught as Error).message).toMatch(/invalid device-login expiry/i);
+      expect(store.size).toBe(0);
+      expect(store.listPending()).toEqual([]);
+      expect(redactSecrets(`code=${deviceCode}`)).toBe(`code=${deviceCode}`);
+    },
+  );
 
   it('warns when the credential reference is not writable and uses a custom token name', async () => {
     const fake = createFakeCredentials({ writable: false });
@@ -692,6 +838,108 @@ describe('pollLoginFlow', () => {
     expect(store.get(loginSessionId)).toBeUndefined();
   });
 
+  it('bounds a hung post-token profile lookup by maxPollWaitMs, releases the lock, and removes the session', async () => {
+    const now = 1_700_000_000_000;
+    const fake = createFakeCredentials();
+    const config = Config({ maxPollWaitMs: 30 });
+    const { store, loginSessionId } = createStoreWithSession(now, 5, {
+      deviceCode: 'device_code_hung_profile_timeout',
+    });
+    const getCurrentUser = vi.fn(async () => await new Promise<never>(() => {}));
+    const started = Date.now();
+    const result = await pollLoginFlow(
+      fake.ctx,
+      config,
+      store,
+      loginSessionId,
+      {},
+      {
+        now: () => now,
+        pollDeviceAuthToken: async () => PAT,
+        getCurrentUser: getCurrentUser as unknown as AuthFlowDeps['getCurrentUser'],
+      },
+    );
+    const elapsed = Date.now() - started;
+
+    expect(elapsed).toBeLessThan(1_000);
+    expect(getCurrentUser).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ status: 'authenticated', storedSource: 'file' });
+    expect(fake.spies.set).toHaveBeenCalledWith(credentialRef('OMNARA_TOKEN'), PAT);
+    expect(store.get(loginSessionId)).toBeUndefined();
+    expect(store.size).toBe(0);
+    expect(redactSecrets('code=device_code_hung_profile_timeout')).toBe(
+      'code=device_code_hung_profile_timeout',
+    );
+    const lockProbe = new AbortController();
+    expect(store.tryLockPoll(loginSessionId, lockProbe)).toBe(true);
+    store.releasePoll(loginSessionId);
+    await expect(
+      pollLoginFlow(
+        fake.ctx,
+        config,
+        store,
+        loginSessionId,
+        {},
+        {
+          now: () => now,
+          pollDeviceAuthToken: async () => PAT,
+          getCurrentUser: getCurrentUser as unknown as AuthFlowDeps['getCurrentUser'],
+        },
+      ),
+    ).rejects.toMatchObject({ name: 'OmnaraAuthError', code: 'unknown_login_session' });
+  });
+
+  it('honors an external abort while the post-token profile lookup is hung', async () => {
+    const now = 1_700_000_000_000;
+    const fake = createFakeCredentials();
+    const config = Config({ maxPollWaitMs: 1_000 });
+    const { store, loginSessionId } = createStoreWithSession(now, 5, {
+      deviceCode: 'device_code_hung_profile_abort',
+    });
+    let profileStarted: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      profileStarted = resolve;
+    });
+    let seenSignal: AbortSignal | undefined;
+    const getCurrentUser = vi.fn(
+      async (options: { signal?: AbortSignal }) => {
+        seenSignal = options.signal;
+        profileStarted?.();
+        return await new Promise<never>(() => {});
+      },
+    );
+    const controller = new AbortController();
+    const promise = pollLoginFlow(
+      fake.ctx,
+      config,
+      store,
+      loginSessionId,
+      { signal: controller.signal },
+      {
+        now: () => now,
+        pollDeviceAuthToken: async () => PAT,
+        getCurrentUser: getCurrentUser as unknown as AuthFlowDeps['getCurrentUser'],
+      },
+    );
+    await started;
+    const abortAt = Date.now();
+    controller.abort();
+    const result = await promise;
+    const elapsed = Date.now() - abortAt;
+
+    expect(elapsed).toBeLessThan(500);
+    expect(result).toEqual({ status: 'authenticated', storedSource: 'file' });
+    expect(seenSignal).toBeInstanceOf(AbortSignal);
+    expect(seenSignal?.aborted).toBe(true);
+    expect(store.get(loginSessionId)).toBeUndefined();
+    expect(redactSecrets('code=device_code_hung_profile_abort')).toBe(
+      'code=device_code_hung_profile_abort',
+    );
+    const lockProbe = new AbortController();
+    expect(store.tryLockPoll(loginSessionId, lockProbe)).toBe(true);
+    store.releasePoll(loginSessionId);
+  });
+
   it('rejects concurrent polls on one loginSessionId as single-flight', async () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
@@ -917,6 +1165,15 @@ describe('pollLoginFlow', () => {
     await expect(
       pollLoginFlow(fake.ctx, config, store, 'login_missing', {}, { now: () => now }),
     ).rejects.toMatchObject({ name: 'OmnaraAuthError', code: 'unknown_login_session' });
+    await expect(
+      pollLoginFlow(fake.ctx, config, store, 'login_missing', {}, { now: () => now }),
+    ).rejects.toThrow(/\/omnara login/);
+    await expect(
+      pollLoginFlow(fake.ctx, config, store, 'login_missing', {}, { now: () => now }),
+    ).rejects.toThrow(/standalone omnara CLI login is not read by dsh-omnara/);
+    await expect(
+      pollLoginFlow(fake.ctx, config, store, 'login_missing', {}, { now: () => now }),
+    ).rejects.toThrow(/ask auto-denied/);
   });
 });
 
@@ -939,6 +1196,88 @@ describe('checkAuthStatus', () => {
     expect(spy).not.toHaveBeenCalled();
     expect('masked' in result).toBe(false);
     expect(JSON.stringify(result)).not.toContain('masked_unconfigured_token');
+    expect(result.pendingLogins).toEqual([]);
+    expect(result.message).toContain('/omnara login → /omnara poll');
+    expect(result.message).toContain('ask auto-denied');
+    expect(result.message).toContain('permissionMode: allow-all');
+    expect(result.message).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(result.message).toContain('ctx.credentials');
+  });
+
+  it('includes safe ordered pendingLogins on every status outcome and redacts ids', async () => {
+    const now = 1_700_000_000_000;
+    let counter = 0;
+    const store = new DeviceLoginStore(5, {
+      now: () => now,
+      generateId: () => `login_${String(++counter).padStart(2, '0')}`,
+    });
+    const late = store.add({
+      deviceCode: 'device_code_status_late',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 120_000,
+    });
+    const early = store.add({
+      deviceCode: 'device_code_status_early',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 30_000,
+    });
+    store.add({
+      deviceCode: 'device_code_status_expired',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now - 1,
+    });
+    const expected = [
+      { loginSessionId: early, expiresAt: new Date(now + 30_000).toISOString() },
+      { loginSessionId: late, expiresAt: new Date(now + 120_000).toISOString() },
+    ];
+
+    const unconfigured = await checkAuthStatus(
+      createFakeCredentials({ writable: true }).ctx,
+      Config({}),
+      { pendingLogins: () => store.listPending() },
+    );
+    expect(unconfigured.pendingLogins).toEqual(expected);
+
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ error: 'unauthorized', error_description: 'Invalid token' }, 401),
+    );
+    const unauthorized = await checkAuthStatus(
+      createFakeCredentials({ stored: { value: PAT, source: 'env' } }).ctx,
+      Config({}),
+      { fetch: fetchImpl, pendingLogins: () => store.listPending() },
+    );
+    expect(unauthorized.pendingLogins).toEqual(expected);
+    for (const result of [unconfigured, unauthorized]) {
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain('device_code');
+      expect(serialized).not.toContain('tokenEndpoint');
+      expect(serialized).not.toContain('masked');
+    }
+
+    const redactedStore = new DeviceLoginStore(2, {
+      now: () => now,
+      generateId: () => `login_${PAT}`,
+    });
+    redactedStore.add({
+      deviceCode: 'device_code_status_redacted',
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: now + 60_000,
+    });
+    const redacted = await checkAuthStatus(
+      createFakeCredentials({ writable: true }).ctx,
+      Config({}),
+      { pendingLogins: () => redactedStore.listPending() },
+    );
+    expect(JSON.stringify(redacted)).not.toContain(PAT);
+    expect(redacted.pendingLogins[0]?.loginSessionId).toContain('[REDACTED]');
   });
 
   it('reports describe metadata only and returns the current user for a valid token', async () => {
@@ -1013,6 +1352,10 @@ describe('checkAuthStatus', () => {
     });
     expect(result.principalKind).toBeUndefined();
     expect(JSON.stringify(result)).not.toContain(PAT);
+    expect(result.pendingLogins).toEqual([]);
+    expect(result.message).toContain('/omnara login → /omnara poll');
+    expect(result.message).toContain('ask auto-denied');
+    expect(result.message).toContain('standalone omnara CLI login is not read by dsh-omnara');
   });
 
   it('redacts bearer tokens echoed by an upstream API error', async () => {

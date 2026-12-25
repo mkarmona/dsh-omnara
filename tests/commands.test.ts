@@ -10,6 +10,7 @@ import { OmnaraService } from '../src/service.js';
 import type { OmnaraServiceDeps } from '../src/service.js';
 import { buildOmnaraCommand, registerOmnaraCommand } from '../src/commands.js';
 import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
+import { AuthFlowError } from '../src/auth.js';
 import type { AuthFlowDeps } from '../src/auth.js';
 import {
   AGT_A,
@@ -128,13 +129,16 @@ describe('optional /omnara command registration', () => {
     expect(definition.description.length).toBeGreaterThan(20);
     expect(definition.description).toMatch(/status/i);
     expect(definition.description).toMatch(/login/i);
+    expect(definition.description).toMatch(/poll/i);
     expect(definition.description).toMatch(/logout/i);
     expect(definition.description).toMatch(/watch/i);
     for (const word of ['ctx.', 'sdk.', 'CommandRuntime', 'dsh-commands']) {
       expect(definition.description).not.toContain(word);
     }
+    expect(definition.input?.hint).toBe('status | login | poll [loginSessionId] | logout | watches');
     expect(definition.input?.hint).toMatch(/status/);
     expect(definition.input?.hint).toMatch(/login/);
+    expect(definition.input?.hint).toMatch(/poll \[loginSessionId\]/);
     expect(definition.input?.hint).toMatch(/logout/);
     expect(definition.input?.hint).toMatch(/watches/);
     expect(definition.input?.attachments).toBeUndefined();
@@ -156,7 +160,7 @@ describe('optional /omnara command registration', () => {
     expect(register).toHaveBeenCalledTimes(1);
     const definition = register.mock.calls[0]?.[0];
     expect(definition?.name).toBe('omnara');
-    expect(definition?.input?.hint).toMatch(/status \| login \| logout \| watches/);
+    expect(definition?.input?.hint).toBe('status | login | poll [loginSessionId] | logout | watches');
     dispose();
     expect(unregister).toHaveBeenCalledTimes(1);
   });
@@ -353,8 +357,14 @@ describe('/omnara subcommand parsing', () => {
       expect(text).toMatch(/usage/i);
       expect(text).toContain('status');
       expect(text).toContain('login');
+      expect(text).toContain('poll [loginSessionId]');
       expect(text).toContain('logout');
       expect(text).toContain('watches');
+      expect(text).toContain('/omnara login → /omnara poll');
+      expect(text).toContain('ask auto-denied');
+      expect(text).toContain('permissionMode: allow-all');
+      expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+      expect(text).toContain('ctx.credentials');
       expect(text).not.toContain(PAT);
       expect(text).not.toContain(MASKED);
       expect(text).not.toContain(DEVICE_CODE);
@@ -396,9 +406,44 @@ describe('/omnara status', () => {
     expect(result.text ?? '').toMatch(/OMNARA_TOKEN/);
     expect(result.text ?? '').toMatch(/writable: true/);
     expect(result.text ?? '').toMatch(/not authenticated/i);
+    expect(result.text ?? '').toContain('Pending logins: none');
+    expect(result.text ?? '').toContain('/omnara login → /omnara poll');
+    expect(result.text ?? '').toContain('ask auto-denied');
+    expect(result.text ?? '').toContain('permissionMode: allow-all');
+    expect(result.text ?? '').toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(result.text ?? '').toContain('ctx.credentials');
     expect(result.text ?? '').not.toContain(MASKED);
     expect(result.text ?? '').not.toContain('omnara_pat_v1_masked');
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('surfaces safe ordered pending login metadata in status text', async () => {
+    let counter = 0;
+    const harness = createCommandHarness({
+      deps: { now: () => NOW, generateId: () => `login_status_${++counter}` },
+    });
+    harness.service.loginStore.add({
+      deviceCode: DEVICE_CODE,
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: NOW + 60_000,
+    });
+    const result = await harness.invoke('status');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('Pending logins (1):');
+    expect(text).toContain('login_status_1');
+    expect(text).toContain(new Date(NOW + 60_000).toISOString());
+    expect(text).toContain('/omnara poll');
+    expect(text).toContain('ask auto-denied');
+    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('OMNARA_TOKEN');
+    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).toContain('ctx.credentials');
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
   });
 
   it('reports authenticated user metadata, source, writable, and orgs without secrets', async () => {
@@ -417,6 +462,11 @@ describe('/omnara status', () => {
     expect(text).toMatch(/authenticated/i);
     expect(text).toContain('user@example.test');
     expect(text).toContain('Test Org (owner)');
+    expect(text).toContain('ask auto-denied');
+    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('OMNARA_TOKEN');
+    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).toContain('ctx.credentials');
     expect(text).not.toContain(PAT);
     expect(text).not.toContain(PAT.slice(0, 12));
     expect(text).not.toContain(MASKED);
@@ -451,6 +501,7 @@ describe('/omnara status', () => {
       principalKind: 'user',
       user: { id: 'usr_a', email: 'user@example.test', displayName: `Test ${PAT}` },
       orgs: [{ id: ORG_A, name: `Org ${PAT}`, role: 'owner' }],
+      pendingLogins: [],
     });
     const result = await harness.invoke('status');
     expect(result.kind).toBe('success');
@@ -528,14 +579,33 @@ describe('/omnara login', () => {
     });
     const result = await harness.invoke('login');
     expect(result.kind).toBe('success');
-    const text = result.text;
+    const text = result.text ?? '';
     expect(text).toContain('ABCD-EFGH');
     expect(text).toContain('https://app.omnara.com/device?user_code=ABCD-EFGH');
     expect(text).toContain('https://app.omnara.com/device');
-    expect(text).toContain(new Date(NOW + 600_000).toISOString());
+    const lines = text.split('\n');
+    const completeUri = 'https://app.omnara.com/device?user_code=ABCD-EFGH';
+    const fallbackUri = 'https://app.omnara.com/device';
+    expect(lines).toContain(completeUri);
+    expect(lines).toContain(fallbackUri);
+    expect(lines.filter((line) => line.includes(completeUri))).toEqual([completeUri]);
+    expect(lines.filter((line) => line === completeUri)).toHaveLength(1);
+    expect(lines.filter((line) => line === fallbackUri)).toHaveLength(1);
+    expect(lines).toContain('ABCD-EFGH');
+    expect(lines.filter((line) => line === 'ABCD-EFGH')).toHaveLength(1);
+    expect(lines.some((line) => line.includes(completeUri) && line !== completeUri)).toBe(false);
+    expect(lines.some((line) => line.includes(fallbackUri) && line !== fallbackUri && line !== completeUri)).toBe(false);
+    expect(lines.some((line) => line.includes('ABCD-EFGH') && line !== completeUri && line !== 'ABCD-EFGH')).toBe(false);
+    const expiresLine = lines.find((line) => line.includes(new Date(NOW + 600_000).toISOString()));
+    expect(expiresLine).toBeDefined();
     expect(text).toContain('login_cmd');
+    expect(text).toContain(`/omnara poll login_cmd`);
     expect(text).toContain('omnara_login_poll');
-    expect(text).toContain('login_cmd');
+    expect(text).toContain('ask auto-denied');
+    expect(text).toContain('OMNARA_TOKEN');
+    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).toContain('ctx.credentials');
     expect(text).not.toContain(DEVICE_CODE);
     expect(text).not.toContain(PAT);
     expect(text).not.toContain(MASKED);
@@ -640,6 +710,358 @@ describe('/omnara login', () => {
     expect(result.text ?? '').toMatch(/abort/i);
     expect(startDeviceAuth).not.toHaveBeenCalled();
     expect(harness.service.loginStore.size).toBe(0);
+  });
+});
+
+describe('/omnara poll', () => {
+  function addPending(
+    harness: ReturnType<typeof createCommandHarness>,
+    options: { expiresAt?: number; deviceCode?: string } = {},
+  ): string {
+    return harness.service.loginStore.add({
+      deviceCode: options.deviceCode ?? DEVICE_CODE,
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: options.expiresAt ?? NOW + 600_000,
+    });
+  }
+
+  it('hints to run /omnara login when no pending login exists without polling', async () => {
+    const harness = createCommandHarness();
+    const pollSpy = vi.spyOn(harness.service, 'pollLogin');
+    const result = await harness.invoke('poll');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toMatch(/no pending omnara login/i);
+    expect(text).toContain('/omnara login');
+    expect(text).toContain('/omnara poll');
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(pollSpy).not.toHaveBeenCalled();
+  });
+
+  it('treats only expired pending logins as none after pruning them', async () => {
+    const harness = createCommandHarness({
+      deps: { now: () => NOW, generateId: () => 'login_expired_only' },
+    });
+    addPending(harness, { expiresAt: NOW - 1 });
+    const pollSpy = vi.spyOn(harness.service, 'pollLogin');
+    const result = await harness.invoke('poll');
+    expect(result.kind).toBe('success');
+    expect(result.text ?? '').toMatch(/no pending omnara login/i);
+    expect(pollSpy).not.toHaveBeenCalled();
+    expect(harness.service.loginStore.size).toBe(0);
+  });
+
+  it('auto-selects the sole non-expired pending login and maps pending results to poll hints', async () => {
+    const harness = createCommandHarness({
+      deps: { now: () => NOW, generateId: () => 'login_sole' },
+    });
+    const loginSessionId = addPending(harness);
+    const controller = new AbortController();
+    const pending = {
+      status: 'pending' as const,
+      loginSessionId,
+      nextPollAfterSeconds: 5,
+      expiresAt: new Date(NOW + 600_000).toISOString(),
+    };
+    const pollSpy = vi.spyOn(harness.service, 'pollLogin').mockResolvedValueOnce(pending);
+    const result = await harness.invoke('poll', controller.signal);
+    expect(result.kind).toBe('success');
+    expect(pollSpy).toHaveBeenCalledWith(harness.fake.ctx, loginSessionId, controller.signal);
+    const text = result.text ?? '';
+    expect(text).toMatch(/pending/i);
+    expect(text).toContain(loginSessionId);
+    expect(text).toContain('5');
+    expect(text).toContain(new Date(NOW + 600_000).toISOString());
+    expect(text).toContain(`/omnara poll ${loginSessionId}`);
+    expect(text).toContain('omnara_login_poll');
+    expect(text).toContain('ask auto-denied');
+    expect(text).toContain('OMNARA_TOKEN');
+    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).toContain('ctx.credentials');
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('lists every pending session with ISO expiry and never guesses when multiple are active', async () => {
+    let counter = 0;
+    const harness = createCommandHarness({
+      deps: { now: () => NOW, generateId: () => `login_multi_${++counter}` },
+    });
+    const late = addPending(harness, { expiresAt: NOW + 120_000 });
+    const early = addPending(harness, { expiresAt: NOW + 30_000 });
+    const pollSpy = vi.spyOn(harness.service, 'pollLogin');
+    const result = await harness.invoke('poll');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toMatch(/multiple pending omnara logins/i);
+    expect(text).toContain('login_multi_1');
+    expect(text).toContain('login_multi_2');
+    expect(text).toContain(new Date(NOW + 120_000).toISOString());
+    expect(text).toContain(new Date(NOW + 30_000).toISOString());
+    expect(text).toMatch(/pass one/i);
+    expect(text).toContain('/omnara poll <loginSessionId>');
+    expect(text.indexOf(early)).toBeLessThan(text.indexOf(late));
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(text).not.toContain(PAT);
+    expect(pollSpy).not.toHaveBeenCalled();
+  });
+
+  it('polls an explicitly passed session id (trimmed) even when multiple are pending', async () => {
+    let counter = 0;
+    const harness = createCommandHarness({
+      deps: { now: () => NOW, generateId: () => `login_explicit_${++counter}` },
+    });
+    addPending(harness, { expiresAt: NOW + 120_000 });
+    const chosen = addPending(harness, { expiresAt: NOW + 60_000 });
+    const pending = {
+      status: 'pending' as const,
+      loginSessionId: chosen,
+      nextPollAfterSeconds: 5,
+      expiresAt: new Date(NOW + 60_000).toISOString(),
+    };
+    const pollSpy = vi.spyOn(harness.service, 'pollLogin').mockResolvedValueOnce(pending);
+    const result = await harness.invoke(`poll   ${chosen}   `);
+    expect(result.kind).toBe('success');
+    expect(pollSpy).toHaveBeenCalledWith(harness.fake.ctx, chosen, expect.any(AbortSignal));
+    expect(result.text ?? '').toContain(`/omnara poll ${chosen}`);
+  });
+
+  it('maps authenticated poll results with user, orgs, stored source, and revocation note', async () => {
+    const harness = createCommandHarness({
+      deps: { now: () => NOW, generateId: () => 'login_auth' },
+    });
+    const loginSessionId = addPending(harness);
+    vi.spyOn(harness.service, 'pollLogin').mockResolvedValueOnce({
+      status: 'authenticated',
+      storedSource: 'file',
+      user: { id: 'usr_a', email: 'user@example.test', displayName: 'Test User' },
+      orgs: [{ id: ORG_A, name: 'Test Org', role: 'owner' }],
+    });
+    const result = await harness.invoke('poll');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('Omnara login complete');
+    expect(text).toContain('source: file');
+    expect(text).toContain('user@example.test');
+    expect(text).toContain('Test Org');
+    expect(text).toContain('dashboard');
+    expect(text).toContain('revokePersonalAccessToken');
+    expect(text).not.toContain(loginSessionId);
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+  });
+
+  it.each(['access_denied', 'expired_token'] as const)(
+    'maps terminal %s outcomes to a bounded redacted result',
+    async (status) => {
+      const harness = createCommandHarness({
+        deps: { now: () => NOW, generateId: () => `login_${status}` },
+      });
+      const loginSessionId = addPending(harness);
+      const message = `terminal ${status} Bearer ${PAT}`;
+      vi.spyOn(harness.service, 'pollLogin').mockResolvedValueOnce({
+        status,
+        loginSessionId,
+        message,
+      });
+      const result = await harness.invoke('poll');
+      expect(result.kind).toBe('success');
+      const text = result.text ?? '';
+      expect(text).toContain(status === 'access_denied' ? 'denied' : 'expired');
+      expect(text).not.toContain(PAT);
+      expect(text).not.toContain(DEVICE_CODE);
+      expect(text).not.toContain(MASKED);
+    },
+  );
+
+  it('maps single-flight poll errors to a redacted error result', async () => {
+    const harness = createCommandHarness({
+      deps: { now: () => NOW, generateId: () => 'login_busy' },
+    });
+    addPending(harness);
+    vi.spyOn(harness.service, 'pollLogin').mockRejectedValueOnce(
+      new AuthFlowError(
+        'login_poll_in_flight',
+        `A poll is already running for this login session. Wait for it to finish before polling again. Bearer ${PAT} ${MASKED} ${DEVICE_CODE}`,
+      ),
+    );
+    const result = await harness.invoke('poll');
+    expect(result.kind).toBe('error');
+    const text = result.text ?? '';
+    expect(text).toMatch(/already running/i);
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+    expect(text).not.toContain(DEVICE_CODE);
+  });
+
+  it.each([
+    ['not-a-session', 'not-a-session'],
+    ['login_bad!', 'login_bad!'],
+    ['login_a extra', 'login_a extra'],
+  ])('rejects malformed explicit loginSessionId %j without calling pollLogin', async (_label, arg) => {
+    const harness = createCommandHarness();
+    const pollSpy = vi.spyOn(harness.service, 'pollLogin');
+    const result = await harness.invoke(`poll ${arg}`);
+    expect(result.kind).toBe('error');
+    const text = result.text ?? '';
+    expect(text).toMatch(/invalid|one loginSessionId|malformed/i);
+    expect(text).toContain('/omnara login');
+    expect(text).not.toContain(arg);
+    expect(pollSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not echo a token-shaped explicit loginSessionId in the malformed-id error', async () => {
+    const harness = createCommandHarness();
+    const result = await harness.invoke(`poll ${PAT}`);
+    expect(result.kind).toBe('error');
+    const text = result.text ?? '';
+    expect(text).toMatch(/invalid/i);
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+    expect(text).not.toContain(DEVICE_CODE);
+  });
+
+  it('returns a clear redacted error for an unknown or expired explicit session id', async () => {
+    const harness = createCommandHarness({
+      deps: { now: () => NOW, generateId: () => 'login_expired' },
+    });
+    addPending(harness, { expiresAt: NOW - 1 });
+    const result = await harness.invoke('poll login_expired');
+    expect(result.kind).toBe('error');
+    const text = result.text ?? '';
+    expect(text).toMatch(/not found or has expired/i);
+    expect(text).toContain('/omnara login');
+    expect(text).toContain('ask auto-denied');
+    expect(text).toContain('OMNARA_TOKEN');
+    expect(text).toContain('permissionMode: allow-all');
+    expect(text).toContain('standalone omnara CLI login is not read by dsh-omnara');
+    expect(text).toContain('ctx.credentials');
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('returns an abort error and preserves the pending session when aborted mid-poll', async () => {
+    const harness = createCommandHarness({
+      deps: { now: () => NOW, generateId: () => 'login_abort_mid' },
+    });
+    const loginSessionId = addPending(harness);
+    const controller = new AbortController();
+    vi.spyOn(harness.service, 'pollLogin').mockImplementationOnce(async () => {
+      controller.abort();
+      return {
+        status: 'pending',
+        loginSessionId,
+        nextPollAfterSeconds: 5,
+        expiresAt: new Date(NOW + 600_000).toISOString(),
+      };
+    });
+    const result = await harness.invoke('poll', controller.signal);
+    expect(result.kind).toBe('error');
+    const text = result.text ?? '';
+    expect(text).toMatch(/abort/i);
+    expect(text).toMatch(/preserved/i);
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(harness.service.loginStore.get(loginSessionId)?.deviceCode).toBe(DEVICE_CODE);
+  });
+
+  it('bounds poll output by maxRenderTextChars with a truncation marker', async () => {
+    const harness = createCommandHarness({
+      config: Config({ maxRenderTextChars: 64 }),
+      deps: { now: () => NOW, generateId: () => 'login_long' },
+    });
+    addPending(harness);
+    vi.spyOn(harness.service, 'pollLogin').mockResolvedValueOnce({
+      status: 'authenticated',
+      storedSource: 'file',
+      user: { id: 'usr_a', email: 'user@example.test', displayName: 'Test User' },
+      orgs: [{ id: ORG_A, name: 'Test Org', role: 'owner' }],
+    });
+    const result = await harness.invoke('poll');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text.length).toBeLessThanOrEqual(64);
+    expect(text).toContain('[truncated]');
+  });
+
+  it('redacts secrets echoed in poll result fields', async () => {
+    const harness = createCommandHarness({
+      deps: { now: () => NOW, generateId: () => 'login_echo' },
+    });
+    addPending(harness);
+    vi.spyOn(harness.service, 'pollLogin').mockResolvedValueOnce({
+      status: 'authenticated',
+      storedSource: `file ${MASKED}`,
+      user: { id: 'usr_a', email: 'user@example.test', displayName: `Test ${PAT}` },
+      orgs: [{ id: ORG_A, name: `Org ${PAT}`, role: 'owner' }],
+    });
+    const result = await harness.invoke('poll');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+    expect(text).not.toContain(DEVICE_CODE);
+  });
+  it('returns bounded redacted authenticated output when post-token profile lookup hangs', async () => {
+    const harness = createCommandHarness({
+      config: Config({ maxPollWaitMs: 30 }),
+      deps: {
+        now: () => NOW,
+        generateId: () => 'login_hung_profile',
+        pollDeviceAuthToken: async () => PAT,
+        getCurrentUser: async () => await new Promise<never>(() => {}),
+      },
+    });
+    addPending(harness);
+    const started = Date.now();
+    const result = await harness.invoke('poll');
+    const elapsed = Date.now() - started;
+
+    expect(elapsed).toBeLessThan(1_000);
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('Omnara login complete');
+    expect(text).toContain('source: file');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(DEVICE_CODE);
+    expect(text).not.toContain(MASKED);
+    expect(harness.service.loginStore.size).toBe(0);
+  });
+
+  it('normalizes an invalid device-login expiry on login and keeps status/poll safe', async () => {
+    const harness = createCommandHarness({
+      deps: startDeps({
+        startDeviceAuth: async (options) => ({
+          deviceCode: DEVICE_CODE,
+          userCode: 'BAD-EXPIRY',
+          verificationUri: 'https://app.omnara.com/device',
+          verificationUriComplete: 'https://app.omnara.com/device?user_code=BAD-EXPIRY',
+          expiresInSeconds: 1e15,
+          intervalSeconds: 5,
+          tokenEndpoint: 'https://app.omnara.com/oauth/token',
+          clientId: options.clientId,
+        }),
+      }),
+    });
+    const login = await harness.invoke('login');
+    expect(login.kind).toBe('error');
+    expect(login.text ?? '').toMatch(/invalid device-login expiry/i);
+    expect(login.text ?? '').not.toContain(DEVICE_CODE);
+    expect(harness.service.loginStore.size).toBe(0);
+
+    const status = await harness.invoke('status');
+    expect(status.kind).toBe('success');
+    expect(status.text ?? '').toContain('Pending logins: none');
+    const poll = await harness.invoke('poll');
+    expect(poll.kind).toBe('success');
+    expect(poll.text ?? '').toMatch(/no pending omnara login/i);
   });
 });
 
@@ -922,6 +1344,7 @@ describe('/omnara signal forwarding and redacted errors', () => {
       credentialRefName: 'OMNARA_TOKEN',
       writable: true,
       reason: 'unconfigured',
+      pendingLogins: [],
     });
     const loginSpy = vi.spyOn(harness.service, 'startLogin').mockResolvedValue({
       loginSessionId: 'login_cmd',
@@ -940,19 +1363,35 @@ describe('/omnara signal forwarding and redacted errors', () => {
       revokedRemotely: false,
       note: 'done',
     });
+    harness.service.loginStore.add({
+      deviceCode: DEVICE_CODE,
+      tokenEndpoint: 'https://app.omnara.com/oauth/token',
+      clientId: 'omnara-cli',
+      intervalSeconds: 5,
+      expiresAt: NOW + 60_000,
+    });
+    const pollSpy = vi.spyOn(harness.service, 'pollLogin').mockResolvedValue({
+      status: 'pending',
+      loginSessionId: 'login_cmd',
+      nextPollAfterSeconds: 5,
+      expiresAt: new Date(NOW + 60_000).toISOString(),
+    });
 
     expect((await harness.invoke('status', signal)).kind).toBe('success');
     expect(statusSpy).toHaveBeenCalledWith(harness.fake.ctx, signal);
     expect((await harness.invoke('login', signal)).kind).toBe('success');
     expect(loginSpy).toHaveBeenCalledWith(harness.fake.ctx, signal);
+    expect((await harness.invoke('poll', signal)).kind).toBe('success');
+    expect(pollSpy).toHaveBeenCalledWith(harness.fake.ctx, 'login_cmd', signal);
     expect((await harness.invoke('logout', signal)).kind).toBe('success');
     expect(logoutSpy).toHaveBeenCalledWith(harness.fake.ctx, signal);
   });
 
-  it.each(['status', 'login', 'logout'])('pre-aborted %s returns an abort error without calling service flows', async (subcommand) => {
+  it.each(['status', 'login', 'poll', 'logout'])('pre-aborted %s returns an abort error without calling service flows', async (subcommand) => {
     const harness = createCommandHarness();
     const statusSpy = vi.spyOn(harness.service, 'checkStatus');
     const loginSpy = vi.spyOn(harness.service, 'startLogin');
+    const pollSpy = vi.spyOn(harness.service, 'pollLogin');
     const logoutSpy = vi.spyOn(harness.service, 'logout');
     const controller = new AbortController();
     controller.abort();
@@ -961,6 +1400,7 @@ describe('/omnara signal forwarding and redacted errors', () => {
     expect(result.text ?? '').toMatch(/abort/i);
     expect(statusSpy).not.toHaveBeenCalled();
     expect(loginSpy).not.toHaveBeenCalled();
+    expect(pollSpy).not.toHaveBeenCalled();
     expect(logoutSpy).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-omnara",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "DeepSeek Harness (dsh) Cordis plugin bundle wrapping @omnara/sdk for authenticated, permission-gated, streaming management of Omnara agents",
   "icon": "icon.svg",
   "type": "module",
