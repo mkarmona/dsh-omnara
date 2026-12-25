@@ -311,6 +311,11 @@ describe('docs parity', () => {
     expect(plan.slice(batch6LogStart)).not.toMatch(/exact-SHA review pending/i);
     expect(plan).toMatch(/### Batch 5 — PR #7 \(branch `batch-5\/e2e`; merged on `main`\)/);
     expect(plan).toMatch(/### Batch 6 \(v2\) — PR #8 \(branch `batch-6\/wake-bridge`; merged on `main`\)/);
+    expect(plan).toMatch(/### Batch 4 — PR #5 \(branch `batch-4\/interactions-artifacts`; merged on `main`\)/);
+    expect(plan).toMatch(/### Batch 4b — PR #6 \(branch `batch-4b\/memory`; merged on `main`\)/);
+    expect(plan).toMatch(/\*\*Review completed \/ deferred \(merged on `main` in PR #5\):\*\*/);
+    expect(plan).toMatch(/\*\*Review completed \/ deferred \(merged on `main` in PR #6\):\*\*/);
+    expect(plan).not.toMatch(/exact-SHA (?:fresh )?review pending/i);
 
     // Batch 4b implementation steps stay checked on this branch.
     const batch4b = plan.slice(plan.indexOf('### Batch 4b'), plan.indexOf('### Batch 5'));
