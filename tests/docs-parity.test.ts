@@ -2349,6 +2349,13 @@ describe('docs parity', () => {
     expect(checklist).toContain('# Live Verification Checklist (v1.0.0 sign-off)');
     expect(checklist).toContain('Status: **UNVERIFIED**');
     expect(checklist).toContain('All gates remain UNVERIFIED until signed off.');
+    expect(checklist, 'checklist must keep the per-step machine env split').toContain(
+      '`getMachine` uses `OMNARA_MACHINE_ID`, `getMachinePool` uses `OMNARA_MACHINE_POOL_ID`, and `machine_pool_check` uses org context plus `OMNARA_MACHINE_PROVIDER` + `OMNARA_MACHINE_PROVIDER_SECRET_ID`',
+    );
+    expect(
+      checklist,
+      'checklist must not require machine/pool IDs for machine_pool_check',
+    ).not.toMatch(/machine_pool_check`? (?:requires|uses) `OMNARA_MACHINE_ID`/i);
     for (const required of [
       'live `dsh` host install',
       '`dsh --profile web --dump-config`',
