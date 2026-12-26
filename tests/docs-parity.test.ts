@@ -2297,6 +2297,12 @@ describe('docs parity', () => {
     }
     expect(section).toMatch(/still UNVERIFIED against the live API|UNVERIFIED against the live/i);
     expect(section).toMatch(/the script has \*\*not\*\* been verified against the live Omnara API/i);
+    expect(section).toContain('`getMachine` via `OMNARA_MACHINE_ID`');
+    expect(section).toContain('`getMachinePool` via `OMNARA_MACHINE_POOL_ID`');
+    expect(section).toContain(
+      '`checkMachinePoolConnection` (read-only POST; requires org context via `OMNARA_ORG_ID` or sole-org inference, `OMNARA_MACHINE_PROVIDER`, and `OMNARA_MACHINE_PROVIDER_SECRET_ID`)',
+    );
+    expect(section).not.toContain('`checkMachinePoolConnection` (requires `OMNARA_MACHINE_ID`');
     expect(section).toContain('tsconfig.scripts.json');
     expect(section).toMatch(/checkJs/i);
     expect(existsSync(join(repoRoot, 'scripts/live-smoke.mjs'))).toBe(true);

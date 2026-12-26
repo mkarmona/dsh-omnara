@@ -621,6 +621,7 @@ describe('manual live-smoke script', () => {
           'logout',
           'bounded',
           'time-limited',
+          'org context via OMNARA_ORG_ID or sole-org inference',
           'cannot be undone',
           'manual-only',
           'no hardcoded tokens',

@@ -157,7 +157,8 @@ function printChecklist() {
   out('       reports (getOrgUsage / getProjectUsage) and org usage timeseries.');
   out('   13. machine_get / machine_pool_get (OMNARA_MACHINE_ID / OMNARA_MACHINE_POOL_ID):');
   out('       read-only machine/pool metadata.');
-  out('   14. machine_pool_check (org + OMNARA_MACHINE_PROVIDER + OMNARA_MACHINE_PROVIDER_SECRET_ID):');
+  out('   14. machine_pool_check (org context via OMNARA_ORG_ID or sole-org inference +');
+  out('       OMNARA_MACHINE_PROVIDER + OMNARA_MACHINE_PROVIDER_SECRET_ID):');
   out('       read-only checkMachinePoolConnection probe; guided skip when IDs are absent.');
   out('   15. interactions_project / interactions_agent: read-only project/agent interactions lists.');
   out('   16. sse_probe (optional, OMNARA_AGENT_ID): bounded (time-limited) read-only SSE probe with');
