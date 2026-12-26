@@ -285,7 +285,7 @@ describe('registerEventTools metadata', () => {
     const waitProps = (wait.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
     expect(waitProps.timeoutMs?.description).toBe(
-      "Maximum wait in milliseconds from 1 to 30000; defaults to 30000. The limit is the host's defaultWaitTimeoutMs.",
+      'Max wait 1-30000 ms; default 30000 (host defaultWaitTimeoutMs).',
     );
     const watchProps = (watch.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
@@ -293,7 +293,7 @@ describe('registerEventTools metadata', () => {
     expect(watchProps.agentId?.description).toMatch(/agent/i);
     expect(watchProps.afterSequence?.description).toMatch(/sequence|cursor/i);
     expect(watchProps.afterSequence?.description).toBe(
-      'Saved-event sequence cursor to resume from when starting a watch; omit to start at the current latest saved-event sequence (one bounded listEvents lookup, never replaying historical events), or pass an explicit value to override and deliberately replay. Start action only.',
+      'Saved-event cursor to resume from on start; omit to start at the current latest saved-event sequence (one bounded listEvents lookup, never replaying historical events), or pass an explicit value to override and deliberately replay. Start only.',
     );
     expect(watchProps.includeIntermediateToolUse?.description).toMatch(/tool_use/i);
     expect(watchProps.includeIntermediateToolUse?.description).toMatch(/default false/i);
@@ -312,19 +312,19 @@ describe('registerEventTools metadata', () => {
     const props = (watch.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
     expect(props.orgId?.description).toBe(
-      'Organization ID (org_...); start action only. Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+      'Org ID (org_...); start only. Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.',
     );
     expect(props.projectId?.description).toBe(
-      'Project ID (proj_...); start action only. Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+      'Project ID (proj_...); start only. Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.',
     );
     const read = timelineEvents(harness);
     const readProps = (read.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
     expect(readProps.orgId?.description).toBe(
-      'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+      'Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.',
     );
     expect(readProps.projectId?.description).toBe(
-      'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+      'Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.',
     );
   });
 

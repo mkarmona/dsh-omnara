@@ -203,15 +203,15 @@ describe('registerProjectTools metadata', () => {
     const props = (listResources.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
     expect(props.orgId?.description).toBe(
-      'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+      'Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.',
     );
     expect(props.projectId?.description).toBe(
-      'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; required for agent_profiles and machines lists; find one with omnara_list_projects.',
+      'Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; required for agent_profiles/machines lists; list via omnara_list_projects.',
     );
     const listProjects = harness.byName.get('omnara_list_projects')!;
     const listProps = (listProjects.parameters as { properties?: Record<string, { description?: string }> })
       .properties!;
-    expect(listProps.cursor?.description).toBe('Opaque cursor from a previous nextCursor.');
+    expect(listProps.cursor?.description).toBe('Cursor from nextCursor.');
     expect(listProps.limit?.description).toBe('1-100, default 50.');
   });
 });

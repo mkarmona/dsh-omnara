@@ -407,16 +407,16 @@ export function registerProjectTools(
     name: 'omnara_list_projects',
     ...presentersFor('omnara_list_projects', config.maxRenderTextChars),
     description:
-      'List the Omnara projects visible to the configured credential in one organization, with access flags. Returns a page of projects and the cursor for the following page.',
+      "List projects visible to the configured credential in one organization, with access flags; returns a page and next cursor.",
     parameters: {
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       cursor: {
         type: 'string',
-        description: 'Opaque cursor from a previous nextCursor.',
+        description: "Cursor from nextCursor.",
       },
       limit: {
         type: 'integer',
@@ -492,13 +492,13 @@ export function registerProjectTools(
     name: 'omnara_list_resources',
     ...presentersFor('omnara_list_resources', config.maxRenderTextChars),
     description:
-      'List Omnara agent profiles, machine pools, or project machines, read one machine or machine pool, or check a machine pool provider connection. List returns a page of summaries and a cursor; get/check_connection are read-only.',
+      "List agent profiles, machine pools, or project machines; get one machine/pool; or check a machine pool connection (read-only).",
     parameters: {
       action: {
         type: 'string',
         enum: ['list', 'get', 'check_connection'],
         description:
-          'Operation: list (default), get for one machine/machine_pool by ID, or check_connection for machine_pools (read-only provider credential check).',
+          "list (default), get one machine/machine_pool by ID, or check_connection for machine_pools (read-only provider check).",
       },
       resource: {
         type: 'string',
@@ -509,16 +509,16 @@ export function registerProjectTools(
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; required for agent_profiles and machines lists; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; required for agent_profiles/machines lists; list via omnara_list_projects.",
       },
       cursor: {
         type: 'string',
-        description: 'Opaque cursor from a previous nextCursor.',
+        description: "Cursor from nextCursor.",
       },
       limit: {
         type: 'integer',
@@ -527,12 +527,12 @@ export function registerProjectTools(
       name: {
         type: 'string',
         description:
-          'Case-insensitive glob over resource names (* and ? wildcards). Omit to list all names.',
+          "Case-insensitive glob over resource names (* and ?); omit for all.",
       },
       sort: {
         type: 'string',
         enum: RESOURCE_SORTS,
-        description: 'Sort order; prefix with - for descending. Defaults to newest first.',
+        description: "Sort order; prefix with - for descending (default newest first).",
       },
       includeStats: {
         type: 'boolean',
@@ -542,7 +542,7 @@ export function registerProjectTools(
       statsSince: {
         type: 'string',
         description:
-          'Usage stats window start for agent_profiles with includeStats: true: ISO 8601 whole-UTC-hour timestamp (mapped to stats_since).',
+          "agent_profiles with includeStats: true: whole-UTC-hour ISO 8601 window start (stats_since).",
       },
       machineId: {
         type: 'string',
@@ -551,33 +551,33 @@ export function registerProjectTools(
       provider: {
         type: 'string',
         description:
-          'Provider name for action check_connection with resource machine_pools.',
+          "Provider name for check_connection on machine_pools.",
       },
       providerAuthSecretId: {
         type: 'string',
         description:
-          'Provider auth secret ID (secret reference only, never a secret value) for action check_connection.',
+          "Provider auth secret reference ID (never a secret value) for check_connection.",
       },
       providerConfig: {
         type: 'object',
         additionalProperties: true,
         description:
-          'Optional provider config JSON object for action check_connection (max 64 KiB).',
+          "Optional provider config JSON object for check_connection (max 64 KiB).",
       },
       defaultMachineProviderOptions: {
         type: 'object',
         additionalProperties: true,
         description:
-          'Optional provider options JSON object for action check_connection (max 64 KiB).',
+          "Optional provider options JSON object for check_connection (max 64 KiB).",
       },
       sourceKind: {
         type: 'string',
         enum: ['byo', 'pool'],
-        description: 'Filter by machine source kind (machines only).',
+        description: "Machine source kind filter (machines only).",
       },
       machinePoolId: {
         type: 'string',
-        description: 'Only machines provisioned by this machine pool (machines only).',
+        description: "Only machines from this machine pool (machines only).",
       },
     },
     timeoutMs: READ_TIMEOUT_MS,

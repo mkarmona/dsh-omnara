@@ -280,45 +280,45 @@ export function registerArtifactTools(
   const artifactTool = defineTool({
     name: 'omnara_artifact',
     description:
-      'Reads Omnara artifact metadata/digest, a bounded UTF-8 text preview, or timeline-derived artifact references from one bounded agent timeline scan. Nothing is written to local files.',
+      "Reads artifact metadata/digest, a bounded UTF-8 preview, or timeline-derived references from one bounded agent timeline scan. Nothing is written to local files.",
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: [...ARTIFACT_ACTIONS],
         description:
-          'get returns metadata and digest; read returns bounded text (binary or unknown types return metadata only); list_from_timeline scans one bounded page of the agent timeline (never a global listing; no global artifact list exists).',
+          "get metadata+digest; read bounded text (binary/unknown types return metadata only); list_from_timeline scans one bounded timeline page (never a global listing; no global artifact list exists).",
       },
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
       },
       agentId: {
         type: 'string',
         required: true,
         description:
-          'Agent ID (agt_...) that owns the artifact or whose timeline is scanned.',
+          "Agent ID (agt_...) owning the artifact or scanned timeline.",
       },
       artifactId: {
         type: 'string',
         description:
-          'Artifact ID (art_...). Required for get and read; omit for list_from_timeline.',
+          "Artifact ID (art_...); needed for get/read, omit for list_from_timeline.",
       },
       afterSequence: {
         type: 'integer',
         description:
-          'Exclusive event sequence cursor: scan events after this sequence. list_from_timeline only; cannot be combined with beforeSequence.',
+          "Exclusive sequence cursor: scan events after this sequence; list_from_timeline only, not with beforeSequence.",
       },
       beforeSequence: {
         type: 'integer',
         description:
-          'Exclusive event sequence boundary: scan older events before this sequence. list_from_timeline only; cannot be combined with afterSequence.',
+          "Exclusive sequence boundary: scan older events before this sequence; list_from_timeline only, not with afterSequence.",
       },
       limit: {
         type: 'integer',

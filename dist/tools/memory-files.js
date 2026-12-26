@@ -68,21 +68,21 @@ function fileSummarySchema() {
 export function registerMemoryFileTool(ctx, config, service) {
     const filesTool = defineTool({
         name: 'omnara_memory_files',
-        description: 'Lists, reads, writes, or deletes UTF-8 text files in an Omnara memory store entirely in memory with no local filesystem I/O. Reads return bounded UTF-8 text previews, or metadata and digest only for binary files; file lists are paginated with cursor and limit. Writes above 10,485,760 bytes (10 MiB) are refused before any API call; deleting a file is destructive and permanently removes it and asks for approval in the default ask-destructive mode; other mutations ask in ask-mutating mode.',
+        description: "Lists, reads, writes, or deletes UTF-8 text files in an Omnara memory store in memory with no local filesystem I/O. Reads return bounded previews, or metadata/digest only for binary files; lists paginate. Writes over 10,485,760 bytes (10 MiB) are refused before any API call; delete is destructive and permanently removes the file, asking approval in default ask-destructive mode; other mutations ask in ask-mutating mode.",
         parameters: {
             action: {
                 type: 'string',
                 required: true,
                 enum: [...MEMORY_FILE_ACTIONS],
-                description: 'All actions require memoryStoreId. list lists files and directories; read reads one file (requires path); write stores text (requires path and content; optional expectedDigest for optimistic concurrency); delete deletes one file (requires path and expectedDigest).',
+                description: "All require memoryStoreId. list files/dirs; read one file (requires path); write text (requires path and content; optional expectedDigest for concurrency); delete (requires path and expectedDigest).",
             },
             orgId: {
                 type: 'string',
-                description: 'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+                description: "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
             },
             projectId: {
                 type: 'string',
-                description: 'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+                description: "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
             },
             memoryStoreId: {
                 type: 'string',
@@ -90,7 +90,7 @@ export function registerMemoryFileTool(ctx, config, service) {
             },
             path: {
                 type: 'string',
-                description: 'Store-relative file path (no leading slash); for list, an optional directory path filter.',
+                description: "Store-relative path (no leading slash); for list, optional directory path filter.",
             },
             content: {
                 type: 'string',
@@ -98,11 +98,11 @@ export function registerMemoryFileTool(ctx, config, service) {
             },
             expectedDigest: {
                 type: 'string',
-                description: 'SHA-256 digest from a previous read or write (sha256:<64 lowercase hex characters>).',
+                description: "SHA-256 digest from a prior read/write (sha256:<64 lowercase hex>).",
             },
             cursor: {
                 type: 'string',
-                description: 'Opaque cursor from a previous nextCursor.',
+                description: "Cursor from nextCursor.",
             },
             limit: {
                 type: 'integer',

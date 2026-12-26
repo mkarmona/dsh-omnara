@@ -169,7 +169,7 @@ describe('omnara_artifact metadata', () => {
       '1-25 events, default 25; list_from_timeline only.',
     );
     expect(defaultProps.orgId?.description).toBe(
-      'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+      'Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.',
     );
   });
 });

@@ -139,19 +139,21 @@ keeps listing what is unverified.
   development environment lacks the `workflows` permission, so automation cannot create or update
   `.github/workflows/**` programmatically.
 - Maintainer-installed `.github/workflows/ci.yml` (PR #20 `073d635`) and `.github/workflows/release.yml`
-  (PR #21 `8859958`) are now present on `main` and still use older `@v4` action majors. Staged workflows
-  under `docs/ci/` (`proposed-ci.yml`, `proposed-release.yml`, `docs/ci/README.md`) carry newer v0.5.0
-  upgrades (`git diff --exit-code` freshness, pnpm-without-npm rc5/rc4 peer smoke, release tag-match
-  guard, duplicate `Pack dry-run` removed) plus the v0.5.1 Node-24 action majors (`actions/checkout@v7`,
-  `actions/setup-node@v7`, `actions/upload-artifact@v7`, `pnpm/action-setup@v6`) that eliminate the
-  GitHub Actions Node 20 deprecation warnings once applied. An operator with `workflows` permission
-  updates the installed copies with `cp docs/ci/proposed-ci.yml .github/workflows/ci.yml` and
-  `cp docs/ci/proposed-release.yml .github/workflows/release.yml`; the exact commands (including
-  `mkdir -p .github/workflows` for fresh copies) are in `docs/ci/README.md`.
+  (PR #21 `8859958`) are present on `main` and are **byte-identical** to `docs/ci/proposed-ci.yml` and
+  `docs/ci/proposed-release.yml` (`git diff --exit-code`; see `docs/ci/README.md` for the reference/copy
+  templates).
+  Both installed and staged workflows carry the v0.5.0 upgrades (`git diff --exit-code` freshness,
+  pnpm-without-npm rc5/rc4 peer smoke, release tag-match guard, duplicate `Pack dry-run` removed) plus
+  the v0.5.1 Node-24 action majors (`actions/checkout@v7`, `actions/setup-node@v7`,
+  `actions/upload-artifact@v7`, `pnpm/action-setup@v6`); the earlier GitHub Actions Node 20 deprecation
+  warnings are resolved/gone. An operator with `workflows` permission only needs to refresh the
+  installed copies with `cp docs/ci/proposed-ci.yml .github/workflows/ci.yml` and
+  `cp docs/ci/proposed-release.yml .github/workflows/release.yml` if a template is deliberately changed;
+  the exact commands (including `mkdir -p .github/workflows` for fresh copies) are in `docs/ci/README.md`.
 - Pushing tag `v0.5.1` (or any future `v*` release tag) triggers `release.yml` packaging only; there is
   no publish step, and npm publish remains a manual maintainer action requiring explicit sign-off.
 - `docs/ci/` is repo-only (`!docs/ci` in `files`) and never ships in the npm tarball.
 - The local `npm run verify` gate remains the branch evidence source; the live GitHub Actions CI run on
   Node 22 + 24 passed 672/673 tests with the sole failure the obsolete `.github/workflows` absent
-  assertion fixed in v0.5.0. The v0.5.1 templates use Node-24 action majors; the installed workflows
-  keep producing Node 20 deprecation warnings until a maintainer copies the staged files.
+  assertion fixed in v0.5.0. Both the installed and staged workflows use Node-24 action majors; the
+  earlier GitHub Actions Node 20 deprecation warnings are resolved/gone.

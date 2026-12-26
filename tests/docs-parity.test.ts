@@ -14,6 +14,10 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
+const EXPECTED_CHARS = 32_077;
+const EXPECTED_TOTAL_TOKENS = 8_027;
+const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
+const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
 // Batch 1–3 (15) + Batch 4 (2) + Batch 4b (2) + v0.7.0 (2) + v0.8.0 (2) = 23 tools.
 const SHIPPED_TOOLS = [
@@ -71,6 +75,7 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
 
 const CURRENT_DSH_RANGE = '^0.2.2-rc.5 || ^0.3.0-rc.4';
 const IMMUTABLE_TAG_SHAS = {
+  'v0.8.0': '5e4b330',
   'v0.7.0': 'fccf2a7',
   'v0.6.0': '37a7394',
   'v0.5.1': '26e8b90',
@@ -215,15 +220,25 @@ describe('docs parity', () => {
     expect(installSection).toMatch(/hosts that have `pnpm` and `node` but no `npm`/i);
     expect(installSection).toMatch(/published to npm yet/i);
     expect(installSection).toContain(
-      'supports the dsh `0.2.2-rc.5` and `0.3.0-rc.4` lines through `engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`) and host peer ranges (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`, `@deepseek-ai/schemastery` `^3.19.0`)',
+      'supports the dsh `0.2.2-rc.5` and `0.3.0` lines through `engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`) and host peer ranges (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`, `@deepseek-ai/schemastery` `^3.19.0`)',
     );
     expect(installSection).toContain(
       'The range accepts `0.2.2-rc.5`/`0.2.2`/later `0.2.x` and `0.3.0-rc.4`/`0.3.0-rc.5`/`0.3.0`/later `0.3.x` (semver-verified in tests).',
     );
-    expect(installSection).toContain(
-      '**Actual verification:** an isolated install/typecheck/test run against `dsh-*@0.2.2-rc.5` (with cordis 4.1.0/schemastery 3.19.0) plus the `0.3.0-rc.4` dev-pin/pnpm gate (both the `0.2.2-rc.5` and `0.3.0-rc.4` pnpm consumers are peer-clean); the maintainer installed/loaded v0.2.2 on dsh 0.2.2-rc.5 and exercised `/omnara login` start (device code + `loginSessionId`), and on a live Fish Pocket iPhone session (dsh 0.2.2-rc.5, v0.3.0) completed `/omnara login` → `/omnara poll`, read the `notes` memory store, and read the live `pan` timeline; remaining live Omnara API/SSE endpoint behavior, rendered `/omnara projects`/`use`/`poll` cards, Plugin Manager UI, and other mobile/device/iPhone/UI checks remain UNVERIFIED.',
-    );
-    expect(installSection).toMatch(/Development pins stay on the tested `0\.3\.0-rc\.4` line/i);
+    for (const required of [
+      '**Actual verification:** isolated install/typecheck/test runs against `dsh-*@0.2.2-rc.5` (cordis 4.1.0/schemastery 3.19.0; earlier evidence) and `dsh-*@0.3.0-rc.5` (cordis 4.2.1/schemastery 3.20.1; new B1 evidence)',
+      'pnpm-without-npm proof consumers `rc25` (`0.2.2-rc.5`, cordis 4.1.0, schemastery 3.19.0)',
+      '`rc30` (`0.3.0-rc.5`, cordis 4.2.1, schemastery 3.20.1)',
+      'and `rc4` (`0.3.0-rc.4`, cordis 4.2.1, schemastery 3.20.1), all peer-clean',
+      'the maintainer installed/loaded v0.2.2 on dsh 0.2.2-rc.5',
+      'read-only probe against `dsh-*@0.4.0-alpha.2` is recorded as UNVERIFIED/not supported',
+      '`@deepseek-ai/cordis` `~4.2.2-alpha.4` and `@deepseek-ai/schemastery` `~3.20.2-alpha.4`',
+      '`engines.dsh` and peers are NOT widened to `0.4.x`',
+    ]) {
+      expect(installSection, `README compatibility note must mention ${required}`).toContain(required);
+    }
+    expect(installSection).toMatch(/Development pins stay on the tested `0\.3\.0-rc\.5` line/i);
+    expect(installSection).not.toMatch(/Development pins stay on the tested `0\.3\.0-rc\.4`/i);
     expect(installSection).not.toMatch(/verified with `0\.(?:2|3)/i);
     expect(installSection).not.toMatch(/0\.2\.2-rc\.6|0\.2\.3|0\.3\.1/);
     for (const version of ['0.2.2-rc.5', '0.2.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.3.0']) {
@@ -240,9 +255,11 @@ describe('docs parity', () => {
 
   it('states the truthful live implementation status and exact 23-tool table in the README', () => {
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.8\.0 — current release; the `v0\.8\.0` tag is created on `main` at merge \(not created on this branch\), and `v0\.7\.0` is tagged at `fccf2a7`\.$/m,
+      /^\*\*Version:\*\* v0\.8\.0 — current release, tagged on `main` at `5e4b330` \(tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`\); `v0\.7\.0` is tagged at `fccf2a7` \(tag object `d10ae15c768e0bab1c14022a972e7b845452547c`\), and earlier immutable tags remain intact\.$/m,
     );
     expect(readme).not.toMatch(/v0\.8\.0 — current release \(tagged on `main`\)/);
+    expect(readme).not.toMatch(/`v0\.8\.0` tag is created on `main` at merge/);
+    expect(readme).not.toMatch(/older @v4/i);
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
     expect(readme).toMatch(/all planned v0\.1\.0 batches \(0–6\) are complete/);
     expect(readme).toMatch(
@@ -258,7 +275,8 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Batch 7 .*merged on `main` in PR #11/);
     expect(readme).toMatch(/Batch 8 .*merged on `main` in PR #12/);
     expect(readme).toMatch(/Batch 9 .*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/);
-    expect(readme).toMatch(/\*\*v0\.8\.0\*\* is the current release/);
+    expect(readme).toMatch(/\*\*v0\.8\.0\*\* is the current release, tagged on `main` at `5e4b330`/i);
+    expect(readme).toContain('tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`');
     expect(readme).toMatch(/\*\*v0\.7\.0\*\* was released\/tagged on `main` at squash merge `fccf2a7`/);
     expect(readme).toMatch(/\*\*v0\.6\.0\*\* was released\/tagged on `main` at squash merge `37a7394`/);
     expect(readme).toMatch(
@@ -450,7 +468,12 @@ describe('docs parity', () => {
     expect(readme).toMatch(/no SVG was extracted/i);
     expect(readme).toContain('maintainer-installed `.github/workflows/ci.yml` and `.github/workflows/release.yml`');
     expect(readme).toMatch(/672\/673/);
-    expect(readme).toMatch(/36,553|36,578|9,147|9,154/);
+    expect(readme).toContain(
+      `and trims first-turn tool prompt tokens (${EXPECTED_CHARS_LABEL} chars / ${EXPECTED_TOKENS_LABEL} estimated tokens).`,
+    );
+    expect(readme).toContain(
+      `(still 23 tools; ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens)`,
+    );
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toMatch(/First release \(v0\.1\.0\)/);
     expect(knownLimits).toMatch(/not yet published to npm/i);
@@ -634,13 +657,13 @@ describe('docs parity', () => {
       new RegExp(
         '^\\*\\*Version:\\*\\* v' +
           escapedVersion +
-          ' — current release; the `v' +
-          escapedVersion +
-          '` tag is created on `main` at merge \\(not created on this branch\\), and `v0\\.7\\.0` is tagged at `fccf2a7`\\.$',
+          ' — current release, tagged on `main` at `5e4b330` \\(tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`\\); `v0\\.7\\.0` is tagged at `fccf2a7` \\(tag object `d10ae15c768e0bab1c14022a972e7b845452547c`\\), and earlier immutable tags remain intact\\.$',
         'm',
       ),
     );
-    expect(readme).toContain('tag is created on `main` at merge');
+    expect(readme).toContain('tagged on `main` at `5e4b330`');
+    expect(readme).not.toContain('tag is created on `main` at merge');
+    expect(readme).toMatch(/\*\*Version:\*\* v0\.8\.0 — current release/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.8\.0 — current release \(tagged on `main`\)/);
     expect(readme).toContain('[`CHANGELOG.md`](CHANGELOG.md)');
     expect(readme).toContain('[`VERSIONING.md`](VERSIONING.md)');
@@ -728,11 +751,11 @@ describe('docs parity', () => {
 
     const expectedDevPins = {
       '@deepseek-ai/cordis': '~4.2.1',
-      '@deepseek-ai/dsh-agent': '0.3.0-rc.4',
-      '@deepseek-ai/dsh-commands': '0.3.0-rc.4',
-      '@deepseek-ai/dsh-credentials': '0.3.0-rc.4',
-      '@deepseek-ai/dsh-llm': '0.3.0-rc.4',
-      '@deepseek-ai/dsh-tools': '0.3.0-rc.4',
+      '@deepseek-ai/dsh-agent': '0.3.0-rc.5',
+      '@deepseek-ai/dsh-commands': '0.3.0-rc.5',
+      '@deepseek-ai/dsh-credentials': '0.3.0-rc.5',
+      '@deepseek-ai/dsh-llm': '0.3.0-rc.5',
+      '@deepseek-ai/dsh-tools': '0.3.0-rc.5',
       '@deepseek-ai/schemastery': '~3.20.1',
     };
     for (const [name, pin] of Object.entries(expectedDevPins)) {
@@ -742,7 +765,14 @@ describe('docs parity', () => {
     expect(root.devDependencies).toEqual(pkg.devDependencies);
     expect(root.peerDependencies?.['@deepseek-ai/dsh-commands']).toBe('^0.2.2-rc.5 || ^0.3.0-rc.4');
     expect(root.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
-    expect(lock.packages?.['node_modules/@deepseek-ai/dsh-commands']?.version).toBe('0.3.0-rc.4');
+    expect(lock.packages?.['node_modules/@deepseek-ai/dsh-commands']?.version).toBe('0.3.0-rc.5');
+    for (const [key, entry] of Object.entries(lock.packages ?? {})) {
+      if (!key.startsWith('node_modules/@deepseek-ai/dsh-')) continue;
+      expect(entry.version, `${key} lock version stays on 0.3.0-rc.5`).toBe('0.3.0-rc.5');
+      expect(JSON.stringify(entry), `${key} lock entry must not drift back to rc.4`).not.toContain(
+        '"version": "0.3.0-rc.4"',
+      );
+    }
     expect(lock.packages?.['node_modules/@deepseek-ai/cordis']?.version).toBe('4.2.1');
     expect(lock.packages?.['node_modules/@deepseek-ai/schemastery']?.version).toBe('3.20.1');
   });
@@ -787,7 +817,7 @@ describe('docs parity', () => {
       expect(pkg.peerDependencies?.[name], `${name} peer range`).toBe(
         '^0.2.2-rc.5 || ^0.3.0-rc.4',
       );
-      expect(pkg.devDependencies?.[name], `${name} dev pin stays exact`).toBe('0.3.0-rc.4');
+      expect(pkg.devDependencies?.[name], `${name} dev pin stays exact`).toBe('0.3.0-rc.5');
     }
     expect(pkg.peerDependencies?.['@deepseek-ai/cordis']).toBe('^4.1.0');
     expect(pkg.peerDependencies?.['@deepseek-ai/schemastery']).toBe('^3.19.0');
@@ -1521,6 +1551,7 @@ describe('docs parity', () => {
 
   it('keeps the VERSIONING.md policy: immutable tags, engines.dsh rule, 1.0.0 gate, npm sign-off, staged CI', () => {
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    const normalizedVersioning = versioning.replace(/\s+/gu, ' ');
     expect(versioning).toContain('Semantic Versioning');
     expect(versioning).toMatch(/pre-1\.0/i);
     expect(versioning).toMatch(/immutable/i);
@@ -1552,6 +1583,15 @@ describe('docs parity', () => {
     expect(versioning).toContain('8859958');
     expect(versioning).toContain('e9ef0d4');
     expect(versioning).toMatch(/v0\.5\.1|Node[- ]24 action majors|Node 20 deprecation/);
+    expect(versioning).toMatch(/byte-identical/i);
+    expect(normalizedVersioning).toContain(
+      '**byte-identical** to `docs/ci/proposed-ci.yml` and `docs/ci/proposed-release.yml` (`git diff --exit-code`; see `docs/ci/README.md` for the reference/copy templates)',
+    );
+    expect(normalizedVersioning).not.toMatch(
+      /\*\*byte-identical\*\* to[^)]*`docs\/ci\/README\.md`[^)]*;\s*`git diff --exit-code`/i,
+    );
+    expect(versioning).not.toMatch(/older `?@v4`?/i);
+    expect(versioning).not.toMatch(/warnings remain until|keep producing Node 20 deprecation warnings/i);
   });
 
   it('stages upgraded least-privilege CI/release templates under docs/ci and validates all YAMLs', () => {
@@ -1616,6 +1656,26 @@ describe('docs parity', () => {
         Object.keys(parsed.jobs ?? {}).length,
         `.github/workflows/${file} must define jobs`,
       ).toBeGreaterThan(0);
+    }
+    // Installed workflows are byte-identical to the docs/ci reference templates.
+    const installedCi = readFileSync(join(repoRoot, '.github/workflows/ci.yml'), 'utf8');
+    const installedRelease = readFileSync(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+    expect(installedCi, '.github/workflows/ci.yml byte-identical to docs/ci/proposed-ci.yml').toBe(ciYaml);
+    expect(
+      installedRelease,
+      '.github/workflows/release.yml byte-identical to docs/ci/proposed-release.yml',
+    ).toBe(releaseYaml);
+    for (const [label, text] of [
+      ['installed CI workflow', installedCi],
+      ['installed release workflow', installedRelease],
+    ] as const) {
+      expect(text, `${label} must use Node-24 action majors`).toMatch(/actions\/checkout@v7/);
+      expect(text, `${label} must not use deprecated Node-20 action majors`).not.toMatch(
+        /actions\/(?:checkout|setup-node)@v[1-6]\b|actions\/upload-artifact@v[1-5]\b|pnpm\/action-setup@v[1-5]\b/,
+      );
+      expect(text, `${label} must not pin Node-20 action majors`).not.toMatch(
+        /(?:actions\/(?:checkout|setup-node)|actions\/upload-artifact|pnpm\/action-setup)@v4\b/,
+      );
     }
 
     const ci = parseYaml(ciYaml) as Workflow;
@@ -1816,11 +1876,18 @@ describe('docs parity', () => {
     expect(ciDocs).toContain('actions/setup-node@v7');
     expect(ciDocs).toContain('actions/upload-artifact@v7');
     expect(ciDocs).toContain('pnpm/action-setup@v6');
-    expect(ciDocs).toMatch(/older @v4|older `?@v4/i);
+    expect(ciDocs).toMatch(/byte-identical/i);
+    expect(ciDocs).toMatch(/are \*\*byte-identical\*\* to\s+`docs\/ci\/proposed-ci\.yml` and\s+`docs\/ci\/proposed-release\.yml`/);
+    expect(ciDocs).not.toMatch(/may differ/i);
+    expect(ciDocs).toMatch(/resolved\/gone|are resolved/i);
+    expect(ciDocs).not.toMatch(/older @v4|older `?@v4/i);
+    expect(ciDocs).not.toMatch(/warnings remain until/i);
     expect(ciDocs).toContain('cp docs/ci/proposed-ci.yml .github/workflows/ci.yml');
     expect(ciDocs).toContain('cp docs/ci/proposed-release.yml .github/workflows/release.yml');
     expect(ciDocs).toMatch(/npm run verify/);
     expect(ciDocs).toMatch(/repo-only|not packed/i);
+    expect(ciDocs).not.toMatch(/after a maintainer refreshes them/i);
+    expect(ciDocs).toMatch(/runs the installed\s+workflows on `main` as-is/i);
 
     for (const [label, text] of [
       ['ci template', ciYaml],
@@ -1832,7 +1899,7 @@ describe('docs parity', () => {
         /--live|--allow-mutations|OMNARA_API_KEY/,
       );
     }
-    // README honestly documents Node-24 action majors, installed older @v4 copies, and copy commands.
+    // README truthfully documents byte-identical installed workflows, Node-24 action majors, and copy commands.
     const ciKnownLimitStart = readme.indexOf('- **GitHub Actions CI workflows:**');
     expect(ciKnownLimitStart).toBeGreaterThan(0);
     const ciKnownLimit = readme.slice(
@@ -1841,23 +1908,33 @@ describe('docs parity', () => {
     );
     for (const required of [
       'Node 20 deprecation',
+      'resolved/gone',
       'Node-24 action majors',
       'actions/checkout@v7',
       'actions/setup-node@v7',
       'actions/upload-artifact@v7',
       'pnpm/action-setup@v6',
       'maintainer-installed',
-      'older @v4',
+      'byte-identical',
+      'consumer-rc5',
+      'consumer-rc4',
+      '0.2.2-rc.5',
+      '0.3.0-rc.4',
+      'release tag/version guard',
+      'duplicate `Pack dry-run` removed',
+      'contents: read',
       'cp docs/ci/proposed-ci.yml .github/workflows/ci.yml',
       'cp docs/ci/proposed-release.yml .github/workflows/release.yml',
-      'when applied',
+      'reference/copy templates',
     ]) {
       expect(ciKnownLimit, `README CI known-limits note must mention ${required}`).toContain(
         required,
       );
     }
-    expect(ciKnownLimit, 'README must not overclaim warnings are gone before copying').not.toMatch(
-      /warnings? (?:are|is) gone(?! when applied)/i,
+    expect(ciKnownLimit).toMatch(/are \*\*byte-identical\*\* to `docs\/ci\/proposed-ci\.yml` and `docs\/ci\/proposed-release\.yml`/);
+    expect(ciKnownLimit, 'README must not claim older @v4 installed workflows').not.toMatch(/older @v4/i);
+    expect(ciKnownLimit, 'README must not claim warnings remain until copying').not.toMatch(
+      /warnings remain until/i,
     );
 
     // Validate inline shell syntax when bash is available (ubuntu CI and local Linux).
@@ -1872,22 +1949,42 @@ describe('docs parity', () => {
     }
   });
 
-  it('pins v0.5.1 Node-24 action majors, installed older @v4 note, and copy-ready commands', () => {
+  it('pins Node-24 action majors, byte-identical installed workflows, and copy-ready commands', () => {
     const ciYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-ci.yml'), 'utf8');
     const releaseYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-release.yml'), 'utf8');
-    expect(ciYaml).toContain('actions/checkout@v7');
-    expect(ciYaml).toContain('actions/setup-node@v7');
-    expect(ciYaml).toContain('pnpm/action-setup@v6');
-    expect(releaseYaml).toContain('actions/checkout@v7');
-    expect(releaseYaml).toContain('actions/setup-node@v7');
-    expect(releaseYaml).toContain('actions/upload-artifact@v7');
+    const installedCi = readFileSync(join(repoRoot, '.github/workflows/ci.yml'), 'utf8');
+    const installedRelease = readFileSync(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+    expect(installedCi).toBe(ciYaml);
+    expect(installedRelease).toBe(releaseYaml);
+    for (const required of [
+      'actions/checkout@v7',
+      'actions/setup-node@v7',
+      'actions/upload-artifact@v7',
+      'pnpm/action-setup@v6',
+    ]) {
+      if (required === 'actions/upload-artifact@v7') {
+        expect(releaseYaml).toContain(required);
+        expect(installedRelease).toContain(required);
+      } else if (required === 'pnpm/action-setup@v6') {
+        expect(ciYaml).toContain(required);
+        expect(installedCi).toContain(required);
+      } else {
+        expect(ciYaml).toContain(required);
+        expect(releaseYaml).toContain(required);
+        expect(installedCi).toContain(required);
+        expect(installedRelease).toContain(required);
+      }
+    }
     for (const [label, text] of [
       ['docs/ci/proposed-ci.yml', ciYaml],
       ['docs/ci/proposed-release.yml', releaseYaml],
+      ['.github/workflows/ci.yml', installedCi],
+      ['.github/workflows/release.yml', installedRelease],
     ] as const) {
       expect(text, `${label} must not use Node-20 action majors`).not.toMatch(
         /actions\/(?:checkout|setup-node)@v[1-6]\b|actions\/upload-artifact@v[1-5]\b|pnpm\/action-setup@v[1-5]\b/,
       );
+      expect(() => parseYaml(text), `${label} must parse`).not.toThrow();
     }
     const ciDocs = readFileSync(join(repoRoot, 'docs/ci/README.md'), 'utf8');
     for (const [label, text] of [
@@ -1897,6 +1994,7 @@ describe('docs parity', () => {
       for (const required of [
         'Node-24 action majors',
         'Node 20 deprecation',
+        'byte-identical',
         'actions/checkout@v7',
         'actions/setup-node@v7',
         'actions/upload-artifact@v7',
@@ -1906,15 +2004,12 @@ describe('docs parity', () => {
       ]) {
         expect(text, `${label} must mention ${required}`).toContain(required);
       }
-      expect(text, `${label} must note older @v4 installed workflows`).toMatch(/older @v4/);
-    }
-    // Installed workflows remain maintainer-managed older @v4 copies on this branch.
-    for (const file of ['ci.yml', 'release.yml']) {
-      const installed = join(repoRoot, '.github/workflows', file);
-      if (!existsSync(installed)) continue;
-      const text = readFileSync(installed, 'utf8');
-      expect(() => parseYaml(text), `.github/workflows/${file} must parse`).not.toThrow();
-      expect(text, `.github/workflows/${file} remains the maintainer-installed copy`).not.toBe('');
+      expect(text, `${label} must not claim older @v4 installed workflows`).not.toMatch(
+        /older @v4|older `?@v4/i,
+      );
+      expect(text, `${label} must not claim tag is created on main at merge`).not.toMatch(
+        /v0\.8\.0` tag is created on `main` at merge/,
+      );
     }
   });
 
@@ -2140,7 +2235,7 @@ describe('docs parity', () => {
     expect(readme).toContain('strict `notifyEvents` schema enum rejects it with an invalid-arguments error listing the allowed `tool_result_failed` value');
     expect(readme).toContain('parameter description notes that the former `turn_error` value was renamed to `tool_result_failed`');
     expect(readme).not.toMatch(/rejected with a clear allowed-list error\b/i);
-    expect(readme).toContain('tag is created on `main` at merge');
+    expect(readme).toContain('tagged on `main` at `5e4b330`');
     expect(readme).toContain('cross-action arguments (including `inputId` on `list`) are rejected');
     expect(plan).toMatch(/\*\*Permanently out of scope \(maintainer decision\):\*\* `omnara_tool_calls` \/ `createCustomToolWorker`/);
     expect(plan).toContain('Permanently out of scope');
@@ -2239,7 +2334,7 @@ describe('docs parity', () => {
       '^0.2.2-rc.5 || ^0.3.0-rc.4',
     );
     expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-commands']?.optional).toBe(true);
-    expect(pkg.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.4');
+    expect(pkg.devDependencies?.['@deepseek-ai/dsh-commands']).toBe('0.3.0-rc.5');
     const heading = '## `/omnara` command (optional, UI-only)';
     expect(readme).toContain(heading);
     const section = readme.slice(
@@ -2255,8 +2350,9 @@ describe('docs parity', () => {
     expect(section).toMatch(/never reaches the model/i);
     expect(section).toMatch(/zero model tokens/i);
     expect(section).toMatch(/23 tools/i);
-    expect(section).toMatch(/36,578/);
-    expect(section).toMatch(/9,154/);
+    expect(section).toContain(
+      `measured at ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens`,
+    );
     expect(section).toContain('/omnara agents');
     expect(section).toContain('/omnara archive <agentId>');
     expect(section).toMatch(/zero fs I\/O/i);
@@ -3094,8 +3190,8 @@ describe('docs parity', () => {
     expect(commandsSrc).toContain('Bounded project scan truncated for:');
     expect(commandsSrc).toContain('Only the first ${scan.length} of ${visibleOrgs.length} organizations were checked to stay bounded.');
     const projectsSrc = readFileSync(join(repoRoot, 'src/tools/projects.ts'), 'utf8');
-    expect(projectsSrc).toContain('Overrides the /omnara use session default and defaultOrgId');
-    expect(projectsSrc).toContain('Overrides the /omnara use session default and defaultProjectId');
+    expect(projectsSrc).toContain('Overrides /omnara use session default and defaultOrgId');
+    expect(projectsSrc).toContain('Overrides /omnara use session default and defaultProjectId');
     expect(readme).toContain('(that bare URL still did not linkify)');
     expect(readme).toContain('Fish Pocket Markdown-link rendering of the new `[Approve Omnara login](...)` line');
     expect(knownLimits).toContain('(that bare URL still did not linkify)');
@@ -3149,7 +3245,8 @@ describe('docs parity', () => {
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
     expect(readme).toMatch(/\*\*Version:\*\* v0\.8\.0 — current release/);
     expect(readme).toContain('## Shipped tools (23 of the planned 23)');
-    expect(readme).toContain('`v0.8.0` tag is created on `main` at merge (not created on this branch), and `v0.7.0` is tagged at `fccf2a7`');
+    expect(readme).toContain('v0.8.0 — current release, tagged on `main` at `5e4b330` (tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`); `v0.7.0` is tagged at `fccf2a7`');
+    expect(readme).not.toContain('`v0.8.0` tag is created on `main` at merge');
     expect(readme).toContain('annotated tag `v0.7.0` at `fccf2a7`');
     expect(readme).toContain('`v0.8.0` packs 149 files');
     expect(readme).toContain('### Exhaustive permission matrix (23 tools/actions × 4 modes)');
@@ -3222,8 +3319,21 @@ describe('docs parity', () => {
     expect(versioning).toContain('/omnara agents');
     expect(versioning).toContain('/omnara archive <agentId>');
 
-    const v080Log = plan.slice(plan.indexOf('### v0.8.0 Minor Release — '));
+    const v080LogStart = plan.indexOf('### v0.8.0 Minor Release — ');
+    const b1LogStart = plan.indexOf('### v0.9.0 Batch B1 — ');
+    expect(v080LogStart, 'v0.8.0 plan log heading').toBeGreaterThan(0);
+    expect(b1LogStart, 'v0.9.0 B1 plan log heading').toBeGreaterThan(v080LogStart);
+    const v080Log = plan.slice(v080LogStart, b1LogStart);
     expect(v080Log).toContain('full suite **836 tests across 31 files**');
+    expect(v080Log).toContain('### v0.8.0 Minor Release — Launch/config, agent config, usage, trace, inspection additions, and slash commands (branch `feat/v0.8.0-config-usage`; released/tagged on `main` at squash merge `5e4b3302377a6b8a066c0deea0cd3d5f5e6e4fe1`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`, PR #27)');
+    expect(v080Log).not.toMatch(/v0\.8\.0 tag created on `main` at merge/i);
+    expect(v080Log).not.toMatch(/`v0\.8\.0` tag is created on `main` at merge/i);
+    expect(v080Log).not.toMatch(/older @v4/i);
+    expect(v080Log).toContain('released/tagged on `main` at squash merge `5e4b3302377a6b8a066c0deea0cd3d5f5e6e4fe1`');
+    expect(v080Log).toContain('tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`');
+    expect(v080Log).toContain('PR #27');
+    expect(v080Log).toContain('51884459688');
+    expect(v080Log).toContain('51884510671');
     expect(v080Log).not.toContain('832 tests');
     for (const required of [
       'feat/v0.8.0-config-usage',
@@ -3284,6 +3394,33 @@ describe('docs parity', () => {
     expect(plan).toContain('**v0.8.0** is the current release');
     expect(plan).toContain('**v0.7.0** was released/tagged on `main` at squash merge `fccf2a7da94173267ce37f5b1dfff238f26f45ae`');
     expect(plan).not.toContain('v0.7.0 tag pending controller post-merge');
+    const b1Log = plan.slice(b1LogStart);
+    for (const required of [
+      'feat/v0.9.0-b1-housekeeping',
+      '5e4b3302377a6b8a066c0deea0cd3d5f5e6e4fe1',
+      'cbd3c6485711ab2f7ca0af6ef0219b58e2379f15',
+      '0.3.0-rc.5',
+      '0.4.0-alpha.2',
+      'rc25',
+      'rc30',
+      '32,077',
+      '8,027',
+      'byte-identical',
+      'Node-24 action majors',
+      'B1→B3→B2a',
+      'B2b held Q1',
+      'B5',
+      'no version bump',
+      'UNVERIFIED',
+    ]) {
+      expect(b1Log, `v0.9.0 B1 plan log must mention ${required}`).toContain(required);
+    }
+    expect(b1Log).toMatch(/\d+\/\d+ killed, 0 survivors/);
+    expect(b1Log).not.toMatch(/__[A-Z_]+__/);
+    expect(plan).not.toMatch(/`v0\.8\.0` tag is created on `main` at merge/);
+    expect(b1Log).not.toMatch(/older @v4/i);
+    expect(v080Log).not.toMatch(/older @v4/i);
+    expect(plan).not.toMatch(/v0\.9\.0.*tag created/i);
   });
 
 });

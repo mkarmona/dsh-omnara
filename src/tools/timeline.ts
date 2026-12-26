@@ -532,17 +532,17 @@ export function registerTimelineTool(
     name: 'omnara_read_timeline',
     ...presentersFor('omnara_read_timeline', config.maxRenderTextChars),
     description:
-      'Read the saved Omnara timeline for one agent: durable events, turn summaries, events inside one turn, or one turn\'s OTel trace, with sequence-based pagination and bounded text. Use this for durable recovery after a disconnect or an aborted wait.',
+      "Read one agent's saved Omnara timeline: durable events, turn summaries, one turn's events, or one turn's OTel trace, with sequence pagination and bounded text; use for durable recovery after disconnect or aborted wait.",
     parameters: {
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
       },
       agentId: {
         type: 'string',
@@ -553,43 +553,43 @@ export function registerTimelineTool(
         type: 'string',
         enum: TIMELINE_VIEWS,
         description:
-          'Timeline view: events (default), turns for turn summaries, turn_events for one turn (requires turnId), event for one full durable event (requires sequence), or trace for one turn\'s OTel trace (requires turnId).',
+          "events (default), turns (summaries), turn_events (needs turnId), event (full durable event; needs sequence), or trace (one turn's OTel trace; needs turnId).",
       },
       sequence: {
         type: 'integer',
         description:
-          'Saved-event sequence to read in full. Required for the event view; rejected for other views.',
+          "Saved-event sequence to read in full for view \"event\"; rejected for other views.",
       },
       includeReasoning: {
         type: 'boolean',
         description:
-          'Include internal reasoning blocks as a separate labeled reasoning field/block; default false omits scratchpad text so it never replaces answer text.',
+          "Include internal reasoning in a separate labeled field/block; default false omits scratchpad so it never replaces answer text.",
       },
       afterSequence: {
         type: 'integer',
         description:
-          'Exclusive saved-event sequence cursor: returns events after this sequence. Events view only; cannot be combined with beforeSequence.',
+          "Exclusive sequence cursor: events after this sequence; events view only, not with beforeSequence.",
       },
       beforeSequence: {
         type: 'integer',
         description:
-          'Exclusive sequence boundary: returns older events before this sequence. Supported for events and turn_events views.',
+          "Exclusive boundary: older events before this sequence; events and turn_events views only.",
       },
       beforeTurnSequence: {
         type: 'integer',
         description:
-          'Exclusive turn-sequence boundary: returns older turns before this sequence. Turns view only.',
+          "Exclusive turn-sequence boundary: older turns before this sequence; turns view only.",
       },
       turnId: {
         type: 'string',
         description:
-          'Turn ID (trn_...) to read events for. Required for the turn_events and trace views; rejected for other views.',
+          "Turn ID (trn_...) for turn_events or trace; rejected for other views.",
       },
       traceVariant: {
         type: 'string',
         enum: TRACE_VARIANTS,
         description:
-          'Trace backend attribute variant for the trace view; defaults to otel. Rejected for other views.',
+          "Trace backend variant for view trace (default otel); rejected for other views.",
       },
       limit: {
         type: 'integer',

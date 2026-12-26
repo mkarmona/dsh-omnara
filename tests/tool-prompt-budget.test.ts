@@ -9,42 +9,68 @@ const repoRoot = join(import.meta.dirname, '..');
 
 describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', () => {
   const EXPECTED_TOOLS: Record<string, { tokens: number; chars: number }> = {
-    omnara_agent_backlog: { tokens: 539, chars: 2_155 },
-    omnara_agent_config: { tokens: 478, chars: 1_909 },
-    omnara_archive_agent: { tokens: 168, chars: 672 },
-    omnara_artifact: { tokens: 426, chars: 1_703 },
-    omnara_auth_status: { tokens: 76, chars: 304 },
-    omnara_cancel_agent: { tokens: 220, chars: 879 },
-    omnara_get_agent: { tokens: 381, chars: 1_523 },
-    omnara_interactions: { tokens: 609, chars: 2_433 },
-    omnara_launch_agent: { tokens: 818, chars: 3_270 },
-    omnara_list_agents: { tokens: 465, chars: 1_857 },
-    omnara_list_projects: { tokens: 155, chars: 617 },
-    omnara_list_resources: { tokens: 713, chars: 2_851 },
-    omnara_login_poll: { tokens: 104, chars: 414 },
-    omnara_login_start: { tokens: 54, chars: 215 },
-    omnara_logout: { tokens: 52, chars: 205 },
-    omnara_memory_files: { tokens: 476, chars: 1_901 },
-    omnara_memory_stores: { tokens: 442, chars: 1_765 },
-    omnara_read_timeline: { tokens: 599, chars: 2_395 },
-    omnara_send_message: { tokens: 440, chars: 1_759 },
-    omnara_tokens: { tokens: 207, chars: 827 },
-    omnara_usage: { tokens: 755, chars: 3_020 },
-    omnara_wait_for_update: { tokens: 206, chars: 822 },
-    omnara_watch_agent: { tokens: 771, chars: 3_082 },
+    omnara_agent_backlog: { tokens: 426, chars: 1_703 },
+    omnara_agent_config: { tokens: 391, chars: 1_561 },
+    omnara_archive_agent: { tokens: 151, chars: 603 },
+    omnara_artifact: { tokens: 385, chars: 1_537 },
+    omnara_auth_status: { tokens: 62, chars: 248 },
+    omnara_cancel_agent: { tokens: 197, chars: 785 },
+    omnara_get_agent: { tokens: 335, chars: 1_340 },
+    omnara_interactions: { tokens: 533, chars: 2_130 },
+    omnara_launch_agent: { tokens: 714, chars: 2_856 },
+    omnara_list_agents: { tokens: 422, chars: 1_688 },
+    omnara_list_projects: { tokens: 129, chars: 514 },
+    omnara_list_resources: { tokens: 633, chars: 2_531 },
+    omnara_login_poll: { tokens: 98, chars: 389 },
+    omnara_login_start: { tokens: 51, chars: 201 },
+    omnara_logout: { tokens: 48, chars: 192 },
+    omnara_memory_files: { tokens: 419, chars: 1_674 },
+    omnara_memory_stores: { tokens: 387, chars: 1_548 },
+    omnara_read_timeline: { tokens: 527, chars: 2_107 },
+    omnara_send_message: { tokens: 390, chars: 1_560 },
+    omnara_tokens: { tokens: 183, chars: 730 },
+    omnara_usage: { tokens: 694, chars: 2_774 },
+    omnara_wait_for_update: { tokens: 180, chars: 718 },
+    omnara_watch_agent: { tokens: 672, chars: 2_688 },
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
-    Auth: 286,
-    'Projects & agents': 3_838,
-    'Timeline, watch & wait': 1_576,
-    'Interactions & artifact': 1_035,
-    'Backlog & tokens': 746,
-    Memory: 918,
-    Usage: 755,
+    Auth: 259,
+    'Projects & agents': 3_362,
+    'Timeline, watch & wait': 1_379,
+    'Interactions & artifact': 918,
+    'Backlog & tokens': 609,
+    Memory: 806,
+    Usage: 694,
   };
-  const EXPECTED_CHARS = 36_578;
-  const EXPECTED_TOTAL_TOKENS = 9_154;
-  const EXPECTED_TOTAL_SENTENCE = `**Total: 36,578 serialized chars → 9,154 estimated tokens**`;
+  const FAMILY_MEMBERS: Record<string, readonly string[]> = {
+    Auth: ['omnara_auth_status', 'omnara_login_start', 'omnara_login_poll', 'omnara_logout'],
+    'Projects & agents': [
+      'omnara_list_projects',
+      'omnara_list_resources',
+      'omnara_list_agents',
+      'omnara_get_agent',
+      'omnara_launch_agent',
+      'omnara_send_message',
+      'omnara_cancel_agent',
+      'omnara_archive_agent',
+      'omnara_agent_config',
+    ],
+    'Timeline, watch & wait': [
+      'omnara_read_timeline',
+      'omnara_watch_agent',
+      'omnara_wait_for_update',
+    ],
+    'Interactions & artifact': ['omnara_interactions', 'omnara_artifact'],
+    'Backlog & tokens': ['omnara_agent_backlog', 'omnara_tokens'],
+    Memory: ['omnara_memory_stores', 'omnara_memory_files'],
+    Usage: ['omnara_usage'],
+  };
+  const EXPECTED_CHARS = 32_077;
+  const EXPECTED_TOTAL_TOKENS = 8_027;
+  const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
+  const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
+  const EXPECTED_TOTAL_SENTENCE = `**Total: ${EXPECTED_CHARS_LABEL} serialized chars → ${EXPECTED_TOKENS_LABEL} estimated tokens**`;
+  const V080_TOTAL_SENTENCE = `**Total: 36,578 serialized chars → 9,154 estimated tokens**`;
   const PREVIOUS_TOTAL_SENTENCE = `**Total: 27,061 serialized chars → 6,774 estimated tokens**`;
   const OLDER_TOTAL_SENTENCE = `**Total: 22,759 serialized chars → 5,698 estimated tokens**`;
 
@@ -94,6 +120,36 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     expect(readme).toMatch(/prompt token/i);
     expect(readme).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
     expect(readme).toContain(EXPECTED_TOTAL_SENTENCE);
+
+    // Pin every duplicate README total phrase individually so a half-updated
+    // chars/tokens value in any one location fails without global-absence
+    // assertions that would false-positive on historical totals.
+    const readmeLines = readme.split(/\r?\n/u);
+    const statusLine = readmeLines.find((line) =>
+      line.startsWith('**Status (live on `main`):**'),
+    );
+    expect(statusLine, 'README status line').toBeDefined();
+    expect(statusLine, 'README status line token total').toContain(
+      `and trims first-turn tool prompt tokens (${EXPECTED_CHARS_LABEL} chars / ${EXPECTED_TOKENS_LABEL} estimated tokens).`,
+    );
+    const commandSectionLine = readmeLines.find((line) =>
+      line.startsWith('When the host composes `@deepseek-ai/dsh-commands`'),
+    );
+    expect(commandSectionLine, 'README /omnara command section line').toBeDefined();
+    expect(commandSectionLine, 'README /omnara command section token total').toContain(
+      `measured at ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens`,
+    );
+    const commandKnownLimitLine = readmeLines.find((line) =>
+      line.startsWith('- **Optional `/omnara` command UI is only partially live-verified:**'),
+    );
+    expect(commandKnownLimitLine, 'README /omnara known-limit line').toBeDefined();
+    expect(commandKnownLimitLine, 'README /omnara known-limit token total').toContain(
+      `(still 23 tools; ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens)`,
+    );
+    expect(readme).toContain(`family totals sum to the same ${EXPECTED_TOKENS_LABEL}`);
+    expect(readme).toContain(
+      `lowering totals from 36,578/9,154 to ${EXPECTED_CHARS_LABEL}/${EXPECTED_TOKENS_LABEL}`,
+    );
 
     const plan = readFileSync(
       join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'),
@@ -153,8 +209,12 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     expect(v080LogStart).toBeGreaterThan(v070LogStart);
     const v070Log = plan.slice(v070LogStart, v080LogStart);
     expect(v070Log).toContain(PREVIOUS_TOTAL_SENTENCE);
-    const v080Log = plan.slice(v080LogStart);
-    expect(v080Log).toContain(EXPECTED_TOTAL_SENTENCE);
+    const b1LogStart = plan.indexOf('### v0.9.0 Batch B1 — ');
+    expect(b1LogStart, 'v0.9.0 B1 log heading').toBeGreaterThan(v080LogStart);
+    const v080Log = plan.slice(v080LogStart, b1LogStart);
+    expect(v080Log).toContain(V080_TOTAL_SENTENCE);
+    const b1Log = plan.slice(b1LogStart);
+    expect(b1Log).toContain(EXPECTED_TOTAL_SENTENCE);
     const v040Totals = v040Log.match(totalSentencePattern) ?? [];
     expect(v040Totals.length).toBeGreaterThan(0);
     for (const sentence of v040Totals) {
@@ -170,8 +230,22 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
         .split(/\r?\n/u)
         .find((line) => line.startsWith(`| ${family} |`));
       expect(row, `README family row ${family}`).toBeDefined();
-      expect(row, `README family total ${family}`).toMatch(
-        new RegExp(`\\| ${total.toLocaleString('en-US')} \\|$`),
+      const members = FAMILY_MEMBERS[family];
+      expect(members, `README family members ${family}`).toBeDefined();
+      const memberTokens = (members ?? []).map((name) => {
+        const expected = EXPECTED_TOOLS[name];
+        expect(expected, `README family member ${name}`).toBeDefined();
+        return `\`${name}\` ${expected?.tokens ?? 0}`;
+      });
+      expect(
+        (members ?? []).reduce(
+          (sum, name) => sum + (EXPECTED_TOOLS[name]?.tokens ?? 0),
+          0,
+        ),
+        `README family member token sum ${family}`,
+      ).toBe(total);
+      expect(row, `README family row ${family}`).toBe(
+        `| ${family} | ${memberTokens.join(', ')} | ${total.toLocaleString('en-US')} |`,
       );
     }
     for (const [name, expected] of Object.entries(EXPECTED_TOOLS)) {
@@ -181,6 +255,89 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
       expect(row, `README token row for ${name}`).toBe(
         `| \`${name}\` | ${expected.tokens} | ${expected.chars.toLocaleString('en-US')} |`,
       );
+    }
+  });
+
+  it('preserves safety and behavioral cues in trimmed model-facing descriptions', async () => {
+    const mounted = await mountPluginWithCordis({
+      apiBaseUrl: 'https://api.omnara.com/v1',
+      issuerUrl: 'https://app.omnara.com',
+    });
+    try {
+      const tool = (name: string): ToolDefinition => {
+        const found = mounted.tools.get(name);
+        expect(found, name).toBeDefined();
+        return found as ToolDefinition;
+      };
+      const description = (name: string): string => tool(name).description;
+      const prop = (name: string, key: string): string => {
+        const properties = (tool(name).parameters as {
+          properties?: Record<string, { description?: string }>;
+        }).properties;
+        return properties?.[key]?.description ?? '';
+      };
+
+      // Destructive/irreversible + approval language stays in the model-facing copy.
+      for (const pattern of [/non-secret metadata/i, /never token values/i, /destructive/i, /irreversible/i, /ask-destructive/i]) {
+        expect(description('omnara_tokens'), 'omnara_tokens destructive cue').toMatch(pattern);
+      }
+      for (const pattern of [/no local filesystem I\/O/i, /10,485,760|10 MiB/i, /before any API call/i, /destructive/i, /permanently/i, /approval/i, /ask-destructive/i, /ask-mutating/i, /preview/i, /binary/i, /digest/i]) {
+        expect(description('omnara_memory_files'), 'omnara_memory_files safety cue').toMatch(pattern);
+      }
+      for (const pattern of [/destructive/i, /permanently/i, /approval/i, /ask-destructive/i, /ask-mutating/i, /paginated/i]) {
+        expect(description('omnara_memory_stores'), 'omnara_memory_stores safety cue').toMatch(pattern);
+      }
+      expect(description('omnara_interactions')).toMatch(/subagents/i);
+      expect(description('omnara_interactions')).toMatch(/gated mutation/i);
+      expect(description('omnara_artifact')).toMatch(/timeline-derived/i);
+      expect(description('omnara_artifact')).toMatch(/nothing is written to local files/i);
+      expect(prop('omnara_artifact', 'action')).toMatch(/no global artifact list exists/i);
+
+      // omnara_agent_config keeps its return-field cue within the token budget.
+      for (const pattern of [
+        /without restarting its conversation/i,
+        /YAML\/JSON source/i,
+        /optimistic concurrency/i,
+        /returns new config\/input\/event IDs/i,
+        /409\/422 diagnostics preserved/i,
+      ]) {
+        expect(description('omnara_agent_config'), 'omnara_agent_config return cue').toMatch(
+          pattern,
+        );
+      }
+
+      // Anti-sleep watch/wait guidance and idempotency reuse remain in launch/send.
+      for (const name of ['omnara_launch_agent', 'omnara_send_message']) {
+        expect(description(name), `${name} watch/notify guidance`).toMatch(/watch\/notify \+ wait/i);
+        expect(description(name), `${name} anti-sleep cue`).toMatch(/sleep\/poll/i);
+        expect(prop(name, 'idempotencyKey'), `${name} idempotency reuse`).toMatch(/same key|reuse/i);
+      }
+
+      // Wake defaults, rename note, and opt-in intermediate tool_use cues stay intact.
+      const watch = 'omnara_watch_agent';
+      expect(description(watch)).toMatch(/never wakes an idle driver/i);
+      expect(description(watch)).toMatch(/By default notify wakes only on terminal model_output answers, interactions, and stream errors/i);
+      expect(description(watch)).toMatch(/recovered tool failures do not wake unless opted in/i);
+      expect(description(watch)).toMatch(/notifyEvents: \["tool_result_failed"\]/i);
+      expect(prop(watch, 'notify')).toMatch(/default off/i);
+      expect(prop(watch, 'notify')).toMatch(/inject.*followup.*steer/i);
+      expect(prop(watch, 'notify')).toMatch(/silent model-facing context/i);
+      expect(prop(watch, 'notify')).toMatch(/followup or steer wakes an idle agent/i);
+      expect(prop(watch, 'notify')).toMatch(/background turn wake-ups/i);
+      expect(prop(watch, 'notifyEvents')).toMatch(/default model_output, interaction, and stream_error/i);
+      expect(prop(watch, 'notifyEvents')).toMatch(/former turn_error value was renamed to tool_result_failed/i);
+      expect(prop(watch, 'notifyEvents')).toMatch(/tool_result_failed is opt-in for failed\/denied\/canceled/i);
+      expect(prop(watch, 'includeIntermediateToolUse')).toMatch(/stop_reason "tool_use"/i);
+      expect(prop(watch, 'includeIntermediateToolUse')).toMatch(/default false/i);
+
+      // Bounds/limits and durable recovery hints remain.
+      expect(description('omnara_read_timeline')).toMatch(/durable recovery/i);
+      expect(prop('omnara_wait_for_update', 'timeoutMs')).toMatch(/1-30000/);
+      expect(prop('omnara_wait_for_update', 'timeoutMs')).toMatch(/default 30000/);
+      expect(prop('omnara_list_resources', 'projectId')).toMatch(/required for agent_profiles\/machines lists/);
+      expect(prop('omnara_list_resources', 'projectId')).toMatch(/omnara_list_projects/);
+    } finally {
+      await mounted.fiber.dispose();
     }
   });
 
@@ -199,10 +356,10 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
         return properties.properties?.[prop]?.description;
       };
       const orgText =
-        'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.';
+        'Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.';
       const projectText =
-        'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.';
-      const cursorText = 'Opaque cursor from a previous nextCursor.';
+        'Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.';
+      const cursorText = 'Cursor from nextCursor.';
       const limitText = '1-100, default 50.';
       for (const name of [
         'omnara_list_projects',
@@ -225,7 +382,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
         expect(propDescription(name, 'orgId'), `${name}.orgId`).toBe(orgText);
       }
       expect(propDescription('omnara_watch_agent', 'orgId')).toBe(
-        'Organization ID (org_...); start action only. Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+        'Org ID (org_...); start only. Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.',
       );
       for (const name of [
         'omnara_list_agents',
@@ -246,10 +403,10 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
         expect(propDescription(name, 'projectId'), `${name}.projectId`).toBe(projectText);
       }
       expect(propDescription('omnara_watch_agent', 'projectId')).toBe(
-        'Project ID (proj_...); start action only. Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+        'Project ID (proj_...); start only. Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.',
       );
       expect(propDescription('omnara_list_resources', 'projectId')).toBe(
-        'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; required for agent_profiles and machines lists; find one with omnara_list_projects.',
+        'Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; required for agent_profiles/machines lists; list via omnara_list_projects.',
       );
       for (const name of [
         'omnara_list_projects',
@@ -269,10 +426,10 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
         '1-50 events, default 50; list_from_timeline only.',
       );
       expect(propDescription('omnara_launch_agent', 'profile')).toBe(
-        'Agent profile ID (aprf_...) to launch; mutually exclusive with config and configSource. List with omnara_list_resources resource "agent_profiles".',
+        'Agent profile ID (aprf_...) to launch; exclusive with config/configSource; list via omnara_list_resources agent_profiles.',
       );
       expect(propDescription('omnara_get_agent', 'agentId')).toBe(
-        'Agent ID (agt_...) to read; find one with omnara_list_agents.',
+        'Agent ID (agt_...); list with omnara_list_agents.',
       );
     } finally {
       await mounted.fiber.dispose();
