@@ -10,6 +10,8 @@ import { registerArtifactTools } from '../../src/tools/artifacts.js';
 import { registerMemoryTools } from '../../src/tools/memory.js';
 import { registerAuthTools } from '../../src/tools/auth.js';
 import { registerTokenTool } from '../../src/tools/tokens.js';
+import { registerAgentConfigTool } from '../../src/tools/agent-config.js';
+import { registerUsageTool } from '../../src/tools/usage.js';
 import { createHarness, execFor } from './omnara-tools.js';
 import type { HarnessOptions } from './omnara-tools.js';
 
@@ -126,6 +128,8 @@ export function registerAllProductionTools(
     registerMemoryTools(ctx, config, service),
     registerAuthTools(ctx, config, service),
     registerTokenTool(ctx, config, service),
+    registerAgentConfigTool(ctx, config, service),
+    registerUsageTool(ctx, config, service),
   ];
   return () => {
     for (const dispose of [...disposers].reverse()) dispose();

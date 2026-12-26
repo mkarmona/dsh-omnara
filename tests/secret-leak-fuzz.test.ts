@@ -1134,11 +1134,11 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
     }
   });
 
-  it('redacts presentCall/presentResult views for all 21 tools including memory write content', async () => {
+  it('redacts presentCall/presentResult views for all 23 tools including memory write content', async () => {
     const ctx = await createFuzzContext();
     const harness = ctx.harness;
     try {
-      expect(harness.tools).toHaveLength(21);
+      expect(harness.tools).toHaveLength(23);
       const argsByTool: Record<string, Record<string, unknown>> = {
         omnara_auth_status: {},
         omnara_login_start: {},
@@ -1216,6 +1216,23 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
         omnara_tokens: {
           action: 'revoke',
           tokenId: `pat-${PAT_FUZZ}-${ORG_FUZZ}`,
+        },
+        omnara_agent_config: {
+          action: 'update',
+          orgId: PAT_FUZZ,
+          projectId: ORG_FUZZ,
+          agentId: `agt-${PAT_FUZZ}`,
+          sourceFormat: 'yaml',
+          expectedCurrentConfigId: DEVICE_FUZZ,
+          idempotencyKey: PAT_FUZZ,
+        },
+        omnara_usage: {
+          target: 'agent',
+          view: 'report',
+          orgId: PAT_FUZZ,
+          projectId: ORG_FUZZ,
+          agentId: `agt-${PAT_FUZZ}`,
+          since: ALL_SECRET_TEXT,
         },
         omnara_memory_files: {
           action: 'write',

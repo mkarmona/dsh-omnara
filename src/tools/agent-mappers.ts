@@ -7,6 +7,13 @@ export type ActivityState = 'running' | 'idle' | 'waiting_on_interaction' | 'arc
 export type InputState = 'scheduled' | 'received' | 'resolved' | 'canceled';
 export type DeliveryMode = 'queued' | 'steering' | 'immediate';
 
+export interface AgentUsageSummary {
+  modelCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  effectiveUsd: string;
+}
+
 export interface AgentSummary {
   id: string;
   name: string;
@@ -17,6 +24,21 @@ export interface AgentSummary {
   agentProfileId?: string;
   subagentKey?: string;
   hasSubagents?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt?: string;
+  usage?: AgentUsageSummary;
+}
+
+export interface AgentAncestorSummary {
+  id: string;
+  name: string;
+  state: AgentState;
+  activityState?: ActivityState;
+  parentAgentId?: string;
+  agentProfileId?: string;
+  subagentKey?: string;
+  hasSubagents: boolean;
   createdAt: string;
   updatedAt: string;
   archivedAt?: string;
@@ -39,13 +61,6 @@ export interface AgentActivitySummary {
   workingSubagents: number;
 }
 
-export interface AgentUsageSummary {
-  modelCalls: number;
-  inputTokens: number;
-  outputTokens: number;
-  effectiveUsd: string;
-}
-
 export interface GetAgentResult {
   orgId: string;
   projectId: string;
@@ -59,11 +74,14 @@ export interface GetAgentResult {
   subagentKey?: string;
   modelProvider?: string;
   modelName?: string;
+  currentConfigId?: string;
   createdAt: string;
   updatedAt: string;
   archivedAt?: string;
   activity: AgentActivitySummary;
   usage?: AgentUsageSummary;
+  ancestors?: AgentAncestorSummary[];
+  ancestorsOmitted?: number;
 }
 
 export interface LaunchAgentResult {
@@ -76,6 +94,14 @@ export interface LaunchAgentResult {
   createdAt: string;
   updatedAt: string;
   inputId?: string;
+  currentConfigId?: string;
+  agentConfigId?: string;
+  configSourceFormat?: 'yaml' | 'json';
+  toolCount?: number;
+  toolNames?: string[];
+  omittedTools?: number;
+  budgetCount?: number;
+  budgetIntervals?: string[];
   idempotencyKey: string;
   replayed: boolean;
 }
@@ -121,6 +147,31 @@ export interface ArchiveAgentResult {
   archivedAt?: string;
 }
 
+export function mapUsageSummary(totals: unknown): AgentUsageSummary {
+  const record =
+    totals !== null && typeof totals === 'object'
+      ? (totals as {
+          model_calls?: unknown;
+          tokens?: { input_tokens_total?: unknown; output_tokens_total?: unknown };
+          cost?: { effective_usd?: unknown };
+        })
+      : {};
+  return {
+    modelCalls: typeof record.model_calls === 'number' ? record.model_calls : 0,
+    inputTokens:
+      typeof record.tokens?.input_tokens_total === 'number'
+        ? record.tokens.input_tokens_total
+        : 0,
+    outputTokens:
+      typeof record.tokens?.output_tokens_total === 'number'
+        ? record.tokens.output_tokens_total
+        : 0,
+    effectiveUsd: redactSecrets(
+      typeof record.cost?.effective_usd === 'string' ? record.cost.effective_usd : '0',
+    ),
+  };
+}
+
 export function mapAgentSummary(agent: {
   id: string;
   name: string;
@@ -132,6 +183,7 @@ export function mapAgentSummary(agent: {
   created_at: string;
   updated_at: string;
   archived_at?: string;
+  usage?: unknown;
 }): AgentSummary {
   return {
     id: redactSecrets(agent.id),
@@ -155,6 +207,9 @@ export function mapAgentSummary(agent: {
     createdAt: redactSecrets(agent.created_at),
     updatedAt: redactSecrets(agent.updated_at),
     ...(agent.archived_at !== undefined ? { archivedAt: redactSecrets(agent.archived_at) } : {}),
+    ...(agent.usage !== undefined && agent.usage !== null
+      ? { usage: mapUsageSummary(agent.usage) }
+      : {}),
   };
 }
 
@@ -197,6 +252,42 @@ export function mapSubagentSummary(node: {
   };
 }
 
+export function mapAncestorSummary(node: {
+  id: string;
+  name: string;
+  state: string;
+  activity?: { state: string };
+  parent_agent_id?: string;
+  agent_profile_id?: string;
+  subagent_key?: string;
+  has_subagents: boolean;
+  created_at: string;
+  updated_at: string;
+  archived_at?: string;
+}): AgentAncestorSummary {
+  return {
+    id: redactSecrets(node.id),
+    name: redactSecrets(node.name),
+    state: redactSecrets(node.state) as AgentState,
+    ...(node.activity?.state !== undefined
+      ? { activityState: redactSecrets(node.activity.state) as ActivityState }
+      : {}),
+    ...(node.parent_agent_id !== undefined
+      ? { parentAgentId: redactSecrets(node.parent_agent_id) }
+      : {}),
+    ...(node.agent_profile_id !== undefined
+      ? { agentProfileId: redactSecrets(node.agent_profile_id) }
+      : {}),
+    ...(node.subagent_key !== undefined
+      ? { subagentKey: redactSecrets(node.subagent_key) }
+      : {}),
+    hasSubagents: node.has_subagents === true,
+    createdAt: redactSecrets(node.created_at),
+    updatedAt: redactSecrets(node.updated_at),
+    ...(node.archived_at !== undefined ? { archivedAt: redactSecrets(node.archived_at) } : {}),
+  };
+}
+
 export function mapAgentActivity(agent: {
   activity?: {
     state?: string;
@@ -228,7 +319,11 @@ export function renderAgentList(value: AgentListResult, maxChars: number): Rende
   if (value.agents.length === 0) lines.push('No agents found.');
   for (const agent of value.agents) {
     const state = agent.activityState !== undefined ? `${agent.state} / ${agent.activityState}` : agent.state;
-    lines.push(`- ${agent.name} (${agent.id}) — ${state}`);
+    const usage =
+      agent.usage !== undefined
+        ? ` · usage: ${agent.usage.modelCalls} call(s), $${agent.usage.effectiveUsd}`
+        : '';
+    lines.push(`- ${agent.name} (${agent.id}) — ${state}${usage}`);
   }
   if (value.nextCursor !== null) {
     lines.push(moreResultsLine('omnara_list_agents', value.nextCursor));
@@ -247,6 +342,15 @@ export function renderGetAgent(value: GetAgentResult, maxChars: number): RenderB
     `Open interactions: ${value.activity.openQuestions} question(s), ${value.activity.openPermissionRequests} permission request(s)`,
     `Running processes: ${value.activity.runningProcesses}; working subagents: ${value.activity.workingSubagents}`,
   ];
+  if (value.currentConfigId !== undefined) lines.push(`Current config: ${value.currentConfigId}`);
+  if (value.ancestors !== undefined && value.ancestors.length > 0) {
+    const chain = value.ancestors
+      .map((ancestor) => `${ancestor.name} (${ancestor.id})`)
+      .join(' > ');
+    const more =
+      value.ancestorsOmitted !== undefined ? ` (+${value.ancestorsOmitted} more omitted)` : '';
+    lines.push(`Ancestors: ${chain}${more}`);
+  }
   if (value.usage !== undefined) {
     lines.push(
       `Usage: ${value.usage.modelCalls} model calls, ${value.usage.inputTokens} input tokens, ${value.usage.outputTokens} output tokens, $${value.usage.effectiveUsd}`,
@@ -266,6 +370,18 @@ export function renderLaunchAgent(value: LaunchAgentResult, maxChars: number): R
     `${value.replayed ? 'Replayed' : 'Launched'} agent ${value.agentName} (${value.agentId}) in project ${value.projectId}.`,
   ];
   if (value.inputId !== undefined) lines.push(`Initial input: ${value.inputId}`);
+  if (value.agentConfigId !== undefined) {
+    const format = value.configSourceFormat !== undefined ? ` (${value.configSourceFormat})` : '';
+    lines.push(`Config: ${value.agentConfigId}${format}`);
+  }
+  if (value.budgetCount !== undefined) {
+    lines.push(
+      `Budgets: ${value.budgetCount}${value.budgetIntervals ? ` (${value.budgetIntervals.join(', ')})` : ''}`,
+    );
+  }
+  if (value.toolCount !== undefined) {
+    lines.push(`Tools added: ${value.toolCount}`);
+  }
   lines.push(`Retry key: ${value.idempotencyKey}`);
   lines.push(watchNextStepLine(value.agentId));
   return renderTextBlock(lines.join('\n'), maxChars);

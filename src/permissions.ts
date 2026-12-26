@@ -82,6 +82,10 @@ const ACTION_TOOLS: Record<
     destructive: { list: 'allow', revoke: 'ask' },
     mutating: { list: 'allow', revoke: 'ask' },
   },
+  omnara_agent_config: {
+    destructive: { get: 'allow', update: 'allow' },
+    mutating: { get: 'allow', update: 'ask' },
+  },
 };
 
 /** Explicit classifications for shipped tools without an `action` argument. */
@@ -103,6 +107,7 @@ const PLAIN_TOOLS: Record<
   omnara_archive_agent: { destructive: 'ask', mutating: 'ask' },
   omnara_read_timeline: { destructive: 'allow', mutating: 'allow' },
   omnara_wait_for_update: { destructive: 'allow', mutating: 'allow' },
+  omnara_usage: { destructive: 'allow', mutating: 'allow' },
 };
 
 function actionOf(args: unknown): string | undefined {

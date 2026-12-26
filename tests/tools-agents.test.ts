@@ -4,6 +4,7 @@ import { Config } from '../src/config.js';
 import { clearEphemeralSecrets } from '../src/redact.js';
 import { OmnaraService } from '../src/service.js';
 import { registerAgentTools } from '../src/tools/agents.js';
+import { parseLaunchInitialInput } from '../src/tools/config-mappers.js';
 import {
   ACFG_A,
   AGT_A,
@@ -652,6 +653,7 @@ describe('omnara_launch_agent tool', () => {
       createdAt: CREATED,
       updatedAt: UPDATED,
       inputId: AIN_A,
+      agentConfigId: ACFG_A,
       idempotencyKey: 'retry-launch-1',
       replayed: false,
     });
@@ -780,10 +782,28 @@ describe('omnara_launch_agent tool', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it('rejects missing required launch arguments', async () => {
-    const harness = createAgentHarness();
+  it('rejects missing or mutually exclusive launch sources before credentials or network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}, 500));
+    const harness = createAgentHarness({ deps: { fetch: fetchImpl } });
     const tool = harness.byName.get('omnara_launch_agent')!;
-    await expect(tool.execute({}, execFor())).rejects.toThrow(/invalid arguments/i);
+    await expect(tool.execute({}, execFor())).rejects.toMatchObject({
+      name: 'OmnaraInvalidArgumentError',
+      code: 'omnara_invalid_argument',
+    });
+    await expect(
+      tool.execute({ profile: APRF_A, config: ACFG_A }, execFor()),
+    ).rejects.toThrow(/mutually exclusive/i);
+    await expect(
+      tool.execute(
+        {
+          profile: APRF_A,
+          configSource: { source: 'instruction: hi\nmodel: {}\n', sourceFormat: 'yaml' },
+        },
+        execFor(),
+      ),
+    ).rejects.toThrow(/mutually exclusive/i);
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
   });
 });
 
@@ -1810,5 +1830,355 @@ describe('v0.7.0 omnara_send_message scheduling and cancelOpenInteractions', () 
     }
     expect(spy).not.toHaveBeenCalled();
     harness.dispose();
+  });
+});
+
+describe('v0.8.0 launch config, tools, budgets, initial input, and read additions', () => {
+  const CONFIG_WITH_TOOLS = {
+    ...AGENT_CONFIG,
+    source_format: 'yaml',
+    source: 'instruction: Do the work\n',
+    compiled_definition: {
+      instruction: 'Do the work',
+      model: { configured_model_id: MDL_A },
+      tools: {
+        web_search: { enabled: true, permission: { mode: 'always_allow', parameters: {} } },
+        web_fetch: { enabled: true, permission: { mode: 'always_allow', parameters: {} } },
+      },
+    },
+  };
+
+  it('launches from an existing config ID without a profile and reports config/current config IDs', async () => {
+    const agent = { ...AGENT, current_config_id: ACFG_A };
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse(
+        { agent, agent_config: CONFIG_WITH_TOOLS, machine_bindings: [] },
+        201,
+      ),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_launch_agent')!;
+    const result = await tool.execute({ config: ACFG_A }, execFor());
+    validateOutput(tool, result);
+    expect(await requests[0]!.json()).toEqual({ config: ACFG_A });
+    expect(result).toMatchObject({
+      agentId: AGT_A,
+      agentConfigId: ACFG_A,
+      currentConfigId: ACFG_A,
+      agentProfileId: APRF_A,
+      replayed: false,
+    });
+  });
+
+  it('maps configSource, tools, budgets, and text initialInput to exact SDK request fields', async () => {
+    const agent = { ...AGENT, current_config_id: ACFG_A };
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse(
+        {
+          agent,
+          agent_config: { ...CONFIG_WITH_TOOLS, source_format: 'yaml' },
+          machine_bindings: [],
+          agent_input: AGENT_INPUT,
+        },
+        201,
+      ),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_launch_agent')!;
+    const result = await tool.execute(
+      {
+        configSource: { source: 'instruction: Do the work\nmodel: {}\n', sourceFormat: 'yaml' },
+        initialInput: { text: 'Start working' },
+        tools: {
+          int__github__list_issues: {
+            enabled: true,
+            permission: { mode: 'always_allow', parameters: {} },
+          },
+          list_interaction_handlers: {},
+        },
+        budgets: [{ interval: 'month', amountUsd: '25.00' }],
+        idempotencyKey: 'launch-v080',
+      },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(await requests[0]!.json()).toEqual({
+      config_source: {
+        source: 'instruction: Do the work\nmodel: {}\n',
+        source_format: 'yaml',
+      },
+      initial_input: { content_blocks: [{ type: 'text', text: 'Start working' }] },
+      tools: {
+        int__github__list_issues: {
+          enabled: true,
+          permission: { mode: 'always_allow', parameters: {} },
+        },
+        list_interaction_handlers: {},
+      },
+      budgets: [{ interval: 'month', amount_usd: '25.00' }],
+    });
+    expect(result).toMatchObject({
+      agentConfigId: ACFG_A,
+      currentConfigId: ACFG_A,
+      configSourceFormat: 'yaml',
+      toolCount: 2,
+      toolNames: ['int__github__list_issues', 'list_interaction_handlers'],
+      budgetCount: 1,
+      budgetIntervals: ['month'],
+      inputId: AIN_A,
+    });
+    const rendered = renderText(tool, {}, result, 4_096);
+    expect(rendered).toContain(`Config: ${ACFG_A} (yaml)`);
+    expect(rendered).toContain('Budgets: 1 (month)');
+  });
+
+  it('accepts a JSON object source only with sourceFormat json', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse(
+        { agent: { ...AGENT, current_config_id: ACFG_A }, agent_config: CONFIG_WITH_TOOLS, machine_bindings: [] },
+        201,
+      ),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_launch_agent')!;
+    const result = await tool.execute(
+      { configSource: { source: { instruction: 'Do it', model: {} }, sourceFormat: 'json' } },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(await requests[0]!.json()).toEqual({
+      config_source: { source: { instruction: 'Do it', model: {} }, source_format: 'json' },
+    });
+    await expect(
+      tool.execute(
+        { configSource: { source: { instruction: 'Do it' }, sourceFormat: 'yaml' } },
+        execFor(),
+      ),
+    ).rejects.toMatchObject({ name: 'OmnaraInvalidArgumentError' });
+  });
+
+  it('rejects initialInput unknown fields and >1MiB text at the parser boundary too', () => {
+    expect(() => parseLaunchInitialInput({ text: 'hi', media_ref: {} })).toThrow(
+      /unknown field/i,
+    );
+    expect(() => parseLaunchInitialInput({ text: 'hi', content_blocks: [] })).toThrow(
+      /unknown field/i,
+    );
+    expect(() => parseLaunchInitialInput({ text: 'x'.repeat(1_048_577) })).toThrow(/UTF-8 bytes/);
+    expect(parseLaunchInitialInput({ text: 'hi' })).toEqual({
+      sdk: { content_blocks: [{ type: 'text', text: 'hi' }] },
+      bytes: 2,
+    });
+  });
+
+  it('rejects invalid launch configSource, tools, budgets, and initialInput before credentials or network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}, 500));
+    const harness = createAgentHarness({ deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_launch_agent')!;
+    const invalidCases: Array<Record<string, unknown>> = [
+      { configSource: { source: 'x' } },
+      { configSource: { source: '   ', sourceFormat: 'yaml' } },
+      { configSource: { source: 'x', sourceFormat: 'toml' } },
+      { configSource: { source: 'x', sourceFormat: 'yaml', extra: true } },
+      { configSource: { source: 'x'.repeat(1_048_577), sourceFormat: 'yaml' } },
+      { profile: APRF_A, message: 'hi', initialInput: { text: 'hi' } },
+      { profile: APRF_A, initialInput: { text: 'hi', media_ref: { artifact_id: 'art_x' } } },
+      { profile: APRF_A, initialInput: { content_blocks: [{ type: 'text', text: 'hi' }] } },
+      { profile: APRF_A, initialInput: { text: '' } },
+      { profile: APRF_A, initialInput: { text: 'x'.repeat(1_048_577) } },
+      { profile: APRF_A, tools: { web_search: {} } },
+      { profile: APRF_A, tools: { 'int__github__list_issues': { bogus: true } } },
+      { profile: APRF_A, tools: { 'int__github__list_issues': { enabled: 'yes' } } },
+      { profile: APRF_A, tools: {} },
+      { profile: APRF_A, budgets: 'month' },
+      { profile: APRF_A, budgets: [] },
+      { profile: APRF_A, budgets: [{ interval: 'year', amountUsd: '5' }] },
+      { profile: APRF_A, budgets: [{ interval: 'day', amountUsd: '0' }] },
+      { profile: APRF_A, budgets: [{ interval: 'day', amountUsd: '1.5' }, { interval: 'day', amountUsd: '2' }] },
+      { profile: APRF_A, budgets: [{ interval: 'day', amountUsd: '1', extra: true }] },
+    ];
+    for (const args of invalidCases) {
+      let caught: unknown;
+      try {
+        await tool.execute(args, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(args)).toBeInstanceOf(Error);
+      expect((caught as Error).name, JSON.stringify(args)).toMatch(
+        /OmnaraInvalidArgumentError|ToolArgsError/,
+      );
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('surfaces 422 config field issues and line/column diagnostics from launch', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse(
+        {
+          error: 'agent config failed validation',
+          code: 'validation_failed',
+          issues: [
+            { path: '/instruction', message: 'must be a string', line: 2, column: 3 },
+          ],
+        },
+        422,
+      ),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_launch_agent')!;
+    let caught: unknown;
+    try {
+      await tool.execute(
+        { configSource: { source: 'instruction: 42\n', sourceFormat: 'yaml' } },
+        execFor(),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ name: 'OmnaraApiError', status: 422 });
+    const message = (caught as Error).message;
+    expect(message).toContain('Field issues:');
+    expect(message).toContain('/instruction (line 2, column 3): must be a string');
+  });
+
+  it('lists agents with includeUsage and maps bounded usage totals without breaking subagent rejection', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { query } = pathAndQuery(request);
+      expect(query.get('include_usage')).toBe('true');
+      return jsonResponse({
+        data: [
+          {
+            ...AGENT,
+            current_config_id: ACFG_A,
+            usage: USAGE_REPORT.totals,
+          },
+        ],
+        next_cursor: null,
+      });
+    });
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_agents')!;
+    const result = await tool.execute({ includeUsage: true }, execFor());
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      agents: [
+        {
+          id: AGT_A,
+          usage: { modelCalls: 3, inputTokens: 100, outputTokens: 50, effectiveUsd: '0.12' },
+        },
+      ],
+    });
+    expect(renderText(tool, {}, result, 4_096)).toContain('usage: 3 call(s), $0.12');
+    await expect(
+      tool.execute({ parentAgentId: AGT_A, includeUsage: true }, execFor()),
+    ).rejects.toMatchObject({ name: 'OmnaraInvalidArgumentError' });
+  });
+
+  it('gets ancestors, currentConfigId, and usage window filters with validation', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      if (pathname.endsWith('/usage')) {
+        expect(query.get('since')).toBe('2026-01-01T00:00:00Z');
+        expect(query.get('until')).toBe('2026-01-02T00:00:00Z');
+        expect(query.get('include_subagents')).toBe('true');
+        return jsonResponse(USAGE_REPORT);
+      }
+      expect(query.get('include_ancestors')).toBe('true');
+      return jsonResponse({
+        agent: { ...AGENT, current_config_id: ACFG_A },
+        managed: false,
+        machine_ids: [],
+        mcp_connections: [],
+        ancestors: [
+          {
+            id: AGT_X,
+            project_id: PROJ_A,
+            agent_profile_id: APRF_A,
+            name: 'Root',
+            state: 'active',
+            activity: {
+              state: 'idle',
+              last_activity_at: UPDATED,
+              open_interactions: { question_count: 0, permission_request_count: 0 },
+              running_processes: { count: 0, process_ids: [] },
+              working_subagents: { count: 0, agent_ids: [] },
+            },
+            has_subagents: true,
+            created_at: CREATED,
+            updated_at: UPDATED,
+          },
+        ],
+      });
+    });
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_get_agent')!;
+    const result = await tool.execute(
+      {
+        agentId: AGT_A,
+        includeAncestors: true,
+        includeUsage: true,
+        since: '2026-01-01T00:00:00Z',
+        until: '2026-01-02T00:00:00Z',
+        includeSubagents: true,
+      },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      currentConfigId: ACFG_A,
+      ancestors: [
+        {
+          id: AGT_X,
+          name: 'Root',
+          state: 'active',
+          activityState: 'idle',
+          hasSubagents: true,
+        },
+      ],
+      usage: { modelCalls: 3, inputTokens: 100, outputTokens: 50, effectiveUsd: '0.12' },
+    });
+    const rendered = renderText(tool, {}, result, 4_096);
+    expect(rendered).toContain(`Current config: ${ACFG_A}`);
+    expect(rendered).toContain(`Ancestors: Root (${AGT_X})`);
+
+    const invalidCases: Array<Record<string, unknown>> = [
+      { agentId: AGT_A, since: '2026-01-01T00:00:00Z' },
+      { agentId: AGT_A, includeUsage: true, since: '2026-01-01T00:30:00Z' },
+      { agentId: AGT_A, includeUsage: true, since: '2026-01-02T00:00:00Z', until: '2026-01-01T00:00:00Z' },
+      { agentId: AGT_A, includeAncestors: 'yes' },
+    ];
+    for (const args of invalidCases) {
+      let caught: unknown;
+      try {
+        await tool.execute(args, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(args)).toBeInstanceOf(Error);
+      expect((caught as Error).name, JSON.stringify(args)).toMatch(
+        /OmnaraInvalidArgumentError|ToolArgsError/,
+      );
+    }
+    expect(requests).toHaveLength(2);
   });
 });

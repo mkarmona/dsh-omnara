@@ -1481,3 +1481,70 @@ describe('v0.5.0 review round 1 interactions budget fixes', () => {
     harness.dispose();
   });
 });
+
+describe('v0.8.0 interactions includeSubagents option', () => {
+  it('defaults includeSubagents to true and allows explicit false for agent lists', async () => {
+    for (const includeSubagents of [undefined, true, false] as const) {
+      const { fetchImpl, requests } = createRecordingFetch((request) => {
+        const { query } = pathAndQuery(request);
+        expect(query.get('include_subagents')).toBe(includeSubagents === false ? 'false' : 'true');
+        return jsonResponse({
+          data: [interactionFixture()],
+          next_cursor: null,
+        });
+      });
+      const harness = createInteractionHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_interactions')!;
+      const result = await tool.execute(
+        {
+          action: 'list',
+          agentId: AGT_A,
+          ...(includeSubagents !== undefined ? { includeSubagents } : {}),
+        },
+        execFor(),
+      );
+      validateOutput(tool, result);
+      expect(requests).toHaveLength(1);
+      expect(result).toMatchObject({
+        action: 'list',
+        source: 'agent',
+        includeSubagents: includeSubagents ?? true,
+      });
+      const rendered = renderText(tool, {}, result, 4_096);
+      if (includeSubagents === false) {
+        expect(rendered).toContain('(excluding subagents)');
+      } else {
+        expect(rendered).toContain('(including subagents)');
+      }
+    }
+  });
+
+  it('rejects includeSubagents on project-wide lists and resolve before credentials or network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const harness = createInteractionHarness({ deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_interactions')!;
+    for (const args of [
+      { action: 'list', projectId: PROJ_A, includeSubagents: false },
+      { action: 'resolve', agentId: AGT_A, interactionId: INT_A, answers: [], includeSubagents: true },
+      { action: 'list', agentId: AGT_A, includeSubagents: 'yes' },
+    ]) {
+      let caught: unknown;
+      try {
+        await tool.execute(args, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(args)).toBeInstanceOf(Error);
+      expect((caught as Error).name, JSON.stringify(args)).toMatch(
+        /OmnaraInvalidArgumentError|ToolArgsError/,
+      );
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+});

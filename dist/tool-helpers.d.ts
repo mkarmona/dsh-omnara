@@ -156,6 +156,17 @@ export declare function parseCursor(cursor: string | undefined): string | undefi
  * The key is only ever attached to that single request's headers.
  */
 export declare function resolveIdempotencyKey(callerKey: string | undefined, generate: () => string): string;
+/**
+ * Validate an optional ISO 8601 timestamp that must land on a whole UTC hour
+ * (the Omnara usage/stats endpoints require whole UTC hours). Returns the
+ * trimmed input or undefined when omitted.
+ */
+export declare function parseWholeUtcHour(value: unknown, label: string): string | undefined;
+/** Validate an optional ordered usage window (`until` must be later than `since`). */
+export declare function parseUsageWindow(sinceValue: unknown, untilValue: unknown): {
+    since?: string;
+    until?: string;
+};
 /** Schema helper for an API cursor field that is a string or null. */
 export declare function nullableStringSchema(): {
     readonly oneOf: readonly [{

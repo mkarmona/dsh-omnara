@@ -3229,3 +3229,268 @@ describe('v0.5.0 review round 3 forward cursor and render honesty fixes', () => 
     expect(capped.nextAfterSequence).toBe(11);
   });
 });
+
+describe('v0.8.0 read_timeline trace view', () => {
+  const traceBody = {
+    resourceSpans: [
+      {
+        resource: { attributes: [{ key: 'service.name', value: { stringValue: 'omnara' } }] },
+        scopeSpans: [
+          {
+            scope: { name: 'agent' },
+            spans: [
+              { name: 'invoke_agent', attributes: [{ key: 'token', value: { stringValue: `Bearer ${PAT}` } }] },
+              { name: 'chat', attributes: [] },
+            ],
+          },
+          { scope: { name: 'tools' }, spans: [{ name: 'tool' }] },
+        ],
+      },
+    ],
+  };
+
+  it('reads one turn trace with variant mapping, bounded/redacted output, and strict schema', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(pathname).toBe(
+        `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/turns/${TRN_A}/trace`,
+      );
+      expect(query.get('variant')).toBe('langfuse');
+      return jsonResponse(traceBody);
+    });
+    const harness = createHarness(registerEventTools, {
+      config: DEFAULT_CONFIG,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_read_timeline')!;
+    const result = await tool.execute(
+      { agentId: AGT_A, view: 'trace', turnId: TRN_A, traceVariant: 'langfuse' },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(result).toMatchObject({
+      view: 'trace',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      turnId: TRN_A,
+      variant: 'langfuse',
+      resourceSpanCount: 1,
+      spanCount: 3,
+      truncated: false,
+    });
+    expect(JSON.stringify(result)).toContain('[REDACTED]');
+    expect(JSON.stringify(result)).not.toContain(PAT);
+    expect((result as { trace: string }).trace).toContain('invoke_agent');
+    const rendered = renderText(tool, {}, result, 4_096);
+    expect(rendered).toContain(`Turn trace for agent ${AGT_A}`);
+    expect(rendered).toContain(`turn ${TRN_A}, variant langfuse`);
+    expect(rendered).toContain('1 resource span(s), 3 span(s)');
+    expect(rendered).not.toContain(PAT);
+  });
+
+  it('omits the variant query by default and timestamps/redacts/truncates oversized traces', async () => {
+    const hugeTrace = {
+      resourceSpans: [
+        {
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  name: 'huge',
+                  attributes: [
+                    { key: 'secret', value: { stringValue: `Bearer ${PAT} ${'x'.repeat(80_000)}` } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { query } = pathAndQuery(request);
+      expect(query.get('variant')).toBeNull();
+      return jsonResponse(hugeTrace);
+    });
+    const harness = createHarness(registerEventTools, {
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxEventTextBytes: 1_024,
+        maxResponseBytes: 1_500,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_read_timeline')!;
+    const result = await tool.execute(
+      { agentId: AGT_A, view: 'trace', turnId: TRN_A },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect((result as { truncated: boolean }).truncated).toBe(true);
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(1_500);
+    expect(JSON.stringify(result)).not.toContain(PAT);
+    expect(JSON.stringify(result)).toContain('[REDACTED]');
+    const rendered = renderText(tool, {}, result, 4_096);
+    expect(rendered).toContain('truncated');
+    expect(rendered).not.toContain(PAT);
+  });
+
+  it('redacts ephemeral secrets before byte truncation in trace view', async () => {
+    const secret = 'trace_boundary_secret_ABCDEFGHIJ';
+    const unregister = registerEphemeralSecret(secret);
+    try {
+      const payload = {
+        resourceSpans: [
+          {
+            scopeSpans: [
+              {
+                spans: [
+                  {
+                    name: 'boundary',
+                    attributes: [{ key: 'secret', value: { stringValue: `prefix ${secret} suffix-padding` } }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+      const serialized = JSON.stringify(payload);
+      const secretStart = serialized.indexOf(secret);
+      expect(secretStart).toBeGreaterThan(0);
+      const maxEventTextBytes = secretStart + 15;
+      const { fetchImpl } = createRecordingFetch(() => jsonResponse(payload));
+      const harness = createHarness(registerEventTools, {
+        config: Config({
+          defaultOrgId: ORG_A,
+          defaultProjectId: PROJ_A,
+          maxEventTextBytes,
+          maxResponseBytes: maxEventTextBytes + 1_000,
+        }),
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_read_timeline')!;
+      const result = await tool.execute(
+        { agentId: AGT_A, view: 'trace', turnId: TRN_A },
+        execFor(),
+      );
+      validateOutput(tool, result);
+      const trace = (result as { trace: string }).trace;
+      expect(trace).toContain('[REDACTED]');
+      expect(trace).not.toContain(secret.slice(0, 8));
+      expect(JSON.stringify(result)).not.toContain(secret.slice(0, 8));
+      expect((result as { truncated: boolean }).truncated).toBe(true);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('rejects incompatible trace arguments and invalid variants before credentials or network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse(traceBody));
+    const harness = createHarness(registerEventTools, {
+      config: DEFAULT_CONFIG,
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_read_timeline')!;
+    const cases: Array<Record<string, unknown>> = [
+      { agentId: AGT_A, view: 'trace' },
+      { agentId: AGT_A, view: 'trace', turnId: TRN_A, sequence: 1 },
+      { agentId: AGT_A, view: 'trace', turnId: TRN_A, afterSequence: 1 },
+      { agentId: AGT_A, view: 'trace', turnId: TRN_A, beforeSequence: 1 },
+      { agentId: AGT_A, view: 'trace', turnId: TRN_A, beforeTurnSequence: 1 },
+      { agentId: AGT_A, view: 'trace', turnId: TRN_A, limit: 5 },
+      { agentId: AGT_A, view: 'trace', turnId: TRN_A, includeReasoning: true },
+      { agentId: AGT_A, view: 'events', traceVariant: 'langfuse' },
+      { agentId: AGT_A, view: 'trace', turnId: TRN_A, traceVariant: 'bogus' },
+    ];
+    for (const args of cases) {
+      let caught: unknown;
+      try {
+        await tool.execute(args, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(args)).toBeInstanceOf(Error);
+      expect((caught as Error).name, JSON.stringify(args)).toMatch(
+        /OmnaraInvalidArgumentError|ToolArgsError/,
+      );
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('normalizes 404/403 trace failures with redaction and honors abort signals', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ error: `trace missing Bearer ${PAT}`, code: 'not_found' }, 404),
+    );
+    const harness = createHarness(registerEventTools, {
+      config: DEFAULT_CONFIG,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_read_timeline')!;
+    let caught: unknown;
+    try {
+      await tool.execute({ agentId: AGT_A, view: 'trace', turnId: TRN_A }, execFor());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ name: 'OmnaraApiError', status: 404, code: 'not_found' });
+    expect((caught as Error).message).toContain('[REDACTED]');
+    expect((caught as Error).message).not.toContain(PAT);
+
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(
+      tool.execute({ agentId: AGT_A, view: 'trace', turnId: TRN_A }, execFor(aborted.signal)),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+
+    const controller = new AbortController();
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const hangingFetch = vi.fn(async () => {
+      markStarted();
+      return await new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+    const hanging = createHarness(registerEventTools, {
+      config: DEFAULT_CONFIG,
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: hangingFetch },
+    });
+    const pending = hanging.byName
+      .get('omnara_read_timeline')!
+      .execute({ agentId: AGT_A, view: 'trace', turnId: TRN_A }, execFor(controller.signal));
+    await started;
+    controller.abort();
+    await expectAborted(pending, 'omnara_read_timeline trace');
+  });
+
+  it('rejects extra secret-like fields on the trace output schema', () => {
+    const harness = createHarness(registerEventTools, { config: DEFAULT_CONFIG });
+    const tool = harness.byName.get('omnara_read_timeline')!;
+    const valid = {
+      view: 'trace',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      turnId: TRN_A,
+      resourceSpanCount: 0,
+      spanCount: 0,
+      trace: '{}',
+      truncated: false,
+    };
+    expect(validateJsonSchemaValue(tool.output.schema, valid)).toEqual([]);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, { ...valid, token: PAT }).length,
+    ).toBeGreaterThan(0);
+  });
+});

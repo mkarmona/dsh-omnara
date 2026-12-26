@@ -8,7 +8,156 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.7.0` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.8.0` is the current release.
+
+## [0.8.0] - 2026-12-26
+
+Minor config/usage/trace/inspection and slash-command release per [`VERSIONING.md`](VERSIONING.md)
+pre-1.0 rules: it adds config/trace/usage capabilities and new tools/actions/options
+(`omnara_agent_config`, `omnara_usage`, `omnara_launch_agent`
+`config`/`configSource`/`tools`/`budgets`/`initialInput`, `omnara_read_timeline` `view: "trace"` /
+`traceVariant`, `omnara_list_agents` `includeUsage`, `omnara_get_agent`
+`includeAncestors`/`since`/`until`/`includeSubagents`/`currentConfigId`, `omnara_list_resources`
+`statsSince`/machine+pool `get`/`check_connection`, `omnara_interactions` `includeSubagents`), changes
+tool output schemas and rendered text, and adds UI-only slash commands `/omnara agents` and
+`/omnara archive <agentId>`, so it is **`0.8.0`** (not `0.7.1`; patch is reserved for changes that do
+not change schemas, permission decisions, or wire behavior). `1.0.0` still waits on the full live
+checks in `VERSIONING.md`. Package and lockfile versions move to `0.8.0` with no
+dependency/engines/peers/dev-pin drift; the `v0.8.0` tag is not created on this branch (controller
+post-merge); earlier tags `v0.7.0` (`fccf2a7`, tag object
+`d10ae15c768e0bab1c14022a972e7b845452547c`), `v0.6.0` (`37a7394`, tag object
+`dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`), `v0.5.1` (`26e8b90`), `v0.5.0` (`e9ef0d4`), `v0.4.0`
+(`1a97fdb`), `v0.3.0` (`1c8ba53`), `v0.2.2` (`efe0d9f`), `v0.2.1` (`f3f63a4`), `v0.2.0` (`a4b76c7`),
+and `v0.1.0` (`4b00de5`) remain immutable; not published to npm (npm publish remains manual pending
+explicit maintainer sign-off). `omnara_tool_calls` / `createCustomToolWorker` (custom tool worker),
+inline media attachments, and admin surfaces remain permanently out of scope by maintainer decision.
+
+### Added
+
+- **`omnara_agent_config` tool (`src/tools/agent-config.ts`, `src/tools/config-mappers.ts`):**
+  `action: "get" | "update"` mapped to verified `@omnara/sdk@0.1.67` `getAgentConfig` (`GET
+  /orgs/{orgID}/projects/{projectID}/agent-configs/{agentConfigID}` → `AgentConfig`) and
+  `updateAgentConfig` (`POST /orgs/{orgID}/projects/{projectID}/agents/{agentID}/config`, body
+  `UpdateAgentConfigRequest { source, source_format: 'yaml'|'json', expected_current_config_id? }`,
+  optional `Idempotency-Key` header → `{ agent_config, agent_input, event_id }`). `get` returns a
+  strict, bounded, redacted summary (`agentConfigId`, `sourceFormat`, `effectiveDefinitionHash`,
+  `instructionHash`, model metadata, compiled `toolCount`/`toolNames` capped at 50 with
+  `omittedTools`, `createdAt`, and a redacted source preview capped at 8,192 bytes with
+  `sourceBytes`/`sourceTruncated`); `update` validates complete `source` + `sourceFormat` (YAML/JSON
+  text or JSON object with `json`; max 1 MiB), sends a per-call `Idempotency-Key` (caller or
+  generated), maps optional `expectedCurrentConfigId` to `expected_current_config_id`, and returns the
+  new config/input/event IDs. `409` conflicts render an actionable recovery hint (re-read with
+  `omnara_agent_config(action: "get")` or `omnara_get_agent(currentConfigId)`, then retry with the
+  fresh `expectedCurrentConfigId`) plus preserved, redacted `currentDigest`/`issues`; `422` field
+  issues preserve `path`/`message`/`line`/`column` via `OmnaraApiError`; cross-action/blank arguments
+  reject before credentials/network. `get` is concurrency-safe; `update` is `allow` in
+  `ask-destructive` and `ask` in `ask-mutating`.
+- **`omnara_launch_agent` config/tools/budgets/initialInput options:** verified `CreateAgentRequest`
+  requires one of `profile`/`config`/`config_source`, so the tool accepts mutually exclusive `profile`,
+  `config`, or `configSource: { source, sourceFormat }` (mapped to `config_source: { source,
+  source_format }`; JSON objects only with `sourceFormat: "json"`; max 1 MiB), optional integration
+  `tools` map (`int__<integration>__<operation>` or `list_interaction_handlers`/
+  `set_interaction_handler` keys, validated `AgentConfigDefinitionTool` fields; max 1 MiB), optional
+  `budgets` array mapped to `budgets: [{ interval, amount_usd }]` (one per
+  `day`/`week`/`month`/`lifetime`, positive decimal `amountUsd`, max 4), and optional text-only
+  `initialInput: { text }` mapped to `initial_input: { content_blocks: [{ type: "text", text }] }`
+  (`AgentLaunchInitialInput` accepts `TextContentBlock[]` only; unknown fields rejected; mutually
+  exclusive with `message`; 1 MiB UTF-8 cap). Outputs add optional `agentConfigId`,
+  `currentConfigId`, `configSourceFormat`, `toolCount`/`toolNames`/`omittedTools`,
+  `budgetCount`/`budgetIntervals`; server 422 config diagnostics flow through `ApiError.issues`;
+  per-call idempotency (`Idempotency-Key`, `replayed`) and existing `allow / ask` permissions are
+  preserved.
+- **`omnara_usage` tool (`src/tools/usage.ts`):** compact read-only, concurrency-safe `allow / allow`
+  tool over verified SDK methods `getProjectUsage`, `getOrgUsage`, `getAgentProfileUsage`,
+  `getAgentUsage`, and `getOrgUsageTimeseries`. `target` selects `project`/`org`/`agent_profile`/
+  `agent`; whole-UTC-hour `since`/`until` (`until` later than `since`) validate the timeseries window;
+  `includeSubagents` maps to `include_subagents` for profile/agent reports (and timeseries requires
+  `agentProfileIds`); org `projectIds` map to `include_project_ids` for reports and `project_ids` for
+  timeseries; timeseries-only `timezone` (validated IANA), `interval` (`hour`/`day`/`week`/`month`),
+  `metric` (`sum_tokens`/`sum_input_tokens`/`sum_output_tokens`/`sum_cost`/`count_model_calls`),
+  `groupBy` (`model`/`profile`), and `groupLimit` (1–100, requires `groupBy`) reject on reports.
+  Reports return bounded/redacted totals and ≤50 per-model rows (`omittedModels`); timeseries returns
+  bucket-aligned series capped at ≤50 (`omittedSeries`) and trims trailing buckets under
+  `maxResponseBytes` (`omittedBuckets`/`truncated`); org targets resolve only the organization.
+- **`omnara_read_timeline` `view: "trace"`:** mapped to verified `getTurnTrace` (`GET
+  /orgs/{orgID}/projects/{projectID}/agents/{agentID}/turns/{turnID}/trace`, query `variant?` from
+  optional `traceVariant` `otel`/`langfuse`/`braintrust`/`langsmith` → `OtelTrace { resourceSpans }`).
+  Requires `turnId`; incompatible args (`sequence`, cursors, `limit`, `includeReasoning`, or
+  `traceVariant` on other views) reject before credentials/network. Returns strict, bounded, redacted
+  `trace` JSON (redaction before truncation, capped by `maxEventTextBytes` then `maxResponseBytes`)
+  with defensive `resourceSpanCount`/`spanCount` and `truncated`.
+- **Read/inspection additions:** `omnara_list_agents` `includeUsage` → `include_usage` with bounded
+  per-agent usage totals (rejected with `parentAgentId`); `omnara_get_agent` `includeAncestors` →
+  `include_ancestors` (bounded ancestor chain), `currentConfigId` from `agent.current_config_id`, and
+  verified `getAgentUsage` filters `since`/`until`/`includeSubagents` (whole UTC hours, `until` later
+  than `since`; all require `includeUsage: true`); `omnara_list_resources` `statsSince` →
+  `stats_since` for `agent_profiles` with `includeStats: true`, `action: "get"` for org-scoped
+  machines (`getMachine`) and machine pools (`getMachinePool`) exposing safe fields only (no
+  env/secret_env/provider_config/metadata/provider auth secret ID), and `action:
+  "check_connection"` for machine pools (`checkMachinePoolConnection`, body `{ provider,
+  provider_auth_secret_id, provider_config?, default_machine_provider_options? }`, 204 →
+  `connected: true`; 422/424 normalized/redacted), all allow/allow and concurrency-safe;
+  `omnara_interactions` optional `includeSubagents` (default `true` for backwards compatibility;
+  `false` excludes subagents; `include_subagents` mapped; rejected for project-wide lists and
+  resolve).
+- **UI-only slash commands (`src/commands.ts`):** `/omnara agents` lists top-level, non-archived
+  agents in the active scope via verified `listAgents` (`limit: 50`, `include_subagents: false`,
+  `include_archived: false`) with concise copy-friendly `agentId`, `name`, `activityState`, open
+  interaction counts (`question_count`/`permission_request_count`), and `hasMore`/truncated notes;
+  `/omnara archive <agentId>` validates `^agt_[a-z2-7]{26}$` without echoing malformed input, resolves
+  standard scope precedence, calls `archiveAgent` honoring `invocation.signal`, handles `404` and
+  already-archived responses with clear redacted confirmations, and returns bounded redacted text.
+  Usage/help/hint now list `status | login | poll [loginSessionId] | projects | use <projectId>
+  [orgId] | use clear | agents | archive <agentId> | logout | watches`. Both commands are
+  human-initiated with zero model tokens, zero fs I/O, and zero ask-gate calls; the LLM
+  `omnara_archive_agent` tool remains strictly `ask` under `ask-destructive`.
+- **SDK drift guard additions:** `tests/sdk-drift.test.ts` now also pins
+  `getOrgUsageTimeseries` and `getMachinePool` as callable required methods alongside the existing
+  surface.
+
+### Changed
+
+- **23-tool surface and explicit permissions:** README tool table and an exhaustive 23-tool/action ×
+  4-mode permission matrix now cover `omnara_agent_config` (`get`: allow/allow; `update`: allow in
+  `ask-destructive`, ask in `ask-mutating`), `omnara_usage` (allow/allow), `omnara_list_resources`
+  `list`/`get`/`check_connection` (allow/allow), the new read options, and `omnara_archive_agent`
+  remaining `ask`/`ask` under `ask-destructive`/`ask-mutating`; `ask-destructive` still explicitly
+  enumerates every shipped tool/action and asks only for archive, memory deletes, token revoke, and
+  unknown/unlisted `omnara_*` tools/actions.
+- **Model-facing token totals:** `omnara_agent_config` (478/1,909), `omnara_usage` (755/3,020), and
+  the new launch/timeline/list/get/resource/interaction options raise the projected first-turn budget
+  from **27,061 serialized chars → 6,774 estimated tokens** to **36,578 serialized chars → 9,154
+  estimated tokens** (family totals: Auth 286, Projects & agents 3,838, Timeline/watch/wait 1,576,
+  Interactions & artifact 1,035, Backlog & tokens 746, Memory 918, Usage 755); README, plan, and
+  `tests/tool-prompt-budget.test.ts` pins were regenerated from `projectToolSchema`.
+- **Documentation/bookkeeping:** README version/status/install lines state `v0.8.0` is the current
+  release whose tag is created on `main` at merge (not on this branch), with `v0.7.0` tagged at
+  `fccf2a7` and immutable earlier tags preserved; README documents launch/config, `omnara_agent_config`,
+  `omnara_usage`, trace, list/get/resource/interaction additions, the exhaustive permission matrix,
+  the new slash commands, the verified `media_ref` SDK limitation, and truthful known limits;
+  `VERSIONING.md` adds the `0.8.0` minor ruling and the immutable `v0.7.0 @ fccf2a7` tag record; the
+  plan records v0.7.0 released/tagged at squash merge
+  `fccf2a7da94173267ce37f5b1dfff238f26f45ae` (tag object
+  `d10ae15c768e0bab1c14022a972e7b845452547c`), the v0.8.0 log, and corrected stale pending wording;
+  `locale/en.json`/package description unchanged (272 characters, ≤2 sentences); `dist/**` rebuilt
+  (140 tracked LF files); npm pack is 149 files (`dsh-omnara-0.8.0.tgz`).
+
+### Fixed
+
+- **Verified `media_ref` SDK limitation (no unsupported artifact forwarding):** a verified `@omnara/sdk@0.1.67` limitation was confirmed in `sdk.gen-h0DJOX-c.d.ts:3241-3296`: `CreateAgentInputContentBlock` is
+  `text | media` only (no `media_ref`/`artifact_id`), `AgentLaunchInitialInput.content_blocks` is
+  `TextContentBlock[]` only, and `media_ref` exists only in persisted/read unions. v0.8.0 therefore
+  does not add `artifactIds`/`media_ref` forwarding to `send_message`/`launch_agent` and does not substitute inline base64 media; the limitation and out-of-scope-until-SDK-support wording are
+  documented in README/CHANGELOG/plan, and `omnara_artifact` keeps the explicit honesty note that
+  `0.1.67` exposes only `getArtifact` + `getArtifactContent` (no global list/upload/delete).
+- **Plan stale pending wording:** corrected the v0.7.0 plan heading/status/release-tag record from
+  pending to released/tagged on `main` at squash merge
+  `fccf2a7da94173267ce37f5b1dfff238f26f45ae` (tag object
+  `d10ae15c768e0bab1c14022a972e7b845452547c`), and updated the current-release status line to v0.8.0.
+
+### Verification
+
+- **Tests & verification:** full suite **831 tests across 31 files** (new `tests/tools-agent-config.test.ts` and `tests/tools-usage.test.ts`; expanded agent/project/timeline/interaction/command/permission docs-parity coverage; per-file counts in the plan log); `rm -rf dist && npm run verify` green (typecheck main + scripts clean, build clean, vitest, `npm pack --dry-run` **149 files**, `dsh-omnara-0.8.0.tgz`); committed `dist/**` rebuilt (**140 tracked LF files**; dist-freshness green); **Total: 36,578 serialized chars → 9,154 estimated tokens** (from 27,061/6,774); descriptions 272/272; YAML parse of existing workflows/proposed templates unchanged; `.github/**`, `docs/DETAIL.md`, `docs/superpowers/specs/**`, and `docs/ci/**` untouched; no `node:fs`/`child_process`/http beyond SDK; no timers/streams/loopback at apply; pnpm-without-npm proof repeated on `/tmp/nonpm-bin` (node v24.24.0, pnpm 12.30.1; `npm`/`tsc` NOT FOUND): `+ dsh-omnara 0.8.0`, lifecycle `[]`, both rc5 (`@deepseek-ai/cordis@4.1.0`, `@deepseek-ai/schemastery@3.19.0`, dsh `0.2.2-rc.5`) and rc4 (`@deepseek-ai/cordis@4.2.1`, `@deepseek-ai/schemastery@3.20.1`, dsh `0.3.0-rc.4`) consumers resolve installed `dist/index.js`, export `["Config","apply","inject","name"]`, and report `pnpm peers check` `No peer dependency issues found` (peer-clean on both); scratch probes in clone `/tmp/probe-v080` **53/53 killed, 0 survivors** (ledger in the plan log) covering launch config/configSource/tools/budgets/initialInput, agent_config get/update/conflict/issues, timeline trace, list_agents includeUsage, get_agent ancestors/usage filters, resources statsSince/machine/pool get/connection check, usage params/bounds, interactions includeSubagents default true, slash agents/archive filters/validation/404/already-archived/abort/LLM archive ask, media_ref non-shipping, docs/schema/token/version/tag/VERSIONING/plan pins, dist drift, lifecycle hooks, and engines/peers/dev/lock drift; no `v0.8.0` tag created on this branch (tag created on `main` at merge); live Omnara config/usage/trace/machine-pool/archive-command endpoints and rendered slash-command cards remain UNVERIFIED.
 
 ## [0.7.0] - 2026-12-25
 

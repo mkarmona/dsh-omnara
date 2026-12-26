@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { sdk as omnaraSdk } from '@omnara/sdk';
+import type { CreateAgentRequest } from '@omnara/sdk';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
@@ -30,6 +31,13 @@ import type {
   LaunchAgentResult,
   SendMessageResult,
 } from './agent-mappers.js';
+import {
+  MAX_CONFIG_TOOL_NAMES,
+  parseConfigSource,
+  parseLaunchBudgets,
+  parseLaunchInitialInput,
+  parseLaunchTools,
+} from './config-mappers.js';
 import { presentersFor } from '../presentation.js';
 
 const DELIVERY_MODES = ['queued', 'steering'] as const;
@@ -108,7 +116,7 @@ export function registerAgentLifecycleTools(
     name: 'omnara_launch_agent',
     ...presentersFor('omnara_launch_agent', config.maxRenderTextChars),
     description:
-      'Launch a new Omnara agent from an agent profile, optionally with a name and initial message. Returns the stable agent ID and whether an earlier request was replayed; prefer watch/notify + wait over bash sleep/polling.',
+      'Launch a new Omnara agent from an agent profile, an existing config, or inline YAML/JSON config source (mutually exclusive), optionally with name, message or text initialInput, integration tools, and budgets. Returns the stable agent ID, config IDs, and whether an earlier request was replayed; prefer watch/notify + wait over bash sleep/polling.',
     parameters: {
       orgId: {
         type: 'string',
@@ -122,9 +130,28 @@ export function registerAgentLifecycleTools(
       },
       profile: {
         type: 'string',
-        required: true,
         description:
-          'Agent profile ID (aprf_...) to launch; list with omnara_list_resources resource "agent_profiles".',
+          'Agent profile ID (aprf_...) to launch; mutually exclusive with config and configSource. List with omnara_list_resources resource "agent_profiles".',
+      },
+      config: {
+        type: 'string',
+        description:
+          'Existing agent config ID (acfg_...) to launch directly; mutually exclusive with profile and configSource. Find one via omnara_get_agent currentConfigId.',
+      },
+      configSource: {
+        type: 'object',
+        additionalProperties: false,
+        description:
+          'Inline config source { source, sourceFormat } stored and compiled atomically with launch; mutually exclusive with profile and config. JSON objects are accepted only when sourceFormat is "json"; max 1 MiB. Server diagnostics return via 422 field issues.',
+        properties: {
+          source: { type: 'json', required: true, description: 'YAML/JSON config text, or a JSON object when sourceFormat is "json".' },
+          sourceFormat: {
+            type: 'string',
+            enum: ['yaml', 'json'],
+            required: true,
+            description: 'Encoding of source: "yaml" or "json".',
+          },
+        },
       },
       name: {
         type: 'string',
@@ -132,7 +159,39 @@ export function registerAgentLifecycleTools(
       },
       message: {
         type: 'string',
-        description: 'Optional initial text message sent to the new agent.',
+        description: 'Optional initial text message sent to the new agent; mutually exclusive with initialInput.',
+      },
+      initialInput: {
+        type: 'object',
+        additionalProperties: false,
+        description:
+          'Optional text-only initial queued input { text } committed atomically with launch (max 1 MiB UTF-8); mutually exclusive with message. Attachments and media blocks are not supported by the SDK create shape.',
+        properties: {
+          text: { type: 'string', required: true, description: 'Initial text message content.' },
+        },
+      },
+      tools: {
+        type: 'object',
+        additionalProperties: true,
+        description:
+          'Optional agent-local integration tool definitions keyed by int__<integration>__<operation>, list_interaction_handlers, or set_interaction_handler; each value is a tool definition object.',
+      },
+      budgets: {
+        type: 'array',
+        description:
+          'Optional budgets created atomically with launch, one per interval (day, week, month, lifetime), each with a positive decimal USD amountUsd.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            interval: {
+              type: 'string',
+              enum: ['day', 'week', 'month', 'lifetime'],
+              required: true,
+            },
+            amountUsd: { type: 'string', required: true },
+          },
+        },
       },
       idempotencyKey: {
         type: 'string',
@@ -156,6 +215,14 @@ export function registerAgentLifecycleTools(
           createdAt: { type: 'string', required: true },
           updatedAt: { type: 'string', required: true },
           inputId: { type: 'string' },
+          currentConfigId: { type: 'string' },
+          agentConfigId: { type: 'string' },
+          configSourceFormat: { type: 'string', enum: ['yaml', 'json'] },
+          toolCount: { type: 'integer' },
+          toolNames: { type: 'array', items: { type: 'string' } },
+          omittedTools: { type: 'integer' },
+          budgetCount: { type: 'integer' },
+          budgetIntervals: { type: 'array', items: { type: 'string' } },
           idempotencyKey: { type: 'string', required: true },
           replayed: { type: 'boolean', required: true },
         },
@@ -168,7 +235,26 @@ export function registerAgentLifecycleTools(
       try {
         assertNotAborted(exec.signal);
         validateScopeArgs(args);
-        const profile = explicitId(args.profile, 'profile') ?? args.profile;
+        const profile = explicitId(args.profile, 'profile');
+        const configId = explicitId(args.config, 'config');
+        const parsedConfigSource = parseConfigSource(args.configSource);
+        const sourceCount = [profile, configId, parsedConfigSource].filter(
+          (value) => value !== undefined,
+        ).length;
+        if (sourceCount !== 1) {
+          throw new OmnaraInvalidArgumentError(
+            'Launch requires exactly one of profile, config, or configSource; they are mutually exclusive.',
+          );
+        }
+        if (args.message !== undefined && typeof args.message !== 'string') {
+          throw new OmnaraInvalidArgumentError('message must be a string.');
+        }
+        if (args.message !== undefined && args.initialInput !== undefined) {
+          throw new OmnaraInvalidArgumentError('message and initialInput are mutually exclusive.');
+        }
+        const parsedTools = parseLaunchTools(args.tools);
+        const parsedBudgets = parseLaunchBudgets(args.budgets);
+        const parsedInitialInput = parseLaunchInitialInput(args.initialInput);
         const client = await service.resolveClient(ctx);
         const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const idempotencyKey = resolveIdempotencyKey(args.idempotencyKey, () =>
@@ -178,17 +264,32 @@ export function registerAgentLifecycleTools(
           client,
           path: { orgID: orgId, projectID: projectId },
           body: {
-            profile,
+            ...(profile !== undefined ? { profile } : {}),
+            ...(configId !== undefined ? { config: configId } : {}),
+            ...(parsedConfigSource !== undefined ? { config_source: parsedConfigSource.sdk } : {}),
             ...(args.name !== undefined ? { name: args.name } : {}),
             ...(args.message !== undefined ? { message: args.message } : {}),
-          },
+            ...(parsedInitialInput !== undefined ? { initial_input: parsedInitialInput.sdk } : {}),
+            ...(parsedTools !== undefined ? { tools: parsedTools.sdk } : {}),
+            ...(parsedBudgets !== undefined ? { budgets: parsedBudgets.sdk } : {}),
+          } as CreateAgentRequest,
           headers: { 'Idempotency-Key': idempotencyKey },
           ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
         });
         const data = response.data;
         const agent = data.agent;
         const agentInput = 'agent_input' in data ? data.agent_input : undefined;
+        const agentConfig = 'agent_config' in data ? data.agent_config : undefined;
         const status = response.response !== undefined ? response.response.status : 0;
+        const toolNames = parsedTools?.toolNames.slice(0, MAX_CONFIG_TOOL_NAMES);
+        const omittedTools =
+          parsedTools !== undefined && parsedTools.toolCount > MAX_CONFIG_TOOL_NAMES
+            ? parsedTools.toolCount - MAX_CONFIG_TOOL_NAMES
+            : undefined;
+        const configSourceFormat =
+          agentConfig?.source_format === 'yaml' || agentConfig?.source_format === 'json'
+            ? agentConfig.source_format
+            : parsedConfigSource?.sourceFormat;
         const result: LaunchAgentResult = {
           orgId: redactSecrets(orgId),
           projectId: redactSecrets(projectId),
@@ -202,6 +303,20 @@ export function registerAgentLifecycleTools(
           updatedAt: redactSecrets(agent.updated_at),
           ...(agentInput !== undefined && agentInput !== null
             ? { inputId: redactSecrets(agentInput.id) }
+            : {}),
+          ...(agent.current_config_id !== undefined
+            ? { currentConfigId: redactSecrets(agent.current_config_id) }
+            : {}),
+          ...(agentConfig !== undefined
+            ? { agentConfigId: redactSecrets(agentConfig.id) }
+            : {}),
+          ...(configSourceFormat !== undefined ? { configSourceFormat } : {}),
+          ...(toolNames !== undefined
+            ? { toolCount: parsedTools?.toolCount, toolNames }
+            : {}),
+          ...(omittedTools !== undefined ? { omittedTools } : {}),
+          ...(parsedBudgets !== undefined
+            ? { budgetCount: parsedBudgets.count, budgetIntervals: parsedBudgets.intervals }
             : {}),
           idempotencyKey: redactSecrets(idempotencyKey),
           replayed: status === 200,

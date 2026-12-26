@@ -18,16 +18,18 @@ import {
   validateScopeArgs,
 } from '../tool-helpers.js';
 import type { RenderBlock } from '../tool-helpers.js';
-import { EVENT_KINDS, jsonByteLength, projectAgentEvent, sliceCharsSafe, utf8ByteLength } from '../event-projection.js';
+import { EVENT_KINDS, jsonByteLength, projectAgentEvent, sliceCharsSafe, truncateToBytes, utf8ByteLength } from '../event-projection.js';
 import type { TimelineEvent } from '../event-projection.js';
 import { fitSerializedString, trimToBudget } from '../response-budget.js';
 import { presentersFor } from '../presentation.js';
 
-const TIMELINE_VIEWS = ['events', 'turns', 'turn_events', 'event'] as const;
+const TIMELINE_VIEWS = ['events', 'turns', 'turn_events', 'event', 'trace'] as const;
+const TRACE_VARIANTS = ['otel', 'langfuse', 'braintrust', 'langsmith'] as const;
 const MAX_EVENTS_HARD_MAX = 500;
 const RENDER_EVENT_PREVIEW_CHARS = 400;
 
 type TimelineView = (typeof TIMELINE_VIEWS)[number];
+export type TimelineTraceVariant = (typeof TRACE_VARIANTS)[number];
 
 export interface TimelineTurnSummary {
   id: string;
@@ -41,7 +43,7 @@ export interface TimelineTurnSummary {
 }
 
 export interface TimelineReadResult {
-  view: TimelineView;
+  view: Exclude<TimelineView, 'trace'>;
   orgId: string;
   projectId: string;
   agentId: string;
@@ -51,6 +53,20 @@ export interface TimelineReadResult {
   nextBeforeSequence?: number | null;
   nextBeforeTurnSequence?: number | null;
   hasMore: boolean;
+  truncated: boolean;
+}
+
+/** Bounded, redacted projection of one SDK `OtelTrace` for a turn. */
+export interface TimelineTraceResult {
+  view: 'trace';
+  orgId: string;
+  projectId: string;
+  agentId: string;
+  turnId: string;
+  variant?: TimelineTraceVariant;
+  resourceSpanCount: number;
+  spanCount: number;
+  trace: string;
   truncated: boolean;
 }
 
@@ -92,7 +108,7 @@ function parseView(view: unknown): TimelineView {
   if (typeof view === 'string' && (TIMELINE_VIEWS as readonly string[]).includes(view)) {
     return view as TimelineView;
   }
-  throw invalidArgument('view must be one of events, turns, turn_events, or event.');
+  throw invalidArgument('view must be one of events, turns, turn_events, event, or trace.');
 }
 
 function parseIncludeReasoning(value: unknown): boolean {
@@ -101,6 +117,14 @@ function parseIncludeReasoning(value: unknown): boolean {
     throw invalidArgument('includeReasoning must be a boolean.');
   }
   return value;
+}
+
+function parseTraceVariant(value: unknown): TimelineTraceVariant | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'string' && (TRACE_VARIANTS as readonly string[]).includes(value)) {
+    return value as TimelineTraceVariant;
+  }
+  throw invalidArgument('traceVariant must be one of otel, langfuse, braintrust, or langsmith.');
 }
 
 function nullableIntegerSchema() {
@@ -216,8 +240,28 @@ export function deliveredSavedSequences(
   return sequences;
 }
 
-export function renderTimeline(value: TimelineReadResult, maxChars: number): RenderBlock[] {
+export function renderTimeline(
+  value: TimelineReadResult | TimelineTraceResult,
+  maxChars: number,
+): RenderBlock[] {
   const lines: string[] = [];
+  if (value.view === 'trace') {
+    const variant = value.variant !== undefined ? `, variant ${value.variant}` : '';
+    lines.push(
+      `Turn trace for agent ${value.agentId} in project ${value.projectId} (turn ${value.turnId}${variant}): ${value.resourceSpanCount} resource span(s), ${value.spanCount} span(s).`,
+    );
+    if (value.trace.length > 0) {
+      lines.push(`Trace JSON (redacted, bounded${value.truncated ? ', truncated' : ''}):`);
+      lines.push(value.trace);
+    } else {
+      lines.push(
+        value.truncated
+          ? 'Trace JSON was omitted because it does not fit within maxResponseBytes; raise maxResponseBytes to read it.'
+          : 'Trace JSON is empty.',
+      );
+    }
+    return renderTextBlock(lines.join('\n'), maxChars);
+  }
   if (value.view === 'turns') {
     const turns = value.turns ?? [];
     lines.push(
@@ -488,7 +532,7 @@ export function registerTimelineTool(
     name: 'omnara_read_timeline',
     ...presentersFor('omnara_read_timeline', config.maxRenderTextChars),
     description:
-      'Read the saved Omnara timeline for one agent: durable events, turn summaries, or events inside one turn, with sequence-based pagination and bounded text. Use this for durable recovery after a disconnect or an aborted wait.',
+      'Read the saved Omnara timeline for one agent: durable events, turn summaries, events inside one turn, or one turn\'s OTel trace, with sequence-based pagination and bounded text. Use this for durable recovery after a disconnect or an aborted wait.',
     parameters: {
       orgId: {
         type: 'string',
@@ -509,7 +553,7 @@ export function registerTimelineTool(
         type: 'string',
         enum: TIMELINE_VIEWS,
         description:
-          'Timeline view: events (default), turns for turn summaries, turn_events for one turn (requires turnId), or event for one full durable event (requires sequence).',
+          'Timeline view: events (default), turns for turn summaries, turn_events for one turn (requires turnId), event for one full durable event (requires sequence), or trace for one turn\'s OTel trace (requires turnId).',
       },
       sequence: {
         type: 'integer',
@@ -539,7 +583,13 @@ export function registerTimelineTool(
       turnId: {
         type: 'string',
         description:
-          'Turn ID (trn_...) to read events for. Required for the turn_events view; rejected for other views.',
+          'Turn ID (trn_...) to read events for. Required for the turn_events and trace views; rejected for other views.',
+      },
+      traceVariant: {
+        type: 'string',
+        enum: TRACE_VARIANTS,
+        description:
+          'Trace backend attribute variant for the trace view; defaults to otel. Rejected for other views.',
       },
       limit: {
         type: 'integer',
@@ -596,10 +646,29 @@ export function registerTimelineTool(
               truncated: { type: 'boolean', required: true },
             },
           },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              view: { type: 'string', const: 'trace', required: true },
+              orgId: { type: 'string', required: true },
+              projectId: { type: 'string', required: true },
+              agentId: { type: 'string', required: true },
+              turnId: { type: 'string', required: true },
+              variant: { type: 'string', enum: TRACE_VARIANTS },
+              resourceSpanCount: { type: 'integer', required: true },
+              spanCount: { type: 'integer', required: true },
+              trace: { type: 'string', required: true },
+              truncated: { type: 'boolean', required: true },
+            },
+          },
         ],
       },
       render(_args, value) {
-        return renderTimeline(value as TimelineReadResult, config.maxRenderTextChars);
+        return renderTimeline(
+          value as TimelineReadResult | TimelineTraceResult,
+          config.maxRenderTextChars,
+        );
       },
     },
     async execute(args, exec) {
@@ -616,11 +685,15 @@ export function registerTimelineTool(
         );
         const sequence = parseNonNegativeSequence(args.sequence, 'sequence');
         const includeReasoning = parseIncludeReasoning(args.includeReasoning);
+        const traceVariant = parseTraceVariant(args.traceVariant);
         const turnId =
-          view === 'turn_events'
+          view === 'turn_events' || view === 'trace'
             ? requireId(args.turnId, 'turnId')
             : explicitId(args.turnId, 'turnId');
         const limit = parseTimelineLimit(args.limit, config.maxEventsPerRead);
+        if (view !== 'trace' && traceVariant !== undefined) {
+          throw invalidArgument('traceVariant is only supported with the trace view.');
+        }
         if (view === 'event') {
           if (sequence === undefined) {
             throw invalidArgument('sequence is required for the event view.');
@@ -643,7 +716,24 @@ export function registerTimelineTool(
         } else if (sequence !== undefined) {
           throw invalidArgument('sequence is only supported with the event view.');
         }
-        if (view !== 'event') {
+        if (view === 'trace') {
+          if (args.afterSequence !== undefined) {
+            throw invalidArgument('afterSequence is not supported with the trace view.');
+          }
+          if (args.beforeSequence !== undefined) {
+            throw invalidArgument('beforeSequence is not supported with the trace view.');
+          }
+          if (args.beforeTurnSequence !== undefined) {
+            throw invalidArgument('beforeTurnSequence is not supported with the trace view.');
+          }
+          if (args.limit !== undefined) {
+            throw invalidArgument('limit is not supported with the trace view.');
+          }
+          if (args.includeReasoning !== undefined) {
+            throw invalidArgument('includeReasoning is not supported with the trace view.');
+          }
+        }
+        if (view !== 'event' && view !== 'trace') {
           if (view !== 'events' && afterSequence !== undefined) {
             throw invalidArgument('afterSequence is only supported with the events view.');
           }
@@ -656,7 +746,7 @@ export function registerTimelineTool(
             throw invalidArgument('beforeTurnSequence is only supported with the turns view.');
           }
           if (view !== 'turn_events' && turnId !== undefined) {
-            throw invalidArgument('turnId is only supported with the turn_events view.');
+            throw invalidArgument('turnId is only supported with the turn_events and trace views.');
           }
           if (afterSequence !== undefined && beforeSequence !== undefined) {
             throw invalidArgument('afterSequence and beforeSequence cannot be combined.');
@@ -667,9 +757,63 @@ export function registerTimelineTool(
         const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const signalOption = exec.signal !== undefined ? { signal: exec.signal } : {};
         const path = { orgID: orgId, projectID: projectId, agentID: agentId };
-        let result: TimelineReadResult;
+        let result: TimelineReadResult | TimelineTraceResult;
 
-        if (view === 'event') {
+        if (view === 'trace') {
+          if (turnId === undefined) {
+            throw invalidArgument('turnId is required for the trace view.');
+          }
+          const response = await omnaraSdk.getTurnTrace({
+            client,
+            path: { ...path, turnID: turnId },
+            query: traceVariant !== undefined ? { variant: traceVariant } : {},
+            ...signalOption,
+          });
+          const payload = response.data as { resourceSpans?: unknown };
+          const resourceSpans = Array.isArray(payload.resourceSpans)
+            ? payload.resourceSpans
+            : [];
+          let spanCount = 0;
+          for (const resourceSpan of resourceSpans) {
+            if (resourceSpan === null || typeof resourceSpan !== 'object') continue;
+            const scopeSpans = (resourceSpan as { scopeSpans?: unknown }).scopeSpans;
+            if (!Array.isArray(scopeSpans)) continue;
+            for (const scopeSpan of scopeSpans) {
+              if (scopeSpan === null || typeof scopeSpan !== 'object') continue;
+              const spans = (scopeSpan as { spans?: unknown }).spans;
+              if (Array.isArray(spans)) spanCount += spans.length;
+            }
+          }
+          let serialized: string;
+          try {
+            serialized = JSON.stringify(response.data);
+          } catch {
+            serialized = '';
+          }
+          const redacted = redactSecrets(serialized);
+          const bounded = truncateToBytes(redacted, config.maxEventTextBytes);
+          const traceResult: TimelineTraceResult = {
+            view: 'trace',
+            orgId: redactSecrets(orgId),
+            projectId: redactSecrets(projectId),
+            agentId: redactSecrets(agentId),
+            turnId: redactSecrets(turnId),
+            ...(traceVariant !== undefined ? { variant: traceVariant } : {}),
+            resourceSpanCount: resourceSpans.length,
+            spanCount,
+            trace: bounded.text,
+            truncated: bounded.truncated,
+          };
+          if (jsonByteLength(traceResult) > config.maxResponseBytes) {
+            const fitted = fitSerializedString(bounded.text, (candidate) =>
+              jsonByteLength({ ...traceResult, trace: candidate, truncated: true }) <=
+              config.maxResponseBytes,
+            );
+            traceResult.trace = fitted ?? '';
+            traceResult.truncated = true;
+          }
+          result = traceResult;
+        } else if (view === 'event') {
           const targetSequence = sequence as number;
           const response = await omnaraSdk.listEvents({
             client,
@@ -814,6 +958,9 @@ export function registerTimelineTool(
           };
         }
 
+        if (result.view === 'trace') {
+          return redactDeep(result);
+        }
         const capped = capTimelineResult(result, config.maxResponseBytes, {
           ...(afterSequence !== undefined ? { afterSequence } : {}),
           ...(beforeSequence !== undefined ? { beforeSequence } : {}),

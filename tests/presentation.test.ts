@@ -12,6 +12,7 @@ import { PAT } from './helpers/omnara-tools.js';
 const repoRoot = join(import.meta.dirname, '..');
 const TOOL_NAMES = [
   'omnara_agent_backlog',
+  'omnara_agent_config',
   'omnara_archive_agent',
   'omnara_artifact',
   'omnara_auth_status',
@@ -30,6 +31,7 @@ const TOOL_NAMES = [
   'omnara_read_timeline',
   'omnara_send_message',
   'omnara_tokens',
+  'omnara_usage',
   'omnara_wait_for_update',
   'omnara_watch_agent',
 ] as const;
@@ -51,6 +53,8 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   omnara_get_agent: { agentId: AGT_A },
   omnara_agent_backlog: { action: 'list', agentId: AGT_A },
   omnara_tokens: { action: 'list' },
+  omnara_agent_config: { action: 'get', agentConfigId: 'acfg_aaaaaaaaaaaaaaaaaaaaaaaaaa' },
+  omnara_usage: { target: 'project' },
   omnara_launch_agent: { profile: 'aprf_aaaaaaaaaaaaaaaaaaaaaaaaaa' },
   omnara_send_message: { agentId: AGT_A, message: 'hello' },
   omnara_cancel_agent: { agentId: AGT_A },
@@ -523,10 +527,10 @@ describe('presentation purity and wiring', () => {
     }
   });
 
-  it('wires pure presenters into all 19 registered tools with each tool honoring maxRenderTextChars', () => {
+  it('wires pure presenters into all 23 registered tools with each tool honoring maxRenderTextChars', () => {
     const narrow = createApplyCapture();
     apply(narrow.ctx as never, Config({ maxRenderTextChars: 40 }));
-    expect(narrow.tools).toHaveLength(21);
+    expect(narrow.tools).toHaveLength(23);
     expect(narrow.tools.map((tool) => tool.name).sort()).toEqual([...TOOL_NAMES].sort());
 
     const wide = createApplyCapture();

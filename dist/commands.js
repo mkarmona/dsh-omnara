@@ -1,6 +1,8 @@
+import { sdk as omnaraSdk } from '@omnara/sdk';
 import { normalizeOmnaraError } from './client.js';
+import { redactSecrets } from './redact.js';
 import { formatAuthStatusText, formatLoginPollText, formatLoginStartText, formatLogoutText, } from './tools/auth.js';
-import { PROJECTS_COMMAND_MAX_ORGS, USE_SCOPE_MAX_ORG_SCAN, computeScopeStatus, fetchVisibleOrgs, formatScopeSummary, listVisibleProjectsBounded, renderTextBlock, } from './tool-helpers.js';
+import { PROJECTS_COMMAND_MAX_ORGS, USE_SCOPE_MAX_ORG_SCAN, computeScopeStatus, fetchVisibleOrgs, formatScopeSummary, listVisibleProjectsBounded, renderTextBlock, resolveScope, } from './tool-helpers.js';
 export const OMNARA_COMMAND_NAME = 'omnara';
 export const OMNARA_COMMAND_USAGE = [
     'Usage: /omnara <subcommand>',
@@ -11,6 +13,8 @@ export const OMNARA_COMMAND_USAGE = [
     '  projects - list visible organizations and projects and mark the active default scope',
     '  use <projectId> [orgId] - validate live and save an in-memory session scope default',
     '  use clear - clear the in-memory session scope default',
+    '  agents - list top-level, non-archived agents in the active scope',
+    '  archive <agentId> - archive one agent (agt_...) in the active scope',
     '  logout - remove the host credential, clear pending logins, and clear session scope',
     '  watches - list host-side Omnara watch states',
     '',
@@ -21,8 +25,10 @@ export const OMNARA_COMMAND_USAGE = [
     'For archive/delete in approvals-disabled chat apps (e.g. Fish Pocket), enable approvals or temporarily set permissionMode: allow-all in cordis.patch.yml.',
     'A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).',
 ].join('\n');
-const COMMAND_DESCRIPTION = 'Inspect Omnara sign-in status and active scope, start login, poll a pending login, list projects, save an in-memory session scope, logout, or list host-side watches.';
-const COMMAND_INPUT_HINT = 'status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | logout | watches';
+const COMMAND_DESCRIPTION = 'Inspect Omnara sign-in status and active scope, start login, poll a pending login, list projects, save an in-memory session scope, list agents, archive an agent, logout, or list host-side watches.';
+const COMMAND_INPUT_HINT = 'status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | logout | watches';
+const COMMAND_AGENT_ID_PATTERN = /^agt_[a-z2-7]{26}$/u;
+const COMMAND_AGENTS_LIMIT = 50;
 const LOGIN_SESSION_ID_PATTERN = /^login_[A-Za-z0-9_-]{1,128}$/u;
 function boundCommandText(text, maxChars) {
     return renderTextBlock(text, maxChars)[0]?.text ?? '';
@@ -410,6 +416,128 @@ async function handleUseCommand(authCtx, config, service, invocation, args) {
     const successNote = successScanNote.length > 0 ? `\nNote: ${successScanNote}` : '';
     return success(`Active Omnara scope saved for this host session: org ${orgId}, project ${parsed.projectId} (source: session).\nPersists across turns until /omnara logout, /omnara use clear, or plugin dispose; the sole persistent config file remains $DSH_HOME/profiles/<name>/cordis.patch.yml.${successNote}`, config);
 }
+function parseArchiveArgs(args) {
+    if (args.length !== 1) {
+        return { ok: false, message: 'Pass exactly one agentId: /omnara archive <agentId>.' };
+    }
+    const candidate = args[0] ?? '';
+    if (!COMMAND_AGENT_ID_PATTERN.test(candidate)) {
+        return {
+            ok: false,
+            message: 'Invalid agentId format. Pass an agent ID like agt_... shown by /omnara agents or omnara_list_agents; malformed values are not echoed.',
+        };
+    }
+    return { ok: true, agentId: candidate };
+}
+async function handleAgentsCommand(authCtx, config, service, invocation, args) {
+    if (args.length > 0) {
+        return failure('The /omnara agents command takes no arguments.', config);
+    }
+    if (invocation.signal.aborted) {
+        return failure('The /omnara command was aborted.', config);
+    }
+    try {
+        const client = await service.resolveClient(authCtx);
+        const scope = await resolveScope(client, config, {}, invocation.signal, service.getSessionScope());
+        if (invocation.signal.aborted) {
+            return failure('The /omnara command was aborted.', config);
+        }
+        const response = await omnaraSdk.listAgents({
+            client,
+            path: { orgID: scope.orgId, projectID: scope.projectId },
+            query: {
+                limit: COMMAND_AGENTS_LIMIT,
+                include_subagents: false,
+                include_archived: false,
+            },
+            signal: invocation.signal,
+        });
+        const rawItems = Array.isArray(response.data.data) ? response.data.data : [];
+        const topLevel = rawItems.filter((item) => {
+            if (item === null || typeof item !== 'object')
+                return false;
+            const agent = item;
+            return agent.parent_agent_id === undefined && agent.state !== 'archived';
+        });
+        const shown = topLevel.slice(0, COMMAND_AGENTS_LIMIT);
+        const nextCursor = typeof response.data.next_cursor === 'string' && response.data.next_cursor.length > 0
+            ? redactSecrets(response.data.next_cursor)
+            : null;
+        const hasMore = nextCursor !== null || topLevel.length > shown.length;
+        const lines = [
+            `Omnara agents in project ${redactSecrets(scope.projectId)} (${shown.length}):`,
+        ];
+        if (hasMore) {
+            lines.push(nextCursor !== null
+                ? `More agents available (showing ${shown.length} max ${COMMAND_AGENTS_LIMIT}); use omnara_list_agents with cursor ${nextCursor} for more.`
+                : `More agents available (truncated to ${shown.length}); use omnara_list_agents with a cursor for more.`);
+        }
+        if (shown.length === 0)
+            lines.push('No top-level non-archived agents found.');
+        for (const item of shown) {
+            const agent = item;
+            const id = redactSecrets(typeof agent.id === 'string' ? agent.id : '');
+            const name = redactSecrets(typeof agent.name === 'string' && agent.name.length > 0 ? agent.name : '(unnamed)');
+            const activityState = redactSecrets(typeof agent.activity?.state === 'string' ? agent.activity.state : 'unknown');
+            const questionCount = typeof agent.activity?.open_interactions?.question_count === 'number'
+                ? agent.activity.open_interactions.question_count
+                : 0;
+            const permissionCount = typeof agent.activity?.open_interactions?.permission_request_count === 'number'
+                ? agent.activity.open_interactions.permission_request_count
+                : 0;
+            const openTotal = Math.max(0, questionCount) + Math.max(0, permissionCount);
+            lines.push(`- ${id} ${name} [${activityState}] open interactions: ${openTotal} (${Math.max(0, questionCount)} question(s), ${Math.max(0, permissionCount)} permission request(s))`);
+        }
+        return success(lines.join('\n'), config);
+    }
+    catch (error) {
+        if (invocation.signal.aborted ||
+            (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))) {
+            return failure('The /omnara command was aborted.', config);
+        }
+        throw error;
+    }
+}
+async function handleArchiveCommand(authCtx, config, service, invocation, args) {
+    const parsed = parseArchiveArgs(args);
+    if (!parsed.ok)
+        return failure(parsed.message, config);
+    if (invocation.signal.aborted) {
+        return failure('The /omnara command was aborted.', config);
+    }
+    try {
+        const client = await service.resolveClient(authCtx);
+        const scope = await resolveScope(client, config, {}, invocation.signal, service.getSessionScope());
+        if (invocation.signal.aborted) {
+            return failure('The /omnara command was aborted.', config);
+        }
+        const response = await omnaraSdk.archiveAgent({
+            client,
+            path: { orgID: scope.orgId, projectID: scope.projectId, agentID: parsed.agentId },
+            signal: invocation.signal,
+        });
+        const agent = response.data.agent;
+        const name = redactSecrets(typeof agent.name === 'string' && agent.name.length > 0 ? agent.name : '(unnamed)');
+        const id = redactSecrets(typeof agent.id === 'string' ? agent.id : parsed.agentId);
+        const state = redactSecrets(typeof agent.state === 'string' ? agent.state : 'archived');
+        const archivedAt = typeof agent.archived_at === 'string' && agent.archived_at.length > 0
+            ? `, archivedAt: ${redactSecrets(agent.archived_at)}`
+            : '';
+        return success(`Agent ${name} (${id}) is archived in project ${redactSecrets(scope.projectId)} (state: ${state}${archivedAt}); archive is idempotent and repeat calls are a no-op.`, config);
+    }
+    catch (error) {
+        if (invocation.signal.aborted ||
+            (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))) {
+            return failure('The /omnara command was aborted.', config);
+        }
+        const normalized = normalizeOmnaraError(error);
+        const status = normalized.status;
+        if (status === 404) {
+            return failure(`Agent ${parsed.agentId} was not found in the active project (HTTP 404); nothing was changed. Check the ID with /omnara agents or omnara_list_agents.`, config);
+        }
+        throw error;
+    }
+}
 function formatWatches(watches) {
     if (watches.length === 0) {
         return 'No Omnara watches are known on this host. Start one with omnara_watch_agent action "start".';
@@ -462,6 +590,12 @@ async function handleOmnaraCommand(authCtx, config, service, invocation) {
         }
         if (subcommand === 'use') {
             return await handleUseCommand(authCtx, config, service, invocation, args);
+        }
+        if (subcommand === 'agents') {
+            return await handleAgentsCommand(authCtx, config, service, invocation, args);
+        }
+        if (subcommand === 'archive') {
+            return await handleArchiveCommand(authCtx, config, service, invocation, args);
         }
         if (subcommand === 'logout') {
             const loggedOut = await service.logout(authCtx, invocation.signal);

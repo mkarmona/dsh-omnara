@@ -3,6 +3,12 @@ export type AgentState = 'active' | 'archived';
 export type ActivityState = 'running' | 'idle' | 'waiting_on_interaction' | 'archived';
 export type InputState = 'scheduled' | 'received' | 'resolved' | 'canceled';
 export type DeliveryMode = 'queued' | 'steering' | 'immediate';
+export interface AgentUsageSummary {
+    modelCalls: number;
+    inputTokens: number;
+    outputTokens: number;
+    effectiveUsd: string;
+}
 export interface AgentSummary {
     id: string;
     name: string;
@@ -13,6 +19,20 @@ export interface AgentSummary {
     agentProfileId?: string;
     subagentKey?: string;
     hasSubagents?: boolean;
+    createdAt: string;
+    updatedAt: string;
+    archivedAt?: string;
+    usage?: AgentUsageSummary;
+}
+export interface AgentAncestorSummary {
+    id: string;
+    name: string;
+    state: AgentState;
+    activityState?: ActivityState;
+    parentAgentId?: string;
+    agentProfileId?: string;
+    subagentKey?: string;
+    hasSubagents: boolean;
     createdAt: string;
     updatedAt: string;
     archivedAt?: string;
@@ -32,12 +52,6 @@ export interface AgentActivitySummary {
     runningProcesses: number;
     workingSubagents: number;
 }
-export interface AgentUsageSummary {
-    modelCalls: number;
-    inputTokens: number;
-    outputTokens: number;
-    effectiveUsd: string;
-}
 export interface GetAgentResult {
     orgId: string;
     projectId: string;
@@ -51,11 +65,14 @@ export interface GetAgentResult {
     subagentKey?: string;
     modelProvider?: string;
     modelName?: string;
+    currentConfigId?: string;
     createdAt: string;
     updatedAt: string;
     archivedAt?: string;
     activity: AgentActivitySummary;
     usage?: AgentUsageSummary;
+    ancestors?: AgentAncestorSummary[];
+    ancestorsOmitted?: number;
 }
 export interface LaunchAgentResult {
     orgId: string;
@@ -67,6 +84,14 @@ export interface LaunchAgentResult {
     createdAt: string;
     updatedAt: string;
     inputId?: string;
+    currentConfigId?: string;
+    agentConfigId?: string;
+    configSourceFormat?: 'yaml' | 'json';
+    toolCount?: number;
+    toolNames?: string[];
+    omittedTools?: number;
+    budgetCount?: number;
+    budgetIntervals?: string[];
     idempotencyKey: string;
     replayed: boolean;
 }
@@ -106,6 +131,7 @@ export interface ArchiveAgentResult {
     agentState: AgentState;
     archivedAt?: string;
 }
+export declare function mapUsageSummary(totals: unknown): AgentUsageSummary;
 export declare function mapAgentSummary(agent: {
     id: string;
     name: string;
@@ -120,6 +146,7 @@ export declare function mapAgentSummary(agent: {
     created_at: string;
     updated_at: string;
     archived_at?: string;
+    usage?: unknown;
 }): AgentSummary;
 export declare function mapSubagentSummary(node: {
     id: string;
@@ -137,6 +164,21 @@ export declare function mapSubagentSummary(node: {
     updated_at: string;
     archived_at?: string;
 }): AgentSummary;
+export declare function mapAncestorSummary(node: {
+    id: string;
+    name: string;
+    state: string;
+    activity?: {
+        state: string;
+    };
+    parent_agent_id?: string;
+    agent_profile_id?: string;
+    subagent_key?: string;
+    has_subagents: boolean;
+    created_at: string;
+    updated_at: string;
+    archived_at?: string;
+}): AgentAncestorSummary;
 export declare function mapAgentActivity(agent: {
     activity?: {
         state?: string;

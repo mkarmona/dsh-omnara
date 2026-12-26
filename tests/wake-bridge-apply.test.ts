@@ -67,7 +67,7 @@ describe('plugin-level agent/disposed adapter wired by apply()', () => {
           maxAutoWakesPerHour: 5,
         }),
       );
-      expect(fake.tools.size).toBe(21);
+      expect(fake.tools.size).toBe(23);
       expect(fake.listeners.get('tools/pre-execute')).toHaveLength(1);
       expect(fake.listeners.get('agent/disposed')).toBeUndefined();
       expect(fake.on.mock.calls.filter(([event]) => event === 'agent/disposed')).toHaveLength(0);

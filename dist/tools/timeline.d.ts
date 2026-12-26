@@ -4,8 +4,10 @@ import type { OmnaraService } from '../service.js';
 import { OmnaraInvalidArgumentError } from '../tool-helpers.js';
 import type { RenderBlock } from '../tool-helpers.js';
 import type { TimelineEvent } from '../event-projection.js';
-declare const TIMELINE_VIEWS: readonly ["events", "turns", "turn_events", "event"];
+declare const TIMELINE_VIEWS: readonly ["events", "turns", "turn_events", "event", "trace"];
+declare const TRACE_VARIANTS: readonly ["otel", "langfuse", "braintrust", "langsmith"];
 type TimelineView = (typeof TIMELINE_VIEWS)[number];
+export type TimelineTraceVariant = (typeof TRACE_VARIANTS)[number];
 export interface TimelineTurnSummary {
     id: string;
     turnSequence: number;
@@ -17,7 +19,7 @@ export interface TimelineTurnSummary {
     latestSemanticEvent?: TimelineEvent;
 }
 export interface TimelineReadResult {
-    view: TimelineView;
+    view: Exclude<TimelineView, 'trace'>;
     orgId: string;
     projectId: string;
     agentId: string;
@@ -27,6 +29,19 @@ export interface TimelineReadResult {
     nextBeforeSequence?: number | null;
     nextBeforeTurnSequence?: number | null;
     hasMore: boolean;
+    truncated: boolean;
+}
+/** Bounded, redacted projection of one SDK `OtelTrace` for a turn. */
+export interface TimelineTraceResult {
+    view: 'trace';
+    orgId: string;
+    projectId: string;
+    agentId: string;
+    turnId: string;
+    variant?: TimelineTraceVariant;
+    resourceSpanCount: number;
+    spanCount: number;
+    trace: string;
     truncated: boolean;
 }
 export declare function invalidArgument(message: string): OmnaraInvalidArgumentError;
@@ -107,7 +122,7 @@ export declare function renderEventLine(event: TimelineEvent): string;
 export declare function renderSingleEvent(event: TimelineEvent): string;
 /** Durable saved-event sequences actually delivered for the requested agent. */
 export declare function deliveredSavedSequences(events: readonly TimelineEvent[], agentId: string): number[];
-export declare function renderTimeline(value: TimelineReadResult, maxChars: number): RenderBlock[];
+export declare function renderTimeline(value: TimelineReadResult | TimelineTraceResult, maxChars: number): RenderBlock[];
 export declare function capTimelineResult(result: TimelineReadResult, maxBytes: number, context: {
     afterSequence?: number;
     beforeSequence?: number;

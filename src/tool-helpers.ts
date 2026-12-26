@@ -583,6 +583,86 @@ export function resolveIdempotencyKey(
   return generated;
 }
 
+
+const UTC_HOUR_ISO_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-](\d{2}):(\d{2}))$/u;
+
+/**
+ * Validate an optional ISO 8601 timestamp that must land on a whole UTC hour
+ * (the Omnara usage/stats endpoints require whole UTC hours). Returns the
+ * trimmed input or undefined when omitted.
+ */
+export function parseWholeUtcHour(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') {
+    throw new OmnaraInvalidArgumentError(
+      `${label} must be an ISO 8601 timestamp on a whole UTC hour (for example 2026-01-01T00:00:00Z).`,
+    );
+  }
+  const trimmed = value.trim();
+  const match = UTC_HOUR_ISO_TIMESTAMP.exec(trimmed);
+  if (match === null) {
+    throw new OmnaraInvalidArgumentError(
+      `${label} must be an ISO 8601 timestamp with timezone on a whole UTC hour (for example 2026-01-01T00:00:00Z).`,
+    );
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] !== undefined ? Number(match[6]) : 0;
+  const zone = match[8] ?? 'Z';
+  const offsetHour = match[9] !== undefined ? Number(match[9]) : 0;
+  const offsetMinute = match[10] !== undefined ? Number(match[10]) : 0;
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > daysInMonth ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59 ||
+    (zone !== 'Z' && (offsetHour > 23 || offsetMinute > 59))
+  ) {
+    throw new OmnaraInvalidArgumentError(
+      `${label} must be a valid ISO 8601 calendar timestamp on a whole UTC hour.`,
+    );
+  }
+  const parsed = Date.parse(trimmed);
+  if (!Number.isFinite(parsed)) {
+    throw new OmnaraInvalidArgumentError(`${label} must be a valid ISO 8601 timestamp.`);
+  }
+  const date = new Date(parsed);
+  if (
+    date.getUTCMinutes() !== 0 ||
+    date.getUTCSeconds() !== 0 ||
+    date.getUTCMilliseconds() !== 0
+  ) {
+    throw new OmnaraInvalidArgumentError(
+      `${label} must be on a whole UTC hour (minutes, seconds, and milliseconds must be 0).`,
+    );
+  }
+  return trimmed;
+}
+
+/** Validate an optional ordered usage window (`until` must be later than `since`). */
+export function parseUsageWindow(
+  sinceValue: unknown,
+  untilValue: unknown,
+): { since?: string; until?: string } {
+  const since = parseWholeUtcHour(sinceValue, 'since');
+  const until = parseWholeUtcHour(untilValue, 'until');
+  if (since !== undefined && until !== undefined && Date.parse(until) <= Date.parse(since)) {
+    throw new OmnaraInvalidArgumentError('until must be later than since.');
+  }
+  return {
+    ...(since !== undefined ? { since } : {}),
+    ...(until !== undefined ? { until } : {}),
+  };
+}
+
 /** Schema helper for an API cursor field that is a string or null. */
 export function nullableStringSchema() {
   return { oneOf: [{ type: 'string' }, { type: 'null' }] } as const;
