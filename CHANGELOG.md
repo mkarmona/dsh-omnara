@@ -174,7 +174,7 @@ media attachments, and admin surfaces are permanently out of scope by maintainer
   rc4 consumer (`@deepseek-ai/cordis@4.2.1`, `@deepseek-ai/schemastery@3.20.1`,
   `@deepseek-ai/dsh-*@0.3.0-rc.4`) both report exports `["Config","apply","inject","name"]`,
   `import.meta.resolve('dsh-omnara')` → installed `dist/index.js`, and `pnpm peers check` →
-  `No peer dependency issues found` (clean/peer-clean). Scratch probes **102/102 killed, 0 survivors**
+  `No peer dependency issues found` (clean/peer-clean). Scratch probes **106/106 killed, 0 survivors**
   (details in the plan v0.7.0 log); tags `v0.1.0`–`v0.6.0` untouched, no `v0.7.0` tag, no push/PR, no
   npm publish; remaining live checks stay UNVERIFIED.
 
