@@ -5594,6 +5594,15 @@ describe('docs parity', () => {
           line.includes('**Metrics:**') || line.includes('README metrics after fix round 2:'),
       );
     expect(currentReadmeMetricLines.length, 'current B8 README metric lines').toBeGreaterThanOrEqual(2);
+    const summaryReadmeMetricLine =
+      b8Log.split(/\r?\n/u).find((line) => line.includes('**Metrics:**')) ?? '';
+    expect(
+      summaryReadmeMetricLine,
+      'plan old README metric must use the same body-without-trailing-newline convention',
+    ).toContain('old README 147,557 chars / 392 lines');
+    expect(b8Log, 'plan must not restore mixed-convention old README metric 147,558').not.toContain(
+      'old README 147,558 chars',
+    );
     for (const line of currentReadmeMetricLines) {
       expect(
         line,
