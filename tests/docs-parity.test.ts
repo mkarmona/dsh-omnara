@@ -414,6 +414,7 @@ describe('docs parity', () => {
     expect(locale.meta?.detail).toBe('docs/DETAIL.md');
     const description = locale.meta?.description ?? '';
     expect(description.length).toBeGreaterThan(80);
+    expect(description.length, 'en locale description is pinned at 272 chars').toBe(272);
     expect(description.length, 'locale description must stay <= 300 chars').toBeLessThanOrEqual(300);
     expect(sentenceCount(description), 'locale description must be <= 2 sentences').toBeLessThanOrEqual(2);
     expect(description).toContain('Omnara');
@@ -2312,7 +2313,7 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Manual live-smoke script is UNVERIFIED against the live API/i);
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('docs/LIVE-CHECKLIST.md');
-    expect(knownLimits).toMatch(/149 files[^\n]*docs\/LIVE-CHECKLIST\.md/);
+    expect(knownLimits).toMatch(/151 files[^\n]*docs\/LIVE-CHECKLIST\.md/);
     expect(knownLimits).toMatch(/docs\/LIVE-CHECKLIST\.md[^\n]*excluded/i);
     const ciYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-ci.yml'), 'utf8');
     const releaseYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-release.yml'), 'utf8');
@@ -2339,12 +2340,15 @@ describe('docs parity', () => {
     expect(packed.status, packed.stderr).toBe(0);
     const parsed = JSON.parse(packed.stdout) as Array<{ files?: Array<{ path: string }> }>;
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBe(149);
+    expect(packedPaths.length).toBe(151);
     expect(packedPaths).not.toContain('docs/LIVE-CHECKLIST.md');
     expect(packedPaths.some((packedPath) => packedPath.startsWith('scripts/'))).toBe(false);
     expect(packedPaths).toContain('docs/DETAIL.md');
     expect(packedPaths).toContain('docs/preview.svg');
     expect(packedPaths).toContain('CHANGELOG.md');
+    for (const localeFile of ['locale/en.json', 'locale/es.json', 'locale/zh.json']) {
+      expect(packedPaths).toContain(localeFile);
+    }
 
     expect(checklist).toContain('# Live Verification Checklist (v1.0.0 sign-off)');
     expect(checklist).toContain('Status: **UNVERIFIED**');
@@ -2397,6 +2401,12 @@ describe('docs parity', () => {
     const pointerLines = checklist
       .split(/\r?\n/u)
       .filter((line) => line.includes('tests/sdk-drift.test.ts') && line.includes('B4_MEDIA_REF_GATE'));
+    expect(checklist, 'LIVE-CHECKLIST current verify step must pin packed file count').toContain(
+      '`npm pack --dry-run`: 151 files, `dsh-omnara-0.8.0.tgz`, no checklist/scripts',
+    );
+    expect(checklist, 'LIVE-CHECKLIST release-gate step must pin packed file count').toContain(
+      'inspect `npm pack --dry-run` (151 files, `dsh-omnara-0.8.0.tgz`',
+    );
     expect(pointerLines, 'exactly one SDK gate pointer line').toHaveLength(1);
     expect(pointerLines[0]).toMatch(/single source of truth/i);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g)?.length ?? 0).toBe(1);
@@ -4158,6 +4168,120 @@ describe('docs parity', () => {
     expect(b7Log).not.toContain(
       'unknown top-level subcommand keeps the non-echoing',
     );
+  });
+
+
+  it('documents v0.9.0 Batch B6 localized es/zh Plugin Manager metadata, English fallback, README copy, and plan log', () => {
+    const localeDir = join(repoRoot, 'locale');
+    expect(
+      readdirSync(localeDir)
+        .filter((name) => name.endsWith('.json'))
+        .sort(),
+    ).toEqual(['en.json', 'es.json', 'zh.json']);
+    expect(existsSync(join(repoRoot, 'locale/zh-CN.json'))).toBe(false);
+
+    const localeSection = readme.slice(
+      readme.indexOf('### Localization (Plugin Manager metadata)'),
+      readme.indexOf('## Auth and permissions'),
+    );
+    expect(localeSection, 'README localization section must exist').not.toBe('');
+    for (const required of [
+      '`locale/en.json`',
+      '`locale/es.json`',
+      '`locale/zh.json`',
+      'en`/`es`/`zh`',
+      'zh-CN',
+      'Agentes de Omnara',
+      'Omnara 智能体',
+      'Plugin Manager metadata only',
+      'meta.title',
+      'meta.description',
+      'meta.detail',
+      'omitted',
+      'fallback',
+      'docs/DETAIL.md',
+      'docs/preview.svg',
+      'English-only in v0.9.0',
+      '272/272',
+      'UNVERIFIED',
+    ]) {
+      expect(localeSection, `README localization section must contain ${required}`).toContain(
+        required,
+      );
+    }
+    expect(readme).toContain(
+      'v0.9.0 Batch B6 adds `locale/es.json` (Spanish) and `locale/zh.json` (Simplified Chinese)',
+    );
+    const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
+    for (const required of [
+      'v0.9.0 B6 localized Plugin Manager metadata (UNVERIFIED live)',
+      'locale/es.json',
+      'locale/zh.json',
+      'Plugin Manager metadata only',
+      'meta.detail',
+      'docs/DETAIL.md',
+      'en`/`es`/`zh`',
+      'no `zh-CN`',
+      'English-only in v0.9.0',
+      '149 → 151 files',
+      'rendered Plugin Manager UI translations',
+      'UNVERIFIED',
+    ]) {
+      expect(knownLimits, `Known limits must contain ${required}`).toContain(required);
+    }
+    expect(localeSection).toMatch(/Rendered Plugin Manager UI translations[^\n]*UNVERIFIED/u);
+    expect(knownLimits).toMatch(/rendered Plugin Manager UI translations[^\n]*UNVERIFIED/iu);
+    expect(readme).toContain('151 files: runtime/metadata');
+    expect(readme).toContain('`v0.8.0` packs 149 files');
+
+    const planStart = plan.indexOf('### v0.9.0 Batch B6 — ');
+    expect(planStart, 'v0.9.0 B6 plan log heading').toBeGreaterThan(
+      plan.indexOf('### v0.9.0 Batch B7 — '),
+    );
+    const b6Log = plan.slice(planStart);
+    for (const required of [
+      'feat/v0.9.0-b6-locales',
+      '6939b7a94d0418c8bf76c53da471b6eab308ae08',
+      'B6 only, no version bump',
+      '0.8.0',
+      'locale/es.json',
+      'locale/zh.json',
+      'Agentes de Omnara',
+      'Omnara 智能体',
+      'meta.title',
+      'meta.description',
+      'meta.detail',
+      'docs/DETAIL.md',
+      'zh-CN',
+      'fallback',
+      'English-only in v0.9.0',
+      '149 → 151 files',
+      'dsh-omnara-0.8.0.tgz',
+      '140 tracked LF files',
+      '32,077',
+      '8,027',
+      '272/272',
+      'B1+B3+B2a+B2b+B7 done → B6 → B5',
+      'B4 blocked',
+      'npm view @omnara/sdk version',
+      '0.1.67',
+      'protected diff vs `6939b7a`',
+      'killed, 0 survivors',
+      'UNVERIFIED',
+    ]) {
+      expect(b6Log, `v0.9.0 B6 plan log must mention ${required}`).toContain(required);
+    }
+    expect(b6Log).toContain('`locale/en.json` was already packed at 149');
+    expect(b6Log).not.toContain('149 → 151 files with');
+    expect(b6Log).not.toMatch(/__[A-Z_]+__/);
+    expect(b6Log).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
+
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    expect(pkg.version).toBe('0.8.0');
+    expect(readFileSync(join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'), 'utf8')).not.toMatch(/^## \[0\.9\.0\]/mu);
+    expect(readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8')).not.toContain('[0.9.0]');
   });
 
 });

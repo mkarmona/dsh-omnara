@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Omnara 智能体",
+    "description": "将 DeepSeek Harness (dsh) 连接到 Omnara 智能体，支持 OAuth 设备登录、持久 SSE 监听，以及受权限控制的智能体、交互、产物和记忆工具。默认使用 ask-destructive，让协作顺畅进行，同时保护归档和永久删除。"
+  }
+}
