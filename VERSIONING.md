@@ -55,6 +55,17 @@ While the major version is `0`, the public surface is still settling:
   rendered text, so it is **`0.8.0`**; the verified `@omnara/sdk@0.1.67` limitation keeps
   `media_ref`/`artifactIds` forwarding out of scope until SDK support, and `1.0.0` still waits on the
   full live checks listed below.
+  Likewise `0.9.0` is a **minor** release (not `0.8.1`) because it consolidates slash-command surface
+  changes across B2a/B2b/B7 (new `/omnara agents` flags and cursor/next-page hints, host-side
+  `/omnara unwatch` (`service.stopWatch`), `/omnara interactions`, declarative `OMNARA_SUBCOMMANDS`
+  registry, `/omnara help [command]` rendering, compact non-echoing unknown-subcommand errors, and
+  rewritten help notes —
+  command inputs/outputs/rendered text change), the B1 first-turn prompt-token trim (`36,578/9,154` →
+  `32,077/8,027`), the B3 extended manual live-smoke/checklist/hardened `B4_MEDIA_REF_GATE` docs and
+  gate (repo-only), and the B6 localized Plugin Manager metadata (`locale/es.json`, `locale/zh.json`;
+  package metadata that could affect a host), so it is **`0.9.0`**; B4 `media_ref`/artifact write
+  support remains blocked on `@omnara/sdk@0.1.67` (missing `media_ref` and list/upload/delete artifact
+  endpoints), and `1.0.0` still waits on the full live checks listed below.
 - `package.json` and `package-lock.json` move together; dependency pins only change when verified.
 
 ## Tags are immutable annotated tags
@@ -68,9 +79,11 @@ While the major version is `0`, the public surface is still settling:
   `v0.4.0` release merge on `main`, tag object `b6ee3d4485b2c43065f4880d5d54cde3eb5b9bd2`), `v0.5.0` stays at `e9ef0d4` (the
   `v0.5.0` release merge on `main`, tag object `d2bb5675f89d35aea216c02d49ce1fc07b20d2fe`), `v0.5.1` stays at `26e8b90` (the
   `v0.5.1` release merge on `main`, tag object `ae37d3ec094d9c928bc47dc871a772f7b96868d8`), `v0.6.0` stays at `37a7394` (the
-  `v0.6.0` release merge on `main`, tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`), and `v0.7.0` stays at `fccf2a7` (the
-  `v0.7.0` release merge on `main`, tag object `d10ae15c768e0bab1c14022a972e7b845452547c`). Tags are never moved,
+  `v0.6.0` release merge on `main`, tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`), `v0.7.0` stays at `fccf2a7` (the
+  `v0.7.0` release merge on `main`, tag object `d10ae15c768e0bab1c14022a972e7b845452547c`), and `v0.8.0` stays at `5e4b330` (the
+  `v0.8.0` release merge on `main`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`). Tags are never moved,
   deleted, retagged, or rewritten — a fix ships as a new version with a new tag.
+- The current release is `0.9.0`; its annotated `v0.9.0` tag is applied on the release commit on `main` by the controller after the release PR merges (not on the release branch), and its tag object is recorded post-merge.
 - Do not force-push or rewrite history that a tag points at.
 
 ## `engines.dsh` rules
@@ -153,6 +166,10 @@ keeps listing what is unverified.
 - Pushing tag `v0.5.1` (or any future `v*` release tag) triggers `release.yml` packaging only; there is
   no publish step, and npm publish remains a manual maintainer action requiring explicit sign-off.
 - `docs/ci/` is repo-only (`!docs/ci` in `files`) and never ships in the npm tarball.
+- The maintainer merged external PR #34 (`a9a755a`) adding `.github/workflows/publish.yml`, a manual
+  `workflow_dispatch`-only publish workflow; it was not created or modified by automation or the
+  v0.9.0 release, automation still never edits `.github/**`, and npm publish remains manual with
+  explicit maintainer sign-off (no publish automation is added by this release).
 - The local `npm run verify` gate remains the branch evidence source; the live GitHub Actions CI run on
   Node 22 + 24 passed 672/673 tests with the sole failure the obsolete `.github/workflows` absent
   assertion fixed in v0.5.0. Both the installed and staged workflows use Node-24 action majors; the

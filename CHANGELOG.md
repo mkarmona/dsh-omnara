@@ -8,7 +8,158 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.8.0` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.9.0` is the current release.
+
+## [0.9.0] - 2026-12-26
+
+Final pre-1.0 release consolidation per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules: it consolidates
+the v0.9.0 batch work — housekeeping and the dsh 0.3.0-rc.5 matrix plus prompt-token trim (B1), the
+extended manual live-smoke, repo-only live checklist, and hardened B4 SDK drift gate (B3), `/omnara
+agents` flags (B2a), host-side `/omnara unwatch` and `/omnara interactions` (B2b), the declarative
+`OMNARA_SUBCOMMANDS` registry and `/omnara help [command]` (B7), and localized es/zh Plugin Manager
+metadata (B6) — and changes slash-command inputs/rendered help text and package locale metadata, so it
+is **`0.9.0`** (not `0.8.1`; patch is reserved for changes that do not change tool schemas, permission
+decisions, rendered text, config/wire behavior, or package metadata that could affect a host). `1.0.0`
+still waits on the full live checks in `VERSIONING.md`; B4 remains blocked on `@omnara/sdk@0.1.67`.
+Package and lockfile versions move in a single version bump `0.8.0` → `0.9.0` (`package.json` and
+`package-lock.json` root/package version only) with no dependency/engines/peers/dev-pin drift; earlier
+tags `v0.8.0` (`5e4b330`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`), `v0.7.0`
+(`fccf2a7`, tag object `d10ae15c768e0bab1c14022a972e7b845452547c`), and all earlier release tags
+remain immutable; the `v0.9.0` tag is not on this release branch (the controller applies the annotated
+tag on the release commit on `main` post-merge); not published to npm (npm publish remains manual
+pending explicit maintainer sign-off, and no GitHub Release is created), while the maintainer-merged
+`.github/workflows/publish.yml` from external PR #34 (`a9a755a`) is a manual `workflow_dispatch`-only
+workflow that was not modified by this release. Permanently out of scope by maintainer decision:
+`omnara_tool_calls` / `createCustomToolWorker` (custom tool worker), inline media attachments, and
+admin surfaces.
+
+### Added
+
+- **B2a `/omnara agents` flags (`src/commands.ts`):** the UI-only `/omnara agents` command now accepts
+  `--subagents` (`include_subagents: true`), `--archived` (`include_archived: true`), `--state
+  <running|idle|waiting_on_interaction|archived>` (`activity_state`, exact lowercase enum),
+  `--name <glob>` (single-token, case-insensitive, unquoted glob passed verbatim, ≤256 chars), and
+  `--cursor <c>` (opaque single token ≤512 chars); defaults stay `limit: 50`,
+  `include_subagents: false`, and `include_archived: false`. `--state archived` includes archived rows
+  even without `--archived` and sends `include_archived: true` with `activity_state: archived`; the
+  client defends with `--state`/archived filtering while keeping rows with unknown activity. Values
+  must be separate tokens (`--state idle`, not `--state=idle`), duplicates/unknown flags/malformed or
+  trailing arguments are rejected with usage before any credential or network call without echoing
+  malformed values, and output keeps concise bounded/redacted lines plus a copyable next-page hint
+  carrying active flags in deterministic order (`--subagents`, `--archived`, `--state`, `--name`) and
+  `--cursor <nextCursor>` (redacted or invalid/unusable cursors print a non-copyable note pointing to
+  `omnara_list_agents`).
+- **B2b `/omnara unwatch <agentId>` and `/omnara interactions [agentId] [--state <open|resolved|canceled>]
+  [--cursor <c>]` (`src/commands.ts`, `src/service.ts`):** `OmnaraService.stopWatch(agentId)` is
+  host-side only (`service.stopWatch`) — it captures `wakeWasArmed` before `StreamHub.stopWatch` (SSE abort, idle timer
+  cleared, retained `'stopped'` snapshot, waiters woken), disarms any still-armed wake arm
+  (`wakeBridge.disarm`), and reports `watchStopped`/`wakeDisarmed`; it sends **zero network requests**,
+  calls **no server-side watch/unwatch endpoint** (verified `@omnara/sdk@0.1.67` has none), and
+  **never calls `cancelAgent`**. Every affirmative `/omnara unwatch` confirmation says it stopped only
+  the host-side SSE watch / auto-wake and that agent execution on Omnara continues unaffected; when
+  nothing is active (including retained-only `'stopped'` snapshots or repeated unwatch) it prints
+  `No active host-side watch for <agentId>.` rather than faking success. `/omnara interactions` lists
+  project open-only interactions without an `agentId` (project endpoint has no state filter; defensive
+  client-side open filter; `--state resolved|canceled` rejected pre-network as resolved/canceled are
+  agent-scope only) and agent-scope interactions with `state` always sent (default `open`,
+  `include_subagents: true`, `limit: 50`, optional `cursor`); both accept separate-token `--state`/
+  `--cursor`, reject malformed inputs without network/credential calls or echo, print copy-friendly
+  bounded/redacted lines and coherent page-scoped hints, and never resolve interactions or bypass LLM
+  permissions. Both commands use zero fs/timers/ask-gate/model tokens and honor abort signals.
+- **B7 declarative `/omnara` subcommand registry and `/omnara help [command]` (`src/commands.ts`):**
+  exports the single `OMNARA_SUBCOMMANDS` descriptor table (12 specs: `help`, `status`, `login`, `poll`,
+  `projects`, `use`, `agents`, `archive`, `interactions`, `watches`, `unwatch`, `logout`) with `name`,
+  `usage`, `summary`, typed `params`, optional honesty `note`, and `handler`; it drives dispatch lookup,
+  `COMMAND_INPUT_HINT`, full `/omnara help` / empty `/omnara` (`renderOmnaraHelp`), and detailed
+  `/omnara help <command>` (`renderOmnaraSubcommandHelp`). Unknown subcommands/help topics return a
+  compact, budget-safe, non-echoing error listing valid subcommand names instead of prepending full
+  help; full help is 4,021 chars with 75-char headroom under the default 4,096-char render budget,
+  longest rendered line 91 chars, detailed views max line 96 chars, never truncating. Help is plain
+  text with no ANSI or wide tables, phone-width short lines, English-only in v0.9.0, with concise
+  honesty caveats (no `/omnara watch`; watches start via `omnara_watch_agent(action: "start")`;
+  unwatch is host-side only; archive server-side with LLM `omnara_archive_agent` strictly `ask`).
+- **B6 localized Plugin Manager metadata (`locale/es.json`, `locale/zh.json`):** adds Spanish
+  (`meta.title` `Agentes de Omnara`, 17 chars) and Simplified Chinese (`meta.title` `Omnara 智能体`,
+  10 chars) Plugin Manager metadata only; descriptions are Spanish 297 chars / 2 sentences and Chinese
+  128 chars / 2 sentences (≤300 chars / ≤2 sentences), `meta.detail` is omitted in both so the
+  documented fallback chain resolves to English `docs/DETAIL.md`, `locale/en.json` is untouched
+  (272/272 descriptions), and the exact locale set is `en`/`es`/`zh` (not `zh-CN`). Runtime tool
+  results, `/omnara` command/help output, and model-facing descriptions remain English-only in v0.9.0;
+  rendered Plugin Manager UI translations and live `dsh` locale selection remain UNVERIFIED.
+
+### Changed
+
+- **B1 housekeeping, dsh 0.3.0-rc.5 matrix, and prompt-token trim:** dev pins move to the tested
+  `0.3.0-rc.5` line (`@deepseek-ai/dsh-*` `0.3.0-rc.5`, cordis `~4.2.1`, schemastery `~3.20.1`) with
+  `engines.dsh` and peers unchanged; installed `.github/workflows/ci.yml`/`release.yml` stay
+  byte-identical to `docs/ci/proposed-{ci,release}.yml`; model-facing tool descriptions trim redundant
+  wording while preserving safety cues, lowering the projected first-turn budget from **36,578
+  serialized chars → 9,154 estimated tokens** to **32,077 serialized chars → 8,027 estimated tokens**
+  (tokens unchanged by B2a/B2b/B5/B6/B7).
+- **B3 extended manual live-smoke and live checklist:** extends `scripts/live-smoke.mjs` read-only
+  coverage (v0.5.0–v0.8.0 events/traces/backlog/tokens/config/usage/machine-pool/interactions and a
+  bounded `stream_deltas: false` SSE probe) with guided SKIPs, adds repo-only pack-excluded
+  `docs/LIVE-CHECKLIST.md` with a single pointer to `tests/sdk-drift.test.ts` as the SDK gate source of
+  truth, hardens `B4_MEDIA_REF_GATE` against SDK version/export/method drift, and clarifies README
+  machine/pool environment wording; the manual script remains UNVERIFIED against the live API.
+- **B5 release consolidation:** `package.json`/`package-lock.json` bump once `0.8.0` → `0.9.0`;
+  `CHANGELOG.md` consolidates all shipped v0.9.0 work; `README.md` documents v0.9.0 as the current
+  release (tag applied on `main` post-merge by the controller, not on this branch) with **907 tests
+  across 31 files**, **151 files** in `dsh-omnara-0.9.0.tgz`, **140 tracked LF files** in `dist/**`,
+  and **272/272** descriptions; `VERSIONING.md` adds the `0.9.0` minor ruling; `docs/LIVE-CHECKLIST.md`
+  pack references move to `dsh-omnara-0.9.0.tgz` with all `[ ]` live gates still UNVERIFIED; the plan
+  records the B5 log. `engines.dsh`, peer ranges, `@omnara/sdk@0.1.67`, and dev pins are unchanged.
+
+### Fixed
+
+- **B4 blocked (SDK capability gate):** `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing
+  media_ref, list/upload/delete artifact endpoints)` — `npm view @omnara/sdk version` returns
+  `0.1.67` and `npx vitest run tests/sdk-drift.test.ts` passes 6 tests while logging that exact status
+  line. `media_ref` and artifact list/upload/delete remain unavailable, `omnara_artifact` exposes only
+  `getArtifact`/`getArtifactContent`, and no `artifactIds`/`media_ref` forwarding or inline base64
+  substitution is added; B4 stays blocked until a newer SDK exposes the create-input `media_ref`
+  capability and artifact write surface.
+- **B4 gate self-surfacing:** `tests/sdk-drift.test.ts` owns `B4_MEDIA_REF_GATE` as the single source
+  of truth, `scripts/live-smoke.mjs` deliberately skips B4 and duplicates no SDK version/blocker
+  details, and `docs/LIVE-CHECKLIST.md` keeps exactly one pointer line to `tests/sdk-drift.test.ts`.
+
+### Verification
+
+- **B4 mandatory gate check (before the version bump):** `npm view @omnara/sdk version` → `0.1.67`;
+  `npx vitest run tests/sdk-drift.test.ts` → `6 passed` plus the verbatim status line
+  `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`.
+  `npx vitest run tests/sdk-drift.test.ts` output: `Test Files 1 passed (1)`, `Tests 6 passed (6)`.
+- **Tests & verification:** full suite **907 tests across 31 files** (including `tests/scaffold.test.ts`
+  30 and `tests/docs-parity.test.ts` 37); `rm -rf dist && npm run verify` green (typecheck main +
+  `scripts/live-smoke.mjs` clean, build clean, vitest 907/907, `npm pack --dry-run` **151 files**,
+  `dsh-omnara-0.9.0.tgz` with `locale/en.json`/`es.json`/`zh.json`, checklist/scripts excluded);
+  committed `dist/**` stays **140 tracked LF files** (dist-freshness green); package/lock versions
+  **0.9.0**; tokens unchanged **32,077/8,027**; descriptions **272/272**; YAML parse of workflows/
+  proposed templates/cordis passes (external `publish.yml` parses and stays manual
+  `workflow_dispatch`-only); protected diff vs `bd88769`: `.github/**` (including `publish.yml` vs
+  `a9a755a`), `docs/ci/proposed-{ci,release}.yml`, `docs/superpowers/specs/**`, `locale/**` empty;
+  tags `v0.1.0`–`v0.8.0` intact; no `v0.9.0` tag on this branch; no npm publish and no GitHub Release.
+- **pnpm-without-npm proofs (manual):** `/tmp/nonpm-bin` contains only `node`/`pnpm` symlinks;
+  `PATH=/tmp/nonpm-bin:/usr/bin:/bin` proves `command -v npm` **NOT FOUND** and `command -v tsc`
+  **NOT FOUND** with `node v24.24.0` and `pnpm 12.30.1`. Installing the packed `dsh-omnara-0.9.0.tgz`
+  via `pnpm add` exits 0 with `+ dsh-omnara 0.9.0`, lifecycle `[]` (no npm/tsc/prepare), exports
+  `["Config","apply","inject","name"]`, and `import.meta.resolve('dsh-omnara')` resolves to installed
+  `dist/index.js`. Peer consumers `rc25` (`0.2.2-rc.5`, `@deepseek-ai/cordis@4.1.0`,
+  `@deepseek-ai/schemastery@3.19.0`, dsh `@0.2.2-rc.5`), `rc30` (`0.3.0-rc.5`,
+  `@deepseek-ai/cordis@4.2.1`, `@deepseek-ai/schemastery@3.20.1`, dsh `@0.3.0-rc.5`), and `rc4`
+  (`0.3.0-rc.4`, cordis 4.2.1, schemastery 3.20.1, dsh `@0.3.0-rc.4`) all install with exit 0 and
+  report `pnpm peers check` → `No peer dependency issues found`, exports/resolve green.
+- **Probes (manual, in-place mutate → targeted/full tests → restore, hash-checked):** **31/31 killed, 0
+  survivors** (ledger in the plan B5 log) covering version drift, pack filename/count,
+  dist line endings/freshness, B4 gate/live-smoke skip/LIVE-CHECKLIST one-pointer and no-duplicate
+  SDK details, engines/peers/dev drift, protected paths, stale `[Unreleased]`, tag-reference mutation,
+  B6/B7 pins drift, README/CHANGELOG/VERSIONING stale current release, plan B5 log/gate/pnpm-proof
+  drift, and `publish.yml` mutation. Temp probe files/directories cleaned up.
+- **UNVERIFIED / deferred:** live Omnara API/SSE/OAuth behavior, live `dsh` host install and Plugin
+  Manager UI, translated Plugin Manager UI (es/zh), and rendered command cards (including `/omnara`
+  command cards) remain UNVERIFIED (see `docs/LIVE-CHECKLIST.md`, every gate still unchecked); B4
+  remains blocked on `@omnara/sdk@0.1.67`; no npm publish/GitHub Release; no `v0.9.0` tag on this
+  branch.
 
 ## [0.8.0] - 2026-12-26
 
