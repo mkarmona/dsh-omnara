@@ -139,8 +139,9 @@ keeps listing what is unverified.
   development environment lacks the `workflows` permission, so automation cannot create or update
   `.github/workflows/**` programmatically.
 - Maintainer-installed `.github/workflows/ci.yml` (PR #20 `073d635`) and `.github/workflows/release.yml`
-  (PR #21 `8859958`) are present on `main` and are **byte-identical** to the `docs/ci/` reference
-  templates (`proposed-ci.yml`, `proposed-release.yml`, `docs/ci/README.md`; `git diff --exit-code`).
+  (PR #21 `8859958`) are present on `main` and are **byte-identical** to `docs/ci/proposed-ci.yml` and
+  `docs/ci/proposed-release.yml` (`git diff --exit-code`; see `docs/ci/README.md` for the reference/copy
+  templates).
   Both installed and staged workflows carry the v0.5.0 upgrades (`git diff --exit-code` freshness,
   pnpm-without-npm rc5/rc4 peer smoke, release tag-match guard, duplicate `Pack dry-run` removed) plus
   the v0.5.1 Node-24 action majors (`actions/checkout@v7`, `actions/setup-node@v7`,

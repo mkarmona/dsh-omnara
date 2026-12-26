@@ -1551,6 +1551,7 @@ describe('docs parity', () => {
 
   it('keeps the VERSIONING.md policy: immutable tags, engines.dsh rule, 1.0.0 gate, npm sign-off, staged CI', () => {
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    const normalizedVersioning = versioning.replace(/\s+/gu, ' ');
     expect(versioning).toContain('Semantic Versioning');
     expect(versioning).toMatch(/pre-1\.0/i);
     expect(versioning).toMatch(/immutable/i);
@@ -1583,6 +1584,12 @@ describe('docs parity', () => {
     expect(versioning).toContain('e9ef0d4');
     expect(versioning).toMatch(/v0\.5\.1|Node[- ]24 action majors|Node 20 deprecation/);
     expect(versioning).toMatch(/byte-identical/i);
+    expect(normalizedVersioning).toContain(
+      '**byte-identical** to `docs/ci/proposed-ci.yml` and `docs/ci/proposed-release.yml` (`git diff --exit-code`; see `docs/ci/README.md` for the reference/copy templates)',
+    );
+    expect(normalizedVersioning).not.toMatch(
+      /\*\*byte-identical\*\* to[^)]*`docs\/ci\/README\.md`[^)]*;\s*`git diff --exit-code`/i,
+    );
     expect(versioning).not.toMatch(/older `?@v4`?/i);
     expect(versioning).not.toMatch(/warnings remain until|keep producing Node 20 deprecation warnings/i);
   });
