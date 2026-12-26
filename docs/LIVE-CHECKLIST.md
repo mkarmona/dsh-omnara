@@ -10,10 +10,10 @@ All gates remain UNVERIFIED until signed off.
 
 **Procedure / commands:**
 
-1. `rm -rf dist && npm run verify` (typecheck, build, tests, `npm pack --dry-run`: 151 files, `dsh-omnara-0.9.1.tgz`, no checklist/scripts).
-2. Build the tarball with `npm pack` and install it into a real `dsh` profile: `dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.9.1.tgz` (or the checkout path per README), then run `dsh --profile web --dump-config` and confirm the `dsh-omnara` row/config defaults.
+1. `rm -rf dist && npm run verify` (typecheck, build, tests, `npm pack --dry-run`: 151 files, `dsh-omnara-0.9.2.tgz`, no checklist/scripts).
+2. Build the tarball with `npm pack` and install it into a real `dsh` profile: `dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.9.2.tgz` (or the checkout path per README), then run `dsh --profile web --dump-config` and confirm the `dsh-omnara` row/config defaults.
 3. Start `dsh` and open the Plugin Manager: verify name, description, icon/detail, links, and permission defaults (including es/zh Plugin Manager metadata fallback where the host locale selects them; English `docs/DETAIL.md` detail fallback).
-4. Exercise rendered tool cards for the 23 tools and rendered command cards for `/omnara` commands: `/omnara status`, `/omnara projects`, `/omnara use`, `/omnara poll`, `/omnara agents --subagents --archived --state <running|idle|waiting_on_interaction|archived> --name <glob> --cursor <c>`, `/omnara archive <agentId>`, `/omnara interactions [agentId]`, `/omnara unwatch <agentId>`, and `/omnara help [command]`.
+4. Exercise rendered tool cards for the 23 tools and rendered command cards for `/omnara` commands: `/omnara status`, `/omnara projects`, `/omnara use`, `/omnara poll`, `/omnara agents --subagents --archived --state <running|idle|waiting_on_interaction|archived> --name <glob> --cursor <c>`, `/omnara archive <agentId>`, `/omnara interactions [agentId]`, `/omnara watches`, `/omnara unwatch <agentId>`, and `/omnara help [command]`.
 5. Confirm `/omnara login` → approve in browser → `/omnara poll` works on the host and that archive/delete remain approval-gated unless `permissionMode: allow-all` is deliberately set.
 
 **Evidence to capture:** `dsh` version, exact install command/output, `dump-config` snippet, plugin version, Plugin Manager UI/icon/detail screenshots or exact rendered card text, and command outputs for every `/omnara` subcommand.
@@ -26,6 +26,7 @@ All gates remain UNVERIFIED until signed off.
 - [ ] Gate 1 approval/archive permission behavior in a real host UNVERIFIED
 - [ ] Gate 1 v0.9.0 release surface (`/omnara help [command]`, `/omnara agents` flags, `/omnara interactions`, `/omnara unwatch`, es/zh Plugin Manager metadata fallback) UNVERIFIED
 - [ ] Gate 1 v0.9.1 wake/pending fixes re-verified in a live host (pending warning clears with zero open interactions, stall wake with buffered-tail hint, clean preview ellipsis) UNVERIFIED
+- [ ] Gate 1 v0.9.2 retained-snapshot status and `/omnara watches` active/retained presentation re-verified in a live host (stopped after unwatch/idle, `0 active, 2 retained` grouping, no-open-stream/no-auto-wake note) UNVERIFIED
 
 ## Gate 2 — Live Omnara API, OAuth device login, SSE timeline/watch/wake, and v0.3–v0.8 endpoints
 
@@ -34,7 +35,7 @@ All gates remain UNVERIFIED until signed off.
 1. Offline check first: `node scripts/live-smoke.mjs --dry-run` (must print the guided checklist, exit 0, and make zero network calls). Review the env/step guidance, including the bounded `stream_deltas: false` probe plan.
 2. Read-only live smoke: `OMNARA_API_KEY=... node scripts/live-smoke.mjs --live` (optional `OMNARA_ORG_ID`, `OMNARA_PROJECT_ID`, `OMNARA_AGENT_ID`, `OMNARA_ARTIFACT_ID`, `OMNARA_TURN_ID`, `OMNARA_AGENT_CONFIG_ID`, `OMNARA_MACHINE_ID`, `OMNARA_MACHINE_POOL_ID`, `OMNARA_MACHINE_PROVIDER`, `OMNARA_MACHINE_PROVIDER_SECRET_ID`; `getMachine` uses `OMNARA_MACHINE_ID`, `getMachinePool` uses `OMNARA_MACHINE_POOL_ID`, and `machine_pool_check` uses org context plus `OMNARA_MACHINE_PROVIDER` + `OMNARA_MACHINE_PROVIDER_SECRET_ID`); record PASS/FAIL/SKIP lines and confirm redaction.
 3. Browser/device OAuth: `/omnara login` → approve in browser → `/omnara poll`; verify pending-login metadata (`poll/pending`) and that no token/PAT/device code is printed.
-4. Live SSE: use `omnara_watch_agent` / `omnara_wait_for_update` in a `dsh` session (watch/notify + wait, wake on reply), and let the bounded `stream_deltas: false` probe complete in `--live`; verify the v0.9.1 wake/pending fixes live (stale pending note clears when `omnara_interactions` reports zero open, a stalled/reconnecting stream delivers a wake with the `afterSequence` buffered-tail hint, and preview summaries end at a word/sentence boundary with an ellipsis).
+4. Live SSE: use `omnara_watch_agent` / `omnara_wait_for_update` in a `dsh` session (watch/notify + wait, wake on reply), and let the bounded `stream_deltas: false` probe complete in `--live`; verify the v0.9.1 wake/pending fixes live (stale pending note clears when `omnara_interactions` reports zero open, a stalled/reconnecting stream delivers a wake with the `afterSequence` buffered-tail hint, and preview summaries end at a word/sentence boundary with an ellipsis) and the v0.9.2 retained-snapshot fixes (after `/omnara unwatch` or idle eviction, status/wait show `stopped` not `not_started`, and `/omnara watches` separates active from retained snapshots with the no-open-stream/no-auto-wake note).
 5. Opt-in mutations only on a test org/project: `OMNARA_API_KEY=... node scripts/live-smoke.mjs --live --allow-mutations`; verify warnings, scheduled-input cancel cleanup, interaction resolution warning (`OMNARA_INTERACTION_ID`, irreversible), launched agent archive, and memory store/file deletion, including manual cleanup hints on failure.
 6. Verify v0.3–v0.8 endpoints live: v0.3–v0.8 endpoints: poll/pending, scopes/use/projects, event/reasoning, config/trace/usage/machine-pool/interactions/archive/backlog/tokens/scheduling. Specifically cover `/omnara poll`, `/omnara projects`/`use`/`status`, timeline `view: "event"` + `includeReasoning`, wake stop-reason/acknowledgement behavior, backlog list/move/promote/demote/cancel, tokens list/revoke (never print values), `scheduledFor`, `getAgentConfig`/`updateAgentConfig` conflicts, `getTurnTrace`, `getOrgUsage`/`getProjectUsage`/`getOrgUsageTimeseries`, `getMachine`/`getMachinePool`/`checkMachinePoolConnection`, `listAgentInteractions`/`listProjectInteractions`, and `/omnara agents`/`archive`.
 7. Confirm every secret (API key, PAT/org key, device code, token values) is redacted in output/errors and no local files or credentials are written.
@@ -46,6 +47,7 @@ All gates remain UNVERIFIED until signed off.
 - [ ] Gate 2 OAuth device login + poll/pending metadata UNVERIFIED
 - [ ] Gate 2 SSE timeline/watch/wake + `stream_deltas: false` probe UNVERIFIED
 - [ ] Gate 2 v0.9.1 stall/reconnect wake (buffered-tail catch-up hint) and pendingInteraction clearing UNVERIFIED
+- [ ] Gate 2 v0.9.2 retained snapshot `connectionState: "stopped"` (not `not_started`) and `/omnara watches` active/retained grouping UNVERIFIED
 - [ ] Gate 2 v0.3–v0.5 endpoints (poll/pending, scopes/use/projects, event/reasoning) UNVERIFIED
 - [ ] Gate 2 v0.6–v0.7 endpoints (wake stop reasons/acknowledgement, backlog/tokens/scheduling) UNVERIFIED
 - [ ] Gate 2 v0.8 endpoints (config/trace/usage/machine-pool/interactions/archive) UNVERIFIED
@@ -102,8 +104,8 @@ All gates remain UNVERIFIED until signed off.
 
 **Procedure / commands:**
 
-1. Wait until Gates 1–5 are checked and the maintainer gives explicit manual sign-off; never automate publishing. The maintainer's `.github/workflows/publish.yml` (PR #34, OIDC trusted publishing in PR #38) is a manual-only `workflow_dispatch` workflow that was not modified by the v0.9.0 or v0.9.1 releases; no publish automation is added.
-2. Run `npm run verify` and inspect `npm pack --dry-run` (151 files, `dsh-omnara-0.9.1.tgz`; tests, scripts, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; `CHANGELOG.md`, `README.md`, `LICENSE`, `docs/DETAIL.md`, `docs/preview.svg`, and the `en`/`es`/`zh` locale metadata intentionally packed).
+1. Wait until Gates 1–5 are checked and the maintainer gives explicit manual sign-off; never automate publishing. The maintainer's `.github/workflows/publish.yml` (PR #34, OIDC trusted publishing in PR #38) is a manual-only `workflow_dispatch` workflow that was not modified by the v0.9.0, v0.9.1, or v0.9.2 releases; no publish automation is added.
+2. Run `npm run verify` and inspect `npm pack --dry-run` (151 files, `dsh-omnara-0.9.2.tgz`; tests, scripts, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; `CHANGELOG.md`, `README.md`, `LICENSE`, `docs/DETAIL.md`, `docs/preview.svg`, and the `en`/`es`/`zh` locale metadata intentionally packed).
 3. Confirm the release tag matches the `package.json` version and `CHANGELOG.md` heading; publish manually only after explicit sign-off and record the approver, time, version, tarball sha256, and registry result.
 
 **Evidence to capture:** explicit maintainer sign-off record (approver/time), version/tag pair, tarball sha256, `npm pack --dry-run` list, and npm publish output.

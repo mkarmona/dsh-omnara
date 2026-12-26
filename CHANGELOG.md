@@ -8,7 +8,105 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.9.1` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.9.2` is the current release.
+
+## [0.9.2] - 2026-12-26
+
+Patch release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules: two v0.9.1 live-repro
+correctness/presentation consistency fixes for retained watch snapshots — a `/omnara watches`
+contradiction where retained stopped snapshots reported `connectionState: "not_started"` after
+`/omnara unwatch` while unwatch correctly said no active host-side watch exists, and `/omnara watches`
+listing active and retained rows without separating them or stating that retained snapshots hold no
+open stream/auto-wake. It adds no new tools, actions, inputs, outputs, options, config keys, permission classification changes, or wire-protocol changes (`StatusConnectionState` already includes
+`'stopped'`; no schema widening); the only rendered-text changes are the bug-fix restoration of
+honest retained-snapshot status plus the `/omnara watches` active/retained grouping/summary, the
+stopped-snapshot render suffix on watch status/stop/wait paths, and the watches help note, so it is
+**`0.9.2`** (not a `0.9.1` re-release or `0.10.0`); under the pre-1.0 rendered-text clause this is
+treated as bug-fix consistency/restoration of documented behavior and the controller/Pan may
+reclassify to a minor release before merge if they read that clause as absolute. `1.0.0` still waits
+on the full live checks in `VERSIONING.md`; B4 remains blocked on `@omnara/sdk@0.1.67` (`B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`).
+Package and lockfile versions move in a single version bump `0.9.1` → `0.9.2` (`package.json` and
+`package-lock.json` root/package version only) with no engines/peers/dev/dependency drift; earlier
+tags `v0.9.1` (`7f095a2`, tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`), `v0.9.0` (`628f271`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` (`5e4b330`), and all
+earlier release tags remain immutable; there is no `v0.9.2` tag on this release branch (the controller
+applies the annotated tag on the release commit on `main` post-merge), and no npm publish or GitHub Release has been created for `0.9.2`. Live npm truth: only `dsh-omnara@0.9.0` was published manually
+by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow,
+plus the `0.0.0-stage` placeholder stub; earlier releases remain unpublished and `0.9.1` has not been published to npm and has no GitHub Release; GitHub Release `v0.9.0` exists (immutable). The current
+`.github/workflows/publish.yml` from PR #38 (`bd8d0bd`) is manual `workflow_dispatch`-only OIDC trusted publishing with no repository secret (see the `VERSIONING.md` publish policy). Permanently
+out of scope by maintainer decision: `omnara_tool_calls` / `createCustomToolWorker` (custom tool
+worker), inline media attachments, and admin surfaces.
+
+### Fixed
+
+- **Retained snapshot connection state (`src/stream-hub.ts`, `src/tools/watch.ts`):** `StreamHub.status(agentId)`
+  hardcoded `connectionState: 'not_started'` whenever `this.states.get(agentId)` was `undefined`, even
+  when `this.retained.get(agentId)` held a stopped snapshot — so after `/omnara unwatch` stopped both
+  watches, `/omnara unwatch <agentId>` correctly reported no active host-side watch while `/omnara
+  watches` contradicted it with `connection: not_started`. `status()` now returns
+  `connectionState: 'stopped'` whenever a retained snapshot exists and reserves `'not_started'`
+  strictly for agents present in neither `this.states` nor `this.retained`. Wait results mirror the
+  retained snapshot with `connectionState: 'stopped'` (instead of `'not_started'`) without replaying
+  events; live errored states stay in `states` with `connectionState: 'error'` until stopped, and
+  stop-after-error retains a stopped snapshot (`stopped`), while evicted inactive errored states,
+  disposed snapshots, and never-watched agents remain `not_started`. No schema/enum widening was needed
+  (`'stopped'` is already in `StatusConnectionState` and the tool output enums); `omnara_watch_agent`
+  status/stop and `omnara_wait_for_update` render a bounded `(stopped snapshot retained; no open stream or auto-wake)` suffix when the retained state is `stopped` (errors keep `(last stream errored)`).
+- **`/omnara watches` active vs retained presentation (`src/commands.ts`):** the summary now separates
+  watches as `Omnara watches (<N active, <M retained>):` (empty output starts with `Omnara watches (0):`
+  plus the existing no-watches hint) and groups rows under `Active:` and `Retained snapshots (no open stream or auto-wake):`, keeping copy-friendly `agentId`, `connection: stopped`, `lastSavedSequence`
+  cursor, `bufferedEvents` count, `pendingInteraction`, and wake mode/paused fields. Output stays
+  bounded/redacted with zero model tokens, zero network, zero credential reads, zero fs/timers, and
+  English-only phone-width text; `/omnara help watches` now notes `retained: no open stream/auto-wake.`
+  in lockstep with `OMNARA_SUBCOMMANDS` (full help 4,030 chars / 66-char headroom, longest line 91 ≤ 96,
+  never truncated).
+
+### Changed
+
+- **Regression coverage:** added focused v0.9.2 regressions in `tests/stream-hub.test.ts` (retained
+  `stopped` after stop vs `not_started` never-watched; idle-stop/terminal-error/stop-after-error
+  origins; wait results `stopped` vs `not_started`), `tests/commands.test.ts` (`Omnara watches (0 active,
+  2 retained):` grouping/fields/honesty note; mixed `1 active, 1 retained`; empty `(0)`; unwatch then
+  retained listing + repeated unwatch honesty), and `tests/tools-events.test.ts` (status/stop/wait
+  `stopped` surfaces and renders, stop-after-error, never-watched `not_started`, zero network/credential
+  calls); updated existing retained-status expectations without weakening semantics. `README.md`,
+  `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, `tests/scaffold.test.ts`, and `tests/docs-parity.test.ts`
+  are updated for `v0.9.2` with historical `v0.9.1`/B8 metrics kept scoped; `dist/**` is rebuilt LF
+  (140 tracked files); suite **968 tests across 31 files**.
+
+### Verification
+
+- **B4 mandatory gate check:** `npm view @omnara/sdk version` → `0.1.67`; `npx vitest run tests/sdk-drift.test.ts`
+  → 6 passed plus the verbatim status line `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`. B4 stays blocked; no SDK bump.
+- **Tests & verification:** full suite **968 tests across 31 files**; `rm -rf dist && npm run verify`
+  green (typecheck main + scripts clean, build clean, vitest 968/968, `npm pack --dry-run` **151 files**,
+  `dsh-omnara-0.9.2.tgz`, no checklist/scripts/docs-ci); committed `dist/**` **140 tracked LF files**
+  (dist-freshness green); tokens unchanged **32,077/8,027**; `locale/en.json` descriptions **272/272**;
+  `node scripts/live-smoke.mjs --dry-run` clean with the deliberate B4 skip; protected diff vs
+  `7f095a20a4d43ae8f8f31d0b559fb23c04e6b42d` empty for `.github/**`,
+  `docs/ci/proposed-{ci,release,publish}.yml`, `docs/superpowers/specs/**`, `locale/**`; installed
+  `.github/workflows/{ci,release}.yml` byte-identical to `docs/ci/proposed-{ci,release}.yml` and
+  installed `publish.yml` byte-identical to `docs/ci/proposed-publish.yml` (blob
+  `f91aa2c73975f804a138adb78c046688f684e0ab`, sha256
+  `b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5`); tags `v0.1.0`–`v0.9.1` intact
+  (`v0.9.1` object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7` → `7f095a2`, `v0.9.0` object
+  `bc06ef53e58c8c4528a0e961629936db20652e4b` → `628f271`) and no `v0.9.2` tag on this branch; no
+  `.github` edits; no npm publish or GitHub Release for `0.9.1`/`0.9.2`.
+- **pnpm-without-npm proofs (manual):** node+pnpm-only `PATH=/tmp/nonpm-bin:/usr/bin:/bin` (`npm`/`tsc`
+  `NOT FOUND`) installed `dsh-omnara-0.9.2.tgz` (151 files) with `pnpm add` exit 0 (`+ dsh-omnara 0.9.2`),
+  lifecycle `[]`, exports `["Config","apply","inject","name"]`, `import.meta.resolve('dsh-omnara')` →
+  installed `dist/index.js`, `pnpm peers check` → `No peer dependency issues found`; consumers `rc25`
+  (`0.2.2-rc.5`, cordis 4.1.0, schemastery 3.19.0), `rc30` (`0.3.0-rc.5`, cordis 4.2.1, schemastery
+  3.20.1), and `rc4` (`0.3.0-rc.4`, cordis 4.2.1, schemastery 3.20.1) all green; temp cleaned.
+- **Probes (manual, in-place mutate → targeted/full tests → exact restore, hash-checked):** **72/72 killed, 0 survivors** (ledger in the plan v0.9.2 log) covering retained→not_started regression,
+  never-watched wrongly stopped, active watch state drift, idle/error retained origin, `/omnara watches`
+  summary active/retained/empty/mixed, dropped retained honesty note, repeat unwatch message drift,
+  help/registry alignment/render budget, bounded/redacted/no-token/no-fs, version/lock/CHANGELOG/
+  VERSIONING/README/LIVE-CHECKLIST/plan/pack/dist/engines-peers-dev/protected/OIDC/B4 gate/live-smoke/
+  README metrics/test pins; temp files removed.
+- **UNVERIFIED / deferred:** live Omnara API/OAuth/SSE behavior, live `dsh` host install, Plugin Manager
+  UI, translated es/zh Plugin Manager UI, rendered `/omnara watches`/command cards, and real provider
+  tokenizer counts remain UNVERIFIED (`docs/LIVE-CHECKLIST.md`, every gate still unchecked); B4 remains
+  blocked on `@omnara/sdk@0.1.67`; `v0.9.2` tag is applied post-merge, not on this branch.
 
 ## [0.9.1] - 2026-12-26
 
