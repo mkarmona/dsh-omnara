@@ -1524,19 +1524,39 @@ describe('v0.9.1 dogfooding regression: pendingInteraction lifecycle', () => {
     return { config, fake, clock, hub, signals };
   }
 
-  it('clears a stale awaiting latch when a new turn model_output is saved', async () => {
-    const { hub, fake } = createHub();
-    startAgent(hub);
-    fake.stream().push(toolCallUpdate('awaiting_permission'));
+  it('clears stale pendingInteraction (awaiting latch and open interaction id) when a new turn model_output is saved', async () => {
+    const awaiting = createHub();
+    startAgent(awaiting.hub);
+    awaiting.fake.stream().push(toolCallUpdate('awaiting_permission'));
     await flush();
-    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    expect(awaiting.hub.status(AGT_A).pendingInteraction).toBe(true);
 
-    fake.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'turn advanced' }]));
+    awaiting.fake.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'turn advanced' }]));
     await flush();
-    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
-    const waited = await hub.waitForUpdate({ agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 });
+    expect(awaiting.hub.status(AGT_A).pendingInteraction).toBe(false);
+    const waited = await awaiting.hub.waitForUpdate({
+      agentId: AGT_A,
+      afterSequence: 0,
+      timeoutMs: 1_000,
+    });
     expect(waited.pendingInteraction).toBe(false);
-    hub.dispose();
+    awaiting.hub.dispose();
+
+    const open = createHub();
+    startAgent(open.hub);
+    open.fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    expect(open.hub.status(AGT_A).pendingInteraction).toBe(true);
+    open.fake.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'turn advanced' }]));
+    await flush();
+    expect(open.hub.status(AGT_A).pendingInteraction).toBe(false);
+    open.hub.dispose();
   });
 
   it('clears the awaiting latch when the same tool call leaves awaiting state without interaction_update', async () => {

@@ -66,6 +66,19 @@ While the major version is `0`, the public surface is still settling:
   package metadata that could affect a host), so it is **`0.9.0`**; B4 `media_ref`/artifact write
   support remains blocked on `@omnara/sdk@0.1.67` (missing `media_ref` and list/upload/delete artifact
   endpoints), and `1.0.0` still waits on the full live checks listed below.
+  Likewise `0.9.1` is a **patch** release (not `0.9.2`/`0.10.0`) even though it changes watch/wake
+  rendered copy, because the three dogfooding changes are correctness bug fixes that restore
+  documented/expected behavior rather than new surface: the stale `pendingInteraction` flag now clears
+  accurately when interactions resolve or turns progress instead of printing `Open interaction pending:
+  …` with zero open interactions; a stream stall/reconnect (`Agent event stream stalled`) now emits the
+  existing `stream_error` wake (never dropped by a stop inside the debounce window) with the existing
+  `afterSequence` catch-up hint plus the buffered-tail count; and wake preview snippets trim on a
+  word/sentence boundary with an explicit `…` instead of cutting mid-word. It adds no tools, actions,
+  inputs, options, config keys, permission classification changes, output/input schema changes, or
+  wire-protocol changes (the internal `WakeSignal` gains only optional recoverable/buffered-count
+  fields, and the rendered-text changes are the restored watch/wake copy and the catch-up hint), so it
+  is **`0.9.1`**; B4 remains blocked on `@omnara/sdk@0.1.67`, and `1.0.0` still waits on the full live
+  checks listed below.
 - `package.json` and `package-lock.json` move together; dependency pins only change when verified.
 
 ## Tags are immutable annotated tags
@@ -84,7 +97,7 @@ While the major version is `0`, the public surface is still settling:
   `v0.8.0` release merge on `main`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`), and `v0.9.0` stays at `628f271` (the
   `v0.9.0` release merge on `main`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`). Tags are never moved,
   deleted, retagged, or rewritten — a fix ships as a new version with a new tag.
-- The current release is `0.9.0`; `v0.9.0` is released/tagged on `main` at `628f271` (merge commit `628f2710f7f6bb5da3ba9ef7b57d7e0cc9105602`), annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`; it is never moved, deleted, re-tagged, or rewritten.
+- The current release is `0.9.1`; the `v0.9.1` tag is not created on this release branch (the controller applies the annotated `v0.9.1` tag on the release commit on `main` post-merge). `v0.9.0` is released/tagged on `main` at `628f271` (merge commit `628f2710f7f6bb5da3ba9ef7b57d7e0cc9105602`), annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`; it is never moved, deleted, re-tagged, or rewritten.
 - Do not force-push or rewrite history that a tag points at.
 
 ## `engines.dsh` rules
@@ -137,7 +150,7 @@ keeps listing what is unverified.
 
 ## npm publish policy
 
-- **Never publish to npm without explicit maintainer sign-off.** No automation, agent, or external caller triggers a publish; the bot has not published. **v0.9.0 was published manually by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow** (`workflow_dispatch`, `environment: npm` gate, secret name `DSH_OMNARA_NPMJS` only; never any secret value); future publishes remain manual maintainer dispatch plus explicit maintainer sign-off. No npm publish has been executed by automation or the bot in B8.
+- **Never publish to npm without explicit maintainer sign-off.** No automation, agent, or external caller triggers a publish; the bot has not published. **v0.9.0 was published manually by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow** (`workflow_dispatch`, `environment: npm` gate, secret name `DSH_OMNARA_NPMJS` only; never any secret value); future publishes remain manual maintainer dispatch plus explicit maintainer sign-off. No npm publish has been executed by automation or the bot in B8 or for v0.9.1.
 - **Manual publish workflow (`.github/workflows/publish.yml`, hardened in PR #35 `99857af`, switched
   to OIDC trusted publishing in PR #38 `bd8d0bd`, blob
   `f91aa2c73975f804a138adb78c046688f684e0ab`, sha256
@@ -155,7 +168,7 @@ keeps listing what is unverified.
   `id-token: write # Publish to npm via OIDC trusted publishing` and uses **no `NODE_AUTH_TOKEN` env**,
   **no `registry-url`**, and **no repository secret**. Never claim a publish occurred without verified
   maintainer evidence.
-- **Manual publish record:** `npm view dsh-omnara version` reports `0.9.0` (the npm registry also lists the `0.0.0-stage` placeholder stub); the maintainer manually dispatched `Publish to npm` run `51967483701` using the then-current pre-#38 workflow with `workflow_dispatch`, `environment: npm`, and secret name `DSH_OMNARA_NPMJS` only (never any secret value). PR #38 (`bd8d0bd`) later switched `publish.yml` to OIDC trusted publishing with no repository secret. No automation, agent, or external caller triggered it, and the bot has not published.
+- **Manual publish record:** `npm view dsh-omnara version` reports `0.9.0` (the npm registry also lists the `0.0.0-stage` placeholder stub); the maintainer manually dispatched `Publish to npm` run `51967483701` using the then-current pre-#38 workflow with `workflow_dispatch`, `environment: npm`, and secret name `DSH_OMNARA_NPMJS` only (never any secret value). PR #38 (`bd8d0bd`) later switched `publish.yml` to OIDC trusted publishing with no repository secret. No automation, agent, or external caller triggered it, and the bot has not published. Earlier releases remain unpublished and GitHub Release `v0.9.0` exists at `628f271`; `0.9.1` has not been published to npm and has no GitHub Release at PR time (the `v0.9.1` tag is applied post-merge; OIDC trusted publishing makes future publishes manual `workflow_dispatch` only).
 - Before publishing, run `npm run verify` (typecheck + build + tests + `npm pack --dry-run`) and inspect the
   pack list. The `files` whitelist in `package.json` must pack only runtime/metadata files: no tests, no
   helpers, no `docs/superpowers/`, no `docs/ci/`, no secrets, and no repo-only policy docs such as
