@@ -151,7 +151,7 @@ keeps listing what is unverified.
   `npm publish --access public --provenance`. The secret is referenced only by name
   `DSH_OMNARA_NPMJS` (never a secret value) as `NODE_AUTH_TOKEN`. Never claim a publish occurred without
   verified maintainer evidence.
-- **Manual publish record:** `npm view dsh-omnara version` reports `0.9.0`; the maintainer manually dispatched `Publish to npm` run `51967483701` from the hardened `publish.yml` with `workflow_dispatch`, `environment: npm`, and secret name `DSH_OMNARA_NPMJS` only. No automation, agent, or external caller triggered it, and the bot has not published.
+- **Manual publish record:** `npm view dsh-omnara version` reports `0.9.0` (the npm registry also lists the `0.0.0-stage` placeholder stub); the maintainer manually dispatched `Publish to npm` run `51967483701` from the hardened `publish.yml` with `workflow_dispatch`, `environment: npm`, and secret name `DSH_OMNARA_NPMJS` only. No automation, agent, or external caller triggered it, and the bot has not published.
 - Before publishing, run `npm run verify` (typecheck + build + tests + `npm pack --dry-run`) and inspect the
   pack list. The `files` whitelist in `package.json` must pack only runtime/metadata files: no tests, no
   helpers, no `docs/superpowers/`, no `docs/ci/`, no secrets, and no repo-only policy docs such as

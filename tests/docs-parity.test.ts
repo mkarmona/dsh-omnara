@@ -646,7 +646,7 @@ describe('docs parity', () => {
     );
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toMatch(/First release \(v0\.1\.0\)/);
-    expect(knownLimits).toContain('published manually by the maintainer');
+    expect(knownLimits).toContain('published manually to npm by the maintainer');
     expect(knownLimits).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
     expect(readme).toMatch(/organization API keys work as bearer credentials/i);
     expect(readme).toMatch(/self-hosted Omnara deployment/i);
@@ -1134,7 +1134,12 @@ describe('docs parity', () => {
       '5e4b330',
       'remain immutable',
       'fccf2a7',
-      'not published to npm',
+      'Post-release addendum (2026-12-26):',
+      'published to npm manually by the maintainer',
+      'GitHub Release',
+      '0.0.0-stage',
+      'placeholder stub',
+      'earlier releases remain unpublished',
       'maintainer sign-off',
       'Plugin Manager UI',
       'translated Plugin Manager UI',
@@ -1151,7 +1156,24 @@ describe('docs parity', () => {
     expect(v090).not.toContain('every gate still unchecked), translated Plugin Manager UI');
     expect(v090).toContain('single version bump');
     expect(v090).toContain('no dependency/engines/peers/dev-pin drift');
-    expect(v090).toContain('tag is not on this release branch');
+    const v090Normalized = v090.replace(/\s+/gu, ' ');
+    expect(v090).toContain('Post-release addendum (2026-12-26):');
+    expect(v090Normalized).toContain(
+      'The annotated `v0.9.0` tag (object `bc06ef53e58c8c4528a0e961629936db20652e4b`) was created on `main` at `628f271`',
+    );
+    expect(v090Normalized).toContain('GitHub Release `v0.9.0` was created (immutable)');
+    expect(v090Normalized).toContain(
+      '`dsh-omnara@0.9.0` was published to npm manually by the maintainer via `Publish to npm` run `51967483701` (`workflow_dispatch`, `environment: npm`, secret name `DSH_OMNARA_NPMJS` only)',
+    );
+    expect(v090Normalized).toContain('earlier releases remain unpublished');
+    expect(v090).toContain('0.0.0-stage');
+    expect(v090Normalized).not.toContain(
+      'not published to npm (npm publish remains manual pending explicit maintainer sign-off, and no GitHub Release is created)',
+    );
+    expect(v090Normalized).not.toMatch(/the `v0\.9\.0` tag is not on this release branch/);
+    expect(v090).not.toContain('no npm publish and no GitHub Release');
+    expect(v090).not.toContain('no npm publish/GitHub Release');
+    expect(v090).not.toContain('no `v0.9.0` tag on this branch');
     expect(v090).not.toContain('v0.9.1');
     expect(v090).not.toContain('1.0.0 is released');
 
@@ -5123,8 +5145,9 @@ describe('docs parity', () => {
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     for (const requiredCaveat of [
       'First release (v0.1.0)',
-      'Only `dsh-omnara@0.9.0` has been published to npm',
-      'published manually by the maintainer',
+      'Only the `v0.9.0` release has been published to npm',
+      '`0.0.0-stage` placeholder stub',
+      'published manually to npm by the maintainer',
       'live `dsh` host verification',
       'Plugin Manager UI/icon/detail',
       'translated Plugin Manager UI',
@@ -5181,6 +5204,8 @@ describe('docs parity', () => {
     expect(readmeSection('## Install (use in dsh)', '## Development install')).not.toContain(
       'npm run typecheck     # tsc --noEmit plus tsconfig.scripts.json',
     );
+    expect(readme).not.toContain('Only `dsh-omnara@0.9.0` has been published to npm');
+    expect(readme).toContain('Only the `v0.9.0` release has been published to npm');
     const toolRowMax = Math.max(...toolTable.rowLines.map((line) => line.length));
     expect(toolRowMax, 'longest shipped-tool table row').toBe(180);
     const allTableRowLines = readme
@@ -5211,7 +5236,6 @@ describe('docs parity', () => {
         'pack-only',
         'No automation, agent, or external caller triggers a publish',
         'the bot has not published',
-        'published manually by the maintainer',
         'No npm publish has been executed by automation or the bot in B8',
         `run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``,
       ]) {
@@ -5219,6 +5243,9 @@ describe('docs parity', () => {
       }
       expect(normalized, `${label} must state future publishes remain manual`).toMatch(
         /future publishes remain manual maintainer dispatch plus explicit maintainer sign-off/i,
+      );
+      expect(normalized, `${label} must state manual maintainer publish`).toMatch(
+        /published manually (?:to npm )?by the maintainer/i,
       );
       expect(normalized, `${label} must not keep the false unqualified no-publish claim`).not.toMatch(
         /No npm publish has been executed by maintainers or bot/i,
@@ -5239,6 +5266,85 @@ describe('docs parity', () => {
 
     expect(readme).toContain('No npm publish has been executed by automation or the bot in B8');
     expect(versioning).toContain('No npm publish has been executed by automation or the bot in B8');
+    const readmeLines = readme.split(/\r?\n/u);
+    const readmeLine = (prefix: string): string =>
+      readmeLines.find((line) => line.startsWith(prefix)) ?? '';
+    const publishToNpmLines = readmeLines.filter((line) => line.includes('Publish to npm'));
+    expect(publishToNpmLines.length, 'README Publish to npm occurrences').toBeGreaterThanOrEqual(4);
+    for (const line of publishToNpmLines) {
+      expect(
+        line,
+        `README Publish to npm line must include run id: ${line.slice(0, 120)}`,
+      ).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+    }
+    const readmeLiveStatusLine = readmeLine('- **Current live status:**');
+    expect(readmeLiveStatusLine).toContain('published manually to npm by the maintainer');
+    expect(readmeLiveStatusLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+    expect(readmeLiveStatusLine).toContain('GitHub Release `v0.9.0`');
+    const readmeSignoffLine = readmeLine('- **Sign-off and live status:**');
+    expect(readmeSignoffLine).toContain('No automation, agent, or external caller triggers a publish');
+    expect(readmeSignoffLine).toContain('the bot has not published');
+    const readmeManualPublishLine = readmeLine('- **Manual v0.9.0 publish:**');
+    expect(readmeManualPublishLine).toContain('published manually to npm by the maintainer');
+    expect(readmeManualPublishLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+    const readmeKnownPublishLine = readmeLine('- **Publish live status:**');
+    expect(readmeKnownPublishLine).toContain('published manually to npm by the maintainer');
+    expect(readmeKnownPublishLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+    expect(readmeKnownPublishLine).toContain('the bot has not published');
+    const readmeInstallLine =
+      readmeLines.find((line) => line.startsWith('This is **v0.9.0**, the current release')) ?? '';
+    expect(readmeInstallLine).toContain('published manually to npm by the maintainer');
+    expect(readmeInstallLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+    const readmePublicationLine = readmeLine('- **npm publication status:**');
+    expect(readmePublicationLine).toContain('Only the `v0.9.0` release has been published to npm');
+    expect(readmePublicationLine).toContain('0.0.0-stage');
+    expect(readmePublicationLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+
+    const versioningLines = versioning.split(/\r?\n/u);
+    const versioningLine = (prefix: string): string =>
+      versioningLines.find((line) => line.startsWith(prefix)) ?? '';
+    const versioningNeverPublishLine = versioningLine(
+      '- **Never publish to npm without explicit maintainer sign-off.**',
+    );
+    expect(versioningNeverPublishLine).toContain(
+      'No automation, agent, or external caller triggers a publish',
+    );
+    expect(versioningNeverPublishLine).toContain('the bot has not published');
+    expect(versioningNeverPublishLine).toContain('published manually by the maintainer');
+    expect(versioningNeverPublishLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+    const versioningManualRecordLine = versioningLine('- **Manual publish record:**');
+    expect(versioningManualRecordLine).toContain(
+      '`npm view dsh-omnara version` reports `0.9.0`',
+    );
+    expect(versioningNormalized).toContain('`npm view dsh-omnara version` reports `0.9.0`');
+    expect(versioningManualRecordLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+    expect(versioningManualRecordLine).toContain('the bot has not published');
+    expect(versioningManualRecordLine).toContain('0.0.0-stage');
+    const ciPublishBullet = ciDocsNormalized.slice(
+      ciDocsNormalized.indexOf('- **Publish command and secret:**'),
+      ciDocsNormalized.indexOf('## Why staged instead of committed'),
+    );
+    expect(ciPublishBullet).toContain('the bot has not published');
+    expect(ciPublishBullet).toContain('published manually by the maintainer');
+    expect(ciPublishBullet).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+    expect(ciPublishBullet).toContain('environment: npm');
+    expect(ciPublishBullet).toContain('DSH_OMNARA_NPMJS');
+    for (const [label, text] of [
+      ['README.md', readme],
+      ['VERSIONING.md', versioning],
+      ['docs/ci/README.md', ciDocs],
+    ] as const) {
+      for (const line of text.split(/\r?\n/u)) {
+        expect(
+          line,
+          `${label} must not claim the bot published: ${line.slice(0, 120)}`,
+        ).not.toMatch(/the bot (?:did publish|has published)/iu);
+      }
+      expect(text, `${label} must not claim releases are not yet published`).not.toMatch(
+        /not yet published to npm|none of these releases is published to npm yet/i,
+      );
+    }
+
     expect(readme).toContain('51967483701');
     expect(readme).not.toContain('none of these releases is published to npm yet');
     expect(readme).not.toContain('not yet published to npm');
@@ -5460,6 +5566,12 @@ describe('docs parity', () => {
       'no npm publish',
       'no `.github` edits',
       'no `v0.9.0` re-tag',
+      'Fix round 2 at review head `dee6eed146691cbc2d0c87051cca063936b28e4b`',
+      'Post-release addendum (2026-12-26)',
+      'GitHub Release',
+      '0.0.0-stage',
+      '71/71 killed, 0 survivors',
+      'R03 gutted `assertTagObjectPairings` body',
     ]) {
       expect(b8Log, `v0.9.0 B8 plan log must mention ${required}`).toContain(required);
     }
@@ -5501,6 +5613,7 @@ describe('docs parity', () => {
       variables: Map<string, ts.Expression>;
       calls: ts.CallExpression[];
       functionNames: Set<string>;
+      functions: Map<string, ts.FunctionDeclaration>;
       stringLiterals: Set<string>;
       templateTexts: string[];
       regexLiterals: string[];
@@ -5517,6 +5630,7 @@ describe('docs parity', () => {
         variables: new Map(),
         calls: [],
         functionNames: new Set(),
+        functions: new Map(),
         stringLiterals: new Set(),
         templateTexts: [],
         regexLiterals: [],
@@ -5531,6 +5645,7 @@ describe('docs parity', () => {
         }
         if (ts.isFunctionDeclaration(node) && node.name) {
           parsed.functionNames.add(node.name.text);
+          parsed.functions.set(node.name.text, node);
         }
         if (ts.isCallExpression(node)) parsed.calls.push(node);
         if (ts.isStringLiteralLike(node)) parsed.stringLiterals.add(node.text);
@@ -5616,6 +5731,42 @@ describe('docs parity', () => {
     });
     expect(literalValue(docsMeta.variables.get('LIVE_MANUAL_PUBLISH_RUN_ID'))).toBe('51967483701');
     expect(docsMeta.functionNames.has('assertTagObjectPairings')).toBe(true);
+    const helperNode = docsMeta.functions.get('assertTagObjectPairings');
+    expect(helperNode, 'assertTagObjectPairings function declaration').toBeDefined();
+    const helperSource = (helperNode as ts.FunctionDeclaration).getText(docsFile);
+    const helperFile = ts.createSourceFile(
+      'assertTagObjectPairings.ts',
+      helperSource,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+    const helperMeta = parseMeta('assertTagObjectPairings.ts', helperSource);
+    const helperVar = (name: string): string => {
+      const expr = helperMeta.variables.get(name);
+      return expr ? normalizeNodeText(expr, helperFile) : '';
+    };
+    expect(helperVar('objectToTag')).toContain('newMap');
+    expect(helperVar('objectToTag')).toContain('KNOWN_TAG_OBJECTS');
+    expect(helperVar('expectedTag')).toContain('.get(');
+    expect(
+      helperMeta.calls.some(
+        (call) =>
+          methodName(call) === 'get' &&
+          normalizeNodeText(call.expression, helperFile).includes('objectToTag'),
+      ),
+      'assertTagObjectPairings must call objectToTag.get(...)',
+    ).toBe(true);
+    expect(
+      helperMeta.calls.some(
+        (call) =>
+          methodName(call) === 'toBe' &&
+          call.arguments[0] !== undefined &&
+          normalizeNodeText(call.arguments[0], helperFile) === 'expectedTag' &&
+          normalizeNodeText(call.expression, helperFile).includes('pairedTag'),
+      ),
+      'assertTagObjectPairings must assert paired equality with .toBe(expectedTag)',
+    ).toBe(true);
 
     const docsCalls = (method: string): ts.CallExpression[] =>
       docsMeta.calls.filter((call) => methodName(call) === method);
@@ -5709,7 +5860,15 @@ describe('docs parity', () => {
       'system prompt guidance, tool-result content, and provider-specific tokenizer overhead are not included',
       'No npm publish has been executed by automation or the bot in B8',
       'published manually by the maintainer',
+      'published to npm manually by the maintainer',
       'No automation, agent, or external caller triggers a publish',
+      'the bot has not published',
+      'Post-release addendum (2026-12-26):',
+      'GitHub Release',
+      '0.0.0-stage',
+      'Only the `v0.9.0` release has been published to npm',
+      '`npm view dsh-omnara version` reports `0.9.0`',
+      'Publish to npm',
     ]) {
       expect(
         docsMeta.stringLiterals.has(requiredLiteral),
@@ -5736,6 +5895,11 @@ describe('docs parity', () => {
     ).toBe(true);
     expect(
       docsMeta.regexLiterals.some((text) => text.includes('B4 media_ref gate: blocked on @omnara')),
+    ).toBe(true);
+    expect(
+      docsMeta.regexLiterals.some((text) =>
+        text.includes('the bot (?:did publish|has published)'),
+      ),
     ).toBe(true);
 
     const tokenSource = readFileSync(join(repoRoot, 'tests/tool-prompt-budget.test.ts'), 'utf8');
