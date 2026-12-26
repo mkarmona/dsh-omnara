@@ -29,40 +29,49 @@ import type { VisibleOrg, VisibleProject } from './tool-helpers.js';
 
 export const OMNARA_COMMAND_NAME = 'omnara';
 
-export const OMNARA_COMMAND_USAGE = [
-  'Usage: /omnara <subcommand>',
-  'Subcommands:',
-  '  status - show Omnara credential, sign-in status, active scope, and pending logins',
-  '  login - start a device-code sign-in; finish with /omnara poll <loginSessionId>',
-  '  poll [loginSessionId] - check a pending login; picks the only pending session when omitted',
-  '  projects - list visible organizations and projects and mark the active default scope',
-  '  use <projectId> [orgId] - validate live and save an in-memory session scope default',
-  '  use clear - clear the in-memory session scope default',
-  '  agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] - list agents in the active scope (defaults: top-level, non-archived, limit 50)',
-  '  archive <agentId> - archive one agent (agt_...) in the active scope',
-  '  interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] - list interactions (default open; resolved/canceled need agentId)',
-  '  unwatch <agentId> - stop host-side SSE watch / auto-wake only (agent execution on Omnara continues unaffected; never cancels the agent)',
-  '  logout - remove the host credential, clear pending logins, and clear session scope',
-  '  watches - list host-side Omnara watch states',
-  '',
-  'Agents flags: --subagents (include_subagents: true), --archived (include_archived: true), --state <running|idle|waiting_on_interaction|archived> (activity_state; --state archived includes archived rows even without --archived and sends include_archived: true with activity_state=archived; --archived with other states keeps include_archived: true and includes archived rows whose activity matches the requested state; without --archived archived rows are filtered out for non-archived states), --name <glob> (single-token case-insensitive glob, unquoted: * matches zero or more, ? matches one, \\ escapes), --cursor <c> (opaque unquoted next_cursor, no spaces/quotes/control chars and not -- prefixed).',
-  'Agents defaults (no flags): top-level, non-archived, limit 50. Flags may be combined in any order; values are separate tokens (--state idle, not --state=idle); duplicates, unknown flags, and trailing arguments are rejected without a network call. Continue pages with /omnara agents --cursor <nextCursor>; active flags are carried in order (/omnara agents [--subagents] [--archived] [--state <state>] [--name <glob>] --cursor <nextCursor>). If next_cursor was redacted or is invalid/unusable, a non-copyable note points to omnara_list_agents instead of printing an unusable command.',
-  'Interactions: --state defaults to open; the project interactions endpoint has no state filter and returns open interactions only, so resolved/canceled are agent-scope only (rejected pre-network; client-side open filter). --state open, not --state=open; duplicates/unknown/missing/trailing rejected without a network call. Agent scope sends include_subagents: true; limit 50; usable next_cursor → copyable hint carrying agentId/--state, redacted/invalid cursor → non-copyable note. Read-only, zero model tokens.',
-  'Host-side watches: start with omnara_watch_agent(action: "start"); /omnara unwatch <agentId> stops only the host-side SSE watch / auto-wake (no server-side unsubscribe, never cancels the agent; agent execution on Omnara continues unaffected). Both armed prints "Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>."; no active watch/wake prints "No active host-side watch for <agentId>.".',
-  '',
-  'Scope precedence: explicit tool arg > /omnara use session default > cordis.patch.yml defaults > sole visible org/project.',
-  'The sole persistent config file remains $DSH_HOME/profiles/<name>/cordis.patch.yml (no separate config file).',
-  'When interactive tool approvals are disabled (ask auto-denied), use /omnara login → approve in browser → /omnara poll',
-  '(the default ask-destructive mode allows login tools); secondary fallback: set OMNARA_TOKEN in dsh credentials.',
-  'For archive/delete in approvals-disabled chat apps (e.g. Fish Pocket), enable approvals or temporarily set permissionMode: allow-all in cordis.patch.yml.',
-  'A standalone omnara CLI login is not read by dsh-omnara (it reads only ctx.credentials).',
-].join('\n');
+export type OmnaraSubcommandParamKind = 'positional' | 'flag';
+export type OmnaraSubcommandParamType =
+  | 'string'
+  | 'enum'
+  | 'glob'
+  | 'cursor'
+  | 'boolean'
+  | 'id'
+  | 'session'
+  | 'subcommand';
 
-const COMMAND_DESCRIPTION =
-  'Inspect Omnara sign-in status and active scope, start login, poll a pending login, list projects, save an in-memory session scope, list agents, archive an agent, list interactions, stop host-side SSE watches/auto-wake (never cancels agents), logout, or list host-side watches.';
+export interface OmnaraSubcommandParamSpec {
+  readonly kind: OmnaraSubcommandParamKind;
+  readonly name: string;
+  readonly type: OmnaraSubcommandParamType;
+  readonly takesValue: boolean;
+  readonly required: boolean;
+  readonly values?: readonly string[];
+  readonly defaultValue?: string | boolean;
+  readonly placeholder?: string;
+  readonly description: string;
+}
 
-const COMMAND_INPUT_HINT =
-  'status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | unwatch <agentId> | logout | watches';
+export interface OmnaraSubcommandContext {
+  readonly authCtx: Pick<Context, 'credentials'>;
+  readonly config: Config;
+  readonly service: OmnaraService;
+  readonly invocation: CommandInvocation;
+  readonly args: readonly string[];
+}
+
+export type OmnaraSubcommandHandler = (
+  context: OmnaraSubcommandContext,
+) => Promise<CommandResult> | CommandResult;
+
+export interface OmnaraSubcommandSpec {
+  readonly name: string;
+  readonly usage: string;
+  readonly summary: string;
+  readonly params: readonly OmnaraSubcommandParamSpec[];
+  readonly note?: string;
+  readonly handler: OmnaraSubcommandHandler;
+}
 
 const COMMAND_AGENT_ID_PATTERN = /^agt_[a-z2-7]{26}$/u;
 const COMMAND_AGENTS_LIMIT = 50;
@@ -1391,6 +1400,407 @@ async function handleInteractionsCommand(
   }
 }
 
+const OMNARA_HELP_FOOTER_LINES = [
+  'English-only in v0.9.0; plain text, no ANSI.',
+  'Scope: explicit arg > /omnara use session > config > sole visible org/project.',
+  'A standalone omnara CLI login is not read by dsh-omnara (ctx.credentials).',
+] as const;
+
+function agentsParamSpecs(): OmnaraSubcommandParamSpec[] {
+  return OMNARA_AGENTS_PARAMS.map((param) => {
+    const base: OmnaraSubcommandParamSpec = {
+      kind: 'flag',
+      name: param.flag,
+      type: param.valueKind === 'none' ? 'boolean' : param.valueKind,
+      takesValue: param.takesValue,
+      required: false,
+      description: param.description,
+    };
+    if (!param.takesValue) {
+      return {
+        ...base,
+        ...(param.flag === '--subagents' || param.flag === '--archived'
+          ? { defaultValue: false }
+          : {}),
+      };
+    }
+    return {
+      ...base,
+      placeholder: agentsFlagPlaceholder(param.flag),
+      ...('values' in param ? { values: param.values } : {}),
+    };
+  });
+}
+
+function interactionsParamSpecs(): OmnaraSubcommandParamSpec[] {
+  return OMNARA_INTERACTIONS_PARAMS.map((param) => {
+    const base: OmnaraSubcommandParamSpec = {
+      kind: 'flag',
+      name: param.flag,
+      type: param.valueKind,
+      takesValue: param.takesValue,
+      required: false,
+      description: param.description,
+    };
+    if (param.flag === '--state') {
+      return {
+        ...base,
+        placeholder: `<${OMNARA_INTERACTIONS_STATE_VALUES.join('|')}>`,
+        values: OMNARA_INTERACTIONS_STATE_VALUES,
+        defaultValue: OMNARA_INTERACTIONS_DEFAULT_STATE,
+      };
+    }
+    return { ...base, placeholder: '<c>' };
+  });
+}
+
+function omnaraParamSignature(param: OmnaraSubcommandParamSpec): string {
+  if (param.kind === 'positional') {
+    return param.required ? `<${param.name}>` : `[${param.name}]`;
+  }
+  if (!param.takesValue) return param.name;
+  return `${param.name} ${param.placeholder ?? '<value>'}`;
+}
+
+function omnaraNoteLines(note: string | undefined): string[] {
+  if (note === undefined) return [];
+  return note
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+/** Render the phone-friendly plain-text `/omnara` help from registry specs. */
+export function renderOmnaraHelp(
+  specs: readonly OmnaraSubcommandSpec[] = OMNARA_SUBCOMMANDS,
+): string {
+  const lines = ['Usage: /omnara <subcommand>', 'Subcommands:'];
+  for (const spec of specs) {
+    lines.push(`• /omnara ${spec.usage}`);
+    lines.push(`  ${spec.summary}`);
+    const noteLines = omnaraNoteLines(spec.note);
+    for (const line of noteLines) lines.push(`  ${line}`);
+  }
+  lines.push(...OMNARA_HELP_FOOTER_LINES);
+  return lines.join('\n');
+}
+
+/** Render the detailed `/omnara help <command>` block for one registry spec. */
+export function renderOmnaraSubcommandHelp(spec: OmnaraSubcommandSpec): string {
+  const lines = [
+    `Usage: /omnara ${spec.usage}`,
+    `Command: /omnara ${spec.name}`,
+    spec.summary,
+  ];
+  if (spec.params.length === 0) {
+    lines.push('Params: none');
+  } else {
+    lines.push('Params:');
+    for (const param of spec.params) {
+      lines.push(`- ${omnaraParamSignature(param)}`);
+      const kind = param.kind === 'positional' ? 'positional' : 'flag';
+      const valueMode = param.takesValue ? 'takes value' : 'no value';
+      const defaultSuffix =
+        param.defaultValue !== undefined ? `, default: ${String(param.defaultValue)}` : '';
+      lines.push(
+        `  ${kind}, ${param.type}, ${valueMode}, ${param.required ? 'required' : 'optional'}${defaultSuffix}`,
+      );
+      if (param.values !== undefined) lines.push(`  allowed: ${param.values.join(', ')}`);
+      lines.push(`  ${param.description}`);
+    }
+  }
+  const noteLines = omnaraNoteLines(spec.note);
+  if (noteLines.length > 0) {
+    lines.push('Note:');
+    for (const line of noteLines) lines.push(`  ${line}`);
+  }
+  lines.push('English-only in v0.9.0; plain text, no ANSI.');
+  return lines.join('\n');
+}
+
+function handleHelpCommand(config: Config, args: readonly string[]): CommandResult {
+  if (args.length === 0) return success(OMNARA_COMMAND_USAGE, config);
+  if (args.length > 1) {
+    const lines = ['Pass at most one subcommand to /omnara help.', 'Valid subcommands:'];
+    for (const spec of OMNARA_SUBCOMMANDS) lines.push(`- ${spec.name}`);
+    lines.push('Usage: /omnara help [command]');
+    return failure(lines.join('\n'), config);
+  }
+  const requested = (args[0] ?? '').toLowerCase();
+  const spec = OMNARA_SUBCOMMANDS.find((candidate) => candidate.name === requested);
+  if (spec === undefined) {
+    const lines = ['Unknown /omnara help topic.', 'Valid subcommands:'];
+    for (const candidate of OMNARA_SUBCOMMANDS) lines.push(`- ${candidate.name}`);
+    lines.push('Usage: /omnara help [command]');
+    return failure(lines.join('\n'), config);
+  }
+  return success(renderOmnaraSubcommandHelp(spec), config);
+}
+
+export const OMNARA_SUBCOMMANDS: readonly OmnaraSubcommandSpec[] = [
+  {
+    name: 'help',
+    usage: 'help [command]',
+    summary: 'Show help or details for one subcommand.',
+    params: [
+      {
+        kind: 'positional',
+        name: 'command',
+        type: 'subcommand',
+        takesValue: true,
+        required: false,
+        description: 'subcommand name to show detailed help for',
+      },
+    ],
+    note: 'Zero model tokens, zero network, zero fs/timers.',
+    handler: ({ config, args }) => handleHelpCommand(config, args),
+  },
+  {
+    name: 'status',
+    usage: 'status',
+    summary: 'Show Omnara credential, sign-in status, active scope, and pending logins.',
+    params: [],
+    note: 'Zero model tokens.',
+    handler: async ({ authCtx, config, service, invocation }) => {
+      const status = await service.checkStatus(authCtx, invocation.signal);
+      return success(formatAuthStatusText(status), config);
+    },
+  },
+  {
+    name: 'login',
+    usage: 'login',
+    summary: 'Start a device-code sign-in; finish with /omnara poll.',
+    params: [],
+    note: [
+      'When approvals are disabled (ask auto-denied):',
+      'use /omnara login → approve in browser → /omnara poll',
+      '(ask-destructive allows login tools);',
+      'fallback: set OMNARA_TOKEN in dsh credentials.',
+    ].join('\n'),
+    handler: async ({ authCtx, config, service, invocation }) => {
+      const started = await service.startLogin(authCtx, invocation.signal);
+      return success(formatLoginStartText(started), config);
+    },
+  },
+  {
+    name: 'poll',
+    usage: 'poll [loginSessionId]',
+    summary: 'Check a pending login; picks the only pending session when omitted.',
+    params: [
+      {
+        kind: 'positional',
+        name: 'loginSessionId',
+        type: 'session',
+        takesValue: true,
+        required: false,
+        description: 'opaque loginSessionId printed by /omnara login; omit to pick the only pending session',
+      },
+    ],
+    note: 'Never guesses.',
+    handler: (context) =>
+      handlePollCommand(
+        context.authCtx,
+        context.config,
+        context.service,
+        context.invocation,
+        context.args,
+      ),
+  },
+  {
+    name: 'projects',
+    usage: 'projects',
+    summary: 'List visible organizations and projects and mark the active scope.',
+    params: [],
+    note: 'Auth required; read-only.',
+    handler: async ({ authCtx, config, service, invocation, args }) => {
+      if (args.length > 0) {
+        return failure('The /omnara projects command takes no arguments.', config);
+      }
+      return await handleProjectsCommand(authCtx, config, service, invocation);
+    },
+  },
+  {
+    name: 'use',
+    usage: 'use <projectId> [orgId] | use clear',
+    summary: 'Validate live and save an in-memory session scope; clear resets it.',
+    params: [
+      {
+        kind: 'positional',
+        name: 'projectId',
+        type: 'id',
+        takesValue: true,
+        required: true,
+        description: 'project ID shown by /omnara projects, or clear to reset the session default',
+      },
+      {
+        kind: 'positional',
+        name: 'orgId',
+        type: 'id',
+        takesValue: true,
+        required: false,
+        description: 'organization ID shown by /omnara projects (optional when unambiguous)',
+      },
+    ],
+    note: [
+      'Pass either /omnara use <projectId> [orgId] or /omnara use clear.',
+      'Saved as an in-memory session default until clear, logout, or dispose.',
+      'The sole persistent config file is $DSH_HOME/profiles/<name>/cordis.patch.yml.',
+    ].join('\n'),
+    handler: (context) =>
+      handleUseCommand(
+        context.authCtx,
+        context.config,
+        context.service,
+        context.invocation,
+        context.args,
+      ),
+  },
+  {
+    name: 'agents',
+    usage: 'agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>]',
+    summary: 'List agents in the active scope.',
+    params: agentsParamSpecs(),
+    note: [
+      'Defaults (no flags): top-level, non-archived, limit 50.',
+      '--state archived includes archived rows even without --archived;',
+      'it sends include_archived: true with activity_state=archived.',
+      '--name <glob> is a single-token case-insensitive glob; unquoted.',
+      '* matches zero or more, ? matches one, \\ escapes.',
+      'Flags may be combined in any order;',
+      'values are separate tokens (--state idle, not --state=idle).',
+      'duplicates, unknown flags, and trailing arguments are rejected without a network call.',
+      'Continue pages: /omnara agents --cursor <nextCursor>; active flags are carried in order.',
+      'If next_cursor is redacted or is invalid/unusable, a non-copyable note points to',
+      'omnara_list_agents instead of printing an unusable command.',
+      '--cursor takes one opaque token (no spaces, quotes, or control chars);',
+      'it is not -- prefixed.',
+    ].join('\n'),
+    handler: (context) =>
+      handleAgentsCommand(
+        context.authCtx,
+        context.config,
+        context.service,
+        context.invocation,
+        context.args,
+      ),
+  },
+  {
+    name: 'archive',
+    usage: 'archive <agentId>',
+    summary: 'Archive one agent server-side in active scope.',
+    params: [
+      {
+        kind: 'positional',
+        name: 'agentId',
+        type: 'id',
+        takesValue: true,
+        required: true,
+        description: 'one agent ID like agt_... (malformed values are never echoed)',
+      },
+    ],
+    note: [
+      'Server-side archive (idempotent; repeat calls are a no-op).',
+      'LLM tool omnara_archive_agent stays strictly ask.',
+      'For archive/delete in approvals-disabled apps: temporarily set permissionMode: allow-all.',
+      'Prefer enabling approvals; allow-all in cordis.patch.yml',
+      'is a temporary workaround only — revert it right after archive/delete.',
+    ].join('\n'),
+    handler: (context) =>
+      handleArchiveCommand(
+        context.authCtx,
+        context.config,
+        context.service,
+        context.invocation,
+        context.args,
+      ),
+  },
+  {
+    name: 'interactions',
+    usage: 'interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>]',
+    summary: 'List interactions; project scope open-only, resolved/canceled agent-scope only.',
+    params: [
+      {
+        kind: 'positional',
+        name: 'agentId',
+        type: 'id',
+        takesValue: true,
+        required: false,
+        description: 'agent ID like agt_... for agent scope; omit for open project scope',
+      },
+      ...interactionsParamSpecs(),
+    ],
+    note: [
+      '--state defaults to open; --state open, not --state=open.',
+      'The project interactions endpoint has no state filter and returns open interactions only.',
+      'resolved/canceled are agent-scope only; rejected pre-network.',
+      'Invalid flags are rejected without a network call.',
+      'Agent scope sends include_subagents: true; client-side filters; limit 50.',
+    ].join('\n'),
+    handler: (context) =>
+      handleInteractionsCommand(
+        context.authCtx,
+        context.config,
+        context.service,
+        context.invocation,
+        context.args,
+      ),
+  },
+  {
+    name: 'watches',
+    usage: 'watches',
+    summary: 'List host-side watch states (no network call).',
+    params: [],
+    note: [
+      'Watches start via omnara_watch_agent(action: "start");',
+      '/omnara watches and /omnara unwatch are host-side only.',
+    ].join('\n'),
+    handler: ({ config, service }) => success(formatWatches(service.listWatches()), config),
+  },
+  {
+    name: 'unwatch',
+    usage: 'unwatch <agentId>',
+    summary: 'Stop only the host-side SSE watch / auto-wake for one agent.',
+    params: [
+      {
+        kind: 'positional',
+        name: 'agentId',
+        type: 'id',
+        takesValue: true,
+        required: true,
+        description: 'one agent ID like agt_... (malformed values are never echoed)',
+      },
+    ],
+    note: [
+      'host-side SSE watch / auto-wake only; agent execution on Omnara continues unaffected.',
+      'It never cancels the agent; no server-side unsubscribe or cancel is sent.',
+      'Watches start via omnara_watch_agent(action: "start").',
+      'When the watch and wake were both armed it prints:',
+      '"Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>."',
+      'With nothing active it prints "No active host-side watch for <agentId>."',
+    ].join('\n'),
+    handler: (context) =>
+      handleUnwatchCommand(context.config, context.service, context.invocation, context.args),
+  },
+  {
+    name: 'logout',
+    usage: 'logout',
+    summary: 'Remove host credential and clear pending logins/session scope.',
+    params: [],
+    note: 'dashboard/API revocation remains manual.',
+    handler: async ({ authCtx, config, service, invocation }) => {
+      const loggedOut = await service.logout(authCtx, invocation.signal);
+      return success(formatLogoutText(loggedOut), config);
+    },
+  },
+];
+
+export const OMNARA_COMMAND_USAGE = renderOmnaraHelp(OMNARA_SUBCOMMANDS);
+
+const COMMAND_DESCRIPTION =
+  'Show help, inspect Omnara status and active scope, start or poll login, list projects, use/clear session scope, list agents, archive an agent, list interactions, list host-side watches, stop host-side SSE watch/auto-wake (never cancels agents), or logout.';
+
+const COMMAND_INPUT_HINT = OMNARA_SUBCOMMANDS.map((spec) => spec.usage).join(' | ');
+
 async function handleOmnaraCommand(
   authCtx: Pick<Context, 'credentials'>,
   config: Config,
@@ -1402,49 +1812,15 @@ async function handleOmnaraCommand(
       return failure('The /omnara command was aborted.', config);
     }
     const { subcommand, args } = parseCommandInput(invocation.rawInput);
-    if (subcommand === 'help') {
-      return success(OMNARA_COMMAND_USAGE, config);
+    const spec = OMNARA_SUBCOMMANDS.find((candidate) => candidate.name === subcommand);
+    if (spec === undefined) {
+      const names = OMNARA_SUBCOMMANDS.map((candidate) => candidate.name).join(', ');
+      return failure(
+        `Unknown /omnara subcommand.\nValid subcommands: ${names}\nRun /omnara help for usage or /omnara help <command> for details.`,
+        config,
+      );
     }
-    if (subcommand === 'status') {
-      const status = await service.checkStatus(authCtx, invocation.signal);
-      return success(formatAuthStatusText(status), config);
-    }
-    if (subcommand === 'login') {
-      const started = await service.startLogin(authCtx, invocation.signal);
-      return success(formatLoginStartText(started), config);
-    }
-    if (subcommand === 'poll') {
-      return await handlePollCommand(authCtx, config, service, invocation, args);
-    }
-    if (subcommand === 'projects') {
-      if (args.length > 0) {
-        return failure('The /omnara projects command takes no arguments.', config);
-      }
-      return await handleProjectsCommand(authCtx, config, service, invocation);
-    }
-    if (subcommand === 'use') {
-      return await handleUseCommand(authCtx, config, service, invocation, args);
-    }
-    if (subcommand === 'agents') {
-      return await handleAgentsCommand(authCtx, config, service, invocation, args);
-    }
-    if (subcommand === 'archive') {
-      return await handleArchiveCommand(authCtx, config, service, invocation, args);
-    }
-    if (subcommand === 'interactions') {
-      return await handleInteractionsCommand(authCtx, config, service, invocation, args);
-    }
-    if (subcommand === 'unwatch') {
-      return handleUnwatchCommand(config, service, invocation, args);
-    }
-    if (subcommand === 'logout') {
-      const loggedOut = await service.logout(authCtx, invocation.signal);
-      return success(formatLogoutText(loggedOut), config);
-    }
-    if (subcommand === 'watches') {
-      return success(formatWatches(service.listWatches()), config);
-    }
-    return failure(`Unknown /omnara subcommand.\n${OMNARA_COMMAND_USAGE}`, config);
+    return await spec.handler({ authCtx, config, service, invocation, args });
   } catch (error) {
     const normalized = normalizeOmnaraError(error);
     const message = normalized.message.trim().length > 0 ? normalized.message : 'unexpected error';

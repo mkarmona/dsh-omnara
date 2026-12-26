@@ -1,9 +1,37 @@
 import type { Context } from '@deepseek-ai/cordis';
-import type { CommandDefinition } from '@deepseek-ai/dsh-commands';
+import type { CommandDefinition, CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands';
 import type { Config } from './config.js';
 import type { OmnaraService } from './service.js';
 export declare const OMNARA_COMMAND_NAME = "omnara";
-export declare const OMNARA_COMMAND_USAGE: string;
+export type OmnaraSubcommandParamKind = 'positional' | 'flag';
+export type OmnaraSubcommandParamType = 'string' | 'enum' | 'glob' | 'cursor' | 'boolean' | 'id' | 'session' | 'subcommand';
+export interface OmnaraSubcommandParamSpec {
+    readonly kind: OmnaraSubcommandParamKind;
+    readonly name: string;
+    readonly type: OmnaraSubcommandParamType;
+    readonly takesValue: boolean;
+    readonly required: boolean;
+    readonly values?: readonly string[];
+    readonly defaultValue?: string | boolean;
+    readonly placeholder?: string;
+    readonly description: string;
+}
+export interface OmnaraSubcommandContext {
+    readonly authCtx: Pick<Context, 'credentials'>;
+    readonly config: Config;
+    readonly service: OmnaraService;
+    readonly invocation: CommandInvocation;
+    readonly args: readonly string[];
+}
+export type OmnaraSubcommandHandler = (context: OmnaraSubcommandContext) => Promise<CommandResult> | CommandResult;
+export interface OmnaraSubcommandSpec {
+    readonly name: string;
+    readonly usage: string;
+    readonly summary: string;
+    readonly params: readonly OmnaraSubcommandParamSpec[];
+    readonly note?: string;
+    readonly handler: OmnaraSubcommandHandler;
+}
 export declare const OMNARA_AGENTS_STATE_VALUES: readonly ["running", "idle", "waiting_on_interaction", "archived"];
 export type OmnaraAgentsState = (typeof OMNARA_AGENTS_STATE_VALUES)[number];
 export declare const OMNARA_AGENTS_USAGE = "agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>]";
@@ -150,6 +178,12 @@ export declare function buildProjectInteractionsQuery(args: InteractionsCommandA
     cursor?: string;
 };
 export declare function formatInteractionsNextPageHint(args: InteractionsCommandArgs, nextCursor: string): string;
+/** Render the phone-friendly plain-text `/omnara` help from registry specs. */
+export declare function renderOmnaraHelp(specs?: readonly OmnaraSubcommandSpec[]): string;
+/** Render the detailed `/omnara help <command>` block for one registry spec. */
+export declare function renderOmnaraSubcommandHelp(spec: OmnaraSubcommandSpec): string;
+export declare const OMNARA_SUBCOMMANDS: readonly OmnaraSubcommandSpec[];
+export declare const OMNARA_COMMAND_USAGE: string;
 /**
  * Build the human-facing `/omnara` command definition. Commands run in the UI
  * command plane and never reach the model, so they add zero model tokens.
