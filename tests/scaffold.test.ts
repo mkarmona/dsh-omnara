@@ -59,17 +59,22 @@ function loadRawLocale(code: string): LocaleFile {
 
 // Strict sentence counting for localized metadata. ASCII `.`/`!`/`?` count only
 // at a sentence boundary (whitespace or end), so decimals like `3.14` do not
-// count, while CJK terminators `。`/`！`/`？` count directly. Common dotted
-// abbreviations are ignored.
+// count, while CJK terminators `。`/`！`/`？` count directly. English and
+// Spanish dotted abbreviations are ignored, and an unterminated trailing
+// sentence is counted when earlier terminators exist.
 function localeSentenceCount(text: string): number {
   const normalized = text
     .replace(/(\d)\.(\d)/gu, '$1\u0000$2')
-    .replace(/\b(?:e\.g|i\.e|etc|vs|Mr|Mrs|Ms|Dr)\.(?=\s)/giu, (match) =>
-      match.replace(/\./gu, '\u0000'),
+    .replace(
+      /\b(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|p\.\s?ej|sr|sra|sres|ud|uds|vol|pág|núm)\.(?=\s|$)/giu,
+      (match) => match.replace(/\./gu, '\u0000'),
     );
-  return (normalized.match(/[。！？]|[.!?]+(?=\s|$)/gu) ?? []).length;
+  const terminators = normalized.match(/[。！？]|[.!?]+(?=\s|$)/gu) ?? [];
+  if (terminators.length === 0) return 0;
+  const trimmed = normalized.trim();
+  const endsWithTerminator = /(?:[。！？]|[.!?]+)\s*$/u.test(trimmed);
+  return terminators.length + (endsWithTerminator ? 0 : 1);
 }
-
 // Pure test helper mirroring the documented dsh locale fallback chain: read
 // the requested locale first, then resolve each missing/empty metadata key
 // through the language chain to the base English locale (`en`). This models
@@ -1002,6 +1007,30 @@ describe('v0.9.0 B6 localized Plugin Manager metadata (es/zh) and English fallba
     expect(localeSentenceCount(descriptions[0] as string)).toBe(2);
     expect(localeSentenceCount(descriptions[0] as string)).toBe(sentenceCount(descriptions[0] as string));
 
+    const meaning: Record<
+      LocaleCode,
+      { protected: RegExp; byDefault: RegExp; deviceLogin: RegExp; durable: RegExp }
+    > = {
+      en: {
+        protected: /stay protected/u,
+        byDefault: /Defaults to ask-destructive/u,
+        deviceLogin: /OAuth device login/u,
+        durable: /durable SSE watches/u,
+      },
+      es: {
+        protected: /siguen protegidos/u,
+        byDefault: /Usa ask-destructive por defecto/u,
+        deviceLogin: /OAuth de dispositivo/u,
+        durable: /SSE duradero/u,
+      },
+      zh: {
+        protected: /同时保护归档和永久删除/u,
+        byDefault: /默认使用 ask-destructive/u,
+        deviceLogin: /OAuth 设备登录/u,
+        durable: /持久 SSE/u,
+      },
+    };
+
     const requirements: Record<
       LocaleCode,
       { titlePattern: RegExp; archive: RegExp; delete: RegExp; permission: RegExp }
@@ -1065,6 +1094,20 @@ describe('v0.9.0 B6 localized Plugin Manager metadata (es/zh) and English fallba
       expect(description, `${code} description keeps permanent delete protected`).toMatch(
         requirements[code].delete,
       );
+      expect(
+        description,
+        `${code} description preserves the 'stay protected' safety meaning`,
+      ).toMatch(meaning[code].protected);
+      expect(
+        description,
+        `${code} description preserves the 'ask-destructive by default' meaning`,
+      ).toMatch(meaning[code].byDefault);
+      expect(description, `${code} description preserves the device-login meaning`).toMatch(
+        meaning[code].deviceLogin,
+      );
+      expect(description, `${code} description preserves the durable-watch meaning`).toMatch(
+        meaning[code].durable,
+      );
       for (const [label, text] of [
         ['title', title],
         ['description', description],
@@ -1092,6 +1135,9 @@ describe('v0.9.0 B6 localized Plugin Manager metadata (es/zh) and English fallba
     expect(localeSentenceCount('Version 3.14 is out.')).toBe(1);
     expect(localeSentenceCount('Use e.g. this form.')).toBe(1);
     expect(localeSentenceCount('第一句。第二句。')).toBe(2);
+    expect(localeSentenceCount('第一句。第二句')).toBe(2);
+    expect(localeSentenceCount('第一句。第二句。第三句无标点')).toBe(3);
+    expect(localeSentenceCount('p. ej. esto. Y esto.')).toBe(2);
     expect(localeSentenceCount('第一句！第二句？')).toBe(2);
     expect(localeSentenceCount('No terminator here')).toBe(0);
     expect(localeSentenceCount('Wait...')).toBe(1);

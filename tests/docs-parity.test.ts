@@ -2401,6 +2401,12 @@ describe('docs parity', () => {
     const pointerLines = checklist
       .split(/\r?\n/u)
       .filter((line) => line.includes('tests/sdk-drift.test.ts') && line.includes('B4_MEDIA_REF_GATE'));
+    expect(checklist, 'LIVE-CHECKLIST current verify step must pin packed file count').toContain(
+      '`npm pack --dry-run`: 151 files, `dsh-omnara-0.8.0.tgz`, no checklist/scripts',
+    );
+    expect(checklist, 'LIVE-CHECKLIST release-gate step must pin packed file count').toContain(
+      'inspect `npm pack --dry-run` (151 files, `dsh-omnara-0.8.0.tgz`',
+    );
     expect(pointerLines, 'exactly one SDK gate pointer line').toHaveLength(1);
     expect(pointerLines[0]).toMatch(/single source of truth/i);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g)?.length ?? 0).toBe(1);
@@ -4265,6 +4271,8 @@ describe('docs parity', () => {
     ]) {
       expect(b6Log, `v0.9.0 B6 plan log must mention ${required}`).toContain(required);
     }
+    expect(b6Log).toContain('`locale/en.json` was already packed at 149');
+    expect(b6Log).not.toContain('149 → 151 files with');
     expect(b6Log).not.toMatch(/__[A-Z_]+__/);
     expect(b6Log).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
 
