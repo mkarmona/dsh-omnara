@@ -3590,6 +3590,85 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
     expect(text.length).toBeLessThanOrEqual(2_000);
   });
 
+  it('rejects --prefixed next_cursor hints and round-trips single-dash cursors', async () => {
+    const parserRejected = parseAgentsArgs(['--cursor', '--cur-weird']);
+    expect(parserRejected.ok).toBe(false);
+    if (!parserRejected.ok) {
+      expect(parserRejected.message).toMatch(/Missing value/i);
+      expect(parserRejected.message).not.toContain('--cur-weird');
+    }
+    expect(parseAgentsArgs(['--cursor', '-cur-ok'])).toEqual({
+      ok: true,
+      args: { subagents: false, archived: false, cursor: '-cur-ok' },
+    });
+
+    const { fetchImpl: weirdFetch, requests: weirdRequests } = createRecordingFetch(() =>
+      jsonResponse({ data: [agentRecord()], next_cursor: '--cur-weird' }),
+    );
+    const weirdHarness = createCommandHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxRenderTextChars: 2_000,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: weirdFetch },
+    });
+    const weirdResult = await weirdHarness.invoke('agents --subagents');
+    expect(weirdResult.kind).toBe('success');
+    expect(weirdRequests).toHaveLength(1);
+    const weirdText = weirdResult.text ?? '';
+    expect(weirdText).toContain(
+      'More agents available (showing 1 max 50); the next_cursor is invalid or unusable and cannot be reused; use omnara_list_agents for the next page.',
+    );
+    expect(weirdText).not.toContain('next page:');
+    expect(weirdText).not.toContain('--cursor');
+    expect(weirdText).not.toContain('--cur-weird');
+    expect(weirdText.length).toBeLessThanOrEqual(2_000);
+
+    const { fetchImpl: okFetch, requests: okRequests } = createRecordingFetch(() =>
+      jsonResponse({
+        data: [
+          agentRecord({
+            name: 'Idle agent',
+            activity: { ...agentRecord().activity, state: 'idle' },
+          }),
+        ],
+        next_cursor: '-cur-ok',
+      }),
+    );
+    const okHarness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: okFetch },
+    });
+    const okResult = await okHarness.invoke('agents --state idle');
+    expect(okResult.kind).toBe('success');
+    expect(okRequests).toHaveLength(1);
+    const okText = okResult.text ?? '';
+    expect(okText).toContain('next page: /omnara agents --state idle --cursor -cur-ok');
+    const hintLine = okText.split('\n').find((line) => line.includes('next page: '));
+    expect(hintLine).toBeDefined();
+    if (hintLine !== undefined) {
+      const hintCommand = hintLine.slice(
+        hintLine.indexOf('next page: ') + 'next page: '.length,
+      );
+      const hintTokens = hintCommand.split(/\s+/u);
+      expect(hintTokens.slice(0, 2)).toEqual(['/omnara', 'agents']);
+      const reparsed = parseAgentsArgs(hintTokens.slice(2));
+      expect(reparsed.ok).toBe(true);
+      if (reparsed.ok) {
+        expect(buildAgentsListQuery(reparsed.args)).toEqual({
+          limit: 50,
+          include_subagents: false,
+          include_archived: false,
+          activity_state: 'idle',
+          cursor: '-cur-ok',
+        });
+      }
+    }
+  });
+
   it('documents agents flags, glob semantics, archived-state rule, and nextCursor hint in help', async () => {
     const harness = createCommandHarness();
     const result = await harness.invoke('help');
@@ -3617,6 +3696,7 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
       'active flags are carried in order',
       'non-copyable note',
       'redacted or is invalid/unusable',
+      'not -- prefixed',
     ]) {
       expect(text, `help must contain ${required}`).toContain(required);
     }
