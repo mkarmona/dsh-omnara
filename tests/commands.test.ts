@@ -2606,13 +2606,14 @@ describe('/omnara agents flag parser (v0.9.0 B2a)', () => {
       expect(queryFor(['--state', state])).toEqual({
         limit: 50,
         include_subagents: false,
-        include_archived: false,
+        include_archived: state === 'archived',
         activity_state: state,
       });
     }
     expect(queryFor(['--name', '*.md']).name).toBe('*.md');
     expect(queryFor(['--name', 'build?r']).name).toBe('build?r');
     expect(queryFor(['--name', 'literal\\*star']).name).toBe('literal\\*star');
+    expect(queryFor(['--name', 'Agent*A?']).name).toBe('Agent*A?');
     expect(queryFor(['--cursor', 'cur_abc-123']).cursor).toBe('cur_abc-123');
     expect(Object.keys(queryFor(['--name', '*.md'])).sort()).toEqual([
       'activity_state',
@@ -2647,7 +2648,7 @@ describe('/omnara agents flag parser (v0.9.0 B2a)', () => {
     expect(queryFor(['--state', 'archived'])).toEqual({
       limit: 50,
       include_subagents: false,
-      include_archived: false,
+      include_archived: true,
       activity_state: 'archived',
     });
     expect(queryFor(['--state', 'archived', '--archived'])).toEqual({
@@ -2655,6 +2656,35 @@ describe('/omnara agents flag parser (v0.9.0 B2a)', () => {
       include_subagents: false,
       include_archived: true,
       activity_state: 'archived',
+    });
+    expect(queryFor(['--state', 'archived', '--subagents'])).toEqual({
+      limit: 50,
+      include_subagents: true,
+      include_archived: true,
+      activity_state: 'archived',
+    });
+    expect(queryFor(['--archived', '--state', 'idle'])).toEqual({
+      limit: 50,
+      include_subagents: false,
+      include_archived: true,
+      activity_state: 'idle',
+    });
+  });
+
+  it('accepts boundary-length tokens, preserves glob case, and treats single-dash values as values', () => {
+    const maxName = 'A'.repeat(256);
+    const maxCursor = 'c'.repeat(512);
+    expect(parseOk(['--name', maxName]).name).toBe(maxName);
+    expect(parseOk(['--cursor', maxCursor]).cursor).toBe(maxCursor);
+    expect(parseOk(['--name', 'Agent*A?']).name).toBe('Agent*A?');
+    expect(queryFor(['--name', 'Agent*A?']).name).toBe('Agent*A?');
+    expect(parseOk(['--cursor', '-abc']).cursor).toBe('-abc');
+    expect(parseOk(['--name', '-Agent*']).name).toBe('-Agent*');
+    expect(queryFor(['--cursor', '-abc'])).toEqual({
+      limit: 50,
+      include_subagents: false,
+      include_archived: false,
+      cursor: '-abc',
     });
   });
 
@@ -2847,9 +2877,13 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
     expect(text).not.toContain(AGT_SUB_LOCAL);
     expect(text).not.toContain('Archived agent');
     expect(text).toContain('More agents available');
-    expect(text).toContain('next page: /omnara agents --cursor cur_secret_[REDACTED]');
+    expect(text).toContain(
+      'More agents available (truncated to 1); the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
+    );
+    expect(text).not.toContain('next page:');
     expect(text).not.toContain('omnara_list_agents with cursor');
-    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain('cur_secret');
+    expect(text).not.toContain('[REDACTED]');
     expect(text).not.toContain(PAT);
   });
 
@@ -3046,15 +3080,15 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
         raw: 'agents --state running',
         expected: { include_archived: 'false', activity_state: 'running' },
         absent: ['name', 'cursor'],
-        includes: [AGT_A],
-        excludes: [SUB, AGT_B],
+        includes: [],
+        excludes: [AGT_A, SUB, AGT_B],
       },
       {
         raw: 'agents --state idle',
         expected: { include_archived: 'false', activity_state: 'idle' },
         absent: ['name', 'cursor'],
-        includes: [AGT_A],
-        excludes: [SUB, AGT_B],
+        includes: [],
+        excludes: [AGT_A, SUB, AGT_B],
       },
       {
         raw: 'agents --state waiting_on_interaction',
@@ -3065,17 +3099,17 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
       },
       {
         raw: 'agents --state archived',
-        expected: { include_archived: 'false', activity_state: 'archived' },
+        expected: { include_archived: 'true', activity_state: 'archived' },
         absent: ['name', 'cursor'],
-        includes: [AGT_A, AGT_B],
-        excludes: [SUB],
+        includes: [AGT_B],
+        excludes: [AGT_A, SUB],
       },
       {
         raw: 'agents --archived --state waiting_on_interaction',
         expected: { include_archived: 'true', activity_state: 'waiting_on_interaction' },
         absent: ['name', 'cursor'],
-        includes: [AGT_A, AGT_B],
-        excludes: [SUB],
+        includes: [AGT_A],
+        excludes: [SUB, AGT_B],
       },
       {
         raw: 'agents --name *.md',
@@ -3099,18 +3133,25 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
         excludes: [SUB, AGT_B],
       },
       {
-        raw: 'agents --cursor cur_1 --name agent? --state idle --archived --subagents',
+        raw: 'agents --cursor -abc',
+        expected: { cursor: '-abc' },
+        absent: ['activity_state', 'name'],
+        includes: [AGT_A],
+        excludes: [SUB, AGT_B],
+      },
+      {
+        raw: 'agents --cursor cur_1 --name agent? --state waiting_on_interaction --archived --subagents',
         expected: {
           limit: '50',
           include_subagents: 'true',
           include_archived: 'true',
-          activity_state: 'idle',
+          activity_state: 'waiting_on_interaction',
           name: 'agent?',
           cursor: 'cur_1',
         },
         absent: [],
-        includes: [AGT_A, SUB, AGT_B],
-        excludes: [],
+        includes: [AGT_A, SUB],
+        excludes: [AGT_B],
       },
     ];
     for (const testCase of cases) {
@@ -3151,6 +3192,239 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
         expect(result.text).toContain('next page: /omnara agents --cursor cur_next');
       }
     }
+  });
+
+  it('carries active filter flags in deterministic order in the copyable next-page hint', async () => {
+    const idleRow = agentRecord({
+      name: 'Idle agent',
+      activity: { ...agentRecord().activity, state: 'idle' },
+    });
+    const archivedRow = agentRecord({
+      id: AGT_B,
+      state: 'archived',
+      name: 'Archived agent',
+      archived_at: ARCHIVED_LOCAL,
+      activity: { ...agentRecord().activity, state: 'archived' },
+    });
+    const cases: Array<{
+      raw: string;
+      expectedQuery: Record<string, string | null>;
+      data: unknown[];
+      hintCommand: string;
+    }> = [
+      {
+        raw: 'agents --state idle --name agent* --subagents --archived',
+        expectedQuery: {
+          include_subagents: 'true',
+          include_archived: 'true',
+          activity_state: 'idle',
+          name: 'agent*',
+          cursor: null,
+        },
+        data: [idleRow],
+        hintCommand:
+          '/omnara agents --subagents --archived --state idle --name agent* --cursor cur_follow',
+      },
+      {
+        raw: 'agents --name Agent*A? --state archived',
+        expectedQuery: {
+          include_subagents: 'false',
+          include_archived: 'true',
+          activity_state: 'archived',
+          name: 'Agent*A?',
+          cursor: null,
+        },
+        data: [archivedRow],
+        hintCommand:
+          '/omnara agents --state archived --name Agent*A? --cursor cur_follow',
+      },
+    ];
+    for (const testCase of cases) {
+      const { fetchImpl, requests } = createRecordingFetch((request) => {
+        const { pathname, query } = pathAndQueryFor(request);
+        expect(pathname, testCase.raw).toBe(
+          `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents`,
+        );
+        for (const [key, value] of Object.entries(testCase.expectedQuery)) {
+          expect(query.get(key), `${testCase.raw} query ${key}`).toBe(value);
+        }
+        expect(query.get('limit'), testCase.raw).toBe('50');
+        return jsonResponse({ data: testCase.data, next_cursor: 'cur_follow' });
+      });
+      const harness = createCommandHarness({
+        config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const result = await harness.invoke(testCase.raw);
+      expect(result.kind, testCase.raw).toBe('success');
+      expect(requests, testCase.raw).toHaveLength(1);
+      const text = result.text ?? '';
+      expect(text, testCase.raw).toContain(
+        `next page: ${testCase.hintCommand}`,
+      );
+      const hintLine = text
+        .split('\n')
+        .find((line) => line.includes('next page: '));
+      expect(hintLine, testCase.raw).toBeDefined();
+      if (hintLine === undefined) continue;
+      const hintCommand = hintLine.slice(
+        hintLine.indexOf('next page: ') + 'next page: '.length,
+      );
+      const hintTokens = hintCommand.split(/\s+/u);
+      expect(hintTokens.slice(0, 2), testCase.raw).toEqual(['/omnara', 'agents']);
+      const reparsed = parseAgentsArgs(hintTokens.slice(2));
+      expect(reparsed.ok, testCase.raw).toBe(true);
+      if (!reparsed.ok) continue;
+      const expectedReparsed: Record<string, unknown> = {
+        limit: 50,
+        include_subagents: testCase.expectedQuery.include_subagents === 'true',
+        include_archived: testCase.expectedQuery.include_archived === 'true',
+        cursor: 'cur_follow',
+      };
+      for (const key of ['activity_state', 'name'] as const) {
+        const value = testCase.expectedQuery[key];
+        if (typeof value === 'string') expectedReparsed[key] = value;
+      }
+      expect(buildAgentsListQuery(reparsed.args), testCase.raw).toEqual(expectedReparsed);
+      expect(text, testCase.raw).not.toContain(PAT);
+    }
+  });
+
+  it('defensively filters mismatched activity states when the API ignores activity_state', async () => {
+    const AGT_C = 'agt_cccccccccccccccccccccccccc';
+    const AGT_D = 'agt_dddddddddddddddddddddddddd';
+    const AGT_E = 'agt_eeeeeeeeeeeeeeeeeeeeeeeeee';
+    const AGT_F = 'agt_ffffffffffffffffffffffffff';
+    const rows = [
+      agentRecord({
+        id: AGT_A,
+        name: 'Idle active',
+        activity: { ...agentRecord().activity, state: 'idle' },
+      }),
+      agentRecord({
+        id: AGT_B,
+        name: 'Running active',
+        activity: { ...agentRecord().activity, state: 'running' },
+      }),
+      agentRecord({
+        id: AGT_C,
+        name: 'Waiting active',
+        activity: { ...agentRecord().activity, state: 'waiting_on_interaction' },
+      }),
+      agentRecord({
+        id: AGT_D,
+        name: 'Unknown active',
+        activity: undefined,
+      }),
+      agentRecord({
+        id: AGT_E,
+        state: 'archived',
+        name: 'Archived idle',
+        archived_at: ARCHIVED_LOCAL,
+        activity: { ...agentRecord().activity, state: 'idle' },
+      }),
+      agentRecord({
+        id: AGT_F,
+        state: 'archived',
+        name: 'Archived archived',
+        archived_at: ARCHIVED_LOCAL,
+        activity: { ...agentRecord().activity, state: 'archived' },
+      }),
+    ];
+    const cases: Array<{
+      raw: string;
+      expectedQuery: Record<string, string>;
+      includes: string[];
+      excludes: string[];
+    }> = [
+      {
+        raw: 'agents --state idle',
+        expectedQuery: {
+          include_subagents: 'false',
+          include_archived: 'false',
+          activity_state: 'idle',
+        },
+        includes: ['Idle active', 'Unknown active'],
+        excludes: ['Running active', 'Waiting active', 'Archived idle', 'Archived archived'],
+      },
+      {
+        raw: 'agents --archived --state idle',
+        expectedQuery: {
+          include_subagents: 'false',
+          include_archived: 'true',
+          activity_state: 'idle',
+        },
+        includes: ['Idle active', 'Unknown active'],
+        excludes: ['Running active', 'Waiting active', 'Archived idle', 'Archived archived'],
+      },
+      {
+        raw: 'agents --state archived',
+        expectedQuery: {
+          include_subagents: 'false',
+          include_archived: 'true',
+          activity_state: 'archived',
+        },
+        includes: ['Unknown active', 'Archived archived'],
+        excludes: ['Idle active', 'Running active', 'Waiting active', 'Archived idle'],
+      },
+    ];
+    for (const testCase of cases) {
+      const { fetchImpl, requests } = createRecordingFetch((request) => {
+        const { pathname, query } = pathAndQueryFor(request);
+        expect(pathname, testCase.raw).toBe(
+          `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents`,
+        );
+        for (const [key, value] of Object.entries(testCase.expectedQuery)) {
+          expect(query.get(key), `${testCase.raw} query ${key}`).toBe(value);
+        }
+        return jsonResponse({ data: rows, next_cursor: null });
+      });
+      const harness = createCommandHarness({
+        config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const result = await harness.invoke(testCase.raw);
+      expect(result.kind, testCase.raw).toBe('success');
+      expect(requests, testCase.raw).toHaveLength(1);
+      const text = result.text ?? '';
+      for (const name of testCase.includes) {
+        expect(text, `${testCase.raw} includes ${name}`).toContain(name);
+      }
+      for (const name of testCase.excludes) {
+        expect(text, `${testCase.raw} excludes ${name}`).not.toContain(name);
+      }
+      expect(text, testCase.raw).toContain(
+        `Omnara agents in project ${PROJ_A} (${testCase.includes.length}):`,
+      );
+    }
+  });
+
+  it('uses the flagged empty-page message without changing the default empty message', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    for (const raw of ['agents --name nomatch*', 'agents --subagents', 'agents --cursor cur_empty']) {
+      const flagged = await harness.invoke(raw);
+      expect(flagged.kind, raw).toBe('success');
+      const text = flagged.text ?? '';
+      expect(text, raw).toContain(`Omnara agents in project ${PROJ_A} (0):`);
+      expect(text, raw).toContain('No matching agents found.');
+      expect(text, raw).not.toContain('No top-level non-archived agents found.');
+    }
+    const defaultEmpty = await harness.invoke('agents');
+    expect(defaultEmpty.kind).toBe('success');
+    const defaultText = defaultEmpty.text ?? '';
+    expect(defaultText).toContain(`Omnara agents in project ${PROJ_A} (0):`);
+    expect(defaultText).toContain('No top-level non-archived agents found.');
+    expect(defaultText).not.toContain('No matching agents found.');
+    expect(requests).toHaveLength(4);
   });
 
   it('rejects malformed /omnara agents arguments before any network or credential call', async () => {
@@ -3233,7 +3507,11 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
     const text = result.text ?? '';
     expect(text.length).toBeLessThanOrEqual(260);
     expect(text).toContain('[REDACTED]');
-    expect(text).toContain('next page: /omnara agents --cursor cur_[REDACTED]');
+    expect(text).toContain(
+      'More agents available (truncated to 1); the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
+    );
+    expect(text).not.toContain('next page:');
+    expect(text).not.toContain('cur_');
     expect(text).not.toContain(PAT);
   });
 
@@ -3250,6 +3528,7 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
       '--name <glob>',
       '--cursor <c>',
       '--state archived includes archived rows even without --archived',
+      'include_archived: true with activity_state=archived',
       'top-level, non-archived, limit 50',
       'single-token case-insensitive glob',
       '* matches zero or more',
@@ -3260,6 +3539,8 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
       'duplicates',
       'rejected without a network call',
       '/omnara agents --cursor <nextCursor>',
+      'active flags are carried in order',
+      'non-copyable note',
     ]) {
       expect(text, `help must contain ${required}`).toContain(required);
     }

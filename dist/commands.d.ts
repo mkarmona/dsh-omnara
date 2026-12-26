@@ -90,6 +90,7 @@ export declare function buildAgentsListQuery(args: AgentsCommandArgs): {
     name?: string;
     cursor?: string;
 };
+export declare function formatAgentsNextPageHint(args: AgentsCommandArgs, nextCursor: string): string;
 /**
  * Build the human-facing `/omnara` command definition. Commands run in the UI
  * command plane and never reach the model, so they add zero model tokens.

@@ -3626,7 +3626,14 @@ describe('docs parity', () => {
       '`limit: 50`',
       '`include_subagents: false`',
       '`include_archived: false`',
-      'next page: /omnara agents --cursor <nextCursor>',
+      '`include_archived: true` with `activity_state: archived`',
+      'no reliance on the SDK',
+      '`--archived` with other states keeps `include_archived: true`',
+      'defensive client-side filter also drops rows whose defined `activity.state` differs',
+      'keeping rows with unknown activity',
+      'next page: /omnara agents [--subagents] [--archived] [--state <state>] [--name <glob>] --cursor <nextCursor>',
+      'deterministic order (`--subagents`, `--archived`, `--state`, `--name`)',
+      'the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
       'zero fs I/O, zero timers, zero ask-gate calls, and zero model tokens',
       'rendered command cards remain UNVERIFIED',
       '/omnara agents --state idle --name builder*',
@@ -3637,6 +3644,9 @@ describe('docs parity', () => {
     expect(readme).toContain('v0.9.0 Batch B2a upgrades the UI-only `/omnara agents` command');
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('v0.9.0 B2a `/omnara agents` flags (UNVERIFIED live)');
+    expect(knownLimits).toContain('include_archived: true');
+    expect(knownLimits).toContain('defensive `--state`/archived client filtering (unknown activity kept)');
+    expect(knownLimits).toContain('non-copyable note when the cursor was redacted');
     expect(knownLimits).toContain('zero fs/timers/ask-gate/model-token usage');
     expect(knownLimits).toContain('rendered `/omnara agents` cards remain UNVERIFIED');
 
@@ -3651,14 +3661,20 @@ describe('docs parity', () => {
       'export const OMNARA_AGENTS_COMMAND = {',
       'export function parseAgentsArgs(',
       'export function buildAgentsListQuery(',
+      'export function formatAgentsNextPageHint(',
       'include_subagents: args.subagents',
-      'include_archived: args.archived',
+      "include_archived: args.archived || args.state === 'archived'",
       'activity_state: args.state',
       'name: args.name',
       'cursor: args.cursor',
+      'rowActivityState !== undefined && rowActivityState !== requestedState',
+      "requestedState !== 'archived' && agent.state === 'archived'",
+      'const nextCursorRedacted = rawNextCursor !== null && nextCursor !== rawNextCursor',
       'Duplicate /omnara agents flag',
       'malformed values are not echoed',
-      'next page: /omnara agents --cursor ${nextCursor}',
+      'next page: ${formatAgentsNextPageHint(options, nextCursor)}',
+      'the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
+      'include_archived: true with activity_state=archived',
       '--state archived includes archived rows even without --archived',
       'single-token case-insensitive glob',
       '--state idle, not --state=idle',
@@ -3702,7 +3718,7 @@ describe('docs parity', () => {
       '140 tracked LF files',
       '149 files',
       'dsh-omnara-0.8.0.tgz',
-      'full suite **861 tests across 31 files**',
+      'full suite **865 tests across 31 files**',
       'B1 done → B3 → B2a → B2b → B7 → B6 → B5',
       'B4 blocked',
       'npm view @omnara/sdk version',
@@ -3710,6 +3726,14 @@ describe('docs parity', () => {
       'UNVERIFIED',
       'killed, 0 survivors',
       'protected diff vs `550c50e`',
+      'Round-1 review fixes',
+      'db9ce74ba1e8bedf8e931cbbb441d858177086dd',
+      'carries active flags',
+      'redacted and cannot be reused',
+      'defensive',
+      'unknown activity',
+      '10/10 killed, 0 survivors',
+      '865 tests',
     ]) {
       expect(b2aLog, `v0.9.0 B2a plan log must mention ${required}`).toContain(required);
     }

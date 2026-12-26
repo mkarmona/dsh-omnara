@@ -18,8 +18,8 @@ export const OMNARA_COMMAND_USAGE = [
     '  logout - remove the host credential, clear pending logins, and clear session scope',
     '  watches - list host-side Omnara watch states',
     '',
-    'Agents flags: --subagents (include_subagents: true), --archived (include_archived: true), --state <running|idle|waiting_on_interaction|archived> (activity_state; --state archived includes archived rows even without --archived), --name <glob> (single-token case-insensitive glob, unquoted: * matches zero or more, ? matches one, \\ escapes), --cursor <c> (opaque unquoted next_cursor, no spaces/quotes/control chars).',
-    'Agents defaults (no flags): top-level, non-archived, limit 50. Flags may be combined in any order; values are separate tokens (--state idle, not --state=idle); duplicates, unknown flags, and trailing arguments are rejected without a network call. Continue pages with /omnara agents --cursor <nextCursor>.',
+    'Agents flags: --subagents (include_subagents: true), --archived (include_archived: true), --state <running|idle|waiting_on_interaction|archived> (activity_state; --state archived includes archived rows even without --archived and sends include_archived: true with activity_state=archived; --archived with other states keeps include_archived: true), --name <glob> (single-token case-insensitive glob, unquoted: * matches zero or more, ? matches one, \\ escapes), --cursor <c> (opaque unquoted next_cursor, no spaces/quotes/control chars).',
+    'Agents defaults (no flags): top-level, non-archived, limit 50. Flags may be combined in any order; values are separate tokens (--state idle, not --state=idle); duplicates, unknown flags, and trailing arguments are rejected without a network call. Continue pages with /omnara agents --cursor <nextCursor>; active flags are carried in order (/omnara agents [--subagents] [--archived] [--state <state>] [--name <glob>] --cursor <nextCursor>). If next_cursor was redacted, a non-copyable note points to omnara_list_agents instead of printing an unusable command.',
     '',
     'Scope precedence: explicit tool arg > /omnara use session default > cordis.patch.yml defaults > sole visible org/project.',
     'The sole persistent config file remains $DSH_HOME/profiles/<name>/cordis.patch.yml (no separate config file).',
@@ -180,11 +180,24 @@ export function buildAgentsListQuery(args) {
     return {
         limit: COMMAND_AGENTS_LIMIT,
         include_subagents: args.subagents,
-        include_archived: args.archived,
+        include_archived: args.archived || args.state === 'archived',
         ...(args.state !== undefined ? { activity_state: args.state } : {}),
         ...(args.name !== undefined ? { name: args.name } : {}),
         ...(args.cursor !== undefined ? { cursor: args.cursor } : {}),
     };
+}
+export function formatAgentsNextPageHint(args, nextCursor) {
+    const parts = ['/omnara', 'agents'];
+    if (args.subagents)
+        parts.push('--subagents');
+    if (args.archived)
+        parts.push('--archived');
+    if (args.state !== undefined)
+        parts.push('--state', args.state);
+    if (args.name !== undefined)
+        parts.push('--name', args.name);
+    parts.push('--cursor', nextCursor);
+    return parts.join(' ');
 }
 const LOGIN_SESSION_ID_PATTERN = /^login_[A-Za-z0-9_-]{1,128}$/u;
 function boundCommandText(text, maxChars) {
@@ -612,6 +625,7 @@ async function handleAgentsCommand(authCtx, config, service, invocation, args) {
             signal: invocation.signal,
         });
         const rawItems = Array.isArray(response.data.data) ? response.data.data : [];
+        const requestedState = options.state;
         const includeArchivedRows = options.archived || options.state === 'archived';
         const matchingRows = rawItems.filter((item) => {
             if (item === null || typeof item !== 'object')
@@ -621,20 +635,35 @@ async function handleAgentsCommand(authCtx, config, service, invocation, args) {
                 return false;
             if (!includeArchivedRows && agent.state === 'archived')
                 return false;
+            if (requestedState !== undefined) {
+                const rowActivityState = typeof agent.activity?.state === 'string' ? agent.activity.state : undefined;
+                if (rowActivityState !== undefined && rowActivityState !== requestedState)
+                    return false;
+                if (requestedState !== 'archived' && agent.state === 'archived')
+                    return false;
+            }
             return true;
         });
         const shown = matchingRows.slice(0, COMMAND_AGENTS_LIMIT);
-        const nextCursor = typeof response.data.next_cursor === 'string' && response.data.next_cursor.length > 0
-            ? redactSecrets(response.data.next_cursor)
+        const rawNextCursor = typeof response.data.next_cursor === 'string' && response.data.next_cursor.length > 0
+            ? response.data.next_cursor
             : null;
+        const nextCursor = rawNextCursor !== null ? redactSecrets(rawNextCursor) : null;
+        const nextCursorRedacted = rawNextCursor !== null && nextCursor !== rawNextCursor;
         const hasMore = nextCursor !== null || matchingRows.length > shown.length;
         const lines = [
             `Omnara agents in project ${redactSecrets(scope.projectId)} (${shown.length}):`,
         ];
         if (hasMore) {
-            lines.push(nextCursor !== null
-                ? `More agents available (showing ${shown.length} max ${COMMAND_AGENTS_LIMIT}); next page: /omnara agents --cursor ${nextCursor}`
-                : `More agents available (truncated to ${shown.length}); pass --cursor <cursor> or use omnara_list_agents with a cursor for more.`);
+            if (nextCursor !== null && nextCursorRedacted) {
+                lines.push(`More agents available (truncated to ${shown.length}); the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.`);
+            }
+            else if (nextCursor !== null) {
+                lines.push(`More agents available (showing ${shown.length} max ${COMMAND_AGENTS_LIMIT}); next page: ${formatAgentsNextPageHint(options, nextCursor)}`);
+            }
+            else {
+                lines.push(`More agents available (truncated to ${shown.length}); pass --cursor <cursor> or use omnara_list_agents with a cursor for more.`);
+            }
         }
         if (shown.length === 0) {
             lines.push(hasFilterFlags
