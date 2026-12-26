@@ -86,17 +86,21 @@ While the major version is `0`, the public surface is still settling:
   correctness/presentation consistency fixes for retained snapshots — `StreamHub.status()` and wait
   results now report `connectionState: "stopped"` for retained snapshots instead of `"not_started"`
   (reserved for agents in neither live nor retained state; errored states stay `"error"` until
-  stopped), and `/omnara watches` groups active vs retained snapshots under
-  `Omnara watches (<N active, <M retained>):` with an explicit no-open-stream/no-auto-wake note plus
-  matching status/stop/wait render suffixes and help note. This patch does change rendered
-  watch/command text (the stopped-snapshot suffix, the `/omnara watches` grouping/summary, and the
-  watches help note); under the pre-1.0 rule that names rendered text as a minor trigger, this is
-  treated as bug-fix restoration of documented behavior rather than a new surface, and the
-  controller/Pan may reclassify to a minor release before merge if they read that clause as
-  absolute. It adds no new tools, actions, inputs, outputs, options, config keys, permission
-  classification changes, or wire-protocol changes, so the branch keeps the **`0.9.2`** bump; B4
-  remains blocked on `@omnara/sdk@0.1.67`, and `1.0.0` still waits on the full live checks listed
-  below.
+  stopped), and `/omnara watches` groups active, retained stopped, and errored snapshots under
+  `Omnara watches (<N active, <M retained>):` (appending `, <E> errored` only when errored exist, e.g.
+  `Omnara watches (0 active, 1 retained, 1 errored):`) with `Active:`,
+  `Retained snapshots (no open stream or auto-wake):`, and `Errored watches (no open stream; last stream errored):` groups, `active`/`retained`/`errored` row
+  labels, explicit no-open-stream/no-auto-wake plus last-stream-errored honesty notes, matching
+  status/stop/wait render suffixes, and help note
+  (`retained: no stream/auto-wake; errored: last error.`). This patch does change rendered
+  watch/command text (the stopped-snapshot/errored suffixes, the `/omnara watches`
+  active/retained/errored grouping/summary, and the watches help note); under the pre-1.0 rule that
+  names rendered text as a minor trigger, this is treated as bug-fix restoration of documented
+  behavior rather than a new surface, and the controller/Pan may reclassify to a minor release before
+  merge if they read that clause as absolute. It adds no new tools, actions, inputs, outputs, options,
+  config keys, permission classification changes, or wire-protocol changes, so the branch keeps the
+  **`0.9.2`** bump; B4 remains blocked on `@omnara/sdk@0.1.67`, and `1.0.0` still waits on the full
+  live checks listed below.
 - `package.json` and `package-lock.json` move together; dependency pins only change when verified.
 
 ## Tags are immutable annotated tags

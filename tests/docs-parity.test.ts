@@ -2979,6 +2979,8 @@ describe('docs parity', () => {
     expect(statusLine).not.toContain('**v0.9.1** is the current release');
     expect(statusLine).not.toContain('**v0.9.0** is the current release');
     expect(statusLine).toContain('`v0.9.1` is tagged at `7f095a2`');
+    expect(statusLine).toContain('`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)');
+    expect(statusLine).not.toContain('unpublished');
     expect(statusLine).toContain('`v0.9.0` remains released/tagged on `main` at `628f271`');
     expect(statusLine).not.toContain('at or below `acknowledgedSequence`');
     const releaseRows = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows;
@@ -4953,6 +4955,11 @@ describe('docs parity', () => {
     expect(versioning).toContain('Likewise `0.9.0` is a **minor** release (not `0.8.1`)');
     expect(versioning).toContain('Likewise `0.9.1` is a **patch** release (not `0.9.2`/`0.10.0`)');
     expect(versioning).toContain('Likewise `0.9.2` is a **patch** release (not `0.9.3`/`0.10.0`)');
+    expect(versioning).toContain('groups active, retained stopped, and errored snapshots');
+    expect(versioning).toContain('Errored watches (no open stream; last stream errored):');
+    expect(versioning).toContain(', <E> errored');
+    expect(versioning).toContain('retained: no stream/auto-wake; errored: last error.');
+    expect(versioning).not.toContain('groups active vs retained snapshots');
     expect(versioning).toContain('OMNARA_SUBCOMMANDS');
     expect(versioning).toContain('/omnara help [command]');
     expect(versioning).toContain('service.stopWatch');
@@ -6337,8 +6344,16 @@ describe('docs parity', () => {
     expect(currentLine).toContain('**151 files**');
     expect(currentLine).toContain('`dsh-omnara-0.9.2.tgz`');
     expect(currentLine).toContain('**970 tests across 31 files**');
+    expect(currentLine).toContain('active/retained/errored grouping');
+    expect(currentLine).not.toContain('active/retained grouping');
     expect(currentLine).not.toContain('dsh-omnara-0.9.1.tgz');
     expect(currentLine).not.toContain('dsh-omnara-0.9.0.tgz');
+    const packBulletLine =
+      lines.find((line) => line.startsWith('- `v0.2.0`/`v0.2.1`')) ?? '';
+    expect(packBulletLine).toContain('`v0.9.2` packs 151 files in `dsh-omnara-0.9.2.tgz`');
+    const watchesDetailLine =
+      lines.find((line) => line.startsWith('- `/omnara watches` — header')) ?? '';
+    expect(watchesDetailLine).toContain('appends `, <E> errored` only when errored watches exist');
 
     const v091KnownLine =
       lines.find((line) => line.startsWith('- `v0.9.1` is tagged on `main` at `7f095a2`')) ?? '';
@@ -6399,6 +6414,8 @@ describe('docs parity', () => {
     );
     expect(v092).not.toContain('`0.9.1` has not been published');
     expect(v092).not.toContain('Only `dsh-omnara@0.9.0` was published');
+    expect(v092).toContain('dsh-omnara-0.9.2.tgz');
+    expect(v092).not.toContain('dsh-omnara-0.9.1.tgz');
 
     const plan = readFileSync(join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'), 'utf8');
     const v092Log = plan.slice(plan.indexOf('### v0.9.2 Retained-Snapshot Status and '));
@@ -6406,6 +6423,14 @@ describe('docs parity', () => {
     expect(v092Log).toContain('`0.9.2` not published/no GitHub Release at PR time');
     expect(v092Log).toContain('Errored watches (no open stream; last stream errored):');
     expect(v092Log).toContain('Fix round 2 at review head `702d33f038d19b4594ca141fbc982ffb11a8d3a3`');
+    expect(plan).toContain('active/retained/errored presentation (branch');
+    expect(plan).not.toContain('active/retained presentation (branch');
+    expect(plan.endsWith('\n')).toBe(true);
+    const planStatusLines = plan.split(/\r?\n/u).filter((line) => line.includes('statusLine:'));
+    expect(planStatusLines.length).toBeGreaterThan(0);
+    for (const line of planStatusLines) {
+      expect(line).toContain('blocked on @omnara/sdk@0.1.67');
+    }
     expect(v092Log).toContain('active/retained/errored grouping/summary');
     expect(v092Log).toContain('npm state at v0.9.1 release time:');
     const summaryRow =
@@ -6419,6 +6444,14 @@ describe('docs parity', () => {
     expect(readme).toContain('labels `active`/`retained`/`errored`');
     expect(readme).toContain('connection: error');
     expect(readme).toContain(', <E> errored');
+    expect(readme).toContain('\nnpm install dsh-omnara@0.9.1\n');
+    expect(readme).not.toContain('\nnpm install dsh-omnara@0.9.0\n');
+    const versioningCurrentLine =
+      versioning.split(/\r?\n/u).find((line) => line.startsWith('- The current release is `0.9.2`')) ?? '';
+    expect(versioningCurrentLine).toContain(
+      'and published to npm 2026-12-26T18:53:03Z via maintainer-dispatched OIDC trusted publishing',
+    );
+    expect(versioningCurrentLine).not.toContain('and not published to npm');
     const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
     expect(commandsSrc).toContain('List host-side watch states.');
     expect(commandsSrc).toContain("summary: 'List host-side watch states.'");
