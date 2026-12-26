@@ -92,6 +92,64 @@ export declare function buildAgentsListQuery(args: AgentsCommandArgs): {
     cursor?: string;
 };
 export declare function formatAgentsNextPageHint(args: AgentsCommandArgs, nextCursor: string): string;
+export declare const OMNARA_INTERACTIONS_STATE_VALUES: readonly ["open", "resolved", "canceled"];
+export type OmnaraInteractionsState = (typeof OMNARA_INTERACTIONS_STATE_VALUES)[number];
+export declare const OMNARA_INTERACTIONS_DEFAULT_STATE: OmnaraInteractionsState;
+export declare const OMNARA_INTERACTIONS_USAGE = "interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>]";
+export declare const OMNARA_INTERACTIONS_FLAGS_USAGE = "--state <open|resolved|canceled> --cursor <c>";
+export declare const OMNARA_INTERACTIONS_PARAMS: readonly [{
+    readonly flag: "--state";
+    readonly takesValue: true;
+    readonly valueKind: "enum";
+    readonly values: readonly ["open", "resolved", "canceled"];
+    readonly description: "filter interactions by state (default: open)";
+}, {
+    readonly flag: "--cursor";
+    readonly takesValue: true;
+    readonly valueKind: "cursor";
+    readonly description: "opaque next_cursor from a previous result";
+}];
+export declare const OMNARA_INTERACTIONS_COMMAND: {
+    readonly subcommand: "interactions";
+    readonly usage: "interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>]";
+    readonly flagsUsage: "--state <open|resolved|canceled> --cursor <c>";
+    readonly params: readonly [{
+        readonly flag: "--state";
+        readonly takesValue: true;
+        readonly valueKind: "enum";
+        readonly values: readonly ["open", "resolved", "canceled"];
+        readonly description: "filter interactions by state (default: open)";
+    }, {
+        readonly flag: "--cursor";
+        readonly takesValue: true;
+        readonly valueKind: "cursor";
+        readonly description: "opaque next_cursor from a previous result";
+    }];
+};
+export interface InteractionsCommandArgs {
+    agentId?: string;
+    state: OmnaraInteractionsState;
+    cursor?: string;
+}
+export type ParseInteractionsArgsResult = {
+    ok: true;
+    args: InteractionsCommandArgs;
+} | {
+    ok: false;
+    message: string;
+};
+export declare function parseInteractionsArgs(args: readonly string[]): ParseInteractionsArgsResult;
+export declare function buildAgentInteractionsQuery(args: InteractionsCommandArgs): {
+    state: OmnaraInteractionsState;
+    include_subagents: true;
+    limit: number;
+    cursor?: string;
+};
+export declare function buildProjectInteractionsQuery(args: InteractionsCommandArgs): {
+    limit: number;
+    cursor?: string;
+};
+export declare function formatInteractionsNextPageHint(args: InteractionsCommandArgs, nextCursor: string): string;
 /**
  * Build the human-facing `/omnara` command definition. Commands run in the UI
  * command plane and never reach the model, so they add zero model tokens.
