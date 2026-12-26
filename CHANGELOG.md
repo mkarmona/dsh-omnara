@@ -110,8 +110,9 @@ media attachments, and admin surfaces are permanently out of scope by maintainer
   `ask-mutating`; existing reads/collaboration tools keep their prior decisions with zero regressions
   (`ask-mutating` keeps the stricter matrix, `ask-all` asks all, `allow-all` allows all, non-omnara
   pass-through). Destructive approval warnings/guidance now cover token revoke and archive/delete.
-- **Config/docs/bookkeeping:** `package.json`/`package-lock.json` `0.7.0`; README `Version: v0.7.0 —
-  current release (tagged on main)`, 21-tool table/permission cells/wake docs/config table/error/sdk
+- **Config/docs/bookkeeping:** `package.json`/`package-lock.json` `0.7.0`; README version/status lines
+  state that `v0.7.0` is the current release whose tag is created on `main` at merge (not created on this
+  branch); README also carries the 21-tool table/permission cells/wake docs/config table/error/sdk
   drift/out-of-scope notes, immutable tags `v0.6.0 @ 37a7394`, `v0.5.1 @ 26e8b90`, `v0.5.0 @ e9ef0d4`,
   `v0.4.0 @ 1a97fdb`, `v0.3.0 @ 1c8ba53`, `v0.2.2 @ efe0d9f`, `v0.2.1 @ f3f63a4`, `v0.2.0 @ a4b76c7`,
   `v0.1.0 @ 4b00de5`; `VERSIONING.md` adds the `0.7.0` minor ruling and `v0.6.0 @ 37a7394` immutable
@@ -130,11 +131,12 @@ media attachments, and admin surfaces are permanently out of scope by maintainer
   `ApiError` issues/currentDigest/retryAfterMs are redacted and bounded before exposure; watch
   `tool_result_failed` wakes never include tool payload bodies; backlog/token outputs are bounded by
   `maxResponseBytes`.
-- **PR #26 fresh review round-1 fixes:** `omnara_agent_backlog(action: "list")` now rejects move/promote-only
-  `inputId` (with accurate action-set error messages for every cross-action argument); the SDK drift guard
-  recursively scans every `src/**/*.ts` file for `createCustomToolWorker`/`omnara_tool_calls`; the
-  unreachable `turn_error` parser branch was removed in favor of strict schema rejection plus a rename note
-  in the `notifyEvents` parameter description; the dead `isWakeNotifyOptIn` helper was removed
+- **PR #26 fresh review round-1 fixes:** `omnara_agent_backlog(action: "list")` now rejects `inputId`
+  (supported only by `move`/`promote`/`demote`/`cancel`) with accurate action-set error messages for every
+  cross-action argument; the SDK drift guard recursively scans every `src/**/*.ts` file for
+  `createCustomToolWorker`/`omnara_tool_calls`; the unreachable `turn_error` parser branch was removed in
+  favor of strict schema rejection plus a rename note in the `notifyEvents` parameter description; the dead
+  `isWakeNotifyOptIn` helper was removed
   (`src/permissions.ts` is clean under `tsc --noEmit --noUnusedLocals --noUnusedParameters`; other
   pre-existing unused-symbol warnings remain outside this release); generic non-`ApiError` `retryAfterMs` values are
   sanitized through `sanitizeRetryAfterMs` (NaN/Infinity/negative dropped); and README release wording now

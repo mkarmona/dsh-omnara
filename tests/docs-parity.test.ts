@@ -963,6 +963,15 @@ describe('docs parity', () => {
     expect(v070Flat).not.toContain('`cursor`/`limit`');
     expect(v070Flat).not.toContain('`anchorInputId` on list/demote/cancel');
     expect(v070Flat).not.toContain('move/promote/demote/cancel');
+    // Round-4: no misquoted README version line and no understated inputId action set.
+    expect(v070Flat).not.toContain('current release (tagged on main)');
+    expect(v070Flat).not.toContain('move/promote-only');
+    expect(v070Flat).toContain(
+      'state that `v0.7.0` is the current release whose tag is created on `main` at merge (not created on this branch)',
+    );
+    expect(v070Flat).toContain(
+      'now rejects `inputId` (supported only by `move`/`promote`/`demote`/`cancel`) with accurate action-set error messages for every cross-action argument',
+    );
     expect(v070).toMatch(/### Verification/);
     expect(v070).toMatch(/27,061\s+serialized chars → 6,774\s+estimated tokens/);
     expect(v070).not.toMatch(/verified with `0\.(?:2|3)/i);
