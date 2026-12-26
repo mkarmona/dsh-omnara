@@ -893,13 +893,19 @@ async function handleArchiveCommand(authCtx, config, service, invocation, args) 
 }
 function formatWatches(watches) {
     if (watches.length === 0) {
-        return 'No Omnara watches are known on this host. Start one with omnara_watch_agent action "start".';
+        return 'Omnara watches (0):\nNo Omnara watches are known on this host. Start one with omnara_watch_agent action "start".';
     }
-    const lines = [`Omnara watches (${watches.length}):`];
-    for (const watch of watches) {
+    const active = watches.filter((watch) => watch.active);
+    const retained = watches.filter((watch) => !watch.active && watch.connectionState === 'stopped');
+    const errored = watches.filter((watch) => !watch.active && watch.connectionState !== 'stopped');
+    const erroredSuffix = errored.length > 0 ? `, ${errored.length} errored` : '';
+    const lines = [
+        `Omnara watches (${active.length} active, ${retained.length} retained${erroredSuffix}):`,
+    ];
+    const renderWatchLine = (watch, label) => {
         const parts = [
             watch.agentId,
-            watch.active ? 'active' : 'inactive',
+            label,
             `connection: ${watch.connectionState}`,
             `lastSavedSequence: ${watch.lastSavedSequence}`,
             `bufferedEvents: ${watch.bufferedEvents}`,
@@ -911,7 +917,22 @@ function formatWatches(watches) {
                 parts.push(`pausedReason: ${watch.wakePausedReason}`);
             }
         }
-        lines.push(`- ${parts.join(', ')}`);
+        return `- ${parts.join(', ')}`;
+    };
+    if (active.length > 0) {
+        lines.push('Active:');
+        for (const watch of active)
+            lines.push(renderWatchLine(watch, 'active'));
+    }
+    if (retained.length > 0) {
+        lines.push('Retained snapshots (no open stream or auto-wake):');
+        for (const watch of retained)
+            lines.push(renderWatchLine(watch, 'retained'));
+    }
+    if (errored.length > 0) {
+        lines.push('Errored watches (no open stream; last stream errored):');
+        for (const watch of errored)
+            lines.push(renderWatchLine(watch, 'errored'));
     }
     return lines.join('\n');
 }
@@ -1362,11 +1383,11 @@ export const OMNARA_SUBCOMMANDS = [
     {
         name: 'watches',
         usage: 'watches',
-        summary: 'List host-side watch states (no network call).',
+        summary: 'List host-side watch states.',
         params: [],
         note: [
-            'Watches start via omnara_watch_agent(action: "start");',
-            '/omnara watches and /omnara unwatch are host-side only.',
+            'Start: omnara_watch_agent(action: "start");',
+            '/omnara watches/unwatch host-side only; retained: no stream/auto-wake; errored: last error.',
         ].join('\n'),
         handler: ({ config, service }) => success(formatWatches(service.listWatches()), config),
     },

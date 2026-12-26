@@ -113,9 +113,11 @@ only needed if a template is deliberately changed.
   not published. `dsh-omnara@0.9.0` was published manually by the maintainer via `Publish to npm` run
   `51967483701` using the then-current pre-#38 workflow (which referenced secret name
   `DSH_OMNARA_NPMJS` only; never any secret value); PR #38 later switched to OIDC trusted publishing
-  with no repository secret. No npm publish has been executed by automation or the bot in B8; future
-  publishes remain manual maintainer dispatch plus explicit maintainer sign-off. Never claim a publish
-  occurred without verified maintainer evidence.
+  with no repository secret, and `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published
+  2026-12-26T18:53:03Z via maintainer-dispatched OIDC trusted publishing with no GitHub Release;
+  `0.9.2` is unpublished at PR time. No npm publish has been executed by automation or the bot in B8;
+  future publishes remain manual maintainer dispatch plus explicit maintainer sign-off. Never claim a
+  publish occurred without verified maintainer evidence.
 
 ## Why staged instead of committed
 
