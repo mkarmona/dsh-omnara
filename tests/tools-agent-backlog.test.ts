@@ -21,7 +21,11 @@ import {
 
 const AIN_B = 'ain_bbbbbbbbbbbbbbbbbbbbbbbbbb';
 
-async function expectRejected(tool: { execute: (args: never, exec: never) => Promise<unknown> }, args: Record<string, unknown>): Promise<Error> {
+async function expectRejected(
+  tool: { execute: (args: never, exec: never) => Promise<unknown> },
+  args: Record<string, unknown>,
+  expectedMessage?: RegExp,
+): Promise<Error> {
   let caught: unknown;
   try {
     await tool.execute(args as never, execFor());
@@ -31,6 +35,9 @@ async function expectRejected(tool: { execute: (args: never, exec: never) => Pro
   expect(caught, JSON.stringify(args)).toBeInstanceOf(Error);
   const failure = caught as Error;
   expect(failure.name, JSON.stringify(args)).toMatch(/OmnaraInvalidArgumentError|ToolArgsError/);
+  if (expectedMessage !== undefined) {
+    expect(failure.message, JSON.stringify(args)).toMatch(expectedMessage);
+  }
   return failure;
 }
 
@@ -197,18 +204,50 @@ describe('omnara_agent_backlog tool', () => {
     expect(await requests[1]!.json()).toEqual({ position: 'front' });
     expect(spy).toHaveBeenCalledTimes(2);
 
-    for (const bad of [
-      { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'before' },
-      { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'after' },
-      { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'front', anchorInputId: AIN_B },
-      { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'back', anchorInputId: AIN_B },
-      { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'middle' },
-      { action: 'move', agentId: AGT_A, position: 'front' },
-      { action: 'move', agentId: AGT_A, inputId: '   ', position: 'front' },
-      { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'front', cancelOpenInteractions: true },
-      { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'front', cursor: 'c' },
-    ]) {
-      await expectRejected(tool, bad);
+    const badMoves: Array<[Record<string, unknown>, RegExp]> = [
+      [
+        { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'before' },
+        /^anchorInputId is required when move position is before or after\.$/,
+      ],
+      [
+        { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'after' },
+        /^anchorInputId is required when move position is before or after\.$/,
+      ],
+      [
+        { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'front', anchorInputId: AIN_B },
+        /^anchorInputId is only valid when move position is before or after\.$/,
+      ],
+      [
+        { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'back', anchorInputId: AIN_B },
+        /^anchorInputId is only valid when move position is before or after\.$/,
+      ],
+      [
+        { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'middle' },
+        /position/,
+      ],
+      [
+        { action: 'move', agentId: AGT_A, position: 'front' },
+        /^inputId must be a non-empty string\.$/,
+      ],
+      [
+        { action: 'move', agentId: AGT_A, inputId: '   ', position: 'front' },
+        /^inputId must not be empty or whitespace\.$/,
+      ],
+      [
+        { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'front', cancelOpenInteractions: true },
+        /^cancelOpenInteractions is only supported with action "promote"\.$/,
+      ],
+      [
+        { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'front', cursor: 'c' },
+        /^cursor is only supported with action "list"\.$/,
+      ],
+      [
+        { action: 'move', agentId: AGT_A, inputId: AIN_A, position: 'front', limit: 5 },
+        /^limit is only supported with action "list"\.$/,
+      ],
+    ];
+    for (const [bad, expected] of badMoves) {
+      await expectRejected(tool, bad, expected);
     }
     expect(requests).toHaveLength(2);
     harness.dispose();
@@ -264,22 +303,91 @@ describe('omnara_agent_backlog tool', () => {
     expect(canceled).toMatchObject({ action: 'cancel', ok: true });
     expect(renderText(tool, { action: 'cancel', agentId: AGT_A }, canceled, 4096)).toMatch(/canceled/i);
 
-    for (const bad of [
-      { action: 'promote', agentId: AGT_A, inputId: AIN_A, cancelOpenInteractions: 'yes' },
-      { action: 'promote', agentId: AGT_A, inputId: AIN_A, position: 'front' },
-      { action: 'demote', agentId: AGT_A, inputId: AIN_A, position: 'front' },
-      { action: 'demote', agentId: AGT_A, inputId: AIN_A, cancelOpenInteractions: true },
-      { action: 'demote', agentId: AGT_A },
-      { action: 'cancel', agentId: AGT_A, inputId: AIN_A, limit: 5 },
-      { action: 'list', agentId: AGT_A, inputId: AIN_A },
-      { action: 'list', agentId: AGT_A, position: 'front' },
-      { action: 'list', agentId: AGT_A, cancelOpenInteractions: true },
-      { action: 'list', agentId: AGT_A, limit: 101 },
-      { action: 'list', agentId: AGT_A, cursor: '' },
-      { action: 'bogus', agentId: AGT_A },
-      { action: 'list', agentId: '   ' },
-    ]) {
-      await expectRejected(tool, bad);
+    const badCrossAction: Array<[Record<string, unknown>, RegExp]> = [
+      [
+        { action: 'promote', agentId: AGT_A, inputId: AIN_A, cancelOpenInteractions: 'yes' },
+        /cancelOpenInteractions/,
+      ],
+      [
+        { action: 'promote', agentId: AGT_A, inputId: AIN_A, position: 'front' },
+        /^position is only supported with action "move"\.$/,
+      ],
+      [
+        { action: 'promote', agentId: AGT_A, inputId: AIN_A, anchorInputId: AIN_B },
+        /^anchorInputId is only supported with action "move"\.$/,
+      ],
+      [
+        { action: 'promote', agentId: AGT_A, inputId: AIN_A, cursor: 'c' },
+        /^cursor is only supported with action "list"\.$/,
+      ],
+      [
+        { action: 'promote', agentId: AGT_A, inputId: AIN_A, limit: 5 },
+        /^limit is only supported with action "list"\.$/,
+      ],
+      [
+        { action: 'demote', agentId: AGT_A, inputId: AIN_A, position: 'front' },
+        /^position is only supported with action "move"\.$/,
+      ],
+      [
+        { action: 'demote', agentId: AGT_A, inputId: AIN_A, anchorInputId: AIN_B },
+        /^anchorInputId is only supported with action "move"\.$/,
+      ],
+      [
+        { action: 'demote', agentId: AGT_A, inputId: AIN_A, cancelOpenInteractions: true },
+        /^cancelOpenInteractions is only supported with action "promote"\.$/,
+      ],
+      [
+        { action: 'demote', agentId: AGT_A, inputId: AIN_A, cursor: 'c' },
+        /^cursor is only supported with action "list"\.$/,
+      ],
+      [
+        { action: 'demote', agentId: AGT_A },
+        /^inputId must be a non-empty string\.$/,
+      ],
+      [
+        { action: 'cancel', agentId: AGT_A, inputId: AIN_A, position: 'front' },
+        /^position is only supported with action "move"\.$/,
+      ],
+      [
+        { action: 'cancel', agentId: AGT_A, inputId: AIN_A, cancelOpenInteractions: true },
+        /^cancelOpenInteractions is only supported with action "promote"\.$/,
+      ],
+      [
+        { action: 'cancel', agentId: AGT_A, inputId: AIN_A, limit: 5 },
+        /^limit is only supported with action "list"\.$/,
+      ],
+      [
+        { action: 'list', agentId: AGT_A, inputId: AIN_A },
+        /^inputId is only supported with actions "move, promote, demote, or cancel"\.$/,
+      ],
+      [
+        { action: 'list', agentId: AGT_A, position: 'front' },
+        /^position is only supported with action "move"\.$/,
+      ],
+      [
+        { action: 'list', agentId: AGT_A, anchorInputId: AIN_B },
+        /^anchorInputId is only supported with action "move"\.$/,
+      ],
+      [
+        { action: 'list', agentId: AGT_A, cancelOpenInteractions: true },
+        /^cancelOpenInteractions is only supported with action "promote"\.$/,
+      ],
+      [
+        { action: 'list', agentId: AGT_A, limit: 101 },
+        /limit must be an integer from 1 to 100\./,
+      ],
+      [
+        { action: 'list', agentId: AGT_A, cursor: '' },
+        /cursor must be 1 to 1024 characters/,
+      ],
+      [{ action: 'bogus', agentId: AGT_A }, /action/],
+      [
+        { action: 'list', agentId: '   ' },
+        /^agentId must not be empty or whitespace\.$/,
+      ],
+    ];
+    for (const [bad, expected] of badCrossAction) {
+      await expectRejected(tool, bad, expected);
     }
     expect(requests).toHaveLength(4);
     harness.dispose();

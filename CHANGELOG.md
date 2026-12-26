@@ -130,19 +130,25 @@ media attachments, and admin surfaces are permanently out of scope by maintainer
   `ApiError` issues/currentDigest/retryAfterMs are redacted and bounded before exposure; watch
   `tool_result_failed` wakes never include tool payload bodies; backlog/token outputs are bounded by
   `maxResponseBytes`.
-
-### Fixed
-
 - **PR #26 fresh review round-1 fixes:** `omnara_agent_backlog(action: "list")` now rejects move/promote-only
   `inputId` (with accurate action-set error messages for every cross-action argument); the SDK drift guard
   recursively scans every `src/**/*.ts` file for `createCustomToolWorker`/`omnara_tool_calls`; the
   unreachable `turn_error` parser branch was removed in favor of strict schema rejection plus a rename note
-  in the `notifyEvents` parameter description; the dead `isWakeNotifyOptIn` helper was removed (typecheck
-  with `noUnusedLocals`/`noUnusedParameters` clean); generic non-`ApiError` `retryAfterMs` values are
+  in the `notifyEvents` parameter description; the dead `isWakeNotifyOptIn` helper was removed
+  (`src/permissions.ts` is clean under `tsc --noEmit --noUnusedLocals --noUnusedParameters`; other
+  pre-existing unused-symbol warnings remain outside this release); generic non-`ApiError` `retryAfterMs` values are
   sanitized through `sanitizeRetryAfterMs` (NaN/Infinity/negative dropped); and README release wording now
   states the `v0.7.0` tag is created on `main` at merge (consistent with this entry's post-merge tag note).
   Token totals recomputed from the `notifyEvents` description change: **27,061/6,774** (old 26,997/6,758;
   `omnara_watch_agent` 771/3,082; Timeline/watch/wait 1,504).
+
+- **PR #26 scoped re-review round-2 fixes:** cross-action `omnara_agent_backlog` rejection messages are now
+  message-pinned in `tests/tools-agent-backlog.test.ts` (including `inputId` on list, `position`/`anchorInputId`
+  on list/demote/cancel, `cancelOpenInteractions` on list/move/demote/cancel, and `cursor`/`limit` on
+  move/promote/demote/cancel); the CHANGELOG `noUnusedLocals` claim is qualified to the `src/permissions.ts`
+  baseline; and the duplicated `### Fixed` heading is merged into one section (docs-parity pins one `### Fixed`
+  heading and the qualified wording). Tokens remain **27,061/6,774**; descriptions 272/272; tests **775 across
+  29 files**.
 
 ### Removed
 

@@ -948,8 +948,12 @@ describe('docs parity', () => {
     }
     expect(v070).toMatch(/### Added/);
     expect(v070).toMatch(/### Changed/);
-    expect(v070).toMatch(/### Fixed/);
+    expect(v070.match(/^### Fixed$/gm) ?? []).toHaveLength(1);
     expect(v070).toContain('### Removed\n');
+    expect(v070).toContain('PR #26 fresh review round-1 fixes');
+    expect(v070).toContain('PR #26 scoped re-review round-2 fixes');
+    expect(v070).toContain('`src/permissions.ts` is clean under `tsc --noEmit --noUnusedLocals --noUnusedParameters`');
+    expect(v070).not.toMatch(/typecheck\s+with `noUnusedLocals`\/`noUnusedParameters` clean/i);
     expect(v070).toMatch(/### Verification/);
     expect(v070).toMatch(/27,061\s+serialized chars → 6,774\s+estimated tokens/);
     expect(v070).not.toMatch(/verified with `0\.(?:2|3)/i);
