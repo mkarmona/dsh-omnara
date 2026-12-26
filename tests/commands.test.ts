@@ -2878,7 +2878,7 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
     expect(text).not.toContain('Archived agent');
     expect(text).toContain('More agents available');
     expect(text).toContain(
-      'More agents available (truncated to 1); the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
+      'More agents available (showing 1 max 50); the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
     );
     expect(text).not.toContain('next page:');
     expect(text).not.toContain('omnara_list_agents with cursor');
@@ -3048,12 +3048,24 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
         state: 'archived',
       },
     });
+    const AGT_WAIT = 'agt_wwwwwwwwwwwwwwwwwwwwwwwwww';
+    const archivedWaitingRow = agentRecord({
+      id: AGT_WAIT,
+      state: 'archived',
+      name: 'Archived waiting',
+      archived_at: ARCHIVED_LOCAL,
+      activity: {
+        ...agentRecord().activity,
+        state: 'waiting_on_interaction',
+      },
+    });
     const cases: Array<{
       raw: string;
       expected: Record<string, string>;
       absent: string[];
       includes: string[];
       excludes: string[];
+      extraData?: unknown[];
     }> = [
       {
         raw: 'agents',
@@ -3108,8 +3120,9 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
         raw: 'agents --archived --state waiting_on_interaction',
         expected: { include_archived: 'true', activity_state: 'waiting_on_interaction' },
         absent: ['name', 'cursor'],
-        includes: [AGT_A],
+        includes: [AGT_A, AGT_WAIT],
         excludes: [SUB, AGT_B],
+        extraData: [archivedWaitingRow],
       },
       {
         raw: 'agents --name *.md',
@@ -3161,7 +3174,7 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
         expect(pathname, testCase.raw).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents`);
         captured = query;
         return jsonResponse({
-          data: [activeRow, subRow, archivedRow],
+          data: [activeRow, subRow, archivedRow, ...(testCase.extraData ?? [])],
           next_cursor: query.get('cursor') === 'cur_input' ? 'cur_next' : null,
         });
       });
@@ -3355,8 +3368,8 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
           include_archived: 'true',
           activity_state: 'idle',
         },
-        includes: ['Idle active', 'Unknown active'],
-        excludes: ['Running active', 'Waiting active', 'Archived idle', 'Archived archived'],
+        includes: ['Idle active', 'Unknown active', 'Archived idle'],
+        excludes: ['Running active', 'Waiting active', 'Archived archived'],
       },
       {
         raw: 'agents --state archived',
@@ -3498,21 +3511,83 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
       }),
     );
     const harness = createCommandHarness({
-      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxRenderTextChars: 260 }),
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxRenderTextChars: 300 }),
       stored: { value: PAT, source: 'env' },
       deps: { fetch: fetchImpl },
     });
     const result = await harness.invoke('agents --state archived');
     expect(result.kind).toBe('success');
     const text = result.text ?? '';
-    expect(text.length).toBeLessThanOrEqual(260);
+    expect(text.length).toBeLessThanOrEqual(300);
     expect(text).toContain('[REDACTED]');
     expect(text).toContain(
-      'More agents available (truncated to 1); the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
+      'More agents available (showing 1 max 50); the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
     );
     expect(text).not.toContain('next page:');
     expect(text).not.toContain('cur_');
     expect(text).not.toContain(PAT);
+  });
+
+  it('does not print copyable next-page hints for invalid or unusable next_cursor values', async () => {
+    const invalidCursors = [
+      'cur with space',
+      'cur"quote',
+      "cur'quote",
+      'cur\u0007control',
+      'c'.repeat(513),
+    ];
+    for (const candidate of invalidCursors) {
+      const { fetchImpl, requests } = createRecordingFetch(() =>
+        jsonResponse({ data: [agentRecord()], next_cursor: candidate }),
+      );
+      const harness = createCommandHarness({
+        config: Config({
+          defaultOrgId: ORG_A,
+          defaultProjectId: PROJ_A,
+          maxRenderTextChars: 2_000,
+        }),
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const result = await harness.invoke('agents --subagents');
+      expect(result.kind, candidate).toBe('success');
+      expect(requests, candidate).toHaveLength(1);
+      const text = result.text ?? '';
+      expect(text, `invalid cursor note ${JSON.stringify(candidate.length)}`).toContain(
+        'More agents available (showing 1 max 50); the next_cursor is invalid or unusable and cannot be reused; use omnara_list_agents for the next page.',
+      );
+      expect(text, candidate).not.toContain('next page:');
+      expect(text, candidate).not.toContain('--cursor');
+      expect(text, candidate).not.toContain(candidate);
+      expect(text.length, candidate).toBeLessThanOrEqual(2_000);
+    }
+
+    const secretCursor = `cur_${PAT} with space`;
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse({ data: [agentRecord()], next_cursor: secretCursor }),
+    );
+    const harness = createCommandHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxRenderTextChars: 2_000,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke('agents');
+    expect(result.kind).toBe('success');
+    expect(requests).toHaveLength(1);
+    const text = result.text ?? '';
+    expect(text).toContain(
+      'More agents available (showing 1 max 50); the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
+    );
+    expect(text).not.toContain('next page:');
+    expect(text).not.toContain('--cursor');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(secretCursor);
+    expect(text).not.toContain('[REDACTED]');
+    expect(text.length).toBeLessThanOrEqual(2_000);
   });
 
   it('documents agents flags, glob semantics, archived-state rule, and nextCursor hint in help', async () => {
@@ -3541,6 +3616,7 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
       '/omnara agents --cursor <nextCursor>',
       'active flags are carried in order',
       'non-copyable note',
+      'redacted or is invalid/unusable',
     ]) {
       expect(text, `help must contain ${required}`).toContain(required);
     }

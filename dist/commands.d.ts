@@ -81,6 +81,7 @@ export type ParseAgentsArgsResult = {
     ok: false;
     message: string;
 };
+export declare function isValidAgentsCursor(value: string): boolean;
 export declare function parseAgentsArgs(args: readonly string[]): ParseAgentsArgsResult;
 export declare function buildAgentsListQuery(args: AgentsCommandArgs): {
     limit: number;

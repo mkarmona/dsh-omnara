@@ -3630,10 +3630,14 @@ describe('docs parity', () => {
       'no reliance on the SDK',
       '`--archived` with other states keeps `include_archived: true`',
       'defensive client-side filter also drops rows whose defined `activity.state` differs',
+      'drops archived rows for non-archived states unless `--archived` was passed',
       'keeping rows with unknown activity',
       'next page: /omnara agents [--subagents] [--archived] [--state <state>] [--name <glob>] --cursor <nextCursor>',
       'deterministic order (`--subagents`, `--archived`, `--state`, `--name`)',
       'the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
+      'the next_cursor is invalid or unusable and cannot be reused; use omnara_list_agents for the next page.',
+      'whitespace, quotes, control characters, or >512 chars',
+      'never a copyable `--cursor` command',
       'zero fs I/O, zero timers, zero ask-gate calls, and zero model tokens',
       'rendered command cards remain UNVERIFIED',
       '/omnara agents --state idle --name builder*',
@@ -3645,8 +3649,9 @@ describe('docs parity', () => {
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('v0.9.0 B2a `/omnara agents` flags (UNVERIFIED live)');
     expect(knownLimits).toContain('include_archived: true');
-    expect(knownLimits).toContain('defensive `--state`/archived client filtering (unknown activity kept)');
-    expect(knownLimits).toContain('non-copyable note when the cursor was redacted');
+    expect(knownLimits).toContain('defensive `--state`/archived client filtering (unknown activity kept; archived rows kept with `--archived` and a matching state)');
+    expect(knownLimits).toContain('redacted/invalid-cursor non-copyable notes');
+    expect(knownLimits).toContain('archived rows kept with `--archived` and a matching state');
     expect(knownLimits).toContain('zero fs/timers/ask-gate/model-token usage');
     expect(knownLimits).toContain('rendered `/omnara agents` cards remain UNVERIFIED');
 
@@ -3662,14 +3667,19 @@ describe('docs parity', () => {
       'export function parseAgentsArgs(',
       'export function buildAgentsListQuery(',
       'export function formatAgentsNextPageHint(',
+      'export function isValidAgentsCursor(',
       'include_subagents: args.subagents',
       "include_archived: args.archived || args.state === 'archived'",
       'activity_state: args.state',
       'name: args.name',
       'cursor: args.cursor',
       'rowActivityState !== undefined && rowActivityState !== requestedState',
-      "requestedState !== 'archived' && agent.state === 'archived'",
+      "requestedState !== 'archived' && !options.archived && agent.state === 'archived'",
       'const nextCursorRedacted = rawNextCursor !== null && nextCursor !== rawNextCursor',
+      'rawNextCursor !== null && !nextCursorRedacted && isValidAgentsCursor(rawNextCursor)',
+      'More agents available (showing ${shown.length} max ${COMMAND_AGENTS_LIMIT}); the next_cursor was redacted',
+      'the next_cursor is invalid or unusable and cannot be reused; use omnara_list_agents for the next page.',
+      'redacted or is invalid/unusable',
       'Duplicate /omnara agents flag',
       'malformed values are not echoed',
       'next page: ${formatAgentsNextPageHint(options, nextCursor)}',
@@ -3718,7 +3728,7 @@ describe('docs parity', () => {
       '140 tracked LF files',
       '149 files',
       'dsh-omnara-0.8.0.tgz',
-      'full suite **865 tests across 31 files**',
+      'full suite **866 tests across 31 files**',
       'B1 done → B3 → B2a → B2b → B7 → B6 → B5',
       'B4 blocked',
       'npm view @omnara/sdk version',
@@ -3734,6 +3744,14 @@ describe('docs parity', () => {
       'unknown activity',
       '10/10 killed, 0 survivors',
       '865 tests',
+      'Round-2 review fixes',
+      'e38f5b3485867cebb7a02448cfe084bd2fce2e01',
+      'isValidAgentsCursor',
+      'invalid or unusable',
+      'showing N max 50',
+      'unless `--archived` was passed',
+      '6/6 killed, 0 survivors',
+      '866 tests',
     ]) {
       expect(b2aLog, `v0.9.0 B2a plan log must mention ${required}`).toContain(required);
     }
