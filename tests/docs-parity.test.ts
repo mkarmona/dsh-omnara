@@ -6423,6 +6423,10 @@ describe('docs parity', () => {
     expect(v092Log).toContain('`0.9.2` not published/no GitHub Release at PR time');
     expect(v092Log).toContain('Errored watches (no open stream; last stream errored):');
     expect(v092Log).toContain('Fix round 2 at review head `702d33f038d19b4594ca141fbc982ffb11a8d3a3`');
+    expect(v092Log).toContain(
+      'Fix round 3 at review head `ef614138817840324523f41766cc3af048a45306` (fix commit `04e9ded`)',
+    );
+    expect(v092Log).toContain('probes 42/42 killed; no version bump/tag/push/PR/publish.');
     expect(plan).toContain('active/retained/errored presentation (branch');
     expect(plan).not.toContain('active/retained presentation (branch');
     expect(plan.endsWith('\n')).toBe(true);
