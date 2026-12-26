@@ -140,15 +140,17 @@ export declare class StreamHub {
      * `omnara_interactions` agent-scope open list (cursor-free, no next page):
      * entries carry `{ id, toolCallId? }` so an owning `tool_result` can clear
      * them later. Id-less awaiting latches are NOT touched (the open list does
-     * not speak to them). When `expectedRevision` is supplied the snapshot is
-     * skipped if any newer pending mutation (new open frame, resolve, progress)
-     * landed while the request was in flight. In-process only: no wake, waiter
-     * notification, network, or schema change; unknown/inactive agents no-op.
+     * not speak to them). When `expectedRevision` is a number the snapshot is
+     * skipped if any newer pending mutation landed while the request was in
+     * flight; `null` means no watch existed at request start, so reconciliation
+     * applies only to a watch that has had no pending mutation yet. In-process
+     * only: no wake, waiter notification, network, or schema change; unknown or
+     * inactive agents no-op.
      */
     noteAuthoritativeInteractions(agentId: string, openInteractions: readonly {
         id: string;
         toolCallId?: string;
-    }[], expectedRevision?: number): void;
+    }[], expectedRevision?: number | null): void;
     /**
      * Record a successful authoritative resolve for one interaction id (and its
      * tool call when known). Interaction and tool-call ids are globally unique,

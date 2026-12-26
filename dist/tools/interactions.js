@@ -800,7 +800,7 @@ export function registerInteractionTools(ctx, config, service) {
                                     : { id },
                             ];
                         });
-                        service.streamHub.noteAuthoritativeInteractions(agentId, openInteractions, observedRevision);
+                        service.streamHub.noteAuthoritativeInteractions(agentId, openInteractions, observedRevision ?? null);
                     }
                     return redactDeep(capListResult(result, config.maxResponseBytes));
                 }

@@ -1831,6 +1831,75 @@ describe('v0.9.1 dogfooding regression: pendingInteraction lifecycle', () => {
     hub.dispose();
   });
 
+  it('guards authoritative snapshots captured before a watch existed', async () => {
+    const { hub, fake } = createHub();
+    expect(hub.pendingRevision(AGT_A)).toBeUndefined();
+    startAgent(hub);
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    // No watch existed at capture (null): a pending frame landed in flight, so skip.
+    hub.noteAuthoritativeInteractions(AGT_A, [], null);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    hub.dispose();
+
+    // A fresh watch with no in-flight pending mutation accepts the snapshot.
+    const clean = createHub();
+    startAgent(clean.hub);
+    clean.hub.noteAuthoritativeInteractions(AGT_A, [{ id: INT_A, toolCallId: TCL_A }], null);
+    expect(clean.hub.status(AGT_A).pendingInteraction).toBe(true);
+    clean.hub.dispose();
+  });
+
+  it('bumps pendingRevision only for real pending mutations and still bumps same-size swaps', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    const observed = hub.pendingRevision(AGT_A);
+    expect(observed).toBeGreaterThan(0);
+
+    // Unrelated progress with no tracked pending change keeps the revision.
+    fake.stream().push({
+      ...toolCallUpdate('running'),
+      tool_call_id: 'tcl_cccccccccccccccccccccccccc',
+    } as never);
+    fake.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'no own latch to clear' }]));
+    await flush();
+    expect(hub.pendingRevision(AGT_A)).toBe(observed);
+    hub.noteAuthoritativeInteractions(AGT_A, [], observed);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+
+    // A same-size open id swap (INT_A -> INT_B) still bumps the revision.
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    const beforeSwap = hub.pendingRevision(AGT_A) ?? 0;
+    hub.noteAuthoritativeInteractions(AGT_A, [{ id: 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb', toolCallId: TCL_A }], beforeSwap);
+    const afterSwap = hub.pendingRevision(AGT_A) ?? 0;
+    expect(afterSwap).toBeGreaterThan(beforeSwap);
+    // The pre-swap snapshot is now stale.
+    hub.noteAuthoritativeInteractions(AGT_A, [], beforeSwap);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    hub.dispose();
+  });
+
   it('clears a resolved subagent interaction across every live watch state', async () => {
     const subagentId = 'agt_bbbbbbbbbbbbbbbbbbbbbbbbbb';
     const intB = 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb';

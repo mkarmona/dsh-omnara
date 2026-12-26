@@ -34,6 +34,23 @@ function pendingInteractionOf(state) {
     return state.openInteractions.size > 0 || state.awaitingToolCalls.size > 0;
 }
 /**
+ * Strict tracked-pending fingerprint (sorted interaction/awaiting entries with
+ * owners). Revision bumps only when this changes, so no-op progress does not
+ * invalidate an in-flight authoritative snapshot while real adds/removes or a
+ * same-size id/owner swap still do.
+ */
+function pendingFingerprint(state) {
+    const open = [...state.openInteractions.entries()]
+        .map(([id, owner]) => `${id}:${owner ?? ''}`)
+        .sort()
+        .join('\u0000');
+    const awaiting = [...state.awaitingToolCalls.entries()]
+        .map(([id, owner]) => `${id}:${owner ?? ''}`)
+        .sort()
+        .join('\u0000');
+    return `${open}\u0001${awaiting}`;
+}
+/**
  * Track one pending id in bounded insertion order. Evicting the oldest entry
  * keeps per-watch memory bounded; a later authoritative interactions list or
  * resolve re-establishes the true open set.
@@ -271,17 +288,28 @@ export class StreamHub {
      * `omnara_interactions` agent-scope open list (cursor-free, no next page):
      * entries carry `{ id, toolCallId? }` so an owning `tool_result` can clear
      * them later. Id-less awaiting latches are NOT touched (the open list does
-     * not speak to them). When `expectedRevision` is supplied the snapshot is
-     * skipped if any newer pending mutation (new open frame, resolve, progress)
-     * landed while the request was in flight. In-process only: no wake, waiter
-     * notification, network, or schema change; unknown/inactive agents no-op.
+     * not speak to them). When `expectedRevision` is a number the snapshot is
+     * skipped if any newer pending mutation landed while the request was in
+     * flight; `null` means no watch existed at request start, so reconciliation
+     * applies only to a watch that has had no pending mutation yet. In-process
+     * only: no wake, waiter notification, network, or schema change; unknown or
+     * inactive agents no-op.
      */
     noteAuthoritativeInteractions(agentId, openInteractions, expectedRevision) {
         const state = this.states.get(agentId);
         if (state === undefined)
             return;
-        if (expectedRevision !== undefined && state.pendingRevision !== expectedRevision)
+        if (expectedRevision === null) {
+            // No live watch existed when the list request started. A watch may have
+            // been created while the request was in flight; only apply to a watch
+            // that has had no pending mutation yet.
+            if (state.pendingRevision !== 0)
+                return;
+        }
+        else if (expectedRevision !== undefined && state.pendingRevision !== expectedRevision) {
             return;
+        }
+        const before = pendingFingerprint(state);
         state.openInteractions.clear();
         for (const entry of openInteractions) {
             if (typeof entry.id === 'string' && entry.id.length > 0) {
@@ -291,7 +319,8 @@ export class StreamHub {
                 trackPendingId(state.openInteractions, entry.id, owner);
             }
         }
-        state.pendingRevision += 1;
+        if (pendingFingerprint(state) !== before)
+            state.pendingRevision += 1;
     }
     /**
      * Record a successful authoritative resolve for one interaction id (and its
@@ -648,24 +677,28 @@ export class StreamHub {
     clearStalePendingOnProgress(state, record) {
         const eventKind = asString(record.event_kind);
         if (eventKind === 'model_output') {
+            const before = pendingFingerprint(state);
             const ownerScope = asString(record.agent_id) ?? state.agentId;
             for (const [toolCallId, owner] of [...state.awaitingToolCalls]) {
                 if (owner === ownerScope)
                     state.awaitingToolCalls.delete(toolCallId);
             }
-            state.pendingRevision += 1;
+            if (pendingFingerprint(state) !== before)
+                state.pendingRevision += 1;
             return;
         }
         if (eventKind === 'tool_result') {
             const toolCallId = asString(record.tool_call_id);
             if (toolCallId === undefined)
                 return;
+            const before = pendingFingerprint(state);
             state.awaitingToolCalls.delete(toolCallId);
             for (const [interactionId, owner] of [...state.openInteractions]) {
                 if (owner === toolCallId)
                     state.openInteractions.delete(interactionId);
             }
-            state.pendingRevision += 1;
+            if (pendingFingerprint(state) !== before)
+                state.pendingRevision += 1;
         }
     }
     emitSavedEventWake(state, record, event, sequence) {
@@ -700,6 +733,7 @@ export class StreamHub {
     }
     applyToolCallUpdate(state, record) {
         state.needsAuthoritativeRefresh = true;
+        const before = pendingFingerprint(state);
         let reason = 'tool_call_update';
         const toolCallId = asString(record.tool_call_id);
         const interaction = asRecord(record.interaction_update);
@@ -744,7 +778,8 @@ export class StreamHub {
             // frame (for example an out-of-band approval), so its latch is stale.
             state.awaitingToolCalls.delete(toolCallId);
         }
-        state.pendingRevision += 1;
+        if (pendingFingerprint(state) !== before)
+            state.pendingRevision += 1;
         this.touch(state);
         this.notifyWaiters(state, reason);
     }

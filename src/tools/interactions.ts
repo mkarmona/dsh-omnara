@@ -950,7 +950,7 @@ export function registerInteractionTools(
             service.streamHub.noteAuthoritativeInteractions(
               agentId,
               openInteractions,
-              observedRevision,
+              observedRevision ?? null,
             );
           }
           return redactDeep(capListResult(result, config.maxResponseBytes));
