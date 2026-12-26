@@ -880,7 +880,7 @@ describe('v0.9.1 dogfooding regression: stall wake hints and clean preview trunc
     bridge.dispose();
   });
 
-  it('dedupes a repeated recoverable stall for the same cursor and buffered count while allowing a new buffered tail', () => {
+  it('dedupes retries within one reconnect epoch and wakes again for a new outage epoch or buffered tail', () => {
     const { bridge } = directBridge({ debounceMs: 500 });
     const agent = fakeAgent();
     bridge.arm({ agentId: AGT_A, mode: 'followup', events: ['stream_error'], agent });
@@ -890,16 +890,25 @@ describe('v0.9.1 dogfooding regression: stall wake hints and clean preview trunc
       afterSequence: 2,
       stopReason: undefined,
       recoverable: true,
+      reconnectEpoch: 1,
       bufferedEvents: 16,
       summary: 'Agent event stream stalled',
     });
     bridge.handleSignal(stall);
     bridge.handleSignal({ ...stall });
     expect(agent.followup).toHaveBeenCalledTimes(1);
-    bridge.handleSignal({ ...stall, afterSequence: 10, bufferedEvents: 24 });
+
+    // A new independent outage (new epoch) with the same cursor and buffered
+    // count still wakes.
+    bridge.handleSignal({ ...stall, reconnectEpoch: 2 });
+    bridge.handleSignal({ ...stall, reconnectEpoch: 2 });
     expect(agent.followup).toHaveBeenCalledTimes(2);
-    expect(deliveredText(agent.followup, 1)).toContain('24 buffered event(s) retained');
-    expect(bridge.status(AGT_A)).toMatchObject({ mode: 'followup', wakesSent: 2 });
+
+    // A new buffered tail within an epoch also wakes.
+    bridge.handleSignal({ ...stall, reconnectEpoch: 2, afterSequence: 10, bufferedEvents: 24 });
+    expect(agent.followup).toHaveBeenCalledTimes(3);
+    expect(deliveredText(agent.followup, 2)).toContain('24 buffered event(s) retained');
+    expect(bridge.status(AGT_A)).toMatchObject({ mode: 'followup', wakesSent: 3 });
     bridge.dispose();
   });
 

@@ -86,6 +86,13 @@ export interface WakeSignal {
    * terminal stream failure that ends the watch.
    */
   recoverable?: boolean;
+  /**
+   * For recoverable `stream_error`: monotonic outage counter for the watch,
+   * incremented only when entering `reconnecting` (never on retries within the
+   * same outage), so independent outages separated by a healthy reconnect wake
+   * separately while retries in one outage still dedupe.
+   */
+  reconnectEpoch?: number;
   /** For `stream_error`: retained buffered events awaiting delivery at signal time. */
   bufferedEvents?: number;
   /** Bounded untrusted summary snippet (redacted again before delivery). */
@@ -351,9 +358,15 @@ function dedupeKeyOf(signal: WakeSignal): string | undefined {
     return `interaction:${signal.interactionId}:${signal.interactionState}`;
   }
   if (signal.kind === 'stream_error') {
+    const epoch =
+      typeof signal.reconnectEpoch === 'number' &&
+      Number.isSafeInteger(signal.reconnectEpoch) &&
+      signal.reconnectEpoch >= 0
+        ? signal.reconnectEpoch
+        : 0;
     const scope =
       signal.recoverable === true
-        ? `reconnecting:${Math.max(0, Math.floor(signal.bufferedEvents ?? 0))}`
+        ? `reconnecting:${epoch}:${Math.max(0, Math.floor(signal.bufferedEvents ?? 0))}`
         : 'error';
     return `stream:${signal.agentId}:${signal.afterSequence}:${scope}`;
   }

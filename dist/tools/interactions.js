@@ -748,6 +748,10 @@ export function registerInteractionTools(ctx, config, service) {
                     }
                     if (interactionId !== undefined)
                         throw invalid('interactionId is only supported for resolve.');
+                    // Capture the pending-interaction revision before any await so a
+                    // newer open/awaiting frame received while the list request is in
+                    // flight makes this snapshot stale and skippable.
+                    const observedRevision = service.streamHub.pendingRevision(agentId);
                     const client = await service.resolveClient(ctx);
                     const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                     const response = await omnaraSdk.listAgentInteractions({
@@ -783,13 +787,20 @@ export function registerInteractionTools(ctx, config, service) {
                         nextCursor === null &&
                         includeSubagents === true &&
                         (state === undefined || state === 'open')) {
-                        const openIds = rawItems.flatMap((item) => {
+                        const openInteractions = rawItems.flatMap((item) => {
                             if (!isRecord(item) || item.state !== 'open')
                                 return [];
                             const id = asString(item.id);
-                            return id !== undefined && id.length > 0 ? [id] : [];
+                            if (id === undefined || id.length === 0)
+                                return [];
+                            const toolCallId = asString(item.tool_call_id);
+                            return [
+                                toolCallId !== undefined && toolCallId.length > 0
+                                    ? { id, toolCallId }
+                                    : { id },
+                            ];
                         });
-                        service.streamHub.noteAuthoritativeInteractions(agentId, openIds);
+                        service.streamHub.noteAuthoritativeInteractions(agentId, openInteractions, observedRevision);
                     }
                     return redactDeep(capListResult(result, config.maxResponseBytes));
                 }

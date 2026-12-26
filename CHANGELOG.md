@@ -37,15 +37,19 @@ worker), inline media attachments, and admin surfaces.
 ### Fixed
 
 - **Stale `pendingInteraction` flag (`src/stream-hub.ts`, `src/tools/interactions.ts`):** the flag is now
-  derived from bounded `openInteractions` (explicit `interaction_update` ids mapped to their owning tool
-  call) plus `awaitingToolCallIds` (tool calls in `awaiting_permission`/`awaiting_authorization` without
-  an interaction id) instead of a one-way latch that only an `interaction_update` resolved/canceled frame
-  could clear. An `interaction_update` resolved/canceled frame, the owning tool call's durable
-  `tool_result` (never a parallel tool call), a non-awaiting `tool_call_update` or durable `model_output`
-  progress (awaiting latch only), a clean stop, and a complete subagent-inclusive agent-scope
+  derived from bounded `openInteractions` (explicit `interaction_update` ids mapped to their owning
+  tool_call_id) plus `awaitingToolCalls` (tool calls in `awaiting_permission`/`awaiting_authorization`
+  mapped to their owning agent_id) instead of a one-way latch that only an `interaction_update`
+  resolved/canceled frame could clear. An `interaction_update` resolved/canceled frame, the owning tool
+  call's durable `tool_result` (never a parallel tool call), a non-awaiting `tool_call_update` or durable
+  `model_output` progress scoped to its owning agent (never clearing another agent's awaiting latch or
+  an explicit open interaction), a clean stop, and a complete subagent-inclusive agent-scope
   `omnara_interactions` open list (cursor-free, no next page, `includeSubagents: true`) or successful
-  resolve now clear stale latches; explicitly id-tracked open interactions are never cleared by
-  `model_output` or a parallel tool call and stay flagged across plain tool-call updates, reconnect, and
+  resolve now clear stale latches; authoritative lists reconcile explicit open ids only (never wiping
+  id-less awaiting latches), carry each entry's `tool_call_id` ownership, are guarded by a per-watch
+  `pendingRevision` so a newer in-flight frame is never overwritten by a stale snapshot, and a resolve
+  clears the id and tool call across every live watch (so resolving a subagent interaction clears the
+  parent watch); genuinely open interactions stay flagged across plain tool-call updates, reconnect, and
   errored watches (pending-id tracking is bounded to 256 ids, oldest evicted). Watch status/wait render
   the `Open interaction pending: …` note only while genuinely pending.
 - **Silent stream stalls and suppressed terminal `stream_error` wakes (`src/stream-hub.ts`, `src/wake-bridge.ts`):**
@@ -58,10 +62,14 @@ worker), inline media attachments, and admin surfaces.
   `needsAuthoritativeRefresh`, and a healthy reconnect clears the stale `lastError` banner without
   disarming the wake arm. Terminal `stream_error` wakes flush immediately (never parked in
   `notifyDebounceMs`) so a stop, idle eviction, or disarm inside the debounce window cannot drop them;
-  terminal failures keep disarming the arm and recoverable stalls keep it armed. Wake lines carry the
+  terminal failures keep disarming the arm and recoverable stalls keep it armed. A per-watch
+  `reconnectEpoch` incremented only on entry into `reconnecting` is carried on recoverable signals and
+  included in the dedupe scope, so retries within one outage still dedupe while independent outages
+  separated by a healthy reconnect wake again at the same cursor/buffered count. Wake lines carry the
   scope (`stream reconnecting` / `terminal stream failure`), buffered-tail count, and a
   `read with omnara_read_timeline afterSequence <N>` catch-up hint; dedupe keys are scoped per
-  reconnect/terminal state so a terminal failure after a stall at the same cursor still wakes.
+  reconnect epoch/buffered count or terminal state so a terminal failure after a stall at the same
+  cursor still wakes.
 - **Mid-word wake preview truncation (`src/event-projection.ts`, `src/stream-hub.ts`, `src/wake-bridge.ts`):**
   preview summaries (producer `model_output`/`stream_error` summaries and wake-bridge `boundSnippet`)
   now use `trimSnippetToBoundary` to trim on the latest word or sentence/clause boundary inside `MAX_WAKE_SNIPPET_CHARS` (200) and
@@ -78,15 +86,15 @@ worker), inline media attachments, and admin surfaces.
   `tests/wake-bridge-tool.test.ts` pending/stall/catch-up/preview regressions; existing wake tests were
   updated to the immediate `stream_error` and recoverable-reconnect behavior. `README.md`,
   `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and the plan log are updated for `v0.9.1` with the B8
-  README metric recomputed; `dist/**` is rebuilt LF (140 tracked files); suite **950 tests across 31 files**.
+  README metric recomputed; `dist/**` is rebuilt LF (140 tracked files); suite **958 tests across 31 files**.
 
 ### Verification
 
 - **B4 mandatory gate check:** `npm view @omnara/sdk version` → `0.1.67`; `npx vitest run tests/sdk-drift.test.ts`
   → 6 passed plus the verbatim status line `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing
   media_ref, list/upload/delete artifact endpoints)`. B4 stays blocked; no SDK bump.
-- **Tests & verification:** full suite **950 tests across 31 files**; `rm -rf dist && npm run verify`
-  green (typecheck main + scripts clean, build clean, vitest 950/950, `npm pack --dry-run` **151 files**,
+- **Tests & verification:** full suite **958 tests across 31 files**; `rm -rf dist && npm run verify`
+  green (typecheck main + scripts clean, build clean, vitest 958/958, `npm pack --dry-run` **151 files**,
   `dsh-omnara-0.9.1.tgz`, no checklist/scripts); committed `dist/**` **140 tracked LF files**
   (dist-freshness green); tokens unchanged **32,077/8,027**; descriptions **272/272**;
   `node scripts/live-smoke.mjs --dry-run` clean with the deliberate B4 skip; protected diff vs

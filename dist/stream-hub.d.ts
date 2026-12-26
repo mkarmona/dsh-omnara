@@ -133,19 +133,28 @@ export declare class StreamHub {
         explicitAfterSequence?: boolean;
     }): StartWatchResult;
     stopWatch(agentId: string): StopWatchResult;
+    /** Current pending-interaction mutation revision for an agent's live watch (undefined when absent). */
+    pendingRevision(agentId: string): number | undefined;
     /**
-     * Reconcile the live watch's pending-interaction flag with an authoritative
-     * Omnara API observation for that agent: a complete `omnara_interactions`
-     * agent-scope open list (cursor-free, no next page). Zero open interactions
-     * clears a stale flag; reported open ids keep the warning and are tracked
-     * for later resolution. In-process only: no wake, waiter notification,
-     * network, or schema change; unknown/inactive agents are a no-op.
+     * Reconcile explicit open interactions with an authoritative complete
+     * `omnara_interactions` agent-scope open list (cursor-free, no next page):
+     * entries carry `{ id, toolCallId? }` so an owning `tool_result` can clear
+     * them later. Id-less awaiting latches are NOT touched (the open list does
+     * not speak to them). When `expectedRevision` is supplied the snapshot is
+     * skipped if any newer pending mutation (new open frame, resolve, progress)
+     * landed while the request was in flight. In-process only: no wake, waiter
+     * notification, network, or schema change; unknown/inactive agents no-op.
      */
-    noteAuthoritativeInteractions(agentId: string, openInteractionIds: readonly string[]): void;
+    noteAuthoritativeInteractions(agentId: string, openInteractions: readonly {
+        id: string;
+        toolCallId?: string;
+    }[], expectedRevision?: number): void;
     /**
      * Record a successful authoritative resolve for one interaction id (and its
-     * tool call when known), clearing the matching pending tracking without
-     * hiding any other open interaction.
+     * tool call when known). Interaction and tool-call ids are globally unique,
+     * so the resolved ids are cleared across every live watch state (for example
+     * resolving a subagent interaction clears the parent watch tracking it),
+     * without hiding any other open interaction.
      */
     noteInteractionResolved(agentId: string, interactionId: string, toolCallId?: string): void;
     waitForUpdate(params: {
@@ -167,14 +176,15 @@ export declare class StreamHub {
     private applyFrame;
     private applySavedEvent;
     /**
-     * A durable model_output proves this agent is producing output again, so any
-     * id-less awaiting tool-call latch is stale (the permission was resolved
-     * out-of-band without an interaction_update frame). Explicitly id-tracked
-     * open interactions are NOT cleared here: a concurrent subagent interaction
-     * can stay genuinely open while the parent produces output. A durable
-     * tool_result clears the awaiting latch of its own tool call plus any open
-     * interaction owned by that same tool call (never a parallel tool call).
-     * Queued agent_input/context_checkpoint events never clear a pending latch.
+     * A durable model_output proves its owning agent is producing output again,
+     * so awaiting tool-call latches owned by that agent are stale (the
+     * permission was resolved out-of-band without an interaction_update frame).
+     * Latches owned by other agents (for example a concurrent subagent beneath
+     * this stream) and explicitly id-tracked open interactions are NOT cleared
+     * here, so genuinely open interactions stay flagged. A durable tool_result
+     * clears the awaiting latch of its own tool call plus any open interaction
+     * owned by that same tool call (never a parallel tool call). Queued
+     * agent_input/context_checkpoint events never clear a pending latch.
      */
     private clearStalePendingOnProgress;
     private emitSavedEventWake;

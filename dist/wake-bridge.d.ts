@@ -53,6 +53,13 @@ export interface WakeSignal {
      * terminal stream failure that ends the watch.
      */
     recoverable?: boolean;
+    /**
+     * For recoverable `stream_error`: monotonic outage counter for the watch,
+     * incremented only when entering `reconnecting` (never on retries within the
+     * same outage), so independent outages separated by a healthy reconnect wake
+     * separately while retries in one outage still dedupe.
+     */
+    reconnectEpoch?: number;
     /** For `stream_error`: retained buffered events awaiting delivery at signal time. */
     bufferedEvents?: number;
     /** Bounded untrusted summary snippet (redacted again before delivery). */

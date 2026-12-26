@@ -202,8 +202,13 @@ function dedupeKeyOf(signal) {
         return `interaction:${signal.interactionId}:${signal.interactionState}`;
     }
     if (signal.kind === 'stream_error') {
+        const epoch = typeof signal.reconnectEpoch === 'number' &&
+            Number.isSafeInteger(signal.reconnectEpoch) &&
+            signal.reconnectEpoch >= 0
+            ? signal.reconnectEpoch
+            : 0;
         const scope = signal.recoverable === true
-            ? `reconnecting:${Math.max(0, Math.floor(signal.bufferedEvents ?? 0))}`
+            ? `reconnecting:${epoch}:${Math.max(0, Math.floor(signal.bufferedEvents ?? 0))}`
             : 'error';
         return `stream:${signal.agentId}:${signal.afterSequence}:${scope}`;
     }

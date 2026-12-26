@@ -1719,26 +1719,137 @@ describe('v0.9.1 dogfooding regression: pendingInteraction lifecycle', () => {
     hub.dispose();
   });
 
-  it('reconciles pendingInteraction against an authoritative open-interaction list', async () => {
+  it('reconciles explicit open interactions against an authoritative list without wiping awaiting latches', async () => {
     const { hub, fake } = createHub();
     startAgent(hub);
-    fake.stream().push(toolCallUpdate('awaiting_permission'));
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
     await flush();
     expect(hub.status(AGT_A).pendingInteraction).toBe(true);
 
-    // Authoritative zero-open observation clears the stale latch.
+    // Authoritative zero-open clears explicit open ids.
     hub.noteAuthoritativeInteractions(AGT_A, []);
     expect(hub.status(AGT_A).pendingInteraction).toBe(false);
 
-    // Authoritative open observation keeps the warning and tracks the id.
-    hub.noteAuthoritativeInteractions(AGT_A, [INT_A]);
+    // Authoritative open entry keeps the warning and tracks ownership.
+    hub.noteAuthoritativeInteractions(AGT_A, [{ id: INT_A, toolCallId: TCL_A }]);
     expect(hub.status(AGT_A).pendingInteraction).toBe(true);
     hub.noteInteractionResolved(AGT_A, INT_A);
     expect(hub.status(AGT_A).pendingInteraction).toBe(false);
 
+    // The open list does not speak to an id-less awaiting latch.
+    fake.stream().push(toolCallUpdate('awaiting_permission'));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    hub.noteAuthoritativeInteractions(AGT_A, []);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
     // Other agents and unknown watches are a no-op.
-    hub.noteAuthoritativeInteractions(AGT_X, [INT_A]);
+    hub.noteAuthoritativeInteractions(AGT_X, [{ id: INT_A }]);
     expect(hub.status(AGT_X).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+
+  it('clears an authoritative-list-discovered open interaction through its owning tool_result', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    hub.noteAuthoritativeInteractions(AGT_A, [{ id: INT_A, toolCallId: TCL_A }]);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    fake.stream().push({
+      ...modelOutputEvent(1, [{ type: 'text', text: 'tool output' }]),
+      event_kind: 'tool_result',
+      tool_call_id: TCL_A,
+      outcome: 'succeeded',
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+
+  it('scopes model_output awaiting-latch clearing to the owning agent so subagent latches stay pending', async () => {
+    const subagentId = 'agt_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push({
+      ...toolCallUpdate('awaiting_authorization'),
+      agent_id: subagentId,
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    // Parent (streamed agent) model_output does not clear the subagent's latch.
+    fake.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'parent output' }]));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    // A model_output owned by the subagent clears its own latch.
+    fake.stream().push({
+      ...modelOutputEvent(2, [{ type: 'text', text: 'subagent output' }]),
+      agent_id: subagentId,
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+
+    // A frame without an owner is attributed to the streamed agent, whose own
+    // model_output then clears it.
+    fake.stream().push({
+      ...toolCallUpdate('awaiting_permission'),
+      agent_id: undefined,
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    fake.stream().push(modelOutputEvent(3, [{ type: 'text', text: 'own output' }]));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+
+  it('ignores a stale authoritative snapshot observed before a newer pending mutation', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(toolCallUpdate('awaiting_permission'));
+    await flush();
+    const observed = hub.pendingRevision(AGT_A);
+    expect(observed).toBeGreaterThan(0);
+
+    fake.stream().push(toolCallUpdate('running'));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+
+    // The stale snapshot has an older revision and must be skipped.
+    hub.noteAuthoritativeInteractions(AGT_A, [{ id: INT_A }], observed);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+
+    const fresh = hub.pendingRevision(AGT_A);
+    hub.noteAuthoritativeInteractions(AGT_A, [{ id: INT_A }], fresh);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    hub.dispose();
+  });
+
+  it('clears a resolved subagent interaction across every live watch state', async () => {
+    const subagentId = 'agt_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const intB = 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const tclB = 'tcl_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push({
+      ...toolCallUpdate('awaiting_permission', {
+        id: intB,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+      tool_call_id: tclB,
+      agent_id: subagentId,
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    hub.noteInteractionResolved(subagentId, intB, tclB);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
     hub.dispose();
   });
 });
@@ -1786,6 +1897,7 @@ describe('v0.9.1 dogfooding regression: stalled stream wake and catch-up hint', 
       agentId: AGT_A,
       kind: 'stream_error',
       recoverable: true,
+      reconnectEpoch: 1,
       bufferedEvents: 16,
       afterSequence: 0,
     });
@@ -1820,6 +1932,39 @@ describe('v0.9.1 dogfooding regression: stalled stream wake and catch-up hint', 
     expect(waited.events.map((event) => event.sequence)).toEqual(
       Array.from({ length: 16 }, (_, index) => index + 1),
     );
+    hub.dispose();
+  });
+
+  it('wakes once per independent stall outage across a healthy reconnect with the same cursor and buffered count', async () => {
+    const { hub, fake, signals } = createSignalingHub();
+    startAgent(hub);
+    for (let sequence = 1; sequence <= 16; sequence += 1) fake.stream().push(inputEvent(sequence));
+    await flush();
+    const stall = () =>
+      new AgentEventStreamError({ kind: 'transport', message: 'Agent event stream stalled' });
+    fake.stream().emitConnection({ state: 'reconnecting', attempt: 1, delayMs: 100, error: stall() });
+    expect(signals.filter((signal) => signal.kind === 'stream_error')).toHaveLength(1);
+
+    fake.stream().emitConnection({ state: 'connected', reconnected: true });
+    fake.stream().emitConnection({ state: 'reconnecting', attempt: 1, delayMs: 100, error: stall() });
+    const wakes = signals.filter((signal) => signal.kind === 'stream_error');
+    expect(wakes).toHaveLength(2);
+    expect(wakes[0]).toMatchObject({
+      recoverable: true,
+      reconnectEpoch: 1,
+      afterSequence: 0,
+      bufferedEvents: 16,
+    });
+    expect(wakes[1]).toMatchObject({
+      recoverable: true,
+      reconnectEpoch: 2,
+      afterSequence: 0,
+      bufferedEvents: 16,
+    });
+
+    // Retries within the second outage keep the same epoch and do not re-wake.
+    fake.stream().emitConnection({ state: 'reconnecting', attempt: 2, delayMs: 500, error: stall() });
+    expect(signals.filter((signal) => signal.kind === 'stream_error')).toHaveLength(2);
     hub.dispose();
   });
 

@@ -180,10 +180,14 @@ interface StreamState {
   needsAuthoritativeRefresh: boolean;
   /** Explicit interaction ids observed open (id -> owning tool_call_id when known). */
   openInteractions: Map<string, string | undefined>;
-  /** Tool calls observed awaiting permission/authorization without an explicit interaction id. */
-  awaitingToolCallIds: Set<string>;
+  /** Tool calls awaiting permission/authorization (tool_call_id -> owning agent_id). */
+  awaitingToolCalls: Map<string, string | undefined>;
   /** Exclusive baseline cursor this watch started from (lower bound for catch-up hints). */
   startAfterSequence: number;
+  /** Monotonic counter incremented on every pending-interaction mutation (staleness guard). */
+  pendingRevision: number;
+  /** Monotonic outage counter incremented only on entry into reconnecting. */
+  reconnectEpoch: number;
   lastActivityAt: number;
   lastError?: string;
   abortController?: AbortController;
@@ -204,9 +208,9 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-/** Derived pending-interaction state: explicit open interactions or an un-id'd awaiting tool call. */
+/** Derived pending-interaction state: explicit open interactions or an awaiting tool call. */
 function pendingInteractionOf(state: StreamState): boolean {
-  return state.openInteractions.size > 0 || state.awaitingToolCallIds.size > 0;
+  return state.openInteractions.size > 0 || state.awaitingToolCalls.size > 0;
 }
 
 /**
@@ -224,14 +228,13 @@ function trackPendingId<T>(map: Map<string, T>, id: string, value: T): void {
   }
 }
 
-function trackAwaitingToolCall(set: Set<string>, toolCallId: string): void {
-  set.delete(toolCallId);
-  set.add(toolCallId);
-  while (set.size > MAX_TRACKED_PENDING_INTERACTIONS) {
-    const oldest = set.values().next().value as string | undefined;
-    if (oldest === undefined) break;
-    set.delete(oldest);
-  }
+/** Awaiting tool calls are tracked by owning agent so model_output clears only its own scope. */
+function trackAwaitingToolCall(
+  map: Map<string, string | undefined>,
+  toolCallId: string,
+  owner: string,
+): void {
+  trackPendingId(map, toolCallId, owner);
 }
 
 /**
@@ -413,8 +416,10 @@ export class StreamHub {
       droppedBeforeSequence: prior?.droppedBeforeSequence ?? 0,
       needsAuthoritativeRefresh: carryRefresh,
       openInteractions: new Map(),
-      awaitingToolCallIds: new Set(),
+      awaitingToolCalls: new Map(),
       startAfterSequence: Math.max(0, resumeFrom ?? 0),
+      pendingRevision: 0,
+      reconnectEpoch: 0,
       lastActivityAt: this.now(),
       subscribers: new Set(),
     };
@@ -466,37 +471,62 @@ export class StreamHub {
     };
   }
 
+  /** Current pending-interaction mutation revision for an agent's live watch (undefined when absent). */
+  pendingRevision(agentId: string): number | undefined {
+    return this.states.get(agentId)?.pendingRevision;
+  }
+
   /**
-   * Reconcile the live watch's pending-interaction flag with an authoritative
-   * Omnara API observation for that agent: a complete `omnara_interactions`
-   * agent-scope open list (cursor-free, no next page). Zero open interactions
-   * clears a stale flag; reported open ids keep the warning and are tracked
-   * for later resolution. In-process only: no wake, waiter notification,
-   * network, or schema change; unknown/inactive agents are a no-op.
+   * Reconcile explicit open interactions with an authoritative complete
+   * `omnara_interactions` agent-scope open list (cursor-free, no next page):
+   * entries carry `{ id, toolCallId? }` so an owning `tool_result` can clear
+   * them later. Id-less awaiting latches are NOT touched (the open list does
+   * not speak to them). When `expectedRevision` is supplied the snapshot is
+   * skipped if any newer pending mutation (new open frame, resolve, progress)
+   * landed while the request was in flight. In-process only: no wake, waiter
+   * notification, network, or schema change; unknown/inactive agents no-op.
    */
-  noteAuthoritativeInteractions(agentId: string, openInteractionIds: readonly string[]): void {
+  noteAuthoritativeInteractions(
+    agentId: string,
+    openInteractions: readonly { id: string; toolCallId?: string }[],
+    expectedRevision?: number,
+  ): void {
     const state = this.states.get(agentId);
     if (state === undefined) return;
-    state.awaitingToolCallIds.clear();
+    if (expectedRevision !== undefined && state.pendingRevision !== expectedRevision) return;
     state.openInteractions.clear();
-    for (const id of openInteractionIds) {
-      if (typeof id === 'string' && id.length > 0) {
-        trackPendingId(state.openInteractions, id, undefined);
+    for (const entry of openInteractions) {
+      if (typeof entry.id === 'string' && entry.id.length > 0) {
+        const owner =
+          typeof entry.toolCallId === 'string' && entry.toolCallId.length > 0
+            ? entry.toolCallId
+            : undefined;
+        trackPendingId(state.openInteractions, entry.id, owner);
       }
     }
+    state.pendingRevision += 1;
   }
 
   /**
    * Record a successful authoritative resolve for one interaction id (and its
-   * tool call when known), clearing the matching pending tracking without
-   * hiding any other open interaction.
+   * tool call when known). Interaction and tool-call ids are globally unique,
+   * so the resolved ids are cleared across every live watch state (for example
+   * resolving a subagent interaction clears the parent watch tracking it),
+   * without hiding any other open interaction.
    */
   noteInteractionResolved(agentId: string, interactionId: string, toolCallId?: string): void {
-    const state = this.states.get(agentId);
-    if (state === undefined) return;
-    if (interactionId.length > 0) state.openInteractions.delete(interactionId);
-    if (toolCallId !== undefined && toolCallId.length > 0) {
-      state.awaitingToolCallIds.delete(toolCallId);
+    void agentId;
+    for (const state of this.states.values()) {
+      let changed = false;
+      if (interactionId.length > 0 && state.openInteractions.delete(interactionId)) changed = true;
+      if (
+        toolCallId !== undefined &&
+        toolCallId.length > 0 &&
+        state.awaitingToolCalls.delete(toolCallId)
+      ) {
+        changed = true;
+      }
+      if (changed) state.pendingRevision += 1;
     }
   }
 
@@ -774,13 +804,17 @@ export class StreamHub {
     state.needsAuthoritativeRefresh = true;
     this.touch(state);
     if (!wasReconnecting) {
+      state.reconnectEpoch += 1;
       // SDK retryable failures (including the 35 s stall timeout) are retried
       // inside the SDK and never reach failState; surface one recoverable
       // stream_error wake per outage with the buffered-tail catch-up cursor.
+      // `reconnectEpoch` distinguishes independent outages across a healthy
+      // reconnect while retries inside one outage keep the same epoch.
       this.emitWake({
         agentId: state.agentId,
         kind: 'stream_error',
         recoverable: true,
+        reconnectEpoch: state.reconnectEpoch,
         afterSequence: this.catchUpCursor(state),
         bufferedEvents: state.events.length,
         ...(state.lastError !== undefined
@@ -838,14 +872,15 @@ export class StreamHub {
   }
 
   /**
-   * A durable model_output proves this agent is producing output again, so any
-   * id-less awaiting tool-call latch is stale (the permission was resolved
-   * out-of-band without an interaction_update frame). Explicitly id-tracked
-   * open interactions are NOT cleared here: a concurrent subagent interaction
-   * can stay genuinely open while the parent produces output. A durable
-   * tool_result clears the awaiting latch of its own tool call plus any open
-   * interaction owned by that same tool call (never a parallel tool call).
-   * Queued agent_input/context_checkpoint events never clear a pending latch.
+   * A durable model_output proves its owning agent is producing output again,
+   * so awaiting tool-call latches owned by that agent are stale (the
+   * permission was resolved out-of-band without an interaction_update frame).
+   * Latches owned by other agents (for example a concurrent subagent beneath
+   * this stream) and explicitly id-tracked open interactions are NOT cleared
+   * here, so genuinely open interactions stay flagged. A durable tool_result
+   * clears the awaiting latch of its own tool call plus any open interaction
+   * owned by that same tool call (never a parallel tool call). Queued
+   * agent_input/context_checkpoint events never clear a pending latch.
    */
   private clearStalePendingOnProgress(
     state: StreamState,
@@ -853,16 +888,21 @@ export class StreamHub {
   ): void {
     const eventKind = asString(record.event_kind);
     if (eventKind === 'model_output') {
-      state.awaitingToolCallIds.clear();
+      const ownerScope = asString(record.agent_id) ?? state.agentId;
+      for (const [toolCallId, owner] of [...state.awaitingToolCalls]) {
+        if (owner === ownerScope) state.awaitingToolCalls.delete(toolCallId);
+      }
+      state.pendingRevision += 1;
       return;
     }
     if (eventKind === 'tool_result') {
       const toolCallId = asString(record.tool_call_id);
       if (toolCallId === undefined) return;
-      state.awaitingToolCallIds.delete(toolCallId);
+      state.awaitingToolCalls.delete(toolCallId);
       for (const [interactionId, owner] of [...state.openInteractions]) {
         if (owner === toolCallId) state.openInteractions.delete(interactionId);
       }
+      state.pendingRevision += 1;
     }
   }
 
@@ -913,14 +953,14 @@ export class StreamHub {
       if (id !== undefined && id.length > 0) {
         if (interactionState === 'open') {
           trackPendingId(state.openInteractions, id, toolCallId);
-          if (toolCallId !== undefined) state.awaitingToolCallIds.delete(toolCallId);
+          if (toolCallId !== undefined) state.awaitingToolCalls.delete(toolCallId);
         } else {
           state.openInteractions.delete(id);
           if (
             (interactionState === 'resolved' || interactionState === 'canceled') &&
             toolCallId !== undefined
           ) {
-            state.awaitingToolCallIds.delete(toolCallId);
+            state.awaitingToolCalls.delete(toolCallId);
           }
         }
         if (
@@ -941,12 +981,19 @@ export class StreamHub {
       record.state === 'awaiting_authorization' ||
       record.state === 'awaiting_permission'
     ) {
-      if (toolCallId !== undefined) trackAwaitingToolCall(state.awaitingToolCallIds, toolCallId);
+      if (toolCallId !== undefined) {
+        trackAwaitingToolCall(
+          state.awaitingToolCalls,
+          toolCallId,
+          asString(record.agent_id) ?? state.agentId,
+        );
+      }
     } else if (toolCallId !== undefined) {
       // The tool call left an awaiting state without an interaction_update
       // frame (for example an out-of-band approval), so its latch is stale.
-      state.awaitingToolCallIds.delete(toolCallId);
+      state.awaitingToolCalls.delete(toolCallId);
     }
+    state.pendingRevision += 1;
     this.touch(state);
     this.notifyWaiters(state, reason);
   }
