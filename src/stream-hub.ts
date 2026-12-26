@@ -307,7 +307,13 @@ export class StreamHub {
       return {
         agentId: redactSecrets(agentId),
         active: false,
-        connectionState: 'not_started',
+        // Retained snapshots come only from teardown (explicit stop, idle
+        // eviction, or a failed restart restoring its prior snapshot) and hold
+        // no open stream. Errored watches stay in `states` (connectionState
+        // 'error'); evicted/disposed/never-watched agents have no snapshot and
+        // stay 'not_started'. No state-schema widening needed: 'stopped' is
+        // already part of StatusConnectionState.
+        connectionState: snapshot === undefined ? 'not_started' : 'stopped',
         lastSavedSequence: snapshot?.lastSavedSequence ?? 0,
         bufferedEvents: snapshot?.events.length ?? 0,
         deltaPreviewCount: 0,
@@ -482,7 +488,8 @@ export class StreamHub {
     this.stopState(state);
     const snapshot = this.statusFromState(state);
     // A stopped watch no longer observes interactions: drop any last-known
-    // pending flag, matching status() after stop (connectionState not_started).
+    // pending flag, matching status() after stop (retained snapshot ->
+    // connectionState 'stopped').
     return {
       stopped: true,
       status: { ...snapshot, pendingInteraction: false, activeStreams: this.activeCount() },
@@ -1162,7 +1169,8 @@ export class StreamHub {
       lastSavedSequence: state?.lastSavedSequence ?? retained?.lastSavedSequence ?? 0,
       truncated,
       watchActive: state !== undefined && this.isActive(state),
-      connectionState: state?.connectionState ?? 'not_started',
+      connectionState:
+        state?.connectionState ?? (retained === undefined ? 'not_started' : 'stopped'),
       needsAuthoritativeRefresh:
         state?.needsAuthoritativeRefresh ?? retained?.needsAuthoritativeRefresh ?? false,
       pendingInteraction: state === undefined ? false : pendingInteractionOf(state),

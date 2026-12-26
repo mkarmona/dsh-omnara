@@ -164,7 +164,7 @@ describe('StreamHub lifecycle', () => {
     });
     expect(fake.stream(0).aborted).toBe(true);
     expect(fake.stream(1).aborted).toBe(false);
-    expect(hub.status(AGT_A)).toMatchObject({ active: false, connectionState: 'not_started' });
+    expect(hub.status(AGT_A)).toMatchObject({ active: false, connectionState: 'stopped' });
     expect(hub.status(AGT_B).active).toBe(true);
     expect(clock.pending()).toBe(1);
     expect(hub.stopWatch(AGT_X).stopped).toBe(false);
@@ -354,7 +354,7 @@ describe('StreamHub frames and reconnect discipline', () => {
     expect(fake.stream().aborted).toBe(false);
     clock.advance(400);
     expect(fake.stream().aborted).toBe(true);
-    expect(hub.status(AGT_A)).toMatchObject({ active: false, connectionState: 'not_started' });
+    expect(hub.status(AGT_A)).toMatchObject({ active: false, connectionState: 'stopped' });
     expect(clock.pending()).toBe(0);
     hub.dispose();
   });
@@ -678,7 +678,7 @@ describe('StreamHub restart continuity', () => {
     clock.advance(1_000);
     expect(hub.status(AGT_A)).toMatchObject({
       active: false,
-      connectionState: 'not_started',
+      connectionState: 'stopped',
     });
     const restarted = startAgent(hub);
     expect(fake.open).toHaveBeenCalledTimes(2);
@@ -1003,7 +1003,7 @@ describe('StreamHub robustness', () => {
     expect(() => startAgent(hub)).toThrow('boom');
     expect(hub.status(AGT_A)).toMatchObject({
       active: false,
-      connectionState: 'not_started',
+      connectionState: 'stopped',
       lastSavedSequence: 1,
       bufferedEvents: 1,
       needsAuthoritativeRefresh: true,
@@ -1072,7 +1072,7 @@ describe('StreamHub watch listing', () => {
     expect(new Set(hub.listAgentIds())).toEqual(new Set([AGT_A, AGT_B, AGT_X]));
     expect(hub.status(AGT_A).active).toBe(true);
     expect(hub.status(AGT_B)).toMatchObject({ active: false, connectionState: 'error' });
-    expect(hub.status(AGT_X)).toMatchObject({ active: false, connectionState: 'not_started' });
+    expect(hub.status(AGT_X)).toMatchObject({ active: false, connectionState: 'stopped' });
     hub.dispose();
   });
 });
@@ -1132,7 +1132,7 @@ describe('StreamHub retained snapshots and wait budget', () => {
     hub.stopWatch(AGT_A);
     expect(hub.status(AGT_A)).toMatchObject({
       active: false,
-      connectionState: 'not_started',
+      connectionState: 'stopped',
       lastSavedSequence: 1,
       bufferedEvents: 1,
       deltaPreviewCount: 0,
@@ -1147,7 +1147,7 @@ describe('StreamHub retained snapshots and wait budget', () => {
     expect(fake.stream(1).aborted).toBe(true);
     expect(hub.status(AGT_B)).toMatchObject({
       active: false,
-      connectionState: 'not_started',
+      connectionState: 'stopped',
       lastSavedSequence: 2,
       bufferedEvents: 1,
       deltaPreviewCount: 0,
@@ -1400,7 +1400,7 @@ describe('StreamHub retained snapshots and wait budget', () => {
       events: [],
       nextSequence: 0,
       watchActive: false,
-      connectionState: 'not_started',
+      connectionState: 'stopped',
       lastSavedSequence: statusA.lastSavedSequence,
       needsAuthoritativeRefresh: statusA.needsAuthoritativeRefresh,
     });
@@ -1423,7 +1423,7 @@ describe('StreamHub retained snapshots and wait budget', () => {
       events: [],
       nextSequence: 0,
       watchActive: false,
-      connectionState: 'not_started',
+      connectionState: 'stopped',
       lastSavedSequence: statusB.lastSavedSequence,
       needsAuthoritativeRefresh: statusB.needsAuthoritativeRefresh,
     });
@@ -2112,7 +2112,7 @@ describe('v0.9.1 dogfooding regression: stalled stream wake and catch-up hint', 
     expect(signals.filter((signal) => signal.kind === 'stream_error')).toHaveLength(0);
     expect(hub.status(AGT_A)).toMatchObject({
       active: false,
-      connectionState: 'not_started',
+      connectionState: 'stopped',
       bufferedEvents: 3,
       pendingInteraction: false,
     });
@@ -2204,6 +2204,98 @@ describe('v0.9.1 dogfooding regression: wake preview boundary trimming at the pr
     expect(wake?.summary?.length ?? 0).toBeLessThanOrEqual(200);
     expect(wake?.summary ?? '').toContain('[REDACTED]');
     expect(wake?.summary ?? '').not.toContain(PAT);
+    hub.dispose();
+  });
+});
+
+
+describe('v0.9.2 polish regression: retained snapshot status honesty', () => {
+  it('reports stopped for a retained snapshot after stop and not_started only for an untracked agent', async () => {
+    const { hub, fake } = createHub();
+    expect(hub.status(AGT_X)).toMatchObject({
+      active: false,
+      connectionState: 'not_started',
+      lastSavedSequence: 0,
+      bufferedEvents: 0,
+    });
+    startAgent(hub, AGT_A);
+    fake.stream().push(inputEvent(3));
+    await flush();
+    hub.stopWatch(AGT_A);
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'stopped',
+      lastSavedSequence: 3,
+      bufferedEvents: 1,
+      pendingInteraction: false,
+    });
+    expect(hub.status(AGT_X)).toMatchObject({ active: false, connectionState: 'not_started' });
+    hub.dispose();
+  });
+
+  it('keeps idle-stop, terminal-error, and stop-after-error origins accurate', async () => {
+    const { hub, fake, clock } = createHub({ streamIdleTtlMs: 1_000 });
+    startAgent(hub, AGT_A);
+    fake.stream().push(inputEvent(1));
+    await flush();
+    clock.advance(1_000);
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'stopped',
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+    });
+
+    startAgent(hub, AGT_B);
+    fake
+      .stream(1)
+      .fail(new AgentEventStreamError({ kind: 'transport', message: 'lost' }));
+    await flush();
+    expect(hub.status(AGT_B)).toMatchObject({ active: false, connectionState: 'error' });
+    const stopped = hub.stopWatch(AGT_B);
+    expect(stopped.status).toMatchObject({
+      active: false,
+      connectionState: 'stopped',
+      pendingInteraction: false,
+    });
+    expect(hub.status(AGT_B)).toMatchObject({
+      active: false,
+      connectionState: 'stopped',
+      pendingInteraction: false,
+    });
+    hub.dispose();
+  });
+
+  it('reports stopped in wait results for retained snapshots while unknown agents stay not_started', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub, AGT_A);
+    fake.stream().push(inputEvent(2));
+    await flush();
+    hub.stopWatch(AGT_A);
+    const retainedWait = await hub.waitForUpdate({
+      agentId: AGT_A,
+      afterSequence: 0,
+      timeoutMs: 5_000,
+    });
+    expect(retainedWait).toMatchObject({
+      status: 'timeout',
+      reason: 'not_watching',
+      watchActive: false,
+      connectionState: 'stopped',
+      lastSavedSequence: 2,
+      events: [],
+    });
+    const unknownWait = await hub.waitForUpdate({
+      agentId: AGT_X,
+      afterSequence: 0,
+      timeoutMs: 5_000,
+    });
+    expect(unknownWait).toMatchObject({
+      status: 'timeout',
+      reason: 'not_watching',
+      watchActive: false,
+      connectionState: 'not_started',
+    });
     hub.dispose();
   });
 });

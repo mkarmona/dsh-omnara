@@ -967,12 +967,17 @@ describe('omnara_watch_agent', () => {
       action: 'stop',
       status: 'stopped',
       active: false,
+      connectionState: 'stopped',
       activeStreams: 0,
     });
     expect(fakeStream.stream().aborted).toBe(true);
     expect(clock.pending()).toBe(0);
     const stoppedAgain = (await tool.execute({ action: 'stop', agentId: AGT_A }, execFor())) as Record<string, unknown>;
-    expect(stoppedAgain).toMatchObject({ status: 'not_active', active: false });
+    expect(stoppedAgain).toMatchObject({
+      status: 'not_active',
+      active: false,
+      connectionState: 'stopped',
+    });
     expect(fetchRecorder.spy).not.toHaveBeenCalled();
     harness.dispose();
   });
@@ -1074,6 +1079,28 @@ describe('omnara_watch_agent', () => {
     expect(clock.pending()).toBe(0);
     const rendered = renderText(tool, { action: 'status', agentId: AGT_A }, status, config.maxRenderTextChars);
     expect(rendered).not.toContain(PAT);
+    const stoppedAfterError = (await tool.execute(
+      { action: 'stop', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, stoppedAfterError);
+    expect(stoppedAfterError).toMatchObject({
+      action: 'stop',
+      status: 'stopped',
+      active: false,
+      connectionState: 'stopped',
+      pendingInteraction: false,
+    });
+    const statusAfterStop = (await tool.execute(
+      { action: 'status', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    expect(statusAfterStop).toMatchObject({
+      action: 'status',
+      status: 'not_watched',
+      active: false,
+      connectionState: 'stopped',
+    });
     harness.dispose();
   });
 
@@ -3578,6 +3605,108 @@ describe('v0.9.1 dogfooding regression: watch and wait rendering of pendingInter
     expect(renderedStatus).toContain(
       'Open interaction pending: check interactions or agent state before assuming idle.',
     );
+    harness.service.dispose();
+    harness.dispose();
+  });
+});
+
+
+describe('v0.9.2 polish regression: retained snapshot status and wait surfaces', () => {
+  it('shows stopped for retained snapshots in status, stop, and wait while never-watched stays not_started', async () => {
+    const { harness, fakeStream, fetchRecorder, config } = createEventHarness();
+    const tool = watchTool(harness);
+    const wait = waitToolOf(harness);
+    await tool.execute({ action: 'start', agentId: AGT_A, afterSequence: 0 }, execFor());
+    const resolveCallsAfterStart = harness.fake.spies.resolve.mock.calls.length;
+    fakeStream.stream().push(inputEvent(1));
+    await flush();
+
+    const stopped = (await tool.execute(
+      { action: 'stop', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, stopped);
+    expect(stopped).toMatchObject({
+      action: 'stop',
+      status: 'stopped',
+      active: false,
+      connectionState: 'stopped',
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+      pendingInteraction: false,
+    });
+
+    const status = (await tool.execute(
+      { action: 'status', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, status);
+    expect(status).toMatchObject({
+      action: 'status',
+      status: 'not_watched',
+      active: false,
+      connectionState: 'stopped',
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+      pendingInteraction: false,
+    });
+    const renderedStatus = renderText(
+      tool,
+      { action: 'status', agentId: AGT_A },
+      status,
+      config.maxRenderTextChars,
+    );
+    expect(renderedStatus).toContain('No active watch for agent');
+    expect(renderedStatus).toContain('stopped snapshot retained');
+    expect(renderedStatus).toContain('no open stream or auto-wake');
+    expect(renderedStatus).not.toContain('not_started');
+    expect(renderedStatus.length).toBeLessThanOrEqual(config.maxRenderTextChars);
+
+    const waited = (await wait.execute(
+      { agentId: AGT_A, afterSequence: 0, timeoutMs: 5_000 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(wait, waited);
+    expect(waited).toMatchObject({
+      status: 'timeout',
+      reason: 'not_watching',
+      events: [],
+      watchActive: false,
+      connectionState: 'stopped',
+      lastSavedSequence: 1,
+    });
+    const renderedWait = renderText(
+      wait,
+      { agentId: AGT_A },
+      waited,
+      config.maxRenderTextChars,
+    );
+    expect(renderedWait).toContain('stopped snapshot retained');
+    expect(renderedWait).toContain('no open stream or auto-wake');
+    expect(renderedWait).not.toContain('not_started');
+    expect(renderedWait).toContain('omnara_watch_agent action "start"');
+    expect(renderedWait.length).toBeLessThanOrEqual(config.maxRenderTextChars);
+
+    const unknownStatus = (await watchTool(harness).execute(
+      { action: 'status', agentId: AGT_X },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, unknownStatus);
+    expect(unknownStatus).toMatchObject({
+      action: 'status',
+      status: 'not_watched',
+      active: false,
+      connectionState: 'not_started',
+    });
+    const renderedUnknown = renderText(
+      tool,
+      { action: 'status', agentId: AGT_X },
+      unknownStatus,
+      config.maxRenderTextChars,
+    );
+    expect(renderedUnknown).not.toContain('stopped snapshot retained');
+    expect(fetchRecorder.spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve.mock.calls.length).toBe(resolveCallsAfterStart);
     harness.service.dispose();
     harness.dispose();
   });

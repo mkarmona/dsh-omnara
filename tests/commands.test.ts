@@ -1189,11 +1189,12 @@ describe('/omnara logout', () => {
 });
 
 describe('/omnara watches', () => {
-  it('prints a clear no-watches message when nothing is watched', async () => {
+  it('prints a clear no-watches message with a zero summary when nothing is watched', async () => {
     const fetchSpy = vi.fn();
     const harness = createCommandHarness({ deps: { fetch: fetchSpy as never } });
     const result = await harness.invoke('watches');
     expect(result.kind).toBe('success');
+    expect(result.text ?? '').toContain('Omnara watches (0):');
     expect(result.text ?? '').toMatch(/no omnara watches/i);
     expect(result.text ?? '').toContain('omnara_watch_agent');
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -1237,7 +1238,7 @@ describe('/omnara watches', () => {
     expect(entries[1]).toMatchObject({
       agentId: AGT_B,
       active: false,
-      connectionState: 'not_started',
+      connectionState: 'stopped',
       lastSavedSequence: 7,
       bufferedEvents: 1,
       pendingInteraction: false,
@@ -1246,17 +1247,71 @@ describe('/omnara watches', () => {
 
     const result = await harness.invoke('watches');
     expect(result.kind).toBe('success');
-    const text = result.text;
+    const text = result.text ?? '';
+    expect(text).toContain('Omnara watches (1 active, 1 retained):');
+    expect(text).toContain('Active:');
+    expect(text).toContain('Retained snapshots (no open stream or auto-wake):');
     expect(text).toContain(AGT_A);
     expect(text).toContain(AGT_B);
     expect(text).toMatch(/active/i);
     expect(text).toMatch(/connected/i);
-    expect(text).toMatch(/inactive/i);
-    expect(text).toMatch(/not_started/i);
-    expect(text).toContain('5');
-    expect(text).toContain('7');
+    expect(text).toMatch(/retained/i);
+    expect(text).toMatch(/stopped/i);
+    expect(text).not.toMatch(/not_started/i);
+    expect(text).toContain('lastSavedSequence: 5');
+    expect(text).toContain('lastSavedSequence: 7');
+    expect(text).toContain('bufferedEvents: 1');
     expect(text).toMatch(/pending/i);
-    expect(text).toMatch(/2/);
+    harness.service.dispose();
+  });
+
+  it('groups retained-only snapshots as 0 active and 2 retained with copy-friendly fields and honesty note', async () => {
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const fetchSpy = vi.fn();
+    const harness = createCommandHarness({
+      deps: {
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+        fetch: fetchSpy as never,
+      },
+    });
+    const hub = harness.service.streamHub;
+    for (const id of [AGT_A, AGT_B]) {
+      hub.startWatch({
+        client: {} as never,
+        orgId: ORG_A,
+        projectId: 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        agentId: id,
+      });
+    }
+    await flush();
+    fakeStream.stream(0).push(inputEvent(3));
+    fakeStream.stream(1).push(inputEvent(4));
+    await flush();
+    hub.stopWatch(AGT_A);
+    hub.stopWatch(AGT_B);
+    expect(clock.pending()).toBe(0);
+
+    const result = await harness.invoke('watches');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('Omnara watches (0 active, 2 retained):');
+    expect(text).not.toContain('Active:');
+    expect(text).toContain('Retained snapshots (no open stream or auto-wake):');
+    expect(text).toContain(AGT_A);
+    expect(text).toContain(AGT_B);
+    expect(text).toContain('retained, connection: stopped');
+    expect(text).toContain('lastSavedSequence: 3');
+    expect(text).toContain('lastSavedSequence: 4');
+    expect(text).toContain('bufferedEvents: 1');
+    expect(text).toContain('pendingInteraction: false');
+    expect(text).not.toMatch(/not_started/i);
+    expect(text.length).toBeLessThanOrEqual(Config({}).maxRenderTextChars);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
     harness.service.dispose();
   });
 
@@ -3967,6 +4022,11 @@ describe('/omnara unwatch command (v0.9.0 B2b)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
     expect(harness.service.listWatches().find((entry) => entry.agentId === AGT_A)?.active).toBe(false);
+    expect(hub.status(AGT_A)).toMatchObject({ active: false, connectionState: 'stopped' });
+    const listedAfterStop = await harness.invoke('watches');
+    expect(listedAfterStop.text ?? '').toContain('Omnara watches (0 active, 1 retained):');
+    expect(listedAfterStop.text ?? '').toContain('Retained snapshots (no open stream or auto-wake):');
+    expect(listedAfterStop.text ?? '').toContain('retained, connection: stopped');
 
     const again = await harness.invoke(`unwatch ${AGT_A}`);
     expect(again.kind).toBe('success');
@@ -5141,8 +5201,8 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
   it('keeps full and detailed help within the default render budget with headroom and no truncation', async () => {
     const maxChars = Config({}).maxRenderTextChars;
     expect(OMNARA_COMMAND_USAGE.length).toBeLessThan(maxChars - 64);
-    expect(OMNARA_COMMAND_USAGE).toHaveLength(4_021);
-    expect(maxChars - OMNARA_COMMAND_USAGE.length).toBe(75);
+    expect(OMNARA_COMMAND_USAGE).toHaveLength(4_030);
+    expect(maxChars - OMNARA_COMMAND_USAGE.length).toBe(66);
     expect(
       Math.max(...OMNARA_COMMAND_USAGE.split('\n').map((line) => line.length)),
     ).toBe(91);
@@ -5186,6 +5246,7 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     const watches = specFor('watches');
     expect(watches.note ?? '').toContain('omnara_watch_agent(action: "start")');
     expect(watches.note ?? '').toMatch(/host-side only/u);
+    expect(watches.note ?? '').toContain('retained: no open stream/auto-wake.');
     expect(watches.note ?? '').not.toMatch(/\/omnara watch\b/u);
     const archive = specFor('archive');
     expect(archive.note ?? '').toMatch(/server-side/iu);

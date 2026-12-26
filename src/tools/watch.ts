@@ -293,6 +293,16 @@ function parseWatchAction(action: unknown): WatchAction {
   throw invalidArgument('action must be one of start, status, or stop.');
 }
 
+function inactiveWatchSuffix(
+  connectionState: AgentStreamStatus['connectionState'],
+): string {
+  if (connectionState === 'error') return ' (last stream errored)';
+  if (connectionState === 'stopped') {
+    return ' (stopped snapshot retained; no open stream or auto-wake)';
+  }
+  return '';
+}
+
 function renderWatch(value: WatchOutput, maxChars: number): RenderBlock[] {
   const lines: string[] = [];
   if (value.action === 'start') {
@@ -308,13 +318,13 @@ function renderWatch(value: WatchOutput, maxChars: number): RenderBlock[] {
     lines.push(
       value.status === 'watching'
         ? `Watching agent ${value.agentId} (${value.connectionState}).`
-        : `No active watch for agent ${value.agentId}${value.connectionState === 'error' ? ' (last stream errored)' : ''}.`,
+        : `No active watch for agent ${value.agentId}${inactiveWatchSuffix(value.connectionState)}.`,
     );
   } else {
     lines.push(
       value.status === 'stopped'
         ? `Watch stopped for agent ${value.agentId}.`
-        : `No active watch for agent ${value.agentId}.`,
+        : `No active watch for agent ${value.agentId}${inactiveWatchSuffix(value.connectionState)}.`,
     );
   }
   lines.push(
@@ -337,7 +347,9 @@ function renderWait(value: WaitOutput, maxChars: number): RenderBlock[] {
   const lines: string[] = [];
   if (value.status === 'timeout') {
     if (value.reason === 'not_watching') {
-      lines.push(`No active watch for agent ${value.agentId}.`);
+      lines.push(
+        `No active watch for agent ${value.agentId}${inactiveWatchSuffix(value.connectionState)}.`,
+      );
     } else if (value.reason === 'watch_stopped') {
       lines.push(`Watch for agent ${value.agentId} stopped while waiting.`);
     } else if (value.reason === 'stream_error') {

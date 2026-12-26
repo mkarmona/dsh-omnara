@@ -1194,13 +1194,15 @@ async function handleArchiveCommand(
 
 function formatWatches(watches: readonly WatchSummary[]): string {
   if (watches.length === 0) {
-    return 'No Omnara watches are known on this host. Start one with omnara_watch_agent action "start".';
+    return 'Omnara watches (0):\nNo Omnara watches are known on this host. Start one with omnara_watch_agent action "start".';
   }
-  const lines = [`Omnara watches (${watches.length}):`];
-  for (const watch of watches) {
+  const active = watches.filter((watch) => watch.active);
+  const retained = watches.filter((watch) => !watch.active);
+  const lines = [`Omnara watches (${active.length} active, ${retained.length} retained):`];
+  const renderWatchLine = (watch: WatchSummary): string => {
     const parts = [
       watch.agentId,
-      watch.active ? 'active' : 'inactive',
+      watch.active ? 'active' : 'retained',
       `connection: ${watch.connectionState}`,
       `lastSavedSequence: ${watch.lastSavedSequence}`,
       `bufferedEvents: ${watch.bufferedEvents}`,
@@ -1212,7 +1214,15 @@ function formatWatches(watches: readonly WatchSummary[]): string {
         parts.push(`pausedReason: ${watch.wakePausedReason}`);
       }
     }
-    lines.push(`- ${parts.join(', ')}`);
+    return `- ${parts.join(', ')}`;
+  };
+  if (active.length > 0) {
+    lines.push('Active:');
+    for (const watch of active) lines.push(renderWatchLine(watch));
+  }
+  if (retained.length > 0) {
+    lines.push('Retained snapshots (no open stream or auto-wake):');
+    for (const watch of retained) lines.push(renderWatchLine(watch));
   }
   return lines.join('\n');
 }
@@ -1751,8 +1761,8 @@ export const OMNARA_SUBCOMMANDS: readonly OmnaraSubcommandSpec[] = [
     summary: 'List host-side watch states (no network call).',
     params: [],
     note: [
-      'Watches start via omnara_watch_agent(action: "start");',
-      '/omnara watches and /omnara unwatch are host-side only.',
+      'Start: omnara_watch_agent(action: "start");',
+      '/omnara watches/unwatch host-side only; retained: no open stream/auto-wake.',
     ].join('\n'),
     handler: ({ config, service }) => success(formatWatches(service.listWatches()), config),
   },
