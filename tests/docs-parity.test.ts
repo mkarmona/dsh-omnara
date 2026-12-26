@@ -954,6 +954,15 @@ describe('docs parity', () => {
     expect(v070).toContain('PR #26 scoped re-review round-2 fixes');
     expect(v070).toContain('`src/permissions.ts` is clean under `tsc --noEmit --noUnusedLocals --noUnusedParameters`');
     expect(v070).not.toMatch(/typecheck\s+with `noUnusedLocals`\/`noUnusedParameters` clean/i);
+    // Round-3: the round-2 bullet must state the exact pinned cross-action matrix (no overclaim).
+    const v070Flat = v070.replace(/\s+/gu, ' ');
+    expect(v070Flat).toContain(
+      'cross-action `omnara_agent_backlog` rejection messages are now message-pinned in `tests/tools-agent-backlog.test.ts` (`inputId` on list, `position` on list/promote/demote/cancel, `anchorInputId` on list/promote/demote plus the move anchor rules, `cancelOpenInteractions` on list/move/demote/cancel, `cursor` on move/promote/demote, `limit` on move/promote/cancel plus the list range check, missing/whitespace `inputId`, whitespace `agentId`, and schema/bogus-action cases)',
+    );
+    expect(v070Flat).not.toContain('`position`/`anchorInputId`');
+    expect(v070Flat).not.toContain('`cursor`/`limit`');
+    expect(v070Flat).not.toContain('`anchorInputId` on list/demote/cancel');
+    expect(v070Flat).not.toContain('move/promote/demote/cancel');
     expect(v070).toMatch(/### Verification/);
     expect(v070).toMatch(/27,061\s+serialized chars → 6,774\s+estimated tokens/);
     expect(v070).not.toMatch(/verified with `0\.(?:2|3)/i);

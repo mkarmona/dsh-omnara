@@ -143,9 +143,11 @@ media attachments, and admin surfaces are permanently out of scope by maintainer
   `omnara_watch_agent` 771/3,082; Timeline/watch/wait 1,504).
 
 - **PR #26 scoped re-review round-2 fixes:** cross-action `omnara_agent_backlog` rejection messages are now
-  message-pinned in `tests/tools-agent-backlog.test.ts` (including `inputId` on list, `position`/`anchorInputId`
-  on list/demote/cancel, `cancelOpenInteractions` on list/move/demote/cancel, and `cursor`/`limit` on
-  move/promote/demote/cancel); the CHANGELOG `noUnusedLocals` claim is qualified to the `src/permissions.ts`
+  message-pinned in `tests/tools-agent-backlog.test.ts` (`inputId` on list, `position` on
+  list/promote/demote/cancel, `anchorInputId` on list/promote/demote plus the move anchor rules,
+  `cancelOpenInteractions` on list/move/demote/cancel, `cursor` on move/promote/demote, `limit` on
+  move/promote/cancel plus the list range check, missing/whitespace `inputId`, whitespace `agentId`, and
+  schema/bogus-action cases); the CHANGELOG `noUnusedLocals` claim is qualified to the `src/permissions.ts`
   baseline; and the duplicated `### Fixed` heading is merged into one section (docs-parity pins one `### Fixed`
   heading and the qualified wording). Tokens remain **27,061/6,774**; descriptions 272/272; tests **775 across
   29 files**.
