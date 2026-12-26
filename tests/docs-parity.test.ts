@@ -100,15 +100,16 @@ const KNOWN_DOC_SHAS = new Set<string>([
   'a9a755a',
   '628f271',
   '99857af',
+  'bd8d0bd',
 ]);
 
 const B8_GUARDS = {
   toolPurposeMaxChars: 140,
   tableCellMaxChars: 280,
   readmeLineMaxChars: 450,
-  proposedPublishSha256: 'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
-  publishWorkflowBlobHash: '11eee042b91c21989810729f190dcb8a9b0bb2a0',
-  publishSecretName: 'DSH_OMNARA_NPMJS',
+  proposedPublishSha256: 'b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5',
+  publishWorkflowBlobHash: 'f91aa2c73975f804a138adb78c046688f684e0ab',
+  oidcPublishingMarker: '# Publish to npm via OIDC trusted publishing',
 } as const;
 const LIVE_MANUAL_PUBLISH_RUN_ID = '51967483701';
 const KNOWN_TAG_OBJECTS = {
@@ -124,7 +125,7 @@ const KNOWN_TAG_OBJECTS = {
 } as const;
 const ALLOWED_NON_TAG_40_HEX = new Set<string>([
   '628f2710f7f6bb5da3ba9ef7b57d7e0cc9105602',
-  '11eee042b91c21989810729f190dcb8a9b0bb2a0',
+  'f91aa2c73975f804a138adb78c046688f684e0ab',
 ]);
 
 function assertTagObjectPairings(
@@ -136,7 +137,7 @@ function assertTagObjectPairings(
     Object.entries(KNOWN_TAG_OBJECTS).map(([tag, objectHash]) => [objectHash, tag]),
   );
   const seenTags = new Set<string>();
-  const matches = [...text.matchAll(/[0-9a-f]{40}/gu)];
+  const matches = [...text.matchAll(/(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/gu)];
   for (const match of matches) {
     const objectHash = match[0];
     if (ALLOWED_NON_TAG_40_HEX.has(objectHash)) continue;
@@ -1136,6 +1137,10 @@ describe('docs parity', () => {
       'fccf2a7',
       'Post-release addendum (2026-12-26):',
       'published to npm manually by the maintainer',
+      'pre-#38 workflow',
+      'PR #38 (`bd8d0bd`)',
+      'OIDC trusted publishing',
+      'no repository secret',
       'GitHub Release',
       '0.0.0-stage',
       'placeholder stub',
@@ -1163,7 +1168,10 @@ describe('docs parity', () => {
     );
     expect(v090Normalized).toContain('GitHub Release `v0.9.0` was created (immutable)');
     expect(v090Normalized).toContain(
-      '`dsh-omnara@0.9.0` was published to npm manually by the maintainer via `Publish to npm` run `51967483701` (`workflow_dispatch`, `environment: npm`, secret name `DSH_OMNARA_NPMJS` only)',
+      '`dsh-omnara@0.9.0` was published to npm manually by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow (`workflow_dispatch`, `environment: npm`, secret name `DSH_OMNARA_NPMJS` only; never any secret value)',
+    );
+    expect(v090Normalized).toContain(
+      'PR #38 (`bd8d0bd`) later switched `publish.yml` to OIDC trusted publishing (no `registry-url`, no `NODE_AUTH_TOKEN` env, no repository secret)',
     );
     expect(v090Normalized).toContain('earlier releases remain unpublished');
     expect(v090).toContain('0.0.0-stage');
@@ -5238,6 +5246,14 @@ describe('docs parity', () => {
         'the bot has not published',
         'No npm publish has been executed by automation or the bot in B8',
         `run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``,
+        'OIDC trusted publishing',
+        'PR #38',
+        'bd8d0bd',
+        'f91aa2c73975f804a138adb78c046688f684e0ab',
+        'b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5',
+        'no repository secret',
+        'no `registry-url`',
+        'no `NODE_AUTH_TOKEN` env',
       ]) {
         expect(normalized, `${label} must mention ${required}`).toContain(required);
       }
@@ -5262,6 +5278,20 @@ describe('docs parity', () => {
       expect(normalized, `${label} must not claim npm publish automation is added/claimed`).not.toMatch(
         /automation adds? npm publish|automated npm publish(?:ing)? is enabled/i,
       );
+      expect(text, `${label} must not claim the current workflow uses NODE_AUTH_TOKEN`).not.toContain(
+        'as `NODE_AUTH_TOKEN`',
+      );
+      expect(text, `${label} must not claim the current workflow relies on a repository secret`).not.toMatch(
+        /registry-url:\s*['"]?https?:|secret \*\*name\*\* `DSH_OMNARA_NPMJS` \(never a secret value\) as/i,
+      );
+      for (const staleHash of [
+        '11eee042b91c21989810729f190dcb8a9b0bb2a0',
+        'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
+      ]) {
+        expect(text, `${label} must not keep stale workflow blob/sha ${staleHash}`).not.toContain(
+          staleHash,
+        );
+      }
     }
 
     expect(readme).toContain('No npm publish has been executed by automation or the bot in B8');
@@ -5269,7 +5299,11 @@ describe('docs parity', () => {
     const readmeLines = readme.split(/\r?\n/u);
     const readmeLine = (prefix: string): string =>
       readmeLines.find((line) => line.startsWith(prefix)) ?? '';
-    const publishToNpmLines = readmeLines.filter((line) => line.includes('Publish to npm'));
+    const publishToNpmLines = readmeLines.filter(
+      (line) =>
+        line.includes('Publish to npm') &&
+        !line.includes('Publish to npm via OIDC trusted publishing'),
+    );
     expect(publishToNpmLines.length, 'README Publish to npm occurrences').toBeGreaterThanOrEqual(4);
     for (const line of publishToNpmLines) {
       expect(
@@ -5287,10 +5321,19 @@ describe('docs parity', () => {
     const readmeManualPublishLine = readmeLine('- **Manual v0.9.0 publish:**');
     expect(readmeManualPublishLine).toContain('published manually to npm by the maintainer');
     expect(readmeManualPublishLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+    expect(readmeManualPublishLine).toContain('pre-#38 workflow');
+    expect(readmeManualPublishLine).toContain('secret **name** `DSH_OMNARA_NPMJS` only');
     const readmeKnownPublishLine = readmeLine('- **Publish live status:**');
     expect(readmeKnownPublishLine).toContain('published manually to npm by the maintainer');
     expect(readmeKnownPublishLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+    expect(readmeKnownPublishLine).toContain('pre-#38 workflow');
     expect(readmeKnownPublishLine).toContain('the bot has not published');
+    const readmeOidcLine = readmeLine('- **OIDC trusted publishing (current workflow):**');
+    expect(readmeOidcLine).toContain('id-token: write # Publish to npm via OIDC trusted publishing');
+    expect(readmeOidcLine).toContain('no `NODE_AUTH_TOKEN` env');
+    expect(readmeOidcLine).toContain('no `registry-url`');
+    expect(readmeOidcLine).toContain('no repository secret');
+    expect(readmeOidcLine).toContain('npm publish --access public --provenance');
     const readmeInstallLine =
       readmeLines.find((line) => line.startsWith('This is **v0.9.0**, the current release')) ?? '';
     expect(readmeInstallLine).toContain('published manually to npm by the maintainer');
@@ -5312,6 +5355,7 @@ describe('docs parity', () => {
     expect(versioningNeverPublishLine).toContain('the bot has not published');
     expect(versioningNeverPublishLine).toContain('published manually by the maintainer');
     expect(versioningNeverPublishLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
+    expect(versioningNeverPublishLine).toContain('pre-#38 workflow');
     const versioningManualRecordLine = versioningLine('- **Manual publish record:**');
     expect(versioningManualRecordLine).toContain(
       '`npm view dsh-omnara version` reports `0.9.0`',
@@ -5320,8 +5364,10 @@ describe('docs parity', () => {
     expect(versioningManualRecordLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
     expect(versioningManualRecordLine).toContain('the bot has not published');
     expect(versioningManualRecordLine).toContain('0.0.0-stage');
+    expect(versioningManualRecordLine).toContain('pre-#38 workflow');
+    expect(versioningManualRecordLine).toContain('OIDC trusted publishing with no repository secret');
     const ciPublishBullet = ciDocsNormalized.slice(
-      ciDocsNormalized.indexOf('- **Publish command and secret:**'),
+      ciDocsNormalized.indexOf('- **OIDC trusted publishing and publish command (current workflow):**'),
       ciDocsNormalized.indexOf('## Why staged instead of committed'),
     );
     expect(ciPublishBullet).toContain('the bot has not published');
@@ -5329,6 +5375,11 @@ describe('docs parity', () => {
     expect(ciPublishBullet).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
     expect(ciPublishBullet).toContain('environment: npm');
     expect(ciPublishBullet).toContain('DSH_OMNARA_NPMJS');
+    expect(ciPublishBullet).toContain('pre-#38 workflow');
+    expect(ciPublishBullet).toContain('no `NODE_AUTH_TOKEN` env');
+    expect(ciPublishBullet).toContain('no `registry-url`');
+    expect(ciPublishBullet).toContain('no repository secret');
+    expect(ciPublishBullet).toContain('npm publish --access public --provenance');
     for (const [label, text] of [
       ['README.md', readme],
       ['VERSIONING.md', versioning],
@@ -5345,6 +5396,21 @@ describe('docs parity', () => {
       );
     }
 
+    const changelogForWorkflow = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
+    for (const [label, text] of [
+      ['CHANGELOG.md', changelogForWorkflow],
+      ['plan', plan],
+    ] as const) {
+      for (const staleHash of [
+        '11eee042b91c21989810729f190dcb8a9b0bb2a0',
+        'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
+      ]) {
+        expect(text, `${label} must not keep stale workflow blob/sha ${staleHash}`).not.toContain(
+          staleHash,
+        );
+      }
+    }
+
     expect(readme).toContain('51967483701');
     expect(readme).not.toContain('none of these releases is published to npm yet');
     expect(readme).not.toContain('not yet published to npm');
@@ -5356,7 +5422,11 @@ describe('docs parity', () => {
     expect(versioning).toContain('environment: npm');
     expect(versioning).toContain('DSH_OMNARA_NPMJS');
     expect(versioning).toContain('99857af');
-    expect(versioning).toContain('11eee042b91c21989810729f190dcb8a9b0bb2a0');
+    expect(versioning).toContain('bd8d0bd');
+    expect(versioning).toContain('f91aa2c73975f804a138adb78c046688f684e0ab');
+    expect(versioning).toContain('b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5');
+    expect(versioning).toContain('OIDC trusted publishing');
+    expect(versioning).toContain('no repository secret');
     expect(versioning).toContain('docs/ci/proposed-publish.yml');
     expect(versioning).toContain('cp docs/ci/proposed-publish.yml .github/workflows/publish.yml');
     expect(versioning).toContain('push-tag auto-publish is disabled');
@@ -5366,7 +5436,7 @@ describe('docs parity', () => {
     expect(versioning).toContain('npm view dsh-omnara version');
     expect(versioning).toContain('Both installed and staged CI/release workflow pairs carry the v0.5.0 upgrades');
     expect(versioningNormalized).toContain(
-      '`publish.yml` is pinned separately (hardened manual workflow, byte-identical to `docs/ci/proposed-publish.yml`) and does not share those CI/release upgrades.',
+      '`publish.yml` is pinned separately (hardened manual workflow switched to OIDC trusted publishing, byte-identical to `docs/ci/proposed-publish.yml`) and does not share those CI/release upgrades.',
     );
     expect(versioningNormalized).not.toContain('Both installed and staged workflows carry the v0.5.0 upgrades');
 
@@ -5374,6 +5444,11 @@ describe('docs parity', () => {
     expect(ciDocs).toContain('cp docs/ci/proposed-publish.yml .github/workflows/publish.yml');
     expect(ciDocs).toContain('environment: npm');
     expect(ciDocs).toContain('DSH_OMNARA_NPMJS');
+    expect(ciDocs).toContain('bd8d0bd');
+    expect(ciDocs).toContain('OIDC trusted publishing');
+    expect(ciDocs).toContain('f91aa2c73975f804a138adb78c046688f684e0ab');
+    expect(ciDocs).toContain('b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5');
+    expect(ciDocsNormalized).toContain('no repository secret');
     expect(ciDocs).toContain('workflow_dispatch');
     expect(ciDocs).toContain('release.yml');
     expect(ciDocsNormalized).toMatch(/pack-only|packaging only|does not publish/i);
@@ -5382,7 +5457,7 @@ describe('docs parity', () => {
     expect(ciDocsNormalized).toContain('No npm publish has been executed by automation or the bot in B8');
     expect(ciDocsNormalized).toContain('No automation, agent, or external caller triggers a publish');
     expect(ciDocsNormalized).toContain('the bot has not published');
-    expect(ciDocs).toContain('a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1');
+    expect(ciDocs).toContain('b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5');
   });
 
   it('pins the hardened publish.yml invariants and byte-identical proposed-publish.yml template', () => {
@@ -5466,7 +5541,15 @@ describe('docs parity', () => {
     const setupNodeStep = steps.find((step) => step.uses === 'actions/setup-node@v7');
     expect(String(setupNodeStep?.with?.['node-version'])).toBe('24');
     expect(setupNodeStep?.with?.cache).toBe('npm');
-    expect(setupNodeStep?.with?.['registry-url']).toBe('https://registry.npmjs.org');
+    expect(setupNodeStep?.with?.['registry-url']).toBeUndefined();
+    expect(installedPublish).toContain(B8_GUARDS.oidcPublishingMarker);
+    expect(installedPublish).toContain(
+      'id-token: write # Publish to npm via OIDC trusted publishing',
+    );
+    expect(installedPublish).not.toContain('registry-url');
+    expect(installedPublish).not.toContain('NODE_AUTH_TOKEN');
+    expect(installedPublish).not.toContain('DSH_OMNARA_NPMJS');
+    expect(installedPublish).not.toContain('secrets.');
 
     const runBlocks = steps
       .map((step) => step.run)
@@ -5494,23 +5577,15 @@ describe('docs parity', () => {
         typeof step.run === 'string' &&
         step.run.includes('npm publish --access public --provenance'),
     );
-    expect(publishStep?.env?.NODE_AUTH_TOKEN).toBe(
-      `\${{ secrets.${B8_GUARDS.publishSecretName} }}`,
-    );
-    expect(
-      installedPublish.match(new RegExp(`secrets\\.${B8_GUARDS.publishSecretName}`, 'gu')) ?? [],
-    ).toHaveLength(1);
-    expect(installedPublish).not.toMatch(/secrets\.(?!DSH_OMNARA_NPMJS\b)[A-Z0-9_]+/u);
+    expect(publishStep?.run).toBe('npm publish --access public --provenance');
+    expect(publishStep?.env).toBeUndefined();
     expect(installedPublish).not.toMatch(
       /npm_[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|omnara_(?:pat|org)_v1_[A-Za-z0-9_]+|AKIA[A-Z0-9]{16}/u,
     );
     for (const line of installedPublish.split(/\r?\n/u)) {
-      if (/NODE_AUTH_TOKEN\s*:/u.test(line)) {
-        expect(line.trim()).toBe('NODE_AUTH_TOKEN: ${{ secrets.DSH_OMNARA_NPMJS }}');
-      }
       if (/(?:TOKEN|SECRET|PASSWORD|API_KEY)\s*:/u.test(line) && !line.trim().startsWith('#')) {
-        expect(line, 'secret env values must be GitHub expressions, never literals').toMatch(
-          /\$\{\{\s*secrets\.DSH_OMNARA_NPMJS\s*\}\}|GITHUB_OUTPUT|GITHUB_OUTPUT/u,
+        expect(line, 'no token/secret env values are allowed in the OIDC workflow').toMatch(
+          /^\s*TAG_INPUT:|^\s*REF_NAME:|^\s*TAG:|^\s*VERSION:|^\s*TAG_INPUT: \$\{\{ inputs\.tag \}\}|TAG:|VERSION:/u,
         );
       }
     }
@@ -5553,7 +5628,11 @@ describe('docs parity', () => {
       'pack-only',
       'no version bump',
       'no re-tag',
-      'protected diff vs `628f271`',
+      'protected diff vs `origin/main` `bd8d0bd`',
+      'bd8d0bd',
+      'PR #38',
+      'OIDC trusted publishing',
+      'no repository secret',
       'killed, 0 survivors',
       '151 files',
       'dsh-omnara-0.9.0.tgz',
@@ -5575,11 +5654,27 @@ describe('docs parity', () => {
       'Fix round 3 at review head `e7c036217004067e7eec1ce405d983ce288c42e1`',
       'pairedTag',
       '2/2 killed, 0 survivors',
+      'Fix round 5 at review head `4b78328e8bf7e6460d016ac1a4b01787b9bf15fa`',
+      'rebased `feat/v0.9.0-b8-postrelease-docs` cleanly from original base `628f271` onto `origin/main` @ `bd8d0bd517e98ed8e998dab08bc7ee1211d669ec`',
+      'PR #38 "Update publish.yml"',
+      '34/34 killed, 0 survivors',
     ]) {
       expect(b8Log, `v0.9.0 B8 plan log must mention ${required}`).toContain(required);
     }
     expect(b8Log).not.toMatch(/__[A-Z_]+__/u);
     expect(b8Log).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
+    const fixRound5Line =
+      b8Log.split(/\r?\n/u).find((line) => line.startsWith('- **Fix round 5 at review head')) ?? '';
+    expect(fixRound5Line, 'plan fix round 5 log line').not.toBe('');
+    for (const required of [
+      'PR #38 "Update publish.yml"',
+      'bd8d0bd517e98ed8e998dab08bc7ee1211d669ec',
+      'OIDC trusted publishing',
+      'no repository secret',
+      '34/34 killed, 0 survivors',
+    ]) {
+      expect(fixRound5Line, `plan fix round 5 line must mention ${required}`).toContain(required);
+    }
 
     const readmeBody = readme.endsWith('\n') ? readme.slice(0, -1) : readme;
     const readmeLineCount = readmeBody.split(/\r?\n/u).length;
@@ -5591,7 +5686,7 @@ describe('docs parity', () => {
       .split(/\r?\n/u)
       .filter(
         (line) =>
-          line.includes('**Metrics:**') || line.includes('README metrics after fix round 2:'),
+          line.includes('**Metrics:**') || line.includes('README metrics after fix round 5:'),
       );
     expect(currentReadmeMetricLines.length, 'current B8 README metric lines').toBeGreaterThanOrEqual(2);
     const summaryReadmeMetricLine =
@@ -5611,6 +5706,7 @@ describe('docs parity', () => {
       expect(line).not.toContain('144,119 chars');
       expect(line).not.toContain('143,447 chars');
       expect(line).not.toContain('144,308 chars');
+      expect(line).not.toContain('144,307 chars');
     }
 
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { version?: string };
@@ -5760,9 +5856,9 @@ describe('docs parity', () => {
       toolPurposeMaxChars: 140,
       tableCellMaxChars: 280,
       readmeLineMaxChars: 450,
-      proposedPublishSha256: 'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
-      publishWorkflowBlobHash: '11eee042b91c21989810729f190dcb8a9b0bb2a0',
-      publishSecretName: 'DSH_OMNARA_NPMJS',
+      proposedPublishSha256: 'b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5',
+      publishWorkflowBlobHash: 'f91aa2c73975f804a138adb78c046688f684e0ab',
+      oidcPublishingMarker: '# Publish to npm via OIDC trusted publishing',
     });
     expect(literalValue(docsMeta.variables.get('LIVE_MANUAL_PUBLISH_RUN_ID'))).toBe('51967483701');
     expect(docsMeta.functionNames.has('assertTagObjectPairings')).toBe(true);
@@ -5852,13 +5948,10 @@ describe('docs parity', () => {
       ),
     ).toBe(true);
     expect(
-      docsCalls('toBe').some(
+      docsCalls('toContain').some(
         (call) =>
-          normalizeNodeText(call.expression, docsFile).includes('NODE_AUTH_TOKEN') &&
           call.arguments[0] !== undefined &&
-          normalizeNodeText(call.arguments[0], docsFile).includes(
-            'B8_GUARDS.publishSecretName',
-          ),
+          normalizeNodeText(call.arguments[0], docsFile) === 'B8_GUARDS.oidcPublishingMarker',
       ),
     ).toBe(true);
     expect(
@@ -5906,6 +5999,19 @@ describe('docs parity', () => {
       'Only the `v0.9.0` release has been published to npm',
       '`npm view dsh-omnara version` reports `0.9.0`',
       'Publish to npm',
+      '# Publish to npm via OIDC trusted publishing',
+      'id-token: write # Publish to npm via OIDC trusted publishing',
+      'registry-url',
+      'NODE_AUTH_TOKEN',
+      'secrets.',
+      'DSH_OMNARA_NPMJS',
+      'PR #38',
+      'bd8d0bd',
+      'OIDC trusted publishing',
+      'no repository secret',
+      'pre-#38 workflow',
+      'no `registry-url`',
+      'no `NODE_AUTH_TOKEN` env',
     ]) {
       expect(
         docsMeta.stringLiterals.has(requiredLiteral),

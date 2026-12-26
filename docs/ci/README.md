@@ -9,9 +9,10 @@ The maintainer-installed `.github/workflows/ci.yml` and `.github/workflows/relea
 `main` (PR #20 `073d635` and PR #21 `8859958`) and are **byte-identical** to
 `docs/ci/proposed-ci.yml` and `docs/ci/proposed-release.yml` (`git diff --exit-code`). The
 maintainer-installed `.github/workflows/publish.yml` (external PR #34 `a9a755a`, hardened in PR #35
-`99857af`, blob `11eee042b91c21989810729f190dcb8a9b0bb2a0`) is **byte-identical** to
+`99857af`, switched to OIDC trusted publishing in PR #38 `bd8d0bd`, blob
+`f91aa2c73975f804a138adb78c046688f684e0ab`) is **byte-identical** to
 `docs/ci/proposed-publish.yml` (`sha256`
-`a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1`). Both installed and staged
+`b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5`). Both installed and staged
 CI/release workflows use Node-24 action majors — `actions/checkout@v7`, `actions/setup-node@v7`,
 `actions/upload-artifact@v7`, and `pnpm/action-setup@v6` — and carry the newer v0.5.0 upgrades
 (`git diff --exit-code` freshness check, `pnpm`-without-`npm` smoke job with `0.2.2-rc.5`/`0.3.0-rc.4`
@@ -85,17 +86,19 @@ only needed if a template is deliberately changed.
 ## `proposed-publish.yml` → `.github/workflows/publish.yml`
 
 - **Triggers:** manual `workflow_dispatch` only, with a required `tag` input; push-tag auto-publish is
-  disabled (no active `push` trigger). This workflow is maintained as a reference copy of the hardened
-  installed `.github/workflows/publish.yml` (PR #35 `99857af`); automation never edits `.github/**`.
+  disabled (no active `push` trigger). This workflow mirrors the current installed
+  `.github/workflows/publish.yml` (external PR #34 `a9a755a`, hardened in PR #35 `99857af`, switched to
+  OIDC trusted publishing in PR #38 `bd8d0bd`); automation never edits `.github/**`.
 - **Release.yml remains pack-only:** only `release.yml` runs on `v*` tag pushes, and it packages/uploads
   the tarball without publishing; no npm publish runs automatically on tag push.
 - **Least privilege:** workflow-level `permissions` are `contents: read` and `id-token: write` (the
-  latter required for `npm publish --provenance` and future OIDC trusted publishing); no other scopes.
+  latter carries the `# Publish to npm via OIDC trusted publishing` comment and supports OIDC trusted
+  publishing/`npm publish --provenance`); no other scopes.
 - **Approval gate and timeout:** the `publish` job uses `environment: npm` (configured with a required
   reviewer) and `timeout-minutes: 20`; `concurrency` is `npm-publish-${{ inputs.tag || github.ref }}`
   with `cancel-in-progress: false`.
-- **Toolchain:** `actions/checkout@v7` and `actions/setup-node@v7` with Node 24 (`cache: npm`,
-  `registry-url: 'https://registry.npmjs.org'`).
+- **Toolchain:** `actions/checkout@v7` and `actions/setup-node@v7` with Node 24 (`cache: npm`; no
+  `registry-url`).
 - **Tag verification before publish:** a pre-checkout step validates the tag with an env-var semver
   pattern `^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$` (no `${{ inputs.* }}` interpolation in any
   `run:` block; `${{ inputs.tag }}` appears only in `env:`/`concurrency:`), checks out the exact tag
@@ -104,20 +107,23 @@ only needed if a template is deliberately changed.
   `npm view dsh-omnara@${VERSION} version` reports the version already published.
 - **Verification and clean tree:** runs `npm ci`, `npm run verify`, and asserts a clean working tree
   (including untracked dist files) with `git status --porcelain`.
-- **Publish command and secret:** runs `npm publish --access public --provenance` with
-  `NODE_AUTH_TOKEN` sourced only by secret **name** `DSH_OMNARA_NPMJS` (never a secret value; no secrets
-  are recorded here or in tests). No automation, agent, or external caller triggers a publish; the bot has
-  not published. v0.9.0 was published manually by the maintainer via `Publish to npm` run `51967483701`
-  (`workflow_dispatch`, `environment: npm` gate, secret name `DSH_OMNARA_NPMJS` only). No npm publish has
-  been executed by automation or the bot in B8; future publishes remain manual maintainer dispatch plus
-  explicit maintainer sign-off. Never claim a publish occurred without verified maintainer evidence.
+- **OIDC trusted publishing and publish command (current workflow):** runs under `environment: npm`
+  with `npm publish --access public --provenance` and **no `NODE_AUTH_TOKEN` env**, **no `registry-url`**,
+  and **no repository secret**. No automation, agent, or external caller triggers a publish; the bot has
+  not published. `dsh-omnara@0.9.0` was published manually by the maintainer via `Publish to npm` run
+  `51967483701` using the then-current pre-#38 workflow (which referenced secret name
+  `DSH_OMNARA_NPMJS` only; never any secret value); PR #38 later switched to OIDC trusted publishing
+  with no repository secret. No npm publish has been executed by automation or the bot in B8; future
+  publishes remain manual maintainer dispatch plus explicit maintainer sign-off. Never claim a publish
+  occurred without verified maintainer evidence.
 
 ## Why staged instead of committed
 
 - The bot/App token used for these branches is rejected on `.github/workflows/**` without the `workflows`
   permission, so automation cannot create or update `.github/**`. The maintainer installed
   `.github/workflows/ci.yml` and `.github/workflows/release.yml` on `main` (PRs #20 `073d635` and #21
-  `8859958`), and `.github/workflows/publish.yml` (PR #34 `a9a755a`, hardened in PR #35 `99857af`);
+  `8859958`), and `.github/workflows/publish.yml` (PR #34 `a9a755a`, hardened in PR #35 `99857af`, switched to OIDC
+  trusted publishing in PR #38 `bd8d0bd`);
   they are kept **byte-identical** to the `docs/ci/proposed-ci.yml`, `docs/ci/proposed-release.yml`, and
   `docs/ci/proposed-publish.yml` reference templates (`git diff --exit-code`); `docs/ci/` remains the
   copy-ready reference source for refreshing them.
@@ -125,5 +131,5 @@ only needed if a template is deliberately changed.
   `npm run verify` + `git diff --exit-code`, Node 22/24, pnpm-without-npm rc5/rc4 peer smoke, release
   tag guard, least-privilege permissions, Node-24 action majors, absence of deprecated Node-20 majors,
   byte-equality with the installed workflows, the manual dispatch publish gate with `environment: npm`
-  and secret name `DSH_OMNARA_NPMJS`, no push-tag auto-publish, and the absence of a publish step in
-  `release.yml`) without editing `.github/`.
+  and OIDC trusted publishing (no `registry-url`, no `NODE_AUTH_TOKEN` env, no repository secret), no
+  push-tag auto-publish, and the absence of a publish step in `release.yml`) without editing `.github/`.

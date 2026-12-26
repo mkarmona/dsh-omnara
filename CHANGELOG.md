@@ -37,9 +37,11 @@ attachments, and admin surfaces.
 **Post-release addendum (2026-12-26):** The annotated `v0.9.0` tag (object
 `bc06ef53e58c8c4528a0e961629936db20652e4b`) was created on `main` at `628f271`, and GitHub Release
 `v0.9.0` was created (immutable). `dsh-omnara@0.9.0` was published to npm manually by the maintainer via
-`Publish to npm` run `51967483701` (`workflow_dispatch`, `environment: npm`, secret name
-`DSH_OMNARA_NPMJS` only); earlier releases remain unpublished. The npm registry also lists the
-`0.0.0-stage` placeholder stub.
+`Publish to npm` run `51967483701` using the then-current pre-#38 workflow (`workflow_dispatch`,
+`environment: npm`, secret name `DSH_OMNARA_NPMJS` only; never any secret value); earlier releases remain unpublished.
+PR #38 (`bd8d0bd`) later switched `publish.yml` to OIDC trusted publishing (no `registry-url`,
+no `NODE_AUTH_TOKEN` env, no repository secret). The npm registry also lists the `0.0.0-stage`
+placeholder stub.
 
 ### Added
 
