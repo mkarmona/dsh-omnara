@@ -3494,3 +3494,91 @@ describe('v0.8.0 read_timeline trace view', () => {
     ).toBeGreaterThan(0);
   });
 });
+
+
+describe('v0.9.1 dogfooding regression: watch and wait rendering of pendingInteraction', () => {
+  function createPendingHarness() {
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const recorder = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_after_sequence: 0, next_before_sequence: null, has_more: false }),
+    );
+    const harness = createHarness(registerEventTools as unknown as RegisterToolsFn, {
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'file' },
+      deps: {
+        fetch: recorder.fetchImpl,
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+      },
+    });
+    return { harness, fakeStream, clock };
+  }
+
+  it('stops rendering the open-interaction note once a new turn model_output clears the stale latch', async () => {
+    const { harness, fakeStream, clock } = createPendingHarness();
+    const watch = harness.byName.get('omnara_watch_agent')!;
+    const wait = harness.byName.get('omnara_wait_for_update')!;
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    fakeStream.stream().push(toolCallUpdate('awaiting_permission'));
+    await flush();
+    const waiting = wait.execute(
+      { agentId: AGT_A, timeoutMs: 1_000 },
+      execFor(),
+    ) as Promise<Record<string, unknown>>;
+    await flush();
+    fakeStream.stream().push(
+      modelOutputEvent(1, [{ type: 'text', text: 'turn moved on after approval' }]),
+    );
+    const result = await waiting;
+    expect(result).toMatchObject({ status: 'update', reason: 'saved_event', pendingInteraction: false });
+    const rendered = renderText(wait, { agentId: AGT_A }, result, harness.config.maxRenderTextChars);
+    expect(rendered).not.toContain('Open interaction pending');
+    const status = (await watch.execute(
+      { action: 'status', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    expect(status.pendingInteraction).toBe(false);
+    const renderedStatus = renderText(
+      watch,
+      { action: 'status', agentId: AGT_A },
+      status,
+      harness.config.maxRenderTextChars,
+    );
+    expect(renderedStatus).not.toContain('Open interaction pending');
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('still renders the open-interaction warning for a genuinely open interaction', async () => {
+    const { harness, fakeStream } = createPendingHarness();
+    const watch = harness.byName.get('omnara_watch_agent')!;
+    await watch.execute({ action: 'start', agentId: AGT_A }, execFor());
+    fakeStream.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    const status = (await watch.execute(
+      { action: 'status', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    expect(status.pendingInteraction).toBe(true);
+    const renderedStatus = renderText(
+      watch,
+      { action: 'status', agentId: AGT_A },
+      status,
+      harness.config.maxRenderTextChars,
+    );
+    expect(renderedStatus).toContain(
+      'Open interaction pending: check interactions or agent state before assuming idle.',
+    );
+    harness.service.dispose();
+    harness.dispose();
+  });
+});

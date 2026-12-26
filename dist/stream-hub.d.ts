@@ -9,6 +9,8 @@ export type StatusConnectionState = ConnectionState | 'not_started';
 export declare const MAX_WAIT_TIMEOUT_MS = 120000;
 /** Retained durable-event/delta ring cap independent of the maxEventsPerRead page size (up to 500). */
 export declare const RETAINED_EVENT_CAP = 200;
+/** Bounded per-watch pending-interaction id tracking (oldest ids evicted first). */
+export declare const MAX_TRACKED_PENDING_INTERACTIONS = 256;
 /** Result of a bounded StreamHub wait. */
 export interface WaitResult {
     agentId: string;
@@ -131,6 +133,21 @@ export declare class StreamHub {
         explicitAfterSequence?: boolean;
     }): StartWatchResult;
     stopWatch(agentId: string): StopWatchResult;
+    /**
+     * Reconcile the live watch's pending-interaction flag with an authoritative
+     * Omnara API observation for that agent: a complete `omnara_interactions`
+     * agent-scope open list (cursor-free, no next page). Zero open interactions
+     * clears a stale flag; reported open ids keep the warning and are tracked
+     * for later resolution. In-process only: no wake, waiter notification,
+     * network, or schema change; unknown/inactive agents are a no-op.
+     */
+    noteAuthoritativeInteractions(agentId: string, openInteractionIds: readonly string[]): void;
+    /**
+     * Record a successful authoritative resolve for one interaction id (and its
+     * tool call when known), clearing the matching pending tracking without
+     * hiding any other open interaction.
+     */
+    noteInteractionResolved(agentId: string, interactionId: string, toolCallId?: string): void;
     waitForUpdate(params: {
         agentId: string;
         afterSequence?: number;
@@ -143,10 +160,20 @@ export declare class StreamHub {
     private statusFromState;
     private isActive;
     private pump;
+    /** Exclusive cursor that retrieves the retained buffered tail via omnara_read_timeline. */
+    private catchUpCursor;
     private failState;
     private handleConnectionState;
     private applyFrame;
     private applySavedEvent;
+    /**
+     * A durable model_output means the agent is producing output again, so any
+     * earlier awaiting tool call or open interaction was resolved/canceled
+     * (possibly out-of-band without an interaction_update frame). A durable
+     * tool_result clears only the awaiting latch of its own tool call. Queued
+     * agent_input/context_checkpoint events never clear a genuinely open latch.
+     */
+    private clearStalePendingOnProgress;
     private emitSavedEventWake;
     private applyToolCallUpdate;
     private applyDelta;

@@ -727,6 +727,10 @@ export function registerInteractionTools(ctx, config, service) {
                         interaction: mapInteraction(response.data, config.maxEventTextBytes),
                         truncated: interactionWasCapped(response.data),
                     };
+                    const rawToolCallId = isRecord(response.data)
+                        ? asString(response.data.tool_call_id)
+                        : undefined;
+                    service.streamHub.noteInteractionResolved(agentId, interactionId, rawToolCallId);
                     return redactDeep(capResolveResult(result, config.maxResponseBytes));
                 }
                 if (args.answers !== undefined)
@@ -757,6 +761,7 @@ export function registerInteractionTools(ctx, config, service) {
                         ...signalOption,
                     });
                     const rawItems = response.data.data ?? [];
+                    const nextCursor = nextCursorOf(response.data.next_cursor);
                     const result = {
                         action: 'list',
                         source: 'agent',
@@ -765,9 +770,25 @@ export function registerInteractionTools(ctx, config, service) {
                         agentId: redactSecrets(agentId),
                         includeSubagents,
                         interactions: rawItems.map((item) => mapInteraction(item, config.maxEventTextBytes)),
-                        nextCursor: nextCursorOf(response.data.next_cursor),
+                        nextCursor,
                         truncated: rawItems.some((item) => interactionWasCapped(item)),
                     };
+                    // Only a complete, cursor-free open listing is authoritative for the
+                    // live watch's pending-interaction flag: zero open interactions for
+                    // this agent clear a stale latch; reported open ids keep it set.
+                    if (cursor === undefined &&
+                        nextCursor === null &&
+                        (state === undefined || state === 'open')) {
+                        const openIds = rawItems.flatMap((item) => {
+                            if (!isRecord(item) || item.state !== 'open')
+                                return [];
+                            if (asString(item.agent_id) !== agentId)
+                                return [];
+                            const id = asString(item.id);
+                            return id !== undefined && id.length > 0 ? [id] : [];
+                        });
+                        service.streamHub.noteAuthoritativeInteractions(agentId, openIds);
+                    }
                     return redactDeep(capListResult(result, config.maxResponseBytes));
                 }
                 if (state !== undefined) {

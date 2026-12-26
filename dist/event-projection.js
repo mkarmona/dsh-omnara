@@ -73,6 +73,84 @@ export function sliceCharsSafe(text, maxChars) {
     }
     return text.slice(0, end);
 }
+/** Explicit ellipsis appended when a bounded preview snippet trims trailing text. */
+export const SNIPPET_ELLIPSIS = '…';
+const ASCII_SENTENCE_END = new Set(['.', '!', '?']);
+const CJK_SENTENCE_END = new Set(['。', '！', '？']);
+const ASCII_CLAUSE_END = new Set([',', ';', ':']);
+const CJK_CLAUSE_END = new Set(['，', '、', '；', '：']);
+function isAsciiBoundary(full, index) {
+    const next = full[index + 1];
+    if (next === undefined)
+        return true;
+    return (/\s/u.test(next) ||
+        next === '"' ||
+        next === "'" ||
+        next === ')' ||
+        next === ']' ||
+        next === '}');
+}
+function boundaryCutOf(head, full) {
+    if (/^\s*$/u.test(head))
+        return undefined;
+    let wordCut;
+    const nextAfterHead = full[head.length];
+    if (nextAfterHead !== undefined && /\s/u.test(nextAfterHead)) {
+        wordCut = head.length;
+    }
+    else {
+        for (let index = head.length - 1; index > 0; index -= 1) {
+            if (/\s/u.test(head[index] ?? '')) {
+                let end = index;
+                while (end > 0 && /\s/u.test(head[end - 1] ?? ''))
+                    end -= 1;
+                if (end > 0) {
+                    wordCut = end;
+                    break;
+                }
+            }
+        }
+    }
+    let sentenceCut;
+    let clauseCut;
+    for (let index = head.length - 1; index >= 0; index -= 1) {
+        const char = head[index] ?? '';
+        const sentence = CJK_SENTENCE_END.has(char) ||
+            (ASCII_SENTENCE_END.has(char) && isAsciiBoundary(full, index));
+        const clause = CJK_CLAUSE_END.has(char) || (ASCII_CLAUSE_END.has(char) && isAsciiBoundary(full, index));
+        if (sentence) {
+            sentenceCut = index + 1;
+            break;
+        }
+        if (clause && clauseCut === undefined)
+            clauseCut = index + 1;
+    }
+    const candidates = [wordCut, sentenceCut, clauseCut].filter((value) => value !== undefined && value > 0 && value <= head.length);
+    if (candidates.length === 0)
+        return undefined;
+    return Math.max(...candidates);
+}
+/**
+ * Bound one preview snippet to maxChars UTF-16 code units, trimming on the
+ * latest word or sentence/clause boundary inside the kept prefix and appending
+ * an explicit ellipsis (`…`) whenever text is removed. Short text is returned
+ * verbatim; text without any boundary is hard-cut on a safe code-point
+ * boundary. The result never exceeds maxChars code units and never contains a
+ * lone surrogate.
+ */
+export function trimSnippetToBoundary(text, maxChars) {
+    if (maxChars <= 0)
+        return '';
+    if (text.length <= maxChars)
+        return text;
+    const budget = maxChars - 1;
+    if (budget <= 0)
+        return SNIPPET_ELLIPSIS.slice(0, maxChars);
+    const head = sliceCharsSafe(text, budget);
+    const cut = boundaryCutOf(head, text);
+    const kept = (cut === undefined ? head : head.slice(0, cut)).replace(/\s+$/u, '');
+    return `${kept}${SNIPPET_ELLIPSIS}`;
+}
 /** Truncate text to at most maxBytes UTF-8 bytes without splitting a code point. */
 export function truncateToBytes(text, maxBytes) {
     const encoded = textEncoder.encode(text);

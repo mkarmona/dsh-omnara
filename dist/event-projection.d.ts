@@ -49,6 +49,17 @@ export declare function jsonByteLength(value: unknown): number;
  * (returns a shorter prefix when the boundary lands inside an astral code point).
  */
 export declare function sliceCharsSafe(text: string, maxChars: number): string;
+/** Explicit ellipsis appended when a bounded preview snippet trims trailing text. */
+export declare const SNIPPET_ELLIPSIS = "\u2026";
+/**
+ * Bound one preview snippet to maxChars UTF-16 code units, trimming on the
+ * latest word or sentence/clause boundary inside the kept prefix and appending
+ * an explicit ellipsis (`…`) whenever text is removed. Short text is returned
+ * verbatim; text without any boundary is hard-cut on a safe code-point
+ * boundary. The result never exceeds maxChars code units and never contains a
+ * lone surrogate.
+ */
+export declare function trimSnippetToBoundary(text: string, maxChars: number): string;
 /** Truncate text to at most maxBytes UTF-8 bytes without splitting a code point. */
 export declare function truncateToBytes(text: string, maxBytes: number): {
     text: string;

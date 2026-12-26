@@ -674,7 +674,7 @@ describe('wake batch bounding and overflow cursors', () => {
 });
 
 describe('wake event filtering', () => {
-  it('wakes only on meaningful events, never deltas, heartbeats/connection frames, own agent_input echoes, checkpoints, failed/denied/canceled/succeeded tool results by default, or plain tool_call_update', async () => {
+  it('wakes only on meaningful events, never deltas, own agent_input echoes, checkpoints, plain tool_call_update, or succeeded/canceled/failed/denied tool results by default; a reconnecting stream error wakes once and keeps the arm armed', async () => {
     const { harness, fakeStream, clock } = createWakeHarness();
     const agent = fakeAgent();
     await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
@@ -685,6 +685,10 @@ describe('wake event filtering', () => {
     await pushFrame(fakeStream.stream(), toolResultRaw(4, 'canceled'));
     await pushFrame(fakeStream.stream(), toolCallUpdate('awaiting_permission'));
     fakeStream.stream().emitConnection({ state: 'connected', reconnected: false });
+    clock.advance(5_000);
+    await flush();
+    expect(agent.followup).not.toHaveBeenCalled();
+
     fakeStream.stream().emitConnection({
       state: 'reconnecting',
       attempt: 1,
@@ -694,17 +698,27 @@ describe('wake event filtering', () => {
         message: 'lost',
       }),
     });
+    // A recoverable reconnecting stream error wakes immediately with the
+    // catch-up cursor and keeps the arm armed for the reconnect.
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const stallText = deliveredText(agent.followup);
+    expect(stallText.split('\n')[0]).toBe('[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]');
+    expect(stallText).toContain('stream_error');
+    expect(stallText).toContain('stream reconnecting');
+    expect(stallText).toContain('read with omnara_read_timeline afterSequence 0');
+    expect(harness.service.wakeBridge.status(AGT_A)).toMatchObject({ mode: 'followup' });
     fakeStream.stream().emitConnection({ state: 'connected', reconnected: true });
     clock.advance(5_000);
     await flush();
-    expect(agent.followup).not.toHaveBeenCalled();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
 
     await pushFrame(fakeStream.stream(), toolResultRaw(5, 'failed'));
     await pushFrame(fakeStream.stream(), toolResultRaw(6, 'denied'));
     await pushFrame(fakeStream.stream(), toolResultRaw(7, 'canceled'));
+    await pushFrame(fakeStream.stream(), toolCallUpdate('running'));
     clock.advance(1_000);
     await flush();
-    expect(agent.followup).not.toHaveBeenCalled();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
     harness.service.dispose();
     harness.dispose();
   });
@@ -772,16 +786,21 @@ describe('wake event filtering', () => {
       .stream()
       .fail(new Error(`stream exploded Bearer ${PAT} ${PAT}`));
     await flush();
-    expect(clock.pending()).toBe(1);
-    clock.advance(1_000);
-    await flush();
+    // Terminal stream_error wakes are delivered immediately, never parked in
+    // the debounce window where a stop or eviction could drop them.
     expect(agent.followup).toHaveBeenCalledTimes(1);
+    expect(clock.pending()).toBe(0);
     const text = deliveredText(agent.followup);
     expect(text).toMatch(/stream error/i);
+    expect(text).toContain('terminal stream failure');
+    expect(text).toContain('read with omnara_read_timeline afterSequence 0');
     expect(text).toContain('[REDACTED]');
     expect(text).not.toContain(PAT);
     expect(text).toContain(`afterSequence 0`);
-    expect(clock.pending()).toBe(0);
+    expect(text.split('\n')[0]).toBe('[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]');
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
     harness.service.dispose();
     harness.dispose();
   });
@@ -1126,12 +1145,15 @@ describe('wake bridge lifecycle and independence', () => {
     expect(listeners.size).toBe(1);
     fakeStream.stream(0).fail(new Error('terminal stream error'));
     await flush();
+    // The terminal stream_error wake is delivered immediately and disarms.
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
+    expect(clock.pending()).toBe(0);
     const errored = (await tool.execute(
       { action: 'status', agentId: AGT_A },
       execWithAgent(),
     )) as Record<string, unknown>;
     expect(errored).toMatchObject({ active: false, connectionState: 'error' });
-    expect(clock.pending()).toBe(1);
 
     const restarted = (await tool.execute(
       { action: 'start', agentId: AGT_A, notify: 'off' },
@@ -1147,7 +1169,7 @@ describe('wake bridge lifecycle and independence', () => {
     expect(listenerDisposers[0]).toHaveBeenCalledTimes(1);
     clock.advance(5_000);
     await flush();
-    expect(agent.followup).not.toHaveBeenCalled();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
     harness.service.dispose();
     harness.dispose();
   });
@@ -1173,17 +1195,12 @@ describe('wake bridge lifecycle and independence', () => {
       fakeStream.stream(index).fail(new Error('terminal stream error'));
       await flush();
     }
-    expect(listeners.size).toBe(2);
-    expect(clock.pending()).toBe(2);
-    for (const dispose of listenerDisposers.slice(0, 3)) {
-      expect(dispose).toHaveBeenCalledTimes(1);
-    }
-    clock.advance(1_000);
-    await flush();
+    // Every terminal stream_error wake is delivered immediately and disarms
+    // its arm, so errored watches never retain listeners or timers.
     expect(listeners.size).toBe(0);
     expect(clock.pending()).toBe(0);
     for (const dispose of listenerDisposers) expect(dispose).toHaveBeenCalledTimes(1);
-    expect(targets.map((target) => target.followup.mock.calls.length)).toEqual([0, 0, 0, 1, 1]);
+    expect(targets.map((target) => target.followup.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
     const status = await watchTool(harness).execute(
       { action: 'status', agentId: agents[4]! },
       execWithAgent(),
@@ -1200,14 +1217,13 @@ describe('wake bridge lifecycle and independence', () => {
     expect(listeners.size).toBe(1);
     fakeStream.stream(0).fail(new Error('terminal stream error'));
     await flush();
-    expect(listeners.size).toBe(1);
-    expect(clock.pending()).toBe(1);
-    clock.advance(1_000);
-    await flush();
     expect(agent.followup).toHaveBeenCalledTimes(1);
     expect(listeners.size).toBe(0);
     expect(listenerDisposers[0]).toHaveBeenCalledTimes(1);
     expect(clock.pending()).toBe(0);
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
     const status = await watchTool(harness).execute(
       { action: 'status', agentId: AGT_A },
       execWithAgent(),
@@ -1338,7 +1354,7 @@ describe('wake bridge lifecycle and independence', () => {
     expect(missingStopReason?.stopReason).toBeUndefined();
     expect(MAX_WAKE_SNIPPET_CHARS).toBe(200);
     expect(model?.summary?.length).toBe(MAX_WAKE_SNIPPET_CHARS);
-    expect(model?.summary).toBe('z'.repeat(MAX_WAKE_SNIPPET_CHARS));
+    expect(model?.summary).toBe(`${'z'.repeat(MAX_WAKE_SNIPPET_CHARS - 1)}…`);
     hub.dispose();
   });
 });
@@ -2510,6 +2526,96 @@ describe('v0.6.0 wake stop-reason filtering, opt-in intermediate wakes, latest b
     await flush();
     expect(agent.followup).toHaveBeenCalledTimes(1);
     expect(deliveredText(agent.followup)).toContain('sequence 2125');
+    harness.service.dispose();
+    harness.dispose();
+  });
+});
+
+
+describe('v0.9.1 dogfooding regression: end-to-end stall wake with buffered tail', () => {
+  it('wakes the dsh agent on an SDK stall with the 16-event buffered tail hint and keeps waking after reconnect', async () => {
+    const { harness, fakeStream, clock } = createWakeHarness();
+    const agent = fakeAgent();
+    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
+    for (let sequence = 1; sequence <= 16; sequence += 1) {
+      await pushFrame(fakeStream.stream(), inputEvent(sequence, `buffered message ${sequence}`));
+    }
+    expect(agent.followup).not.toHaveBeenCalled();
+    fakeStream.stream().emitConnection({
+      state: 'reconnecting',
+      attempt: 1,
+      delayMs: 500,
+      error: new (await import('@omnara/sdk')).AgentEventStreamError({
+        kind: 'transport',
+        message: 'Agent event stream stalled',
+      }),
+    });
+    // The stall wake fires immediately without advancing the debounce clock.
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text.split('\n')[0]).toBe('[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]');
+    expect(text).toContain('stream_error: stream error (stream reconnecting; 16 buffered event(s) not yet delivered) (afterSequence 0); read with omnara_read_timeline afterSequence 0 to retrieve the buffered tail.');
+    expect(text).toContain('Summary: Agent event stream stalled');
+    expect(text).not.toContain(PAT);
+    expect(harness.service.wakeBridge.status(AGT_A)).toMatchObject({
+      mode: 'followup',
+      pending: false,
+      wakesSent: 1,
+    });
+
+    // Reconnect recovers the watch, clears the stale error banner, and keeps waking.
+    fakeStream.stream().emitConnection({ state: 'connected', reconnected: true });
+    const status = (await watchTool(harness).execute(
+      { action: 'status', agentId: AGT_A },
+      execWithAgent(),
+    )) as Record<string, unknown>;
+    expect(status).toMatchObject({
+      active: true,
+      connectionState: 'connected',
+      bufferedEvents: 16,
+      wake: { mode: 'followup', wakesSent: 1 },
+    });
+    expect(status.lastError).toBeUndefined();
+    await pushFrame(fakeStream.stream(), modelOutputRaw(17, { text: 'answer after reconnect' }));
+    clock.advance(1_000);
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(2);
+    expect(deliveredText(agent.followup, 1)).toContain('sequence 17');
+    const waited = (await waitTool(harness).execute(
+      { agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 },
+      execWithAgent(),
+    )) as Record<string, unknown>;
+    expect((waited.events as Array<Record<string, unknown>>).length).toBe(17);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('delivers a terminal stream_error wake before a stop that follows inside the debounce window', async () => {
+    const { harness, fakeStream, clock } = createWakeHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        notifyDebounceMs: 5_000,
+        maxAutoWakesPerHour: 30,
+      }),
+    });
+    const agent = fakeAgent();
+    const tool = watchTool(harness);
+    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
+    await pushFrame(fakeStream.stream(), modelOutputRaw(1, { text: 'final answer' }));
+    expect(agent.followup).not.toHaveBeenCalled();
+    fakeStream.stream().fail(new Error('terminal stream failure'));
+    await flush();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('model_output: saved event sequence 1');
+    expect(text).toContain(
+      'stream_error: stream error (terminal stream failure; 1 buffered event(s) not yet delivered) (afterSequence 0); read with omnara_read_timeline afterSequence 0 to retrieve the buffered tail.',
+    );
+    expect(text).toContain('Summary: terminal stream failure');
+    await tool.execute({ action: 'stop', agentId: AGT_A }, execWithAgent());
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    expect(clock.pending()).toBe(0);
     harness.service.dispose();
     harness.dispose();
   });
