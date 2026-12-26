@@ -132,11 +132,12 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     expect(statusLine, 'README status line token total').toContain(
       `and trims first-turn tool prompt tokens (${EXPECTED_CHARS_LABEL} chars / ${EXPECTED_TOKENS_LABEL} estimated tokens).`,
     );
-    const commandSectionLine = readmeLines.find((line) =>
-      line.startsWith('When the host composes `@deepseek-ai/dsh-commands`'),
+    const commandSection = readme.slice(
+      readme.indexOf('When the host composes `@deepseek-ai/dsh-commands`'),
+      readme.indexOf('## Opt-in reactive wake bridge'),
     );
-    expect(commandSectionLine, 'README /omnara command section line').toBeDefined();
-    expect(commandSectionLine, 'README /omnara command section token total').toContain(
+    expect(commandSection, 'README /omnara command section').not.toBe('');
+    expect(commandSection, 'README /omnara command section token total').toContain(
       `measured at ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens`,
     );
     const commandKnownLimitLine = readmeLines.find((line) =>
@@ -248,14 +249,12 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
         `| ${family} | ${memberTokens.join(', ')} | ${total.toLocaleString('en-US')} |`,
       );
     }
-    for (const [name, expected] of Object.entries(EXPECTED_TOOLS)) {
-      const row = tokenSection
-        .split(/\r?\n/u)
-        .find((line) => line.startsWith(`| \`${name}\` |`));
-      expect(row, `README token row for ${name}`).toBe(
-        `| \`${name}\` | ${expected.tokens} | ${expected.chars.toLocaleString('en-US')} |`,
-      );
-    }
+    expect(tokenSection, 'README token section stays compact (family table only)').not.toMatch(
+      /^\| `omnara_[a-z_]+` \| \d+ \| [\d,]+ \|$/mu,
+    );
+    expect(tokenSection).toContain(
+      `**Total: ${EXPECTED_CHARS_LABEL} serialized chars → ${EXPECTED_TOKENS_LABEL} estimated tokens**`,
+    );
   });
 
   it('preserves safety and behavioral cues in trimmed model-facing descriptions', async () => {

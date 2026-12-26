@@ -25,13 +25,23 @@ Package and lockfile versions move in a single version bump `0.8.0` → `0.9.0` 
 `package-lock.json` root/package version only) with no dependency/engines/peers/dev-pin drift; earlier
 tags `v0.8.0` (`5e4b330`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`), `v0.7.0`
 (`fccf2a7`, tag object `d10ae15c768e0bab1c14022a972e7b845452547c`), and all earlier release tags
-remain immutable; the `v0.9.0` tag is not on this release branch (the controller applies the annotated
-tag on the release commit on `main` post-merge); not published to npm (npm publish remains manual
-pending explicit maintainer sign-off, and no GitHub Release is created), while the maintainer-merged
-`.github/workflows/publish.yml` from external PR #34 (`a9a755a`) is a manual `workflow_dispatch`-only
-workflow that was not modified by this release. Permanently out of scope by maintainer decision:
-`omnara_tool_calls` / `createCustomToolWorker` (custom tool worker), inline media attachments, and
-admin surfaces.
+remain immutable; at release-PR merge time the `v0.9.0` tag was not yet on this release branch (the
+controller applies the annotated tag on the release commit on `main` post-merge), and no npm publish or
+GitHub Release had been created (npm publish remained manual pending explicit maintainer sign-off; see
+the post-release addendum below for the completed tag, GitHub Release, and manual publish), while the
+maintainer-merged `.github/workflows/publish.yml` from external PR #34 (`a9a755a`) is a manual
+`workflow_dispatch`-only workflow that was not modified by this release. Permanently out of scope by
+maintainer decision: `omnara_tool_calls` / `createCustomToolWorker` (custom tool worker), inline media
+attachments, and admin surfaces.
+
+**Post-release addendum (2026-12-26):** The annotated `v0.9.0` tag (object
+`bc06ef53e58c8c4528a0e961629936db20652e4b`) was created on `main` at `628f271`, and GitHub Release
+`v0.9.0` was created (immutable). `dsh-omnara@0.9.0` was published to npm manually by the maintainer via
+`Publish to npm` run `51967483701` using the then-current pre-#38 workflow (`workflow_dispatch`,
+`environment: npm`, secret name `DSH_OMNARA_NPMJS` only; never any secret value); earlier releases remain unpublished.
+PR #38 (`bd8d0bd`) later switched `publish.yml` to OIDC trusted publishing (no `registry-url`,
+no `NODE_AUTH_TOKEN` env, no repository secret). The npm registry also lists the `0.0.0-stage`
+placeholder stub.
 
 ### Added
 
@@ -138,7 +148,8 @@ admin surfaces.
   proposed templates/cordis passes (external `publish.yml` parses and stays manual
   `workflow_dispatch`-only); protected diff vs `bd88769`: `.github/**` (including `publish.yml` vs
   `a9a755a`), `docs/ci/proposed-{ci,release}.yml`, `docs/superpowers/specs/**`, `locale/**` empty;
-  tags `v0.1.0`–`v0.8.0` intact; no `v0.9.0` tag on this branch; no npm publish and no GitHub Release.
+  tags `v0.1.0`–`v0.8.0` intact; the `v0.9.0` tag, npm publish, and GitHub Release had not yet been
+  created at release-PR merge time (see the post-release addendum below).
 - **pnpm-without-npm proofs (manual):** `/tmp/nonpm-bin` contains only `node`/`pnpm` symlinks;
   `PATH=/tmp/nonpm-bin:/usr/bin:/bin` proves `command -v npm` **NOT FOUND** and `command -v tsc`
   **NOT FOUND** with `node v24.24.0` and `pnpm 12.30.1`. Installing the packed `dsh-omnara-0.9.0.tgz`
@@ -158,8 +169,8 @@ admin surfaces.
 - **UNVERIFIED / deferred:** live Omnara API/SSE/OAuth behavior, live `dsh` host install and Plugin
   Manager UI, translated Plugin Manager UI (es/zh), and rendered command cards (including `/omnara`
   command cards) remain UNVERIFIED (see `docs/LIVE-CHECKLIST.md`, every gate still unchecked); B4
-  remains blocked on `@omnara/sdk@0.1.67`; no npm publish/GitHub Release; no `v0.9.0` tag on this
-  branch.
+  remains blocked on `@omnara/sdk@0.1.67`; npm publish and GitHub Release had not yet been created at
+  release-PR merge time (see the post-release addendum below).
 
 ## [0.8.0] - 2026-12-26
 

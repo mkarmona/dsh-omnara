@@ -80,10 +80,11 @@ While the major version is `0`, the public surface is still settling:
   `v0.5.0` release merge on `main`, tag object `d2bb5675f89d35aea216c02d49ce1fc07b20d2fe`), `v0.5.1` stays at `26e8b90` (the
   `v0.5.1` release merge on `main`, tag object `ae37d3ec094d9c928bc47dc871a772f7b96868d8`), `v0.6.0` stays at `37a7394` (the
   `v0.6.0` release merge on `main`, tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`), `v0.7.0` stays at `fccf2a7` (the
-  `v0.7.0` release merge on `main`, tag object `d10ae15c768e0bab1c14022a972e7b845452547c`), and `v0.8.0` stays at `5e4b330` (the
-  `v0.8.0` release merge on `main`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`). Tags are never moved,
+  `v0.7.0` release merge on `main`, tag object `d10ae15c768e0bab1c14022a972e7b845452547c`), `v0.8.0` stays at `5e4b330` (the
+  `v0.8.0` release merge on `main`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`), and `v0.9.0` stays at `628f271` (the
+  `v0.9.0` release merge on `main`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`). Tags are never moved,
   deleted, retagged, or rewritten — a fix ships as a new version with a new tag.
-- The current release is `0.9.0`; its annotated `v0.9.0` tag is applied on the release commit on `main` by the controller after the release PR merges (not on the release branch), and its tag object is recorded post-merge.
+- The current release is `0.9.0`; `v0.9.0` is released/tagged on `main` at `628f271` (merge commit `628f2710f7f6bb5da3ba9ef7b57d7e0cc9105602`), annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`; it is never moved, deleted, re-tagged, or rewritten.
 - Do not force-push or rewrite history that a tag points at.
 
 ## `engines.dsh` rules
@@ -136,8 +137,25 @@ keeps listing what is unverified.
 
 ## npm publish policy
 
-- **Never publish to npm without explicit maintainer sign-off.** No automation, agent, or CI workflow in
-  this repository runs `npm publish`; publishing is a manual maintainer action after sign-off.
+- **Never publish to npm without explicit maintainer sign-off.** No automation, agent, or external caller triggers a publish; the bot has not published. **v0.9.0 was published manually by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow** (`workflow_dispatch`, `environment: npm` gate, secret name `DSH_OMNARA_NPMJS` only; never any secret value); future publishes remain manual maintainer dispatch plus explicit maintainer sign-off. No npm publish has been executed by automation or the bot in B8.
+- **Manual publish workflow (`.github/workflows/publish.yml`, hardened in PR #35 `99857af`, switched
+  to OIDC trusted publishing in PR #38 `bd8d0bd`, blob
+  `f91aa2c73975f804a138adb78c046688f684e0ab`, sha256
+  `b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5`):** triggered only by
+  `workflow_dispatch` with a required `tag` input; push-tag auto-publish is disabled (no active `push`
+  trigger), and `.github/workflows/release.yml` stays pack-only. The job uses an `environment: npm`
+  approval gate, least-privilege `permissions` (`contents: read`, `id-token: write` for OIDC trusted
+  publishing/`--provenance`), `timeout-minutes: 20`, Node 24 with `actions/checkout@v7` and
+  `actions/setup-node@v7` (`cache: npm`; no `registry-url`), exact tag checkout
+  (`ref: refs/tags/${{ steps.meta.outputs.tag }}`, `fetch-depth: 0`), env-var semver validation (zero
+  `${{ inputs.* }}` interpolation in `run:` blocks), tag/`package.json` version match plus
+  `git describe --tags --exact-match HEAD`, a fail-fast `npm view` already-published check, `npm ci`,
+  `npm run verify`, a clean-tree `git status --porcelain` check, and then
+  `npm publish --access public --provenance`. The current workflow carries
+  `id-token: write # Publish to npm via OIDC trusted publishing` and uses **no `NODE_AUTH_TOKEN` env**,
+  **no `registry-url`**, and **no repository secret**. Never claim a publish occurred without verified
+  maintainer evidence.
+- **Manual publish record:** `npm view dsh-omnara version` reports `0.9.0` (the npm registry also lists the `0.0.0-stage` placeholder stub); the maintainer manually dispatched `Publish to npm` run `51967483701` using the then-current pre-#38 workflow with `workflow_dispatch`, `environment: npm`, and secret name `DSH_OMNARA_NPMJS` only (never any secret value). PR #38 (`bd8d0bd`) later switched `publish.yml` to OIDC trusted publishing with no repository secret. No automation, agent, or external caller triggered it, and the bot has not published.
 - Before publishing, run `npm run verify` (typecheck + build + tests + `npm pack --dry-run`) and inspect the
   pack list. The `files` whitelist in `package.json` must pack only runtime/metadata files: no tests, no
   helpers, no `docs/superpowers/`, no `docs/ci/`, no secrets, and no repo-only policy docs such as
@@ -151,26 +169,34 @@ keeps listing what is unverified.
 - **No `.github/` edits** are made by automation here: the GitHub App token available in this repository's
   development environment lacks the `workflows` permission, so automation cannot create or update
   `.github/workflows/**` programmatically.
-- Maintainer-installed `.github/workflows/ci.yml` (PR #20 `073d635`) and `.github/workflows/release.yml`
-  (PR #21 `8859958`) are present on `main` and are **byte-identical** to `docs/ci/proposed-ci.yml` and
+- Maintainer-installed `.github/workflows/ci.yml` (PR #20 `073d635`), `.github/workflows/release.yml`
+  (PR #21 `8859958`), and `.github/workflows/publish.yml` (external PR #34 `a9a755a`, hardened in PR #35
+  `99857af`) are present on `main` and are **byte-identical** to `docs/ci/proposed-ci.yml` and
   `docs/ci/proposed-release.yml` (`git diff --exit-code`; see `docs/ci/README.md` for the reference/copy
-  templates).
-  Both installed and staged workflows carry the v0.5.0 upgrades (`git diff --exit-code` freshness,
+  templates); installed `publish.yml` is byte-identical to `docs/ci/proposed-publish.yml` (`git diff
+  --exit-code`).
+  Both installed and staged CI/release workflow pairs carry the v0.5.0 upgrades (`git diff --exit-code` freshness,
   pnpm-without-npm rc5/rc4 peer smoke, release tag-match guard, duplicate `Pack dry-run` removed) plus
   the v0.5.1 Node-24 action majors (`actions/checkout@v7`, `actions/setup-node@v7`,
-  `actions/upload-artifact@v7`, `pnpm/action-setup@v6`); the earlier GitHub Actions Node 20 deprecation
-  warnings are resolved/gone. An operator with `workflows` permission only needs to refresh the
-  installed copies with `cp docs/ci/proposed-ci.yml .github/workflows/ci.yml` and
-  `cp docs/ci/proposed-release.yml .github/workflows/release.yml` if a template is deliberately changed;
+  `actions/upload-artifact@v7`, `pnpm/action-setup@v6`); `publish.yml` is pinned separately (hardened manual
+  workflow switched to OIDC trusted publishing, byte-identical to `docs/ci/proposed-publish.yml`) and does
+  not share those CI/release upgrades.
+  The earlier GitHub Actions Node 20 deprecation warnings are resolved/gone. An operator with `workflows` permission only needs to refresh the
+  installed copies with `cp docs/ci/proposed-ci.yml .github/workflows/ci.yml`,
+  `cp docs/ci/proposed-release.yml .github/workflows/release.yml`, and
+  `cp docs/ci/proposed-publish.yml .github/workflows/publish.yml` if a template is deliberately changed;
   the exact commands (including `mkdir -p .github/workflows` for fresh copies) are in `docs/ci/README.md`.
 - Pushing tag `v0.5.1` (or any future `v*` release tag) triggers `release.yml` packaging only; there is
   no publish step, and npm publish remains a manual maintainer action requiring explicit sign-off.
 - `docs/ci/` is repo-only (`!docs/ci` in `files`) and never ships in the npm tarball.
-- The maintainer merged external PR #34 (`a9a755a`) adding `.github/workflows/publish.yml`, a manual
-  `workflow_dispatch`-only publish workflow; it was not created or modified by automation or the
-  v0.9.0 release, automation still never edits `.github/**`, and npm publish remains manual with
-  explicit maintainer sign-off (no publish automation is added by this release).
+- The maintainer merged external PR #34 (`a9a755a`) adding `.github/workflows/publish.yml`, PR #35
+  (`99857af`) hardening it as a manual `workflow_dispatch`-only publish workflow, and PR #38 (`bd8d0bd`)
+  switching it to OIDC trusted publishing (no repository secret); B8 mirrors the current installed
+  workflow byte-for-byte at `docs/ci/proposed-publish.yml`. Automation still never edits `.github/**`,
+  push-tag auto-publish is disabled, `release.yml` stays pack-only, and npm publish remains manual with
+  explicit maintainer sign-off (the bot has not published; the maintainer manually published
+  `dsh-omnara@0.9.0` via `Publish to npm` run `51967483701` using the pre-#38 workflow).
 - The local `npm run verify` gate remains the branch evidence source; the live GitHub Actions CI run on
   Node 22 + 24 passed 672/673 tests with the sole failure the obsolete `.github/workflows` absent
-  assertion fixed in v0.5.0. Both the installed and staged workflows use Node-24 action majors; the
-  earlier GitHub Actions Node 20 deprecation warnings are resolved/gone.
+  assertion fixed in v0.5.0. Both the installed and staged CI/release workflows use Node-24 action majors
+  (`publish.yml` is pinned separately); the earlier GitHub Actions Node 20 deprecation warnings are resolved/gone.
