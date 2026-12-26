@@ -13,8 +13,10 @@ import type { OmnaraServiceDeps } from '../src/service.js';
 import {
   OMNARA_AGENTS_PARAMS,
   OMNARA_AGENTS_STATE_VALUES,
+  OMNARA_INTERACTIONS_DEFAULT_STATE,
   OMNARA_INTERACTIONS_PARAMS,
   OMNARA_INTERACTIONS_STATE_VALUES,
+  OMNARA_SUBCOMMANDS,
   buildAgentInteractionsQuery,
   buildAgentsListQuery,
   buildOmnaraCommand,
@@ -23,6 +25,8 @@ import {
   parseAgentsArgs,
   parseInteractionsArgs,
   registerOmnaraCommand,
+  renderOmnaraHelp,
+  renderOmnaraSubcommandHelp,
 } from '../src/commands.js';
 import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import { AuthFlowError } from '../src/auth.js';
@@ -163,7 +167,7 @@ describe('optional /omnara command registration', () => {
     for (const word of ['ctx.', 'sdk.', 'CommandRuntime', 'dsh-commands']) {
       expect(definition.description).not.toContain(word);
     }
-    expect(definition.input?.hint).toBe('status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | unwatch <agentId> | logout | watches');
+    expect(definition.input?.hint).toBe('help [command] | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] | archive <agentId> | interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] | watches | unwatch <agentId> | logout');
     expect(definition.input?.hint).toMatch(/status/);
     expect(definition.input?.hint).toMatch(/login/);
     expect(definition.input?.hint).toMatch(/poll \[loginSessionId\]/);
@@ -188,7 +192,7 @@ describe('optional /omnara command registration', () => {
     expect(register).toHaveBeenCalledTimes(1);
     const definition = register.mock.calls[0]?.[0];
     expect(definition?.name).toBe('omnara');
-    expect(definition?.input?.hint).toBe('status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | unwatch <agentId> | logout | watches');
+    expect(definition?.input?.hint).toBe('help [command] | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] | archive <agentId> | interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] | watches | unwatch <agentId> | logout');
     dispose();
     expect(unregister).toHaveBeenCalledTimes(1);
   });
@@ -3880,8 +3884,8 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
     );
     const commandsSrc = readFileSync(join(import.meta.dirname, '..', 'src/commands.ts'), 'utf8');
     expect(commandsSrc).not.toMatch(/node:fs|from 'fs'|child_process/);
-    expect(commandsSrc).toContain("if (subcommand === 'agents')");
-    expect(commandsSrc).toContain("if (subcommand === 'archive')");
+    expect(commandsSrc).toContain("name: 'agents'");
+    expect(commandsSrc).toContain("name: 'archive'");
   });
 });
 
@@ -4759,8 +4763,8 @@ describe('/omnara interactions command (v0.9.0 B2b)', () => {
     expect(commandsSrc).not.toContain('classifyPermission');
     expect(commandsSrc).not.toContain('resolveAgentInteraction');
     expect(commandsSrc).toContain('parseInteractionsArgs');
-    expect(commandsSrc).toContain("if (subcommand === 'interactions')");
-    expect(commandsSrc).toContain("if (subcommand === 'unwatch')");
+    expect(commandsSrc).toContain("name: 'interactions'");
+    expect(commandsSrc).toContain("name: 'unwatch'");
     const { classifyPermission } = await import('../src/permissions.js');
     expect(classifyPermission('omnara_archive_agent', { agentId: AGT_A }, 'ask-destructive')).toBe(
       'ask',
@@ -4795,5 +4799,358 @@ describe('/omnara interactions command (v0.9.0 B2b)', () => {
     ]) {
       expect(text, `help must contain ${required}`).toContain(required);
     }
+  });
+});
+
+describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
+  const EXPECTED_NAMES = [
+    'help',
+    'status',
+    'login',
+    'poll',
+    'projects',
+    'use',
+    'agents',
+    'archive',
+    'interactions',
+    'watches',
+    'unwatch',
+    'logout',
+  ] as const;
+  const EXPECTED_INPUT_HINT =
+    'help [command] | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] | archive <agentId> | interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] | watches | unwatch <agentId> | logout';
+  const MAX_HELP_LINE_CHARS = 96;
+  const commandsSrc = () => readFileSync(join(import.meta.dirname, '..', 'src', 'commands.ts'), 'utf8');
+  const specFor = (name: string) => {
+    const spec = OMNARA_SUBCOMMANDS.find((candidate) => candidate.name === name);
+    if (spec === undefined) throw new Error(`missing spec ${name}`);
+    return spec;
+  };
+  const noteLines = (note: string | undefined): string[] =>
+    (note ?? '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+
+  it('exposes a deterministic 12-command registry with unique names, metadata, and handlers', () => {
+    expect(OMNARA_SUBCOMMANDS).toHaveLength(12);
+    const names = OMNARA_SUBCOMMANDS.map((spec) => spec.name);
+    expect(names).toEqual([...EXPECTED_NAMES]);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names).not.toContain('watch');
+    for (const spec of OMNARA_SUBCOMMANDS) {
+      expect(spec.name).toMatch(/^[a-z]+$/u);
+      expect(spec.usage.startsWith(spec.name)).toBe(true);
+      expect(spec.summary.length).toBeGreaterThan(10);
+      expect(spec.summary).not.toContain('\n');
+      expect(Array.isArray(spec.params)).toBe(true);
+      expect(typeof spec.handler).toBe('function');
+      for (const param of spec.params) {
+        expect(['positional', 'flag']).toContain(param.kind);
+        expect(param.name.length).toBeGreaterThan(0);
+        expect([
+          'string',
+          'enum',
+          'glob',
+          'cursor',
+          'boolean',
+          'id',
+          'session',
+          'subcommand',
+        ]).toContain(param.type);
+        expect(typeof param.takesValue).toBe('boolean');
+        expect(typeof param.required).toBe('boolean');
+        expect(param.description.length).toBeGreaterThan(5);
+        if (param.kind === 'flag') expect(param.name.startsWith('--')).toBe(true);
+        if (param.kind === 'positional') expect(param.name.startsWith('-')).toBe(false);
+        if (param.type === 'enum') expect((param.values ?? []).length).toBeGreaterThan(0);
+        if (param.takesValue) expect(param.type).not.toBe('boolean');
+      }
+      expect(noteLines(spec.note).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps agents and interactions spec params, enums, and defaults in lockstep with their parsers', () => {
+    const agents = specFor('agents');
+    const agentPositionals = agents.params.filter((param) => param.kind === 'positional');
+    expect(agentPositionals).toEqual([]);
+    const agentFlags = agents.params.filter((param) => param.kind === 'flag');
+    expect(agentFlags.map((param) => param.name)).toEqual(
+      OMNARA_AGENTS_PARAMS.map((param) => param.flag),
+    );
+    for (const parserParam of OMNARA_AGENTS_PARAMS) {
+      const specParam = agentFlags.find((param) => param.name === parserParam.flag);
+      expect(specParam, `missing agents spec param ${parserParam.flag}`).toBeDefined();
+      if (specParam === undefined) continue;
+      expect(specParam.takesValue).toBe(parserParam.takesValue);
+      expect(specParam.required).toBe(false);
+      expect(specParam.type).toBe(
+        parserParam.valueKind === 'none' ? 'boolean' : parserParam.valueKind,
+      );
+      if ('values' in parserParam) {
+        expect(specParam.values).toEqual([...parserParam.values]);
+      } else {
+        expect(specParam.values).toBeUndefined();
+      }
+      expect(specParam.description.length).toBeGreaterThan(5);
+    }
+    for (const flag of ['--subagents', '--archived']) {
+      expect(agentFlags.find((param) => param.name === flag)?.defaultValue).toBe(false);
+    }
+    for (const flag of ['--state', '--name', '--cursor']) {
+      expect(agentFlags.find((param) => param.name === flag)?.defaultValue).toBeUndefined();
+    }
+    const parsedAgentsDefault = parseAgentsArgs([]);
+    expect(parsedAgentsDefault).toEqual({ ok: true, args: { subagents: false, archived: false } });
+
+    const interactions = specFor('interactions');
+    const interactionPositionals = interactions.params.filter(
+      (param) => param.kind === 'positional',
+    );
+    expect(interactionPositionals.map((param) => param.name)).toEqual(['agentId']);
+    expect(interactionPositionals[0]?.required).toBe(false);
+    const interactionFlags = interactions.params.filter((param) => param.kind === 'flag');
+    expect(interactionFlags.map((param) => param.name)).toEqual(
+      OMNARA_INTERACTIONS_PARAMS.map((param) => param.flag),
+    );
+    const interactionState = interactionFlags.find((param) => param.name === '--state');
+    expect(interactionState?.type).toBe('enum');
+    expect(interactionState?.values).toEqual([...OMNARA_INTERACTIONS_STATE_VALUES]);
+    expect(interactionState?.defaultValue).toBe(OMNARA_INTERACTIONS_DEFAULT_STATE);
+    const parsedInteractionsDefault = parseInteractionsArgs([]);
+    expect(parsedInteractionsDefault).toEqual({ ok: true, args: { state: 'open' } });
+    if (parsedInteractionsDefault.ok) {
+      expect(parsedInteractionsDefault.args.state).toBe(interactionState?.defaultValue);
+    }
+    for (const state of OMNARA_INTERACTIONS_STATE_VALUES) {
+      expect(interactionState?.values).toContain(state);
+      expect(parseInteractionsArgs([AGT_A, '--state', state]).ok).toBe(true);
+    }
+    for (const parserParam of OMNARA_INTERACTIONS_PARAMS) {
+      const specParam = interactionFlags.find((param) => param.name === parserParam.flag);
+      expect(specParam, `missing interactions spec param ${parserParam.flag}`).toBeDefined();
+      if (specParam === undefined) continue;
+      expect(specParam.takesValue).toBe(parserParam.takesValue);
+      expect(specParam.required).toBe(false);
+      expect(specParam.type).toBe(parserParam.valueKind);
+      if ('values' in parserParam) expect(specParam.values).toEqual([...parserParam.values]);
+    }
+  });
+
+  it('derives dispatch lookup, input hint, usage, and description from the registry', async () => {
+    const harness = createCommandHarness();
+    const hint = harness.definition.input?.hint ?? '';
+    expect(hint).toBe(EXPECTED_INPUT_HINT);
+    expect(hint).toBe(OMNARA_SUBCOMMANDS.map((spec) => spec.usage).join(' | '));
+    expect(hint).not.toMatch(/\n/u);
+    for (const spec of OMNARA_SUBCOMMANDS) expect(hint).toContain(spec.name);
+    expect(hint).toContain('help [command]');
+    expect(hint).toContain('interactions [agentId]');
+    expect(hint).toContain('unwatch <agentId>');
+    expect(hint).toContain('use <projectId> [orgId]');
+    expect(harness.definition.description).toMatch(/help/i);
+    expect(harness.definition.description).toMatch(/watch/i);
+    expect(harness.definition.description).toMatch(/archive/i);
+
+    const src = commandsSrc();
+    expect(src).toContain(
+      'export const OMNARA_SUBCOMMANDS: readonly OmnaraSubcommandSpec[] = [',
+    );
+    expect(src).toContain(
+      "const COMMAND_INPUT_HINT = OMNARA_SUBCOMMANDS.map((spec) => spec.usage).join(' | ');",
+    );
+    expect(src).toContain('export const OMNARA_COMMAND_USAGE = renderOmnaraHelp(OMNARA_SUBCOMMANDS);');
+    expect(src).not.toContain("if (subcommand === 'status')");
+    expect(src).not.toContain("if (subcommand === 'agents')");
+    expect(src).not.toContain("if (subcommand === 'interactions')");
+    expect(src).not.toContain("if (subcommand === 'unwatch')");
+    expect(src).toContain('OMNARA_SUBCOMMANDS.find(');
+    expect(src).toContain('spec.handler(');
+    for (const name of EXPECTED_NAMES) expect(src).toContain(`name: '${name}'`);
+
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+    const unknownHarness = createCommandHarness({ deps: { fetch: fetchImpl } });
+    const sentinel = 'bogus_secret_sentinel_extra';
+    const unknown = await unknownHarness.invoke(`${sentinel} extra`);
+    expect(unknown.kind).toBe('error');
+    expect(unknown.text ?? '').toMatch(/Unknown \/omnara subcommand/u);
+    expect(unknown.text ?? '').not.toContain(sentinel);
+    expect(unknown.text ?? '').toContain(OMNARA_SUBCOMMANDS.map((spec) => spec.name).join('\n').split('\n')[0] ?? '');
+    for (const name of EXPECTED_NAMES) expect(unknown.text ?? '').toContain(name);
+    expect(spy).not.toHaveBeenCalled();
+    expect(unknownHarness.fake.spies.resolve).not.toHaveBeenCalled();
+    expect(unknownHarness.fake.spies.describe).not.toHaveBeenCalled();
+  });
+
+  it('renders /omnara help from the registry as bounded plain text with no ANSI or wide tables', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+    const harness = createCommandHarness({ deps: { fetch: fetchImpl } });
+    for (const raw of ['', '   ', 'help', '   HELP  ', 'HeLp']) {
+      const result = await harness.invoke(raw);
+      expect(result.kind).toBe('success');
+      const text = result.text ?? '';
+      expect(text).toBe(renderOmnaraHelp(OMNARA_SUBCOMMANDS));
+      expect(text.length).toBeLessThanOrEqual(4_096);
+      expect(text).not.toMatch(/\u001b\[/u);
+      expect(text).not.toContain('\u001b');
+      expect(text).not.toContain('\u0000');
+      expect(text).not.toMatch(/^\s*\|.*\|\s*$/mu);
+      expect(text).not.toMatch(/\|\s*---/u);
+      const lines = text.split('\n');
+      expect(Math.max(...lines.map((line) => line.length))).toBeLessThanOrEqual(
+        MAX_HELP_LINE_CHARS,
+      );
+      expect(text).toContain('Usage: /omnara');
+      expect(text).toMatch(/zero model tokens/i);
+      expect(text).toMatch(/English-only in v0\.9\.0/i);
+      for (const spec of OMNARA_SUBCOMMANDS) {
+        expect(text, `help missing usage for ${spec.name}`).toContain(spec.usage);
+        expect(text, `help missing summary for ${spec.name}`).toContain(spec.summary);
+        for (const line of noteLines(spec.note)) {
+          expect(text, `help missing note line for ${spec.name}: ${line}`).toContain(line);
+        }
+        for (const param of spec.params) {
+          expect(text, `help missing param ${param.name} for ${spec.name}`).toContain(param.name);
+        }
+      }
+      expect(text).not.toMatch(/\/omnara watch\b/u);
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    expect(harness.fake.spies.describe).not.toHaveBeenCalled();
+  });
+
+  it('renders detailed /omnara help <command> for every registry command with params, enums, defaults, notes, and zero side effects', async () => {
+    for (const spec of OMNARA_SUBCOMMANDS) {
+      const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+      const harness = createCommandHarness({ deps: { fetch: fetchImpl } });
+      const result = await harness.invoke(`help ${spec.name}`);
+      expect(result.kind, `help ${spec.name}`).toBe('success');
+      const text = result.text ?? '';
+      expect(text).toBe(renderOmnaraSubcommandHelp(spec));
+      expect(text).toContain(`Usage: /omnara ${spec.usage}`);
+      expect(text).toContain(spec.summary);
+      expect(text).toContain(spec.name);
+      expect(text).not.toMatch(/\u001b/u);
+      const lines = text.split('\n');
+      expect(Math.max(...lines.map((line) => line.length))).toBeLessThanOrEqual(
+        MAX_HELP_LINE_CHARS,
+      );
+      if (spec.params.length === 0) {
+        expect(text).toMatch(/Params: none/u);
+      }
+      for (const param of spec.params) {
+        expect(text, `detail missing param ${param.name} for ${spec.name}`).toContain(param.name);
+        expect(text, `detail missing description for ${param.name}`).toContain(
+          param.description,
+        );
+        expect(text, `detail missing type for ${param.name}`).toContain(param.type);
+        expect(text).toContain(param.required ? 'required' : 'optional');
+        for (const value of param.values ?? []) expect(text).toContain(value);
+        if (param.defaultValue !== undefined) {
+          expect(text).toContain(`default: ${String(param.defaultValue)}`);
+        }
+      }
+      for (const line of noteLines(spec.note)) {
+        expect(text, `detail missing note line for ${spec.name}: ${line}`).toContain(line);
+      }
+      expect(spy).not.toHaveBeenCalled();
+      expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+      expect(harness.fake.spies.describe).not.toHaveBeenCalled();
+    }
+  });
+
+  it('rejects unknown or malformed /omnara help topics without echo, network, credentials, or fs/timers', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+    const harness = createCommandHarness({ deps: { fetch: fetchImpl } });
+    const sentinel = 'BOGUS_HELP_SENTINEL_7f3a';
+    for (const raw of [
+      `help ${sentinel}`,
+      `help --${sentinel}`,
+      `help agents ${sentinel}`,
+      `help \u001b[31m${sentinel}`,
+    ]) {
+      const result = await harness.invoke(raw);
+      expect(result.kind).toBe('error');
+      const text = result.text ?? '';
+      expect(text).not.toContain(sentinel);
+      expect(text).not.toContain('\u001b');
+      expect(text).toMatch(/help/i);
+      for (const name of EXPECTED_NAMES) expect(text).toContain(name);
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    expect(harness.fake.spies.describe).not.toHaveBeenCalled();
+    const src = commandsSrc();
+    expect(src).not.toMatch(/node:fs|from 'fs'|child_process/u);
+    expect(src).not.toMatch(/setTimeout|setInterval/u);
+    expect(src).not.toContain("from './permissions.js'");
+    expect(src).not.toContain('classifyPermission');
+    expect(src).not.toContain('cancelAgent');
+  });
+
+  it('surfaces honesty caveats inline in specs and help and never lists a nonexistent watch command', async () => {
+    const names = OMNARA_SUBCOMMANDS.map((spec) => spec.name);
+    expect(names).not.toContain('watch');
+    const unwatch = specFor('unwatch');
+    expect(unwatch.note ?? '').toMatch(/host-side SSE watch \/ auto-wake/u);
+    expect(unwatch.note ?? '').toContain('agent execution on Omnara continues unaffected');
+    expect(unwatch.note ?? '').toContain('never cancels the agent');
+    expect(unwatch.note ?? '').toContain('no server-side unsubscribe');
+    expect(unwatch.note ?? '').toContain('omnara_watch_agent(action: "start")');
+    const watches = specFor('watches');
+    expect(watches.note ?? '').toContain('omnara_watch_agent(action: "start")');
+    expect(watches.note ?? '').toMatch(/host-side only/u);
+    expect(watches.note ?? '').not.toMatch(/\/omnara watch\b/u);
+    const archive = specFor('archive');
+    expect(archive.note ?? '').toMatch(/server-side/iu);
+    expect(archive.note ?? '').toContain('omnara_archive_agent');
+    expect(archive.note ?? '').toMatch(/strictly ask/u);
+    const interactions = specFor('interactions');
+    expect(interactions.note ?? '').toContain('resolved/canceled are agent-scope only');
+    expect(interactions.note ?? '').toContain(
+      'project interactions endpoint has no state filter and returns open interactions only',
+    );
+    expect(interactions.note ?? '').toContain('--state defaults to open');
+    const login = specFor('login');
+    expect(login.note ?? '').toContain('ask auto-denied');
+    expect(login.note ?? '').toContain('/omnara login → approve in browser → /omnara poll');
+    expect(login.note ?? '').toContain('OMNARA_TOKEN');
+    const logout = specFor('logout');
+    expect(logout.note ?? '').toMatch(/dashboard\/API revocation remains manual/iu);
+    const use = specFor('use');
+    expect(use.note ?? '').toMatch(/in-memory session default/u);
+    expect(use.note ?? '').toContain('$DSH_HOME/profiles/<name>/cordis.patch.yml');
+    const help = specFor('help');
+    expect(help.note ?? '').toMatch(/zero model tokens/iu);
+    expect(help.note ?? '').toMatch(/zero network/iu);
+    expect(help.note ?? '').toMatch(/zero fs\/timers/iu);
+    const agents = specFor('agents');
+    expect(agents.note ?? '').toContain('top-level, non-archived, limit 50');
+    expect(agents.note ?? '').toContain('--state archived includes archived rows even without --archived');
+    expect(agents.note ?? '').toContain('include_archived: true with activity_state=archived');
+    expect(agents.note ?? '').toContain('single-token case-insensitive glob');
+
+    const text = (await createCommandHarness().invoke('help')).text ?? '';
+    for (const required of [
+      'host-side SSE watch / auto-wake',
+      'agent execution on Omnara continues unaffected',
+      'never cancels the agent',
+      'no server-side unsubscribe',
+      'omnara_watch_agent(action: "start")',
+      'omnara_archive_agent',
+      'strictly ask',
+      'resolved/canceled are agent-scope only',
+      'project interactions endpoint has no state filter and returns open interactions only',
+      'dashboard/API revocation remains manual',
+      'English-only in v0.9.0',
+    ]) {
+      expect(text, `help must contain ${required}`).toContain(required);
+    }
+    expect(text).not.toMatch(/\/omnara watch\b/u);
+    const { classifyPermission } = await import('../src/permissions.js');
+    expect(classifyPermission('omnara_archive_agent', { agentId: AGT_A }, 'ask-destructive')).toBe(
+      'ask',
+    );
   });
 });

@@ -2685,8 +2685,10 @@ describe('docs parity', () => {
     expect(readme).toMatch(/\/omnara poll \[loginSessionId\]/);
     expect(readme).toMatch(/standalone `omnara` CLI login is not read by `dsh-omnara`/i);
     const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
-    expect(commandsSrc).toContain("COMMAND_INPUT_HINT =\n  'status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | unwatch <agentId> | logout | watches'");
-    expect(commandsSrc).toContain("subcommand === 'poll'");
+    expect(commandsSrc).toContain(
+      "const COMMAND_INPUT_HINT = OMNARA_SUBCOMMANDS.map((spec) => spec.usage).join(' | ');",
+    );
+    expect(commandsSrc).toContain("name: 'poll'");
     expect(commandsSrc).toContain('service.pollLogin');
     expect(commandsSrc).toContain('service.listPendingLogins()');
     const authToolsSrc = readFileSync(join(repoRoot, 'src/tools/auth.ts'), 'utf8');
@@ -3847,8 +3849,8 @@ describe('docs parity', () => {
       'include_subagents: true',
       'limit: COMMAND_INTERACTIONS_LIMIT',
       'OMNARA_INTERACTIONS_DEFAULT_STATE',
-      "if (subcommand === 'interactions')",
-      "if (subcommand === 'unwatch')",
+      "name: 'interactions'",
+      "name: 'unwatch'",
       'service.stopWatch',
       'host-side SSE watch / auto-wake',
       'agent execution on Omnara continues unaffected.',
@@ -3865,7 +3867,7 @@ describe('docs parity', () => {
       'No ${options.state} interactions on this page; more pages may remain — see the cursor note above.',
       'More interactions may be available on later pages; the next_cursor was redacted and cannot be reused;',
       'Stopped the host-side SSE watch and disarmed the auto-wake for',
-      'interactions | unwatch <agentId>',
+      'usage: \'unwatch <agentId>\'',
     ]) {
       expect(commandsSrc, `commands.ts must contain ${required}`).toContain(required);
     }
@@ -3962,6 +3964,163 @@ describe('docs parity', () => {
     }
     expect(b2bLog).not.toMatch(/__[A-Z_]+__/);
     expect(b2bLog).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
+  });
+
+  it('documents v0.9.0 Batch B7 declarative /omnara registry and /omnara help [command], README copy, and plan log', () => {
+    const readmeSection = readme.slice(
+      readme.indexOf('## `/omnara` command (optional, UI-only)'),
+      readme.indexOf('## Opt-in reactive wake bridge'),
+    );
+    for (const required of [
+      'OMNARA_SUBCOMMANDS',
+      '/omnara help <command>',
+      'help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches | unwatch <agentId> | logout',
+      'English-only in v0.9.0',
+      'zero ANSI',
+      'phone-friendly short lines',
+      'no wide ASCII tables',
+      'zero model tokens',
+      'zero network',
+      'zero credential reads',
+      'zero fs/timers',
+      'params with types/enums/defaults',
+      'honesty notes',
+      'non-echoing error listing the valid subcommand names',
+      'omnara_watch_agent(action: "start")',
+    ]) {
+      expect(readmeSection, `README /omnara section must contain ${required}`).toContain(required);
+    }
+    expect(readmeSection).toContain('/omnara help agents');
+    expect(readmeSection).toContain('/omnara help interactions');
+    expect(readmeSection).toContain('/omnara help unwatch');
+    expect(readmeSection).not.toMatch(/\/omnara watch\b/u);
+    expect(readme).toContain('v0.9.0 Batch B7 centralizes all `/omnara` subcommands');
+    const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
+    for (const required of [
+      'v0.9.0 B7 declarative `/omnara` subcommand registry and `/omnara help [command]` (UNVERIFIED live)',
+      'OMNARA_SUBCOMMANDS',
+      '12 specs',
+      'name',
+      'usage',
+      'summary',
+      'params',
+      'note',
+      'handler',
+      'COMMAND_INPUT_HINT',
+      'renderOmnaraHelp',
+      'renderOmnaraSubcommandHelp',
+      'English-only in v0.9.0',
+      'no ANSI',
+      'phone-friendly short lines',
+      '32,077/8,027 unchanged',
+      'omnara_watch_agent(action: "start")',
+      'omnara_archive_agent',
+      'strictly `ask`',
+      'resolved/canceled agent-scope only',
+      'rendered `/omnara` help/commands',
+    ]) {
+      expect(knownLimits, `Known limits must contain ${required}`).toContain(required);
+    }
+    const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
+    for (const required of [
+      'export type OmnaraSubcommandParamKind',
+      'export interface OmnaraSubcommandParamSpec {',
+      'export interface OmnaraSubcommandSpec {',
+      'export const OMNARA_SUBCOMMANDS: readonly OmnaraSubcommandSpec[] = [',
+      "name: 'help'",
+      "name: 'status'",
+      "name: 'login'",
+      "name: 'poll'",
+      "name: 'projects'",
+      "name: 'use'",
+      "name: 'agents'",
+      "name: 'archive'",
+      "name: 'interactions'",
+      "name: 'watches'",
+      "name: 'unwatch'",
+      "name: 'logout'",
+      'export function renderOmnaraHelp(',
+      'export function renderOmnaraSubcommandHelp(',
+      'export const OMNARA_COMMAND_USAGE = renderOmnaraHelp(OMNARA_SUBCOMMANDS);',
+      "const COMMAND_INPUT_HINT = OMNARA_SUBCOMMANDS.map((spec) => spec.usage).join(' | ');",
+      'OMNARA_SUBCOMMANDS.find(',
+      'spec.handler(',
+      'handleHelpCommand',
+      'params: agentsParamSpecs()',
+      '...interactionsParamSpecs()',
+      'Unknown /omnara help topic.',
+      'Valid subcommands:',
+    ]) {
+      expect(commandsSrc, `commands.ts must contain ${required}`).toContain(required);
+    }
+    expect(commandsSrc).not.toContain("if (subcommand ===");
+    expect(commandsSrc).not.toContain('cancelAgent');
+    expect(commandsSrc).not.toContain('watch [');
+    expect(commandsSrc).toContain('host-side SSE watch / auto-wake only');
+    expect(commandsSrc).toContain('omnara_watch_agent(action: "start")');
+    expect(commandsSrc).toContain('omnara_archive_agent stays strictly ask');
+    expect(commandsSrc).toContain('resolved/canceled are agent-scope only');
+    const plan = readFileSync(
+      join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'),
+      'utf8',
+    );
+    const b7LogStart = plan.indexOf('### v0.9.0 Batch B7 — ');
+    expect(b7LogStart, 'v0.9.0 B7 plan log heading').toBeGreaterThan(
+      plan.indexOf('### v0.9.0 Batch B2b — '),
+    );
+    const b7Log = plan.slice(b7LogStart);
+    for (const required of [
+      'feat/v0.9.0-b7-subcommand-registry',
+      'd720b35799b94f0bff28c5dba62b33d5dfccd1c8',
+      'B7 only, no version bump',
+      '0.8.0',
+      'B1+B3+B2a+B2b done → B7 → B6 → B5',
+      'B4 blocked',
+      'OMNARA_SUBCOMMANDS',
+      'OmnaraSubcommandSpec',
+      'name',
+      'usage',
+      'summary',
+      'params',
+      'note',
+      'handler',
+      'renderOmnaraHelp',
+      'renderOmnaraSubcommandHelp',
+      'COMMAND_INPUT_HINT',
+      'COMMAND_DESCRIPTION',
+      'English-only in v0.9.0',
+      'no ANSI',
+      'no wide multi-column ASCII table',
+      'longest line ≤ 96 chars',
+      '4,096',
+      'zero model tokens',
+      'zero network',
+      'cancelAgent',
+      'omnara_watch_agent(action: "start")',
+      'omnara_archive_agent',
+      'strictly `ask`',
+      'resolved/canceled agent-scope only',
+      '154 tests',
+      '+7',
+      '36 tests',
+      '+1',
+      '900 tests across 31 files',
+      '140 tracked LF files',
+      '149 files',
+      'dsh-omnara-0.8.0.tgz',
+      '32,077',
+      '8,027',
+      '272/272',
+      'protected diff vs `d720b35`',
+      'npm view @omnara/sdk version',
+      '0.1.67',
+      '22/22 killed, 0 survivors',
+      'UNVERIFIED',
+    ]) {
+      expect(b7Log, `v0.9.0 B7 plan log must mention ${required}`).toContain(required);
+    }
+    expect(b7Log).not.toMatch(/__[A-Z_]+__/);
+    expect(b7Log).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
   });
 
 });
