@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -75,6 +76,7 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
 
 const CURRENT_DSH_RANGE = '^0.2.2-rc.5 || ^0.3.0-rc.4';
 const IMMUTABLE_TAG_SHAS = {
+  'v0.9.0': '628f271',
   'v0.8.0': '5e4b330',
   'v0.7.0': 'fccf2a7',
   'v0.6.0': '37a7394',
@@ -95,6 +97,8 @@ const KNOWN_DOC_SHAS = new Set<string>([
   '8859958',
   'bd88769',
   'a9a755a',
+  '628f271',
+  '99857af',
 ]);
 
 function sentenceCount(text: string): number {
@@ -188,6 +192,114 @@ function readmeRow(name: string): string {
   );
 }
 
+type ParsedMarkdownTable = {
+  header: string[];
+  rows: string[][];
+  rowLines: string[];
+  lineNumber: number;
+};
+
+function splitMarkdownTableLine(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) return null;
+  const inner = trimmed.slice(1, -1);
+  const cells: string[] = [];
+  let current = '';
+  let escaped = false;
+  for (const ch of inner) {
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (ch === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (escaped) return null;
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseMarkdownTables(text: string): ParsedMarkdownTable[] {
+  const lines = text.split(/\r?\n/u);
+  const tables: ParsedMarkdownTable[] = [];
+  let inFence = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    if (/^\s*```/u.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    if (!line.trim().startsWith('|')) continue;
+    const blockLines: string[] = [];
+    const startLine = i + 1;
+    while (i < lines.length && (lines[i] ?? '').trim().startsWith('|')) {
+      blockLines.push(lines[i] ?? '');
+      i += 1;
+    }
+    i -= 1;
+    if (blockLines.length < 2) {
+      throw new Error(`Markdown table at line ${startLine} has no separator row`);
+    }
+    const header = splitMarkdownTableLine(blockLines[0] ?? '');
+    const separator = splitMarkdownTableLine(blockLines[1] ?? '');
+    if (!header || !separator) {
+      throw new Error(`Markdown table at line ${startLine} has a malformed header or separator`);
+    }
+    if (!separator.every((cell) => /^:?-{3,}:?$/u.test(cell))) {
+      throw new Error(`Markdown table at line ${startLine} has a malformed separator row`);
+    }
+    const rowLines = blockLines.slice(2);
+    const rows = rowLines.map((rowLine) => {
+      const cells = splitMarkdownTableLine(rowLine);
+      if (!cells) throw new Error(`Markdown table at line ${startLine} has a malformed row`);
+      return cells;
+    });
+    tables.push({ header, rows, rowLines, lineNumber: startLine });
+  }
+  return tables;
+}
+
+function findReadmeTable(header: readonly string[]): ParsedMarkdownTable {
+  const matches = parseMarkdownTables(readme).filter(
+    (table) =>
+      table.header.length === header.length &&
+      table.header.every((cell, index) => cell === header[index]),
+  );
+  expect(matches.length, `README table header ${header.join(' | ')}`).toBe(1);
+  return matches[0] as ParsedMarkdownTable;
+}
+
+function readmeSection(startHeading: string, endHeading: string): string {
+  const start = readme.indexOf(startHeading);
+  const end = readme.indexOf(endHeading, start + startHeading.length);
+  expect(start, `missing README heading ${startHeading}`).toBeGreaterThan(-1);
+  expect(end, `missing README heading ${endHeading} after ${startHeading}`).toBeGreaterThan(start);
+  return readme.slice(start, end);
+}
+
+function unquoteCell(cell: string): string {
+  return cell.replace(/^`|`$/gu, '').trim();
+}
+
+function readmeToolDetail(name: string): string {
+  const heading = `#### \`${name}\``;
+  const start = readme.indexOf(heading);
+  if (start === -1) return '';
+  const next = readme.indexOf('\n#### ', start + heading.length);
+  const end = next === -1 ? readme.indexOf('\n### ', start + heading.length) : next;
+  return readme.slice(start, end === -1 ? undefined : end);
+}
+
 describe('docs parity', () => {
   it('keeps two separate README sections for end-user and development install', () => {
     expect(readme).toContain('## Install (use in dsh)');
@@ -257,34 +369,24 @@ describe('docs parity', () => {
 
   it('states the truthful live implementation status and exact 23-tool table in the README', () => {
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.9\.0 — current release; the annotated `v0\.9\.0` tag is applied on `main` by the controller post-merge \(not on this branch\)\. `v0\.8\.0` is tagged at `5e4b330` \(tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`\); `v0\.7\.0` is tagged at `fccf2a7` \(tag object `d10ae15c768e0bab1c14022a972e7b845452547c`\), and earlier immutable tags remain intact\.$/m,
+      /^\*\*Version:\*\* v0\.9\.0 — current release, released\/tagged on `main` at `628f271` \(annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`\)\. `v0\.8\.0` is tagged at `5e4b330` \(tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`\), `v0\.7\.0` is tagged at `fccf2a7` \(tag object `d10ae15c768e0bab1c14022a972e7b845452547c`\), and earlier immutable tags remain intact\.$/m,
     );
-    expect(readme).not.toMatch(/v0\.9\.0 — current release \(tagged on `main`\)/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.8\.0 — current release/);
     expect(readme).not.toMatch(/`v0\.9\.0` tag is created on `main` at merge/);
     expect(readme).not.toMatch(/older @v4/i);
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
-    expect(readme).toMatch(/all planned v0\.1\.0 batches \(0–6\) are complete/);
-    expect(readme).toMatch(
-      /all planned batches \(v0\.1\.0 Batches 0–6 and v0\.2\.0 Batches 7–9\) are complete/,
-    );
+    expect(readme).toMatch(/all planned v0\.1\.0 batches \(0–6\) and v0\.2\.0 batches \(7–9\) are complete/);
     expect(readme).toMatch(/not yet published to npm/i);
-    expect(readme).toMatch(
-      /Batch 0 .*Batch 1 .*Batch 2 .*Batch 3 .*Batch 4 .*Batch 4b .*merged on `main`/,
-    );
-    expect(readme).toMatch(/Batch 5 .*merged on `main` in PR #7/);
-    expect(readme).toMatch(/Batch 6 .*merged on `main` in PR #8/);
-    expect(readme).toMatch(/Batch 6 is merged on `main` in PR #8/);
-    expect(readme).toMatch(/Batch 7 .*merged on `main` in PR #11/);
-    expect(readme).toMatch(/Batch 8 .*merged on `main` in PR #12/);
-    expect(readme).toMatch(/Batch 9 .*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/);
+    const releaseTable = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']);
+    expect(releaseTable.rows).toHaveLength(12);
+    expect(readme).toContain('PR #11–#13');
     expect(readme).toMatch(/\*\*v0\.9\.0\*\* is the current release/);
     expect(readme).toContain(
       '**v0.8.0** was released/tagged on `main` at squash merge `5e4b330` (tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`; PR #27)',
     );
     expect(readme).toContain('tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`');
     expect(readme).toMatch(/\*\*v0\.7\.0\*\* was released\/tagged on `main` at squash merge `fccf2a7`/);
-    expect(readme).toMatch(/\*\*v0\.6\.0\*\* was released\/tagged on `main` at squash merge `37a7394`/);
+    expect(readme).toContain('tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`');
     expect(readme).toMatch(
       /\*\*v0\.7\.0\*\* at `fccf2a7`, \*\*v0\.6\.0\*\* at `37a7394`, \*\*v0\.5\.1\*\* at `26e8b90`, \*\*v0\.5\.0\*\* at `e9ef0d4`, \*\*v0\.4\.0\*\* at `1a97fdb`, \*\*v0\.3\.0\*\* at `1c8ba53`, \*\*v0\.2\.2\*\* at `efe0d9f`, \*\*v0\.2\.1\*\* at `f3f63a4`, \*\*v0\.2\.0\*\* at `a4b76c7`, and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/,
     );
@@ -307,7 +409,7 @@ describe('docs parity', () => {
     expect(toolRows.length).toBe(SHIPPED_TOOLS.length);
     for (const row of toolRows) {
       expect(row).toMatch(
-        /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only) \| [^|]+ \|/,
+        /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only|status only) \| [^|]+ \|/,
       );
       expect(row).toMatch(/\| (?:allow \/ allow|allow \/ ask|ask \/ ask|list: allow \/ allow; resolve: allow \/ ask|list\/list_org\/get: allow \/ allow; create\/update: allow \/ ask; delete: ask \/ ask|list\/read: allow \/ allow; write: allow \/ ask; delete: ask \/ ask|status: allow \/ allow; start\/stop\/notify: allow \/ ask|list: allow \/ allow; move\/promote\/demote\/cancel: allow \/ ask|list: allow \/ allow; revoke: ask \/ ask|get: allow \/ allow; update: allow \/ ask) \|/);
     }
@@ -326,44 +428,44 @@ describe('docs parity', () => {
     expect(readmeRow('omnara_watch_agent')).toContain(
       '| status: allow / allow; start/stop/notify: allow / ask |',
     );
-    expect(readmeRow('omnara_watch_agent')).toMatch(/notify/i);
-    expect(readmeRow('omnara_watch_agent')).toMatch(/notifyEvents/i);
-    expect(readmeRow('omnara_watch_agent')).toMatch(/default/i);
-    expect(readmeRow('omnara_watch_agent')).toMatch(/latest saved-event sequence/i);
-    expect(readmeRow('omnara_watch_agent')).toMatch(/never replays historical events/i);
-    expect(readmeRow('omnara_watch_agent')).toMatch(/explicit value to override/i);
-    expect(readmeRow('omnara_watch_agent')).toMatch(/includeIntermediateToolUse/i);
-    expect(readmeRow('omnara_watch_agent')).toMatch(/tool_use/i);
-    expect(readmeRow('omnara_watch_agent')).not.toMatch(/retained cursor\/ring/i);
-    expect(readmeRow('omnara_watch_agent')).toMatch(/tool_result_failed/);
-    expect(readmeRow('omnara_watch_agent')).toMatch(/default notify wakes only on terminal `model_output` answers/i);
-    expect(readmeRow('omnara_watch_agent')).toMatch(/streamDeltas: false/);
-    expect(readmeRow('omnara_agent_backlog')).toMatch(/move/);
-    expect(readmeRow('omnara_agent_backlog')).toMatch(/promote/);
-    expect(readmeRow('omnara_agent_backlog')).toMatch(/cancelOpenInteractions/);
-    expect(readmeRow('omnara_agent_backlog')).toMatch(/maxResponseBytes|truncated/);
-    expect(readmeRow('omnara_tokens')).toMatch(/never read or returned|non-secret/i);
-    expect(readmeRow('omnara_tokens')).toMatch(/tokenId/);
-    expect(readmeRow('omnara_tokens')).toMatch(/revoke/i);
-    expect(readmeRow('omnara_tokens')).toMatch(/irreversible|destructive/i);
-    expect(readmeRow('omnara_watch_agent')).toContain(
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/notify/i);
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/notifyEvents/i);
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/default/i);
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/latest saved-event sequence/i);
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/never replays historical events/i);
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/explicit value to override/i);
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/includeIntermediateToolUse/i);
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/tool_use/i);
+    expect(readmeToolDetail('omnara_watch_agent')).not.toMatch(/retained cursor\/ring/i);
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/tool_result_failed/);
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/default notify wakes only on terminal `model_output` answers/i);
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/streamDeltas: false/);
+    expect(readmeToolDetail('omnara_agent_backlog')).toMatch(/move/);
+    expect(readmeToolDetail('omnara_agent_backlog')).toMatch(/promote/);
+    expect(readmeToolDetail('omnara_agent_backlog')).toMatch(/cancelOpenInteractions/);
+    expect(readmeToolDetail('omnara_agent_backlog')).toMatch(/maxResponseBytes|truncated/);
+    expect(readmeToolDetail('omnara_tokens')).toMatch(/never read or returned|non-secret/i);
+    expect(readmeToolDetail('omnara_tokens')).toMatch(/tokenId/);
+    expect(readmeToolDetail('omnara_tokens')).toMatch(/revoke/i);
+    expect(readmeToolDetail('omnara_tokens')).toMatch(/irreversible|destructive/i);
+    expect(readmeToolDetail('omnara_watch_agent')).toContain(
       '`notifyEvents`, and `includeIntermediateToolUse` opt into the [reactive wake bridge](#opt-in-reactive-wake-bridge)',
     );
-    expect(readmeRow('omnara_watch_agent')).toMatch(/2 \* maxActiveStreams/);
+    expect(readmeToolDetail('omnara_watch_agent')).toMatch(/2 \* maxActiveStreams/);
     expect(readme).toMatch(/budget_too_small/);
     expect(readme).toMatch(/~480 bytes/);
     expect(readme).toMatch(/MAX_ERROR_TEXT_CHARS/);
-    expect(readmeRow('omnara_wait_for_update')).toContain(
+    expect(readmeToolDetail('omnara_wait_for_update')).toContain(
       'default and maximum `defaultWaitTimeoutMs`, 30,000 ms by default; host ceiling 120,000 ms',
     );
   });
 
   it('documents Batch 4 interactions, core artifact, and Batch 4b memory behavior in the README', () => {
-    const interactionsRow = readmeRow('omnara_interactions');
+    const interactionsRow = readmeToolDetail('omnara_interactions');
     expect(interactionsRow).toMatch(/subagent/i);
     expect(interactionsRow).toMatch(/conflict|already resolved/i);
     expect(interactionsRow).toMatch(/resolve/i);
-    const artifactRow = readmeRow('omnara_artifact');
+    const artifactRow = readmeToolDetail('omnara_artifact');
     expect(artifactRow).toMatch(/timeline-derived/i);
     expect(artifactRow).toMatch(/binary/i);
     expect(artifactRow).toMatch(/digest/i);
@@ -378,13 +480,13 @@ describe('docs parity', () => {
       /application\/json`\/`\+json` artifact content is explicitly normalized to a redacted error/i,
     );
 
-    const storesRow = readmeRow('omnara_memory_stores');
+    const storesRow = readmeToolDetail('omnara_memory_stores');
     expect(storesRow).toMatch(/memory store/i);
     expect(storesRow).toMatch(/list_org/i);
     expect(storesRow).toMatch(/create/i);
     expect(storesRow).toMatch(/update/i);
     expect(storesRow).toMatch(/destructive|permanently/i);
-    const filesRow = readmeRow('omnara_memory_files');
+    const filesRow = readmeToolDetail('omnara_memory_files');
     expect(filesRow).toMatch(/UTF-8/i);
     expect(filesRow).toMatch(/MAX_MEMORY_FILE_BYTES|10,485,760|10 MiB/i);
     expect(filesRow).toMatch(/binary/i);
@@ -443,8 +545,9 @@ describe('docs parity', () => {
     expect(readme).toContain('## First-turn prompt token estimate (23 tools)');
     expect(readme).toMatch(/projectToolSchema/);
     expect(readme).toMatch(/chars\s*\/\s*4/);
-    expect(readme).toMatch(/5,571/);
-    expect(readme).toMatch(/22,251/);
+    expect(readme).toContain('lowering totals from 36,578/9,154 to 32,077/8,027');
+    expect(plan).toContain('22,251');
+    expect(plan).toContain('5,571');
     const logStart = plan.indexOf('### Batch 5 — PR #7');
     const logEnd = plan.indexOf('### Batch 6 (v2) — PR #8', logStart);
     expect(logStart, 'Batch 5 log heading').toBeGreaterThan(0);
@@ -659,14 +762,8 @@ describe('docs parity', () => {
       version?: string;
     };
     expect(pkg.version).toBe('0.9.0');
-    const escapedVersion = (pkg.version ?? '').replace(/\./g, '\\.');
     expect(readme).toMatch(
-      new RegExp(
-        '^\\*\\*Version:\\*\\* v' +
-          escapedVersion +
-          ' — current release; the annotated `v0\\.9\\.0` tag is applied on `main` by the controller post-merge \\(not on this branch\\)\\. `v0\\.8\\.0` is tagged at `5e4b330` \\(tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`\\); `v0\\.7\\.0` is tagged at `fccf2a7` \\(tag object `d10ae15c768e0bab1c14022a972e7b845452547c`\\), and earlier immutable tags remain intact\\.$',
-        'm',
-      ),
+      /^\*\*Version:\*\* v0\.9\.0 — current release, released\/tagged on `main` at `628f271` \(annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`\)\. `v0\.8\.0` is tagged at `5e4b330` \(tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`\), `v0\.7\.0` is tagged at `fccf2a7` \(tag object `d10ae15c768e0bab1c14022a972e7b845452547c`\), and earlier immutable tags remain intact\.$/m,
     );
     expect(readme).toContain('tagged at `5e4b330`');
     expect(readme).not.toContain('tag is created on `main` at merge');
@@ -678,29 +775,36 @@ describe('docs parity', () => {
     expect(readme).toContain('[`docs/ci/README.md`](docs/ci/README.md)');
     expect(readme).toMatch(/\[Unreleased\]/);
     expect(readme).toMatch(/reserved for future/i);
-    expect(readme).toMatch(/staged (?:CI\/release )?workflow templates/i);
-    expect(readme).toMatch(/all planned batches \(v0\.1\.0 Batches 0–6 and v0\.2\.0 Batches 7–9\) are complete/);
+    expect(readme).toMatch(/staged (?:CI\/release(?:\/publish)? )?workflow templates/i);
+    expect(readme).toMatch(/all planned v0\.1\.0 batches \(0–6\) and v0\.2\.0 batches \(7–9\) are complete/);
     expect(readme).toMatch(/`v0\.1\.0` remains an immutable earlier tag at `4b00de5`/);
     expect(readme).toContain('annotated tag `v0.2.1` at `f3f63a4`');
     expect(readme).toMatch(/v0\.2\.1` remains an immutable earlier release/);
     expect(readme).toContain('annotated tag `v0.2.0` at `a4b76c7`');
     expect(readme).toMatch(/v0\.2\.0` remains an immutable earlier release/);
-    expect(readme).toMatch(
-      /Batch 9 \([^\n]*\) is merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
-    );
     expect(readme).toContain('annotated tag `v0.2.2` at `efe0d9f`');
-    expect(readme).toMatch(/v0\.2\.1 is a patch release fixing git-hosted installs on hosts without `npm`/);
     expect(readme).toContain('annotated tag `v0.7.0` at `fccf2a7`');
-    expect(readme).toMatch(/v0\.2\.2 is a compatibility patch for dsh/i);
-    expect(readme).toMatch(/v0\.3\.0 is a UX minor release|v0\.3\.0[^\n]*UX minor release/i);
-    expect(readme).toMatch(/\*\*v0\.9\.0\*\* is the current release/);
-    expect(readme).toMatch(/\*\*v0\.8\.0\*\* was released\/tagged on `main` at squash merge `5e4b330`/);
-    expect(readme).toMatch(/\*\*v0\.7\.0\*\* was released\/tagged on `main` at squash merge `fccf2a7`/);
     expect(readme).toContain('annotated tag `v0.6.0` at `37a7394`');
     expect(readme).toContain('annotated tag `v0.5.1` at `26e8b90`');
     expect(readme).toContain('annotated tag `v0.5.0` at `e9ef0d4`');
     expect(readme).toContain('annotated tag `v0.4.0` at `1a97fdb`');
     expect(readme).toContain('annotated tag `v0.3.0` at `1c8ba53`');
+    const rows = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows;
+    const highlight = (version: string): string =>
+      rows.find((row) => row[0]?.replace(/`/gu, '') === version)?.[2] ?? '';
+    expect(highlight('v0.2.1')).toMatch(/git-hosted installs without `npm`/);
+    expect(highlight('v0.2.2')).toMatch(/Compatibility patch for dsh|Compatibility patch/);
+    expect(highlight('v0.3.0')).toMatch(/UX minor/);
+    expect(highlight('v0.4.0')).toMatch(/Fish Pocket UX/);
+    expect(highlight('v0.5.0')).toMatch(/Reasoning separation/);
+    expect(highlight('v0.5.1')).toMatch(/Node-24 action majors/);
+    expect(highlight('v0.6.0')).toMatch(/Wake stop-reason/);
+    expect(highlight('v0.7.0')).toMatch(/Backlog\/tokens/);
+    expect(highlight('v0.8.0')).toMatch(/config\/usage\/trace\/slash-commands minor release/);
+    expect(highlight('v0.9.0')).toMatch(/Current minor release/);
+    expect(readme).toMatch(/\*\*v0\.9\.0\*\* is the current release/);
+    expect(readme).toMatch(/\*\*v0\.8\.0\*\* was released\/tagged on `main` at squash merge `5e4b330`/);
+    expect(readme).toMatch(/\*\*v0\.7\.0\*\* was released\/tagged on `main` at squash merge `fccf2a7`/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.1\.0/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.2\.0/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.2\.1/);
@@ -2012,11 +2116,12 @@ describe('docs parity', () => {
       );
     }
     // README truthfully documents byte-identical installed workflows, Node-24 action majors, and copy commands.
-    const ciKnownLimitStart = readme.indexOf('- **GitHub Actions CI workflows:**');
+    const ciKnownLimitStart = readme.indexOf('### CI, release, and publish workflows');
     expect(ciKnownLimitStart).toBeGreaterThan(0);
+    const ciKnownLimitEnd = readme.indexOf('\n### ', ciKnownLimitStart + 5);
     const ciKnownLimit = readme.slice(
       ciKnownLimitStart,
-      readme.indexOf('\n- **', ciKnownLimitStart + 1),
+      ciKnownLimitEnd === -1 ? undefined : ciKnownLimitEnd,
     );
     for (const required of [
       'Node 20 deprecation',
@@ -2295,7 +2400,7 @@ describe('docs parity', () => {
 
 
   it('documents bounded redacted JSON artifact previews in the README and plan rulings', () => {
-    const artifactRow = readmeRow('omnara_artifact');
+    const artifactRow = readmeToolDetail('omnara_artifact');
     expect(artifactRow).toMatch(/application\/json/);
     expect(artifactRow).toMatch(/\+json/);
     expect(artifactRow).toMatch(/redact(?:ed|ion)/i);
@@ -2347,7 +2452,7 @@ describe('docs parity', () => {
     expect(readme).toContain('strict `notifyEvents` schema enum rejects it with an invalid-arguments error listing the allowed `tool_result_failed` value');
     expect(readme).toContain('parameter description notes that the former `turn_error` value was renamed to `tool_result_failed`');
     expect(readme).not.toMatch(/rejected with a clear allowed-list error\b/i);
-    expect(readme).toContain('tagged on `main` at `5e4b330`');
+    expect(readme).toContain('released/tagged on `main` at squash merge `5e4b330`');
     expect(readme).toContain('cross-action arguments (including `inputId` on `list`) are rejected');
     expect(plan).toMatch(/\*\*Permanently out of scope \(maintainer decision\):\*\* `omnara_tool_calls` \/ `createCustomToolWorker`/);
     expect(plan).toContain('Permanently out of scope');
@@ -2575,29 +2680,23 @@ describe('docs parity', () => {
         .split(/\r?\n/u)
         .find((line) => line.startsWith('**Status (live on `main`):**')) ?? '';
     expect(statusLine, 'status line must exist').not.toBe('');
-    expect(statusLine).toContain('all planned v0.1.0 batches (0–6) are complete');
-    expect(statusLine).toContain(
-      'all planned batches (v0.1.0 Batches 0–6 and v0.2.0 Batches 7–9) are complete',
-    );
-    expect(statusLine).toMatch(/Batch 7[^\n]*merged on `main` in PR #11 \(`dcc2a6e`\)/);
-    expect(statusLine).toMatch(/Batch 8[^\n]*merged on `main` in PR #12 \(`ed8cab3`\)/);
-    expect(statusLine).toMatch(
-      /Batch 9[^\n]*merged on `main` in PR #13 \(`a4b76c7`\) and tagged `v0\.2\.0`/,
-    );
-    expect(statusLine).toContain('**v0.6.0** was released/tagged on `main` at squash merge `37a7394`');
-    expect(statusLine).toContain('**v0.7.0** was released/tagged on `main` at squash merge `fccf2a7`');
+    expect(statusLine).toContain('all planned v0.1.0 batches (0–6) and v0.2.0 batches (7–9) are complete');
     expect(statusLine).toContain('**v0.9.0** is the current release');
-    expect(statusLine).toContain('**v0.8.0** was released/tagged on `main` at squash merge `5e4b330`');
-    expect(statusLine).toContain('exact delivered set plus the historical `baselineSequence`');
-    expect(statusLine).toContain('without dropping unread sparse-view lower sequences');
+    expect(statusLine).toContain('released/tagged on `main` at `628f271`');
     expect(statusLine).not.toContain('at or below `acknowledgedSequence`');
-    expect(statusLine).toContain(
+    const releaseRows = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows;
+    const v020 = releaseRows.find((row) => row[0]?.includes('v0.2.0'))?.[2] ?? '';
+    expect(v020).toContain('/omnara');
+    expect(v020).toContain('PR #11–#13');
+    const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
+    expect(changelog).toContain('a4b76c7');
+    expect(readme).toContain(
       '**v0.7.0** at `fccf2a7`, **v0.6.0** at `37a7394`, **v0.5.1** at `26e8b90`, **v0.5.0** at `e9ef0d4`, **v0.4.0** at `1a97fdb`, **v0.3.0** at `1c8ba53`, **v0.2.2** at `efe0d9f`, **v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags',
     );
-    expect(statusLine).toContain('permissionMode: ask-destructive');
-    expect(statusLine).toContain('previewFallback');
-    expect(statusLine).toMatch(/v0\.2\.1[^\n]*patch release commits the built `dist\/` output/);
-    expect(statusLine).toMatch(/v0\.2\.2[^\n]*compatibility patch/);
+    expect(readme).toContain('permissionMode: ask-destructive');
+    expect(readme).toContain('previewFallback');
+    expect(readme).toMatch(/v0\.2\.1` \| `v0\.2\.1` @ `f3f63a4` \| Patch: git-hosted installs without `npm`/);
+    expect(readme).toMatch(/v0\.2\.2` \| `v0\.2\.2` @ `efe0d9f` \| Compatibility patch/);
     expect(readme).not.toMatch(/v0\.2\.0 is in development/i);
     expect(readme).not.toMatch(/not yet released or tagged/i);
     expect(readme).toMatch(/\[Unreleased\]/);
@@ -3024,7 +3123,7 @@ describe('docs parity', () => {
     expect(readme).toContain('`previewFallback: "extension_utf8"`');
     expect(readme).toMatch(/zero NUL bytes and valid strict UTF-8|NUL-free valid UTF-8/i);
     expect(readme).toContain('Text preview (extension fallback)');
-    expect(readme).toContain('| Tool | Concurrency safe | Permission (ask-destructive default / ask-mutating) | What it does |');
+    expect(readme).toContain('| Tool | Read-only | ask-destructive / ask-mutating | Purpose |');
     expect(readme).toMatch(/\| `permissionMode` \| `ask-destructive` \|/);
     expect(readme).toContain('`ask-destructive`, `ask-mutating`, `ask-all`, or `allow-all`');
     expect(readme).toMatch(/approvals-disabled chat apps such as Fish Pocket/);
@@ -3438,8 +3537,8 @@ describe('docs parity', () => {
     expect(readme).toContain('Fish Pocket v0.4.0 reasoning-crowding live observation (fixed in v0.5.0)');
     expect(readme).toContain('RETAINED_EVENT_CAP');
     expect(readme).toContain('min(maxEventsPerRead, 200)');
-    expect(readme).toContain('23,187');
-    expect(readme).toContain('5,805');
+    expect(plan).toContain('23,187');
+    expect(plan).toContain('5,805');
     expect(readme).toContain(
       'No events fit within maxResponseBytes; raise maxResponseBytes to read them.',
     );
@@ -3788,7 +3887,7 @@ describe('docs parity', () => {
     ]) {
       expect(readmeSection, `README /omnara section must contain ${required}`).toContain(required);
     }
-    expect(readme).toContain('v0.9.0 Batch B2a upgrades the UI-only `/omnara agents` command');
+    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.0'))?.[2]).toContain('B2a');
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('v0.9.0 B2a `/omnara agents` flags (UNVERIFIED live)');
     expect(knownLimits).toContain('include_archived: true');
@@ -3953,7 +4052,7 @@ describe('docs parity', () => {
       expect(readmeSection, `README /omnara section must contain ${required}`).toContain(required);
     }
     expect(readmeSection).not.toContain('/omnara interactions --state resolved');
-    expect(readme).toContain('v0.9.0 Batch B2b adds the UI-only `/omnara unwatch <agentId>` command');
+    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.0'))?.[2]).toContain('B2b');
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain(
       'v0.9.0 B2b `/omnara interactions` and `/omnara unwatch` commands (UNVERIFIED live)',
@@ -4137,7 +4236,7 @@ describe('docs parity', () => {
     expect(readmeSection).toContain('/omnara help interactions');
     expect(readmeSection).toContain('/omnara help unwatch');
     expect(readmeSection).not.toMatch(/\/omnara watch\b/u);
-    expect(readme).toContain('v0.9.0 Batch B7 centralizes all `/omnara` subcommands');
+    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.0'))?.[2]).toContain('B7');
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     for (const required of [
       'v0.9.0 B7 declarative `/omnara` subcommand registry and `/omnara help [command]` (UNVERIFIED live)',
@@ -4340,8 +4439,8 @@ describe('docs parity', () => {
         required,
       );
     }
-    expect(readme).toContain(
-      'v0.9.0 Batch B6 adds `locale/es.json` (Spanish) and `locale/zh.json` (Simplified Chinese)',
+    expect(readme).toMatch(
+      /v0\.9\.0 Batch B6 adds `locale\/es\.json` \(Spanish[^)]*\) and `locale\/zh\.json` \(Simplified Chinese/,
     );
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     for (const required of [
@@ -4509,9 +4608,9 @@ describe('docs parity', () => {
 
     expect(readme).toContain('**v0.9.0** is the current release');
     expect(readme).toContain('`package.json` is at `0.9.0`, the current minor release');
-    expect(readme).toContain('`v0.9.0` is the current release on this branch');
+    expect(readme).toMatch(/`v0\.9\.0`[^\n]*released\/tagged on `main` at `628f271`/);
     expect(readme).not.toContain('`package.json` is at `0.8.0`, the current minor release');
-    expect(readme).toContain('`v0.8.0` was released/tagged on `main` at `5e4b330`');
+    expect(readme).toContain('**v0.8.0** was released/tagged on `main` at squash merge `5e4b330`');
     expect(readme).toContain('v0.8.0 was the config/usage/trace/slash-commands minor release');
     expect(readme).not.toContain('v0.8.0 is the config/usage/trace/slash-commands minor release');
     expect(readme).toContain('907 tests across 31 files');
@@ -4542,6 +4641,829 @@ describe('docs parity', () => {
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist).toContain('dsh-omnara-0.9.0.tgz');
     expect(checklist).not.toContain('dsh-omnara-0.8.0.tgz');
+  });
+
+
+  it('keeps README Markdown structurally sound (fences, table columns, escaped pipes, line/cell guards)', () => {
+    const lines = readme.split(/\r?\n/u);
+    let inFence = false;
+    let fenceCount = 0;
+    for (const line of lines) {
+      if (/^\s*```/u.test(line)) {
+        fenceCount += 1;
+        inFence = !inFence;
+      }
+    }
+    expect(fenceCount, 'README code fences must be balanced and present').toBeGreaterThan(0);
+    expect(fenceCount % 2, 'README code fence count must be even').toBe(0);
+    expect(inFence, 'README must end with all code fences closed').toBe(false);
+
+    let tablesInFence = false;
+    for (const line of lines) {
+      if (/^\s*```/u.test(line)) {
+        tablesInFence = !tablesInFence;
+        continue;
+      }
+      if (tablesInFence) continue;
+      if (line.trim().startsWith('|')) {
+        expect(splitMarkdownTableLine(line), `malformed pipe row: ${line.slice(0, 80)}`).not.toBeNull();
+      }
+    }
+    expect(readme, 'broken pipe escape \\\\| is not allowed').not.toMatch(/\\\\\|/u);
+    expect(readme, 'README must not contain tab characters').not.toContain('\t');
+    expect(readme, 'README must not contain CR characters').not.toContain('\r');
+
+    const proseLines: string[] = [];
+    let inInlineFence = false;
+    for (const line of lines) {
+      if (/^\s*```/u.test(line)) {
+        inInlineFence = !inInlineFence;
+        continue;
+      }
+      if (inInlineFence) continue;
+      proseLines.push(line);
+    }
+    const headingLines = proseLines.filter((line) => /^#/u.test(line));
+    expect(headingLines.filter((line) => /^# /u.test(line)).length, 'README H1 count').toBe(1);
+    for (const line of proseLines) {
+      if (line.trim().startsWith('|')) continue;
+      expect(
+        (line.match(/`/gu) ?? []).length % 2,
+        `unbalanced inline code backticks: ${line.slice(0, 100)}`,
+      ).toBe(0);
+    }
+    for (const heading of headingLines) {
+      expect(heading, `malformed heading: ${heading}`).toMatch(/^#{1,6} \S/u);
+      expect(heading.length, `overlong heading: ${heading}`).toBeLessThanOrEqual(120);
+    }
+    for (const requiredHeading of [
+      '# dsh-omnara',
+      '## Shipped tools (23 of the planned 23)',
+      '## First-turn prompt token estimate (23 tools)',
+      '## Configuration',
+      '## `/omnara` command (optional, UI-only)',
+      '## Opt-in reactive wake bridge',
+      '## Install (use in dsh)',
+      '## Development install',
+      '## Manual live-smoke script (maintainers, opt-in)',
+      '## Known limits and unverified items',
+      '## License',
+    ]) {
+      expect(headingLines, `missing heading ${requiredHeading}`).toContain(requiredHeading);
+    }
+
+    const tables = parseMarkdownTables(readme);
+    expect(tables.length, 'README must contain compact tables').toBeGreaterThanOrEqual(4);
+    for (const table of tables) {
+      const expectedColumns = table.header.length;
+      expect(expectedColumns, `header columns at line ${table.lineNumber}`).toBeGreaterThan(1);
+      table.rows.forEach((row, index) => {
+        expect(
+          row.length,
+          `table row column count at line ${table.lineNumber + 2 + index}: ${table.rowLines[index]}`,
+        ).toBe(expectedColumns);
+      });
+      for (const row of table.rows) {
+        for (const cell of row) {
+          expect(cell.length, `oversized table cell: ${cell.slice(0, 100)}`).toBeLessThanOrEqual(280);
+        }
+      }
+    }
+
+    const toolTable = findReadmeTable([
+      'Tool',
+      'Read-only',
+      'ask-destructive / ask-mutating',
+      'Purpose',
+    ]);
+    for (const row of toolTable.rows) {
+      expect(row[0], 'tool row name').toMatch(/^`omnara_[a-z_]+`$/u);
+      expect(row[3]?.length ?? 0, `tool purpose cell for ${row[0]}`).toBeLessThanOrEqual(140);
+      expect(row[3]?.length ?? 0, `tool purpose cell for ${row[0]}`).toBeGreaterThan(10);
+    }
+
+    const nonTableLines = lines.filter((line) => !line.trim().startsWith('|'));
+    let inCode = false;
+    for (const line of nonTableLines) {
+      if (/^\s*```/u.test(line)) {
+        inCode = !inCode;
+        continue;
+      }
+      if (inCode) continue;
+      expect(
+        line.length,
+        `README line exceeds 450 chars (${line.length}): ${line.slice(0, 90)}`,
+      ).toBeLessThanOrEqual(450);
+    }
+  });
+
+  it('documents the B8 compact README structure, tools, commands, config, tokens, limits, and post-tag release facts', () => {
+    const releaseTable = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']);
+    const expectedReleases: Record<string, string> = {
+      'v0.9.0': '628f271',
+      'v0.8.0': '5e4b330',
+      'v0.7.0': 'fccf2a7',
+      'v0.6.0': '37a7394',
+      'v0.5.1': '26e8b90',
+      'v0.5.0': 'e9ef0d4',
+      'v0.4.0': '1a97fdb',
+      'v0.3.0': '1c8ba53',
+      'v0.2.2': 'efe0d9f',
+      'v0.2.1': 'f3f63a4',
+      'v0.2.0': 'a4b76c7',
+      'v0.1.0': '4b00de5',
+    };
+    expect(releaseTable.rows).toHaveLength(12);
+    const releaseVersions = releaseTable.rows.map((row) => row[0]?.replace(/`/gu, ''));
+    expect(releaseVersions).toEqual(Object.keys(expectedReleases));
+    for (const row of releaseTable.rows) {
+      const version = row[0]?.replace(/`/gu, '') ?? '';
+      expect(row[1], `${version} tag/SHA cell`).toContain(expectedReleases[version] ?? '__missing__');
+      expect(row[1], `${version} tag cell`).toContain(version);
+      expect((row[2]?.length ?? 0), `${version} highlight cell`).toBeGreaterThan(10);
+    }
+    expect(readme).toContain('bc06ef53e58c8c4528a0e961629936db20652e4b');
+    expect(readme).toContain('cbd3c6485711ab2f7ca0af6ef0219b58e2379f15');
+    expect(readme).toContain('d10ae15c768e0bab1c14022a972e7b845452547c');
+    expect(readme).toContain('dc586fff3ff410853fedd5f9b7fdf265eedd7b6e');
+    expect(readme).toContain('**v0.9.0** is the current release');
+    expect(readme).toContain('`package.json` is at `0.9.0`, the current minor release');
+    expect(readme).toMatch(/v0\.9\.0[^\n]*released\/tagged on `main` at `628f271`/);
+    expect(readme).toContain('v0.9.0` tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`');
+    expect(readme).toContain('**v0.8.0** was released/tagged on `main` at squash merge `5e4b330`');
+    expect(readme).toContain('tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`');
+    expect(readme).toContain('**v0.7.0** was released/tagged on `main` at squash merge `fccf2a7`');
+    expect(readme).toContain(
+      '**v0.7.0** at `fccf2a7`, **v0.6.0** at `37a7394`, **v0.5.1** at `26e8b90`, **v0.5.0** at `e9ef0d4`, **v0.4.0** at `1a97fdb`, **v0.3.0** at `1c8ba53`, **v0.2.2** at `efe0d9f`, **v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags',
+    );
+    expect(readme).toMatch(/`\[Unreleased\]`[^\n]*reserved for future|\[Unreleased\][^\n]*reserved for future/i);
+    expect(readme).toContain('B4 remains blocked on `@omnara/sdk@0.1.67`');
+    expect(readme).toContain(
+      'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+    );
+    expect(readme).toContain('[`tests/sdk-drift.test.ts`](tests/sdk-drift.test.ts)');
+    expect(readme).toContain('B4_MEDIA_REF_GATE');
+    expect(readme).not.toMatch(/@omnara\/sdk@(?!0\.1\.67)/);
+
+    const toolTable = findReadmeTable([
+      'Tool',
+      'Read-only',
+      'ask-destructive / ask-mutating',
+      'Purpose',
+    ]);
+    expect(toolTable.rows).toHaveLength(23);
+    const expectedReadOnly: Record<(typeof SHIPPED_TOOLS)[number], string> = {
+      omnara_agent_backlog: 'list only',
+      omnara_agent_config: 'reads only',
+      omnara_archive_agent: 'no',
+      omnara_artifact: 'yes',
+      omnara_auth_status: 'yes',
+      omnara_cancel_agent: 'no',
+      omnara_get_agent: 'yes',
+      omnara_interactions: 'list only',
+      omnara_launch_agent: 'no',
+      omnara_list_agents: 'yes',
+      omnara_list_projects: 'yes',
+      omnara_list_resources: 'yes',
+      omnara_login_poll: 'no',
+      omnara_login_start: 'no',
+      omnara_logout: 'no',
+      omnara_memory_files: 'reads only',
+      omnara_memory_stores: 'reads only',
+      omnara_read_timeline: 'yes',
+      omnara_send_message: 'no',
+      omnara_tokens: 'list only',
+      omnara_usage: 'yes',
+      omnara_wait_for_update: 'yes',
+      omnara_watch_agent: 'status only',
+    };
+    const names = toolTable.rows.map((row) => unquoteCell(row[0] ?? ''));
+    expect(names.slice().sort()).toEqual([...SHIPPED_TOOLS]);
+    for (const row of toolTable.rows) {
+      const name = unquoteCell(row[0] ?? '') as (typeof SHIPPED_TOOLS)[number];
+      expect(row[1], `${name} read-only status`).toBe(expectedReadOnly[name]);
+      expect(row[2], `${name} permission cell`).toBe(EXPECTED_PERMISSION_CELL[name]);
+      expect(row[3], `${name} purpose`).not.toMatch(/\|/u);
+    }
+    const toolDetails = readmeSection('### Tool details', '### Exhaustive permission matrix');
+    for (const name of SHIPPED_TOOLS) {
+      expect(toolDetails, `tool details subsection for ${name}`).toContain(`#### \`${name}\``);
+    }
+    for (const requiredDetail of [
+      '`notifyEvents`, and `includeIntermediateToolUse` opt into the [reactive wake bridge](#opt-in-reactive-wake-bridge)',
+      '2 * maxActiveStreams',
+      'default and maximum `defaultWaitTimeoutMs`, 30,000 ms by default; host ceiling 120,000 ms',
+      'latest saved-event sequence',
+      'never replays historical events',
+      'explicit value to override',
+      'default notify wakes only on terminal `model_output` answers',
+      'streamDeltas: false',
+      'stream_deltas: false',
+      'cancelOpenInteractions',
+      'never read or returned',
+      'tokenId',
+      'irreversible',
+      'timeline-derived',
+      'application/json',
+      '+json',
+      'truncated: true',
+      'MAX_MEMORY_FILE_BYTES',
+      'expectedDigest',
+      'omittedContext',
+      'omittedQuestions',
+      'omittedOptions',
+      'omittedAnswers',
+      '(N more ... omitted)',
+      'previewFallback: "extension_utf8"',
+    ]) {
+      expect(toolDetails, `tool details must contain ${requiredDetail}`).toContain(requiredDetail);
+    }
+
+    for (const requiredReadmeDetail of [
+      'parseAs: \'blob\'',
+      'case-insensitive',
+      'no SDK blocker remains',
+      'Text preview (extension fallback)',
+    ]) {
+      expect(readme, `README must contain ${requiredReadmeDetail}`).toContain(requiredReadmeDetail);
+    }
+
+    const commandTable = findReadmeTable(['Command', 'Flags / Args', 'Scope & Notes']);
+    const expectedCommands = [
+      '/omnara',
+      '/omnara help',
+      '/omnara status',
+      '/omnara login',
+      '/omnara poll',
+      '/omnara projects',
+      '/omnara use',
+      '/omnara agents',
+      '/omnara archive',
+      '/omnara interactions',
+      '/omnara watches',
+      '/omnara unwatch',
+      '/omnara logout',
+    ];
+    const commandText = commandTable.rows.map((row) => row[0] ?? '').join('\n');
+    for (const command of expectedCommands) {
+      expect(commandText, `commands table must include ${command}`).toContain(command);
+    }
+    expect(commandTable.rows.length).toBe(12);
+    const commandRow = (command: string): string[] => {
+      const row = commandTable.rows.find((cells) => (cells[0] ?? '').includes(command));
+      expect(row, `command row ${command}`).toBeDefined();
+      return row as string[];
+    };
+    expect(commandRow('/omnara poll')[1]).toContain('loginSessionId');
+    expect(commandRow('/omnara use')[1]).toContain('projectId');
+    expect(commandRow('/omnara use')[1]).toContain('orgId');
+    expect(commandRow('/omnara use')[1]).toContain('clear');
+    expect(commandRow('/omnara agents')[1]).toContain('--subagents');
+    expect(commandRow('/omnara agents')[1]).toContain('--archived');
+    expect(commandRow('/omnara agents')[1]).toContain('--state <enum>');
+    expect(commandRow('/omnara agents')[1]).toContain('--name <glob>');
+    expect(commandRow('/omnara agents')[1]).toContain('--cursor <c>');
+    expect(commandRow('/omnara archive')[1]).toContain('agentId');
+    expect(commandRow('/omnara interactions')[1]).toContain('agentId');
+    expect(commandRow('/omnara interactions')[1]).toContain('--state <open|resolved|canceled>');
+    expect(commandRow('/omnara interactions')[1]).toContain('--cursor <c>');
+    expect(commandRow('/omnara unwatch')[1]).toContain('agentId');
+    expect(commandRow('/omnara help')[1]).toContain('command');
+    expect(commandRow('/omnara unwatch')[2]).toContain('agent execution on Omnara continues unaffected.');
+    expect(commandRow('/omnara agents')[2]).toMatch(/limit 50/i);
+    expect(commandRow('/omnara interactions')[2]).toContain('open-only');
+    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.0'))?.[2]).toContain('B2a');
+    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.0'))?.[2]).toContain('B2b');
+    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.0'))?.[2]).toContain('B7');
+    const omnaraSection = readmeSection('## `/omnara` command (optional, UI-only)', '## Opt-in reactive wake bridge');
+    for (const required of [
+      'OMNARA_SUBCOMMANDS',
+      'help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches | unwatch <agentId> | logout',
+      'English-only in v0.9.0',
+      'zero ANSI',
+      'phone-friendly short lines',
+      'no wide ASCII tables',
+      'zero model tokens',
+      'zero network',
+      'zero credential reads',
+      'zero fs/timers',
+      'params with types/enums/defaults',
+      'honesty notes',
+      'compact budget-safe non-echoing error',
+      'safe headroom and never truncate',
+      'full help 4,021 chars, 75-char headroom, longest rendered line 91 chars; detailed views max line 96 chars',
+      '/omnara agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>]',
+      'interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>]',
+      'unwatch <agentId>',
+      'host-side SSE watch / auto-wake',
+      'No active host-side watch for <agentId>.',
+      'omnara_watch_agent(action: "start")',
+      'never calls `cancelAgent`',
+      'no server-side watch/unwatch endpoint',
+      'resolved/canceled are agent-scope only',
+      'No open interactions on this page; more pages remain — continue with the next page hint above.',
+      'More interactions available on later pages; next page: /omnara interactions --state open --cursor <nextCursor>',
+      'Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>.',
+      'zero fs I/O, zero timers, zero ask-gate calls, and zero model tokens',
+    ]) {
+      expect(omnaraSection, `/omnara section must contain ${required}`).toContain(required);
+    }
+    expect(omnaraSection).not.toContain('/omnara watch ');
+    expect(readmeRow('omnara')).toBe('');
+
+    const configTable = findReadmeTable(['Key', 'Default', 'Notes']);
+    const expectedConfig: Record<string, string> = {
+      apiBaseUrl: 'https://api.omnara.com/v1',
+      issuerUrl: 'https://app.omnara.com',
+      credentialRefName: 'OMNARA_TOKEN',
+      'defaultOrgId / defaultProjectId': 'unset',
+      tokenName: 'dsh-omnara (<host>)',
+      permissionMode: 'ask-destructive',
+      maxEventsPerRead: '50',
+      maxEventTextBytes: '65536',
+      maxRenderTextChars: '4096',
+      maxResponseBytes: '131072',
+      maxActiveStreams: '8',
+      streamIdleTtlMs: '900000',
+      streamDeltas: 'false',
+      defaultWaitTimeoutMs: '30000',
+      maxPollWaitMs: '30000',
+      maxPendingLogins: '5',
+      allowInsecureHttp: 'false',
+      notifyDebounceMs: '1500',
+      maxAutoWakesPerHour: '30',
+    };
+    expect(configTable.rows).toHaveLength(Object.keys(expectedConfig).length);
+    for (const row of configTable.rows) {
+      const key = (row[0] ?? '').replace(/`/gu, '').trim();
+      expect(expectedConfig[key], `config key ${key}`).toBeDefined();
+      expect(unquoteCell(row[1] ?? ''), `config default ${key}`).toBe(expectedConfig[key]);
+      expect(row[2]?.length ?? 0, `config notes ${key}`).toBeGreaterThan(5);
+    }
+    for (const requiredConfigFact of [
+      '**Scope precedence:** explicit tool arg > `/omnara use <projectId> [orgId]` in-memory session default > `cordis.patch.yml` (`defaultOrgId` / `defaultProjectId`) > auto-selected sole visible org AND sole visible project.',
+      'sole persistent config file',
+      'zero `node:fs`',
+      'no `~/.omnara-dsh.json`',
+      'multiple visible orgs/projects fail with an actionable list of every visible `{ id, name }`',
+      'Org-key credentials cannot discover organizations via `/me`',
+    ]) {
+      expect(readme, `config docs must contain ${requiredConfigFact}`).toContain(requiredConfigFact);
+    }
+
+    const tokenSection = readmeSection('## First-turn prompt token estimate (23 tools)', '## Configuration');
+    expect(parseMarkdownTables(tokenSection)).toHaveLength(1);
+    const tokenTable = findReadmeTable(['Family', 'Tools (estimated tokens)', 'Family total']);
+    const expectedFamilies: Record<string, string> = {
+      Auth: '259',
+      'Projects & agents': '3,362',
+      'Timeline, watch & wait': '1,379',
+      'Interactions & artifact': '918',
+      'Backlog & tokens': '609',
+      Memory: '806',
+      Usage: '694',
+    };
+    expect(tokenTable.rows).toHaveLength(7);
+    for (const row of tokenTable.rows) {
+      const family = row[0] ?? '';
+      expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
+      expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
+    }
+    expect(tokenSection).toContain('**Total: 32,077 serialized chars → 8,027 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 8,027');
+    expect(tokenSection).toMatch(/projectToolSchema/);
+    expect(tokenSection).toMatch(/chars\s*\/\s*4/);
+    expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
+    expect(readme).toContain('lowering totals from 36,578/9,154 to 32,077/8,027');
+    expect(tokenSection).not.toContain('| `omnara_watch_agent` | 672 |');
+
+    const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
+    for (const requiredCaveat of [
+      'First release (v0.1.0)',
+      'not yet published to npm',
+      'live `dsh` host verification',
+      'Plugin Manager UI/icon/detail',
+      'translated Plugin Manager UI',
+      'rendered command cards',
+      'live Omnara API',
+      'OAuth',
+      'SSE',
+      'real iPhone',
+      'real provider tokenizer',
+      'B4 remains blocked on `@omnara/sdk@0.1.67`',
+      'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+      '`tests/sdk-drift.test.ts`',
+      'No npm publish has been executed',
+      'manual maintainer',
+      'explicit maintainer sign-off',
+      'Permanently out of scope by maintainer decision',
+      '`omnara_tool_calls`',
+      '`createCustomToolWorker`',
+      '`media_ref`/`artifactIds` forwarding is additionally SDK-limited',
+      'v0.9.0 B2a `/omnara agents` flags (UNVERIFIED live)',
+      'v0.9.0 B2b `/omnara interactions` and `/omnara unwatch` commands (UNVERIFIED live)',
+      'v0.9.0 B7 declarative `/omnara` subcommand registry and `/omnara help [command]` (UNVERIFIED live)',
+      'v0.9.0 B6 localized Plugin Manager metadata (UNVERIFIED live)',
+      'v0.9.0 release consolidation (UNVERIFIED live)',
+    ]) {
+      expect(knownLimits, `Known limits must contain ${requiredCaveat}`).toContain(requiredCaveat);
+    }
+    const knownLimitLines = knownLimits.split(/\r?\n/u);
+    for (const line of knownLimitLines) {
+      expect(line.length, `Known limit line must be short: ${line.slice(0, 80)}`).toBeLessThanOrEqual(450);
+    }
+    expect(readme).toContain('## Install (use in dsh)');
+    expect(readme).toContain('## Development install');
+    expect(readme.indexOf('## Install (use in dsh)')).toBeLessThan(
+      readme.indexOf('## Development install'),
+    );
+    expect(readmeSection('## Install (use in dsh)', '### Zero-code alternative')).toContain(
+      'dsh plugin --profile web add',
+    );
+    expect(readmeSection('## Install (use in dsh)', '### Zero-code alternative')).toContain(
+      '--dump-config',
+    );
+    expect(readmeSection('### Zero-code alternative', '## Development install')).toContain(
+      '@deepseek-ai/dsh-mcp-client',
+    );
+    expect(readmeSection('## Development install', '## Manual live-smoke script')).toContain(
+      'git clone https://github.com/mkarmona/dsh-omnara.git',
+    );
+    expect(readmeSection('## Development install', '## Manual live-smoke script')).toContain(
+      'npm run verify',
+    );
+    expect(readmeSection('## Install (use in dsh)', '## Development install')).not.toContain(
+      'npm run typecheck     # tsc --noEmit plus tsconfig.scripts.json',
+    );
+  });
+
+  it('syncs VERSIONING, README, and docs/ci with the hardened manual-dispatch publish policy', () => {
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    const ciDocs = readFileSync(join(repoRoot, 'docs/ci/README.md'), 'utf8');
+    const readmeNormalized = readme.replace(/\s+/gu, ' ');
+    const versioningNormalized = versioning.replace(/\s+/gu, ' ');
+    const ciDocsNormalized = ciDocs.replace(/\s+/gu, ' ');
+
+    for (const [label, text, normalized] of [
+      ['README.md', readme, readmeNormalized],
+      ['VERSIONING.md', versioning, versioningNormalized],
+      ['docs/ci/README.md', ciDocs, ciDocsNormalized],
+    ] as const) {
+      for (const required of [
+        'workflow_dispatch',
+        'environment: npm',
+        'DSH_OMNARA_NPMJS',
+        'explicit maintainer sign-off',
+        'manual',
+        'release.yml',
+        'pack-only',
+        'DSH_OMNARA_NPMJS',
+      ]) {
+        expect(text, `${label} must mention ${required}`).toContain(required);
+      }
+      expect(normalized, `${label} must state no auto publish on tag push`).toMatch(
+        /(?:no|not|never)\s+auto[- ]?publish|does not auto[- ]?publish|push-tag auto-publish (?:is )?disabled|push of .* tags?[^.]*packag(?:e|ing) only|triggers the release packaging workflow only/i,
+      );
+      expect(normalized, `${label} must not claim tag push auto-publishes`).not.toMatch(
+        /pushing (?:a |the )?(?:release )?tag[^.]*publishes|tag push[^.]*publishes|automatically publishes on tag|auto-publishes on push/i,
+      );
+      expect(normalized, `${label} must not claim no CI workflow runs npm publish`).not.toMatch(
+        /no (?:automation,? agent,? or CI workflow|CI workflow)[^.]*runs? `?npm publish`?/i,
+      );
+      expect(normalized, `${label} must not claim npm publish automation is added/claimed`).not.toMatch(
+        /automation adds? npm publish|automated npm publish(?:ing)? is enabled/i,
+      );
+    }
+
+    expect(readme).toContain('No npm publish has been executed');
+    expect(versioning).toContain('No npm publish has been executed');
+    expect(readme).toMatch(/workflow_dispatch/);
+    expect(readme).toContain('push-tag auto-publish is disabled');
+    expect(readme).toMatch(/release\.yml`? stays pack-only/);
+    expect(readme).toContain('secret **name** `DSH_OMNARA_NPMJS`');
+    expect(readme).toContain('environment: npm');
+    expect(versioning).toContain('environment: npm');
+    expect(versioning).toContain('DSH_OMNARA_NPMJS');
+    expect(versioning).toContain('99857af');
+    expect(versioning).toContain('11eee042b91c21989810729f190dcb8a9b0bb2a0');
+    expect(versioning).toContain('docs/ci/proposed-publish.yml');
+    expect(versioning).toContain('cp docs/ci/proposed-publish.yml .github/workflows/publish.yml');
+    expect(versioning).toContain('push-tag auto-publish is disabled');
+    expect(versioning).toMatch(/release\.yml`? stays pack-only/);
+    expect(versioning).toContain('No automation, agent, or external caller triggers a publish');
+
+    expect(ciDocs).toContain('docs/ci/proposed-publish.yml');
+    expect(ciDocs).toContain('cp docs/ci/proposed-publish.yml .github/workflows/publish.yml');
+    expect(ciDocs).toContain('environment: npm');
+    expect(ciDocs).toContain('DSH_OMNARA_NPMJS');
+    expect(ciDocs).toContain('workflow_dispatch');
+    expect(ciDocs).toContain('release.yml');
+    expect(ciDocsNormalized).toMatch(/pack-only|packaging only|does not publish/i);
+    expect(ciDocsNormalized).toMatch(/push-tag auto-publish is disabled|no active push|workflow_dispatch only/i);
+    expect(ciDocs).toContain('No npm publish has been executed');
+    expect(ciDocs).toContain('a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1');
+  });
+
+  it('pins the hardened publish.yml invariants and byte-identical proposed-publish.yml template', () => {
+    const installedPublishPath = join(repoRoot, '.github/workflows/publish.yml');
+    const proposedPublishPath = join(repoRoot, 'docs/ci/proposed-publish.yml');
+    expect(existsSync(installedPublishPath)).toBe(true);
+    expect(existsSync(proposedPublishPath)).toBe(true);
+    const installedPublish = readFileSync(installedPublishPath, 'utf8');
+    const proposedPublish = readFileSync(proposedPublishPath, 'utf8');
+    expect(proposedPublish, 'proposed-publish.yml must be byte-identical to installed publish.yml').toBe(
+      installedPublish,
+    );
+    expect(createHash('sha256').update(installedPublish).digest('hex')).toBe(
+      'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
+    );
+    expect(createHash('sha256').update(proposedPublish).digest('hex')).toBe(
+      'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
+    );
+
+    const installedCi = readFileSync(join(repoRoot, '.github/workflows/ci.yml'), 'utf8');
+    const installedRelease = readFileSync(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+    expect(installedCi).toBe(readFileSync(join(repoRoot, 'docs/ci/proposed-ci.yml'), 'utf8'));
+    expect(installedRelease).toBe(
+      readFileSync(join(repoRoot, 'docs/ci/proposed-release.yml'), 'utf8'),
+    );
+    expect(installedRelease).not.toMatch(/npm\s+publish/i);
+    expect(installedRelease).not.toMatch(/DSH_OMNARA_NPMJS|NODE_AUTH_TOKEN|id-token/i);
+
+    type PublishStep = {
+      name?: string;
+      run?: string;
+      uses?: string;
+      shell?: string;
+      with?: Record<string, unknown>;
+      env?: Record<string, unknown>;
+    };
+    type PublishWorkflow = {
+      name?: string;
+      on?: {
+        workflow_dispatch?: { inputs?: Record<string, { required?: boolean; type?: string }> };
+        push?: unknown;
+        pull_request?: unknown;
+      };
+      permissions?: Record<string, string>;
+      concurrency?: { group?: string; 'cancel-in-progress'?: boolean };
+      jobs?: Record<
+        string,
+        {
+          'timeout-minutes'?: number;
+          environment?: { name?: string } | string;
+          steps?: PublishStep[];
+        }
+      >;
+    };
+    const workflow = parseYaml(installedPublish) as PublishWorkflow;
+    expect(workflow.name).toBe('Publish to npm');
+    expect(Object.keys(workflow.on ?? {})).toEqual(['workflow_dispatch']);
+    expect(workflow.on?.workflow_dispatch?.inputs?.tag).toEqual({
+      description: 'Existing release tag to publish (e.g. v0.9.0 or v1.0.0)',
+      required: true,
+      type: 'string',
+    });
+    expect(workflow.on?.push).toBeUndefined();
+    expect(workflow.on?.pull_request).toBeUndefined();
+    expect(installedPublish).not.toMatch(/^\s*push:\s*$/mu);
+    expect(installedPublish).not.toMatch(/^\s*tags:\s*$/mu);
+    expect(workflow.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
+    expect(workflow.concurrency?.['cancel-in-progress']).toBe(false);
+    expect(workflow.concurrency?.group).toBe('npm-publish-${{ inputs.tag || github.ref }}');
+    const publishJob = workflow.jobs?.publish;
+    expect(publishJob, 'publish job').toBeDefined();
+    expect(typeof publishJob?.environment === 'string' ? publishJob.environment : publishJob?.environment?.name).toBe('npm');
+    expect(publishJob?.['timeout-minutes']).toBe(20);
+    const steps = publishJob?.steps ?? [];
+    expect(steps.length).toBeGreaterThanOrEqual(7);
+    const stepUses = steps.map((step) => step.uses).filter((uses): uses is string => !!uses).sort();
+    expect(stepUses).toEqual(['actions/checkout@v7', 'actions/setup-node@v7']);
+    const checkoutStep = steps.find((step) => step.uses === 'actions/checkout@v7');
+    expect(checkoutStep?.with?.ref).toBe('refs/tags/${{ steps.meta.outputs.tag }}');
+    expect(String(checkoutStep?.with?.['fetch-depth'])).toBe('0');
+    const setupNodeStep = steps.find((step) => step.uses === 'actions/setup-node@v7');
+    expect(String(setupNodeStep?.with?.['node-version'])).toBe('24');
+    expect(setupNodeStep?.with?.cache).toBe('npm');
+    expect(setupNodeStep?.with?.['registry-url']).toBe('https://registry.npmjs.org');
+
+    const runBlocks = steps
+      .map((step) => step.run)
+      .filter((run): run is string => typeof run === 'string');
+    expect(runBlocks.length).toBeGreaterThanOrEqual(6);
+    for (const run of runBlocks) {
+      expect(run, 'run blocks must not interpolate ${{ inputs.* }}').not.toMatch(/\$\{\{\s*inputs\./u);
+      expect(run, 'run blocks must use env vars instead of ${{ ... }} expressions').not.toContain('${{');
+    }
+    expect(installedPublish).toContain('TAG_INPUT: ${{ inputs.tag }}');
+    expect(installedPublish).toContain('ref: refs/tags/${{ steps.meta.outputs.tag }}');
+    const allRuns = runBlocks.join('\n');
+    expect(allRuns).toContain('^v[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?$');
+    expect(allRuns).toContain('if [[ ! "$tag" =~');
+    expect(allRuns).toContain("require('./package.json').version");
+    expect(allRuns).toContain('git describe --tags --exact-match HEAD');
+    expect(allRuns).toContain('npm view "dsh-omnara@${VERSION}" version');
+    expect(allRuns).toContain('npm ci');
+    expect(allRuns).toContain('npm run verify');
+    expect(allRuns).toContain('git status --porcelain');
+    expect(allRuns).toContain('npm publish --access public --provenance');
+    expect(allRuns).toMatch(/git status --porcelain[^\n]*clean|test -z "\$\(git status --porcelain\)"/u);
+    const publishStep = steps.find(
+      (step) =>
+        typeof step.run === 'string' &&
+        step.run.includes('npm publish --access public --provenance'),
+    );
+    expect(publishStep?.env?.NODE_AUTH_TOKEN).toBe('${{ secrets.DSH_OMNARA_NPMJS }}');
+    expect(installedPublish.match(/secrets\.DSH_OMNARA_NPMJS/g) ?? []).toHaveLength(1);
+    expect(installedPublish).not.toMatch(/secrets\.(?!DSH_OMNARA_NPMJS\b)[A-Z0-9_]+/u);
+    expect(installedPublish).not.toMatch(
+      /npm_[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|omnara_(?:pat|org)_v1_[A-Za-z0-9_]+|AKIA[A-Z0-9]{16}/u,
+    );
+    for (const line of installedPublish.split(/\r?\n/u)) {
+      if (/NODE_AUTH_TOKEN\s*:/u.test(line)) {
+        expect(line.trim()).toBe('NODE_AUTH_TOKEN: ${{ secrets.DSH_OMNARA_NPMJS }}');
+      }
+      if (/(?:TOKEN|SECRET|PASSWORD|API_KEY)\s*:/u.test(line) && !line.trim().startsWith('#')) {
+        expect(line, 'secret env values must be GitHub expressions, never literals').toMatch(
+          /\$\{\{\s*secrets\.DSH_OMNARA_NPMJS\s*\}\}|GITHUB_OUTPUT|GITHUB_OUTPUT/u,
+        );
+      }
+    }
+    for (const [label, script] of steps
+      .filter((step) => typeof step.run === 'string' && step.shell === 'bash')
+      .map((step, index) => [`publish step ${index + 1}`, step.run as string] as const)) {
+      if (spawnSync('bash', ['-c', 'exit 0']).status === 0) {
+        const checked = spawnSync('bash', ['-n'], { input: script, encoding: 'utf8' });
+        expect(checked.status, `${label} bash -n: ${checked.stderr ?? ''}`).toBe(0);
+      }
+    }
+    expect(installedPublish).not.toMatch(/workflow_run|schedule:|release:|pull_request_target/u);
+  });
+
+  it('records the v0.9.0 Batch B8 plan log and preserves the protected-file and tag invariants', () => {
+    const b8Start = plan.indexOf('### v0.9.0 Batch B8 — ');
+    expect(b8Start, 'v0.9.0 B8 plan log heading').toBeGreaterThan(
+      plan.indexOf('### v0.9.0 Batch B5 — '),
+    );
+    const b8Log = plan.slice(b8Start);
+    for (const required of [
+      'feat/v0.9.0-b8-postrelease-docs',
+      '628f2710f7f6bb5da3ba9ef7b57d7e0cc9105602',
+      'bc06ef53e58c8c4528a0e961629936db20652e4b',
+      'README.md',
+      'publish.yml',
+      '99857af',
+      '11eee042b91c21989810729f190dcb8a9b0bb2a0',
+      'docs/ci/proposed-publish.yml',
+      'byte-identical',
+      'sha256',
+      'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
+      'environment: npm',
+      'DSH_OMNARA_NPMJS',
+      'workflow_dispatch',
+      'release.yml',
+      'pack-only',
+      'no version bump',
+      'no re-tag',
+      'protected diff vs `628f271`',
+      'killed, 0 survivors',
+      '151 files',
+      'dsh-omnara-0.9.0.tgz',
+      '140 tracked LF files',
+      '32,077',
+      '8,027',
+      '272/272',
+      'B4 blocked',
+      'UNVERIFIED',
+      'no npm publish',
+      'no `.github` edits',
+      'no `v0.9.0` re-tag',
+    ]) {
+      expect(b8Log, `v0.9.0 B8 plan log must mention ${required}`).toContain(required);
+    }
+    expect(b8Log).not.toMatch(/__[A-Z_]+__/u);
+    expect(b8Log).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
+
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { version?: string };
+    const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
+      version?: string;
+      packages?: Record<string, { version?: string }>;
+    };
+    expect(pkg.version).toBe('0.9.0');
+    expect(lock.version).toBe('0.9.0');
+    expect(lock.packages?.['']?.version).toBe('0.9.0');
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    expect(versioning).toContain('`v0.9.0` stays at `628f271`');
+    expect(versioning).toContain('bc06ef53e58c8c4528a0e961629936db20652e4b');
+    expect(versioning).toContain('Tags are never moved');
+    expect(versioning).toContain('v0.8.0` stays at `5e4b330`');
+    expect(versioning).toContain('cbd3c6485711ab2f7ca0af6ef0219b58e2379f15');
+    expect(versioning).toContain('v0.7.0` stays at `fccf2a7`');
+    expect(versioning).toContain('d10ae15c768e0bab1c14022a972e7b845452547c');
+    expect(versioning).toContain('v0.6.0` stays at `37a7394`');
+    expect(versioning).toContain('dc586fff3ff410853fedd5f9b7fdf265eedd7b6e');
+    expect(versioning).not.toContain('applied on the release commit on `main` by the controller after the release PR merges');
+    expect(readme).toContain('v0.9.0` tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`');
+    expect(readme).not.toContain('applied on `main` by the controller post-merge');
+    expect(readme).not.toContain('not on this branch');
+    expect(readme).toContain('151 files');
+    expect(readme).toContain('dsh-omnara-0.9.0.tgz');
+    expect(readme).toContain('907 tests across 31 files');
+    expect(readme).toContain('140 tracked LF files');
+    expect(readme).toContain('**272/272** descriptions');
+    expect(readme).toContain('**Total: 32,077 serialized chars → 8,027 estimated tokens**');
+    const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
+    expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
+    expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
+  });
+
+
+  it('keeps the B8 structural and publish-policy test pins present (guard against weakened pins)', () => {
+    const docsParitySource = readFileSync(join(repoRoot, 'tests/docs-parity.test.ts'), 'utf8');
+    const docsParityPins: Array<[string, RegExp]> = [
+      [
+        'tool table header finder',
+        /findReadmeTable\(\[\s*'Tool',\s*'Read-only',\s*'ask-destructive \/ ask-mutating',\s*'Purpose',?\s*\]\)/u,
+      ],
+      [
+        'tool purpose cell length guard',
+        /expect\(row\[3\]\?\.length \?\? 0, `tool purpose cell for \$\{row\[0\]\}`\)\.toBeLessThanOrEqual\(140\);/u,
+      ],
+      [
+        'table cell length guard',
+        /expect\(cell\.length, `oversized table cell: \$\{cell\.slice\(0, 100\)\}`\)\.toBeLessThanOrEqual\(280\);/u,
+      ],
+      [
+        'README line length guard',
+        /expect\(\s*line\.length,\s*`README line exceeds 450 chars[^`]*`,\s*\)\.toBeLessThanOrEqual\(450\);/u,
+      ],
+      [
+        'proposed-publish byte equality message',
+        /expect\(proposedPublish, 'proposed-publish\.yml must be byte-identical to installed publish\.yml'\)\.toBe\(/u,
+      ],
+      [
+        'installed publish sha256 pin',
+        /expect\(createHash\('sha256'\)\.update\(installedPublish\)\.digest\('hex'\)\)\.toBe\(\s*'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1'/u,
+      ],
+      [
+        'environment npm approval gate',
+        /expect\(typeof publishJob\?\.environment === 'string' \? publishJob\.environment : publishJob\?\.environment\?\.name\)\.toBe\('npm'\);/u,
+      ],
+      [
+        'secret name-by-name env check',
+        /expect\(publishStep\?\.env\?\.NODE_AUTH_TOKEN\)\.toBe\('\$\{\{ secrets\.DSH_OMNARA_NPMJS \}\}'\);/u,
+      ],
+      [
+        'exact tag checkout ref pin',
+        /expect\(checkoutStep\?\.with\?\.ref\)\.toBe\('refs\/tags\/\$\{\{ steps\.meta\.outputs\.tag \}\}'\);/u,
+      ],
+      [
+        'checkout fetch-depth 0 pin',
+        /expect\(String\(checkoutStep\?\.with\?\.\['fetch-depth'\]\)\)\.toBe\('0'\);/u,
+      ],
+      [
+        'git describe exact tag pin',
+        /expect\(allRuns\)\.toContain\('git describe --tags --exact-match HEAD'\);/u,
+      ],
+      [
+        'clean tree git status pin',
+        /expect\(allRuns\)\.toContain\('git status --porcelain'\);/u,
+      ],
+      [
+        'fail-fast npm view pin',
+        /expect\(allRuns\)\.toContain\('npm view "dsh-omnara@\$\{VERSION\}" version'\);/u,
+      ],
+      [
+        'publish job timeout pin',
+        /expect\(publishJob\?\.\['timeout-minutes'\]\)\.toBe\(20\);/u,
+      ],
+      [
+        'compact token total pin',
+        /expect\(tokenSection\)\.toContain\('\*\*Total: 32,077 serialized chars → 8,027 estimated tokens\*\*'\);/u,
+      ],
+      [
+        'B4 gate quote pin',
+        /B4 media_ref gate: blocked on @omnara\/sdk@0\.1\.67/u,
+      ],
+      [
+        'no npm publish executed pin',
+        /expect\(readme\)\.toContain\('No npm publish has been executed'\);/u,
+      ],
+    ];
+    for (const [label, pattern] of docsParityPins) {
+      expect(docsParitySource, `docs-parity must keep pin: ${label}`).toMatch(pattern);
+    }
+    const tokenSource = readFileSync(join(repoRoot, 'tests/tool-prompt-budget.test.ts'), 'utf8');
+    const tokenPins: Array<[string, RegExp]> = [
+      ['EXPECTED_TOOLS map', /const EXPECTED_TOOLS: Record<string, \{ tokens: number; chars: number \}> = \{/u],
+      ['EXPECTED_TOTAL_TOKENS', /const EXPECTED_TOTAL_TOKENS = 8_027;/u],
+      ['EXPECTED_CHARS', /const EXPECTED_CHARS = 32_077;/u],
+      ['projectToolSchema call', /const projected = projectToolSchema\(tool as ToolDefinition, true\);/u],
+      ['EXPECTED_TOTAL_SENTENCE', /const EXPECTED_TOTAL_SENTENCE = `\*\*Total: \$\{EXPECTED_CHARS_LABEL\} serialized chars → \$\{EXPECTED_TOKENS_LABEL\} estimated tokens\*\*`;/u],
+    ];
+    for (const [label, pattern] of tokenPins) {
+      expect(tokenSource, `tool-prompt-budget must keep pin: ${label}`).toMatch(pattern);
+    }
   });
 
 });
