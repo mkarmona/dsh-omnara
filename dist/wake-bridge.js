@@ -5,7 +5,17 @@ export const NOTIFY_MODES = ['off', 'inject', 'followup', 'steer'];
 export const NOTIFY_EVENTS = [
     'model_output',
     'interaction',
-    'turn_error',
+    'tool_result_failed',
+    'stream_error',
+];
+/**
+ * Default arm event set: terminal model_output answers, interactions, and
+ * stream errors. `tool_result_failed` is opt-in only so recovered tool
+ * failures (failed/denied/canceled tool_result events) never wake by default.
+ */
+export const DEFAULT_NOTIFY_EVENTS = [
+    'model_output',
+    'interaction',
     'stream_error',
 ];
 export const WAKE_DEDUPE_LIMIT = 512;
@@ -74,10 +84,10 @@ function signalLine(signal) {
         const summary = snippet !== undefined ? ` Summary: ${snippet}` : '';
         return `- model_output: saved event sequence ${signal.sequence} (afterSequence ${after}); read with omnara_read_timeline afterSequence ${after}${stop}.${summary}`;
     }
-    if (signal.kind === 'turn_error') {
+    if (signal.kind === 'tool_result_failed') {
         const outcome = signal.outcome !== undefined ? ` ${redactSecrets(signal.outcome)}` : '';
         const call = signal.toolCallId !== undefined ? ` for tool call ${redactSecrets(signal.toolCallId)}` : '';
-        return `- turn_error: tool_result${outcome} at sequence ${signal.sequence}${call} (afterSequence ${after}); read with omnara_read_timeline afterSequence ${after}.`;
+        return `- tool_result_failed: tool_result${outcome} at sequence ${signal.sequence}${call} (afterSequence ${after}); read with omnara_read_timeline afterSequence ${after}.`;
     }
     if (signal.kind === 'interaction') {
         return `- interaction: interaction ${redactSecrets(signal.interactionId ?? '')} state ${redactSecrets(signal.interactionState ?? '')} (afterSequence ${after}); read with omnara_read_timeline afterSequence ${after}.`;
@@ -87,7 +97,7 @@ function signalLine(signal) {
     return `- stream_error: stream error (afterSequence ${after}); read with omnara_read_timeline afterSequence ${after}.${summary}`;
 }
 function isDurableSignalKind(kind) {
-    return kind === 'model_output' || kind === 'turn_error';
+    return kind === 'model_output' || kind === 'tool_result_failed';
 }
 function isDurableSignal(signal) {
     return isDurableSignalKind(signal.kind);
@@ -172,7 +182,7 @@ export function isWakeAgentTarget(value) {
     return isWakeAgent(value);
 }
 function dedupeKeyOf(signal) {
-    if (signal.kind === 'model_output' || signal.kind === 'turn_error') {
+    if (signal.kind === 'model_output' || signal.kind === 'tool_result_failed') {
         const sequence = safeInteger(signal.sequence);
         if (sequence === undefined)
             return undefined;
@@ -272,7 +282,9 @@ export class WakeBridge {
             ? []
             : [...(this.arms.get(params.agentId)?.delivered ?? [])];
         this.disarm(params.agentId);
-        const events = new Set(params.events !== undefined && params.events.length > 0 ? params.events : NOTIFY_EVENTS);
+        const events = new Set(params.events !== undefined && params.events.length > 0
+            ? params.events
+            : DEFAULT_NOTIFY_EVENTS);
         const acknowledgedSequence = safeInteger(params.acknowledgedSequence) ?? -1;
         const baselineSequence = safeInteger(params.baselineSequence) ?? acknowledgedSequence;
         const arm = {

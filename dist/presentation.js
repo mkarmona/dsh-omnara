@@ -4,6 +4,7 @@ const DEFAULT_RESULT_CHARS = 4_096;
 const MAX_RAW_STRING_CHARS = 200;
 const MAX_RAW_ARRAY_ITEMS = 20;
 const KNOWN_TOOLS = new Set([
+    'omnara_agent_backlog',
     'omnara_archive_agent',
     'omnara_artifact',
     'omnara_auth_status',
@@ -21,6 +22,7 @@ const KNOWN_TOOLS = new Set([
     'omnara_memory_stores',
     'omnara_read_timeline',
     'omnara_send_message',
+    'omnara_tokens',
     'omnara_wait_for_update',
     'omnara_watch_agent',
 ]);
@@ -205,6 +207,9 @@ function memoryFilesTitle(args) {
     }
 }
 function destructiveWarning(toolName, args) {
+    if (toolName === 'omnara_tokens' && args.action === 'revoke') {
+        return 'Destructive action: permanently revokes this personal access token (irreversible).';
+    }
     if (args.action !== 'delete')
         return undefined;
     if (toolName === 'omnara_memory_stores') {
@@ -214,6 +219,51 @@ function destructiveWarning(toolName, args) {
         return 'Destructive action: permanently deletes this memory file.';
     }
     return undefined;
+}
+function agentBacklogTitle(args) {
+    const action = textOf(args.action);
+    const agentId = textOf(args.agentId);
+    const inputId = textOf(args.inputId);
+    switch (action) {
+        case 'list':
+            return {
+                title: `List Omnara backlog inputs${agentId ? ` for ${agentId}` : ''}`,
+                kind: 'search',
+            };
+        case 'move':
+            return {
+                title: `Move Omnara backlog input${inputId ? ` ${inputId}` : ''}`,
+                kind: 'execute',
+            };
+        case 'promote':
+            return {
+                title: `Promote Omnara backlog input${inputId ? ` ${inputId}` : ''} to steering`,
+                kind: 'execute',
+            };
+        case 'demote':
+            return {
+                title: `Demote Omnara steering input${inputId ? ` ${inputId}` : ''} to queued`,
+                kind: 'execute',
+            };
+        case 'cancel':
+            return {
+                title: `Cancel Omnara backlog input${inputId ? ` ${inputId}` : ''}`,
+                kind: 'delete',
+            };
+        default:
+            return { title: 'Inspect Omnara backlog inputs', kind: 'read' };
+    }
+}
+function tokensTitle(args) {
+    const action = textOf(args.action);
+    const tokenId = textOf(args.tokenId);
+    if (action === 'revoke') {
+        return {
+            title: `Revoke Omnara personal access token${tokenId ? ` ${tokenId}` : ''} (destructive)`,
+            kind: 'delete',
+        };
+    }
+    return { title: 'List Omnara personal access tokens', kind: 'search' };
 }
 function describeCall(toolName, args) {
     const agentId = textOf(args.agentId);
@@ -291,6 +341,10 @@ function describeCall(toolName, args) {
             return memoryStoresTitle(args);
         case 'omnara_memory_files':
             return memoryFilesTitle(args);
+        case 'omnara_agent_backlog':
+            return agentBacklogTitle(args);
+        case 'omnara_tokens':
+            return tokensTitle(args);
         default:
             return { title: 'Omnara tool', kind: 'other' };
     }
@@ -345,6 +399,8 @@ function rawInputFor(toolName, args) {
                 ['agentId', textOf(args.agentId)],
                 ['deliveryMode', textOf(args.deliveryMode)],
                 ['message', textOf(args.message)],
+                ['scheduledFor', textOf(args.scheduledFor)],
+                ['cancelOpenInteractions', args.cancelOpenInteractions],
             ]);
         case 'omnara_cancel_agent':
             return compact([
@@ -434,6 +490,26 @@ function rawInputFor(toolName, args) {
                 ['memoryStoreId', textOf(args.memoryStoreId)],
                 ['path', textOf(args.path)],
                 ['expectedDigest', textOf(args.expectedDigest)],
+                ['cursor', textOf(args.cursor)],
+                ['limit', args.limit],
+            ]);
+        case 'omnara_agent_backlog':
+            return compact([
+                ['action', textOf(args.action)],
+                ['orgId', textOf(args.orgId)],
+                ['projectId', textOf(args.projectId)],
+                ['agentId', textOf(args.agentId)],
+                ['inputId', textOf(args.inputId)],
+                ['position', textOf(args.position)],
+                ['anchorInputId', textOf(args.anchorInputId)],
+                ['cancelOpenInteractions', args.cancelOpenInteractions],
+                ['cursor', textOf(args.cursor)],
+                ['limit', args.limit],
+            ]);
+        case 'omnara_tokens':
+            return compact([
+                ['action', textOf(args.action)],
+                ['tokenId', textOf(args.tokenId)],
                 ['cursor', textOf(args.cursor)],
                 ['limit', args.limit],
             ]);

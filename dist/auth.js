@@ -5,7 +5,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import { MAX_ERROR_TEXT_CHARS, boundErrorText, createClientForToken, noCredentialMessage, normalizeOmnaraError, omnaraSignInHint, OmnaraApiError, } from './client.js';
 import { redactSecrets, registerEphemeralSecret } from './redact.js';
 import { computeScopeStatus, listVisibleProjectsBounded, } from './tool-helpers.js';
-export const TOKEN_REVOCATION_NOTE = 'Minted Omnara tokens do not expire automatically. Revoke them in the Omnara dashboard or with revokePersonalAccessToken.';
+export const TOKEN_REVOCATION_NOTE = 'Minted Omnara tokens do not expire automatically. Revoke them in the Omnara dashboard or with omnara_tokens(action: "revoke").';
 const MAX_USER_CODE_LENGTH = 64;
 const SAFE_USER_CODE_PATTERN = /^[A-Za-z0-9-]+$/u;
 /** Return a safe one-line device user code or undefined when it cannot be rendered safely. */

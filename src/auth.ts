@@ -38,7 +38,7 @@ import {
 import type { ScopeStatus, SessionScope, VisibleOrg } from './tool-helpers.js';
 
 export const TOKEN_REVOCATION_NOTE =
-  'Minted Omnara tokens do not expire automatically. Revoke them in the Omnara dashboard or with revokePersonalAccessToken.';
+  'Minted Omnara tokens do not expire automatically. Revoke them in the Omnara dashboard or with omnara_tokens(action: "revoke").';
 
 const MAX_USER_CODE_LENGTH = 64;
 const SAFE_USER_CODE_PATTERN = /^[A-Za-z0-9-]+$/u;

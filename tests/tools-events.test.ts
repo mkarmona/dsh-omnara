@@ -301,7 +301,7 @@ describe('registerEventTools metadata', () => {
     expect(watchProps.notify?.description).toMatch(/inject.*followup.*steer/i);
     expect(watchProps.notify?.description).toMatch(/agent/i);
     expect(watchProps.notifyEvents?.description).toMatch(/default/i);
-    expect(watchProps.notifyEvents?.description).toMatch(/model_output.*interaction.*turn_error.*stream_error/i);
+    expect(watchProps.notifyEvents?.description).toMatch(/model_output.*interaction.*tool_result_failed.*stream_error/i);
 
     harness.dispose();
   });
@@ -912,7 +912,7 @@ describe('omnara_watch_agent', () => {
       projectID: PROJ_A,
       agentID: AGT_A,
     });
-    expect(fakeStream.stream().options.query).toEqual({ stream_deltas: true, after_sequence: 7 });
+    expect(fakeStream.stream().options.query).toEqual({ stream_deltas: false, after_sequence: 7 });
     expect(fakeStream.stream().options.headers).toEqual({ 'Last-Event-ID': 7 });
     expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
     expect(clock.pending()).toBe(1);
@@ -1755,7 +1755,7 @@ describe('restart continuity and truncated semantics through tools', () => {
       bufferedEvents: 2,
     });
     expect(fakeStream.stream(1).options.query).toEqual({
-      stream_deltas: true,
+      stream_deltas: false,
       after_sequence: 3,
     });
     expect(fakeStream.stream(1).options.headers).toEqual({ 'Last-Event-ID': 3 });
@@ -1851,7 +1851,7 @@ describe('restart continuity and truncated semantics through tools', () => {
       execFor(),
     )) as Record<string, unknown>;
     validateOutput(watch, resumed);
-    expect(fakeStream.stream(1).options.query).toEqual({ stream_deltas: true, after_sequence: 0 });
+    expect(fakeStream.stream(1).options.query).toEqual({ stream_deltas: false, after_sequence: 0 });
     expect(fakeStream.stream(1).options.headers).toEqual({ 'Last-Event-ID': 0 });
     expect(resumed).toMatchObject({ lastSavedSequence: 3, bufferedEvents: 1 });
     await watch.execute({ action: 'stop', agentId: AGT_A }, execFor());
@@ -1861,13 +1861,13 @@ describe('restart continuity and truncated semantics through tools', () => {
       execFor(),
     )) as Record<string, unknown>;
     validateOutput(watch, overridden);
-    expect(fakeStream.stream(2).options.query).toEqual({ stream_deltas: true, after_sequence: 7 });
+    expect(fakeStream.stream(2).options.query).toEqual({ stream_deltas: false, after_sequence: 7 });
     expect(fakeStream.stream(2).options.headers).toEqual({ 'Last-Event-ID': 7 });
     expect(overridden).toMatchObject({ lastSavedSequence: 7, bufferedEvents: 0 });
     await watch.execute({ action: 'stop', agentId: AGT_A }, execFor());
 
     await watch.execute({ action: 'start', agentId: AGT_B }, execFor());
-    expect(fakeStream.stream(3).options.query).toEqual({ stream_deltas: true, after_sequence: 0 });
+    expect(fakeStream.stream(3).options.query).toEqual({ stream_deltas: false, after_sequence: 0 });
     expect(fakeStream.stream(3).options.headers).toEqual({ 'Last-Event-ID': 0 });
     harness.service.dispose();
     harness.dispose();
@@ -1887,7 +1887,7 @@ describe('restart continuity and truncated semantics through tools', () => {
       execFor(),
     )) as Record<string, unknown>;
     validateOutput(watch, resumed);
-    expect(fakeStream.stream(1).options.query).toEqual({ stream_deltas: true, after_sequence: 0 });
+    expect(fakeStream.stream(1).options.query).toEqual({ stream_deltas: false, after_sequence: 0 });
     expect(fakeStream.stream(1).options.headers).toEqual({ 'Last-Event-ID': 0 });
     expect(resumed).toMatchObject({ lastSavedSequence: 3, bufferedEvents: 1 });
 
@@ -1942,7 +1942,7 @@ describe('restart continuity and truncated semantics through tools', () => {
       execFor(),
     )) as Record<string, unknown>;
     validateOutput(watch, resumed);
-    expect(fakeStream.stream(1).options.query).toEqual({ stream_deltas: true, after_sequence: 3 });
+    expect(fakeStream.stream(1).options.query).toEqual({ stream_deltas: false, after_sequence: 3 });
     expect(fakeStream.stream(1).options.headers).toEqual({ 'Last-Event-ID': 3 });
     expect(resumed).toMatchObject({ lastSavedSequence: 3, bufferedEvents: 1 });
     const waited = (await wait.execute(
@@ -1964,7 +1964,7 @@ describe('restart continuity and truncated semantics through tools', () => {
       execFor(),
     )) as Record<string, unknown>;
     validateOutput(watch, explicit);
-    expect(fakeStream.stream(2).options.query).toEqual({ stream_deltas: true, after_sequence: 3 });
+    expect(fakeStream.stream(2).options.query).toEqual({ stream_deltas: false, after_sequence: 3 });
     expect(fakeStream.stream(2).options.headers).toEqual({ 'Last-Event-ID': 3 });
     expect(explicit).toMatchObject({ lastSavedSequence: 3, bufferedEvents: 0 });
     harness.service.dispose();

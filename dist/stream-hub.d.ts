@@ -84,7 +84,7 @@ export interface StreamHubDeps extends StreamHubTimers {
     /** Fires when a watch stops, is idle-evicted, is disposed, or an inactive state is replaced on restart (not on terminal stream error itself). */
     onWatchStopped?: (agentId: string) => void;
 }
-export type StreamHubConfig = Pick<Config, 'maxEventsPerRead' | 'maxEventTextBytes' | 'maxResponseBytes' | 'maxActiveStreams' | 'streamIdleTtlMs' | 'defaultWaitTimeoutMs'>;
+export type StreamHubConfig = Pick<Config, 'maxEventsPerRead' | 'maxEventTextBytes' | 'maxResponseBytes' | 'maxActiveStreams' | 'streamIdleTtlMs' | 'streamDeltas' | 'defaultWaitTimeoutMs'>;
 /**
  * In-process per-agent SSE hub. Constructing it opens no streams and no
  * timers; a watch only starts on an explicit startWatch call and every timer,

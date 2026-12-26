@@ -651,7 +651,8 @@ describe('omnara_login_start tool', () => {
     expect(text.indexOf('Then run /omnara poll')).toBeLessThan(
       text.indexOf('Minted Omnara tokens'),
     );
-    expect(text).toMatch(/revokePersonalAccessToken/);
+    expect(text).toMatch(/omnara_tokens\(action: "revoke"\)/);
+    expect(text).not.toContain('revokePersonalAccessToken');
     expect(text).not.toContain(DEVICE_CODE);
     expect(text).not.toContain(PAT);
     expect(text).not.toContain(MASKED);
@@ -939,7 +940,8 @@ describe('omnara_logout tool', () => {
     expect(harness.service.loginStore.size).toBe(0);
     const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
     expect(text).toContain('dashboard');
-    expect(text).toContain('revokePersonalAccessToken');
+    expect(text).toContain('omnara_tokens(action: "revoke")');
+    expect(text).not.toContain('revokePersonalAccessToken');
     expect(text).not.toContain(PAT);
     expect(text).not.toContain(DEVICE_CODE);
     expect(text).not.toContain(MASKED);

@@ -88,6 +88,7 @@ export interface SendMessageResult {
   inputState: InputState;
   deliveryMode: DeliveryMode;
   queuedAt: string;
+  scheduledFor?: string;
   idempotencyKey: string;
   replayed: boolean;
 }
@@ -272,14 +273,13 @@ export function renderLaunchAgent(value: LaunchAgentResult, maxChars: number): R
 
 export function renderSendMessage(value: SendMessageResult, maxChars: number): RenderBlock[] {
   const outcome = value.replayed ? 'replayed' : 'accepted';
-  return renderTextBlock(
-    [
-      `Message ${outcome} for agent ${value.agentId}: input ${value.inputId} (${value.inputState}, ${value.deliveryMode}).`,
-      `Retry key: ${value.idempotencyKey}`,
-      watchNextStepLine(value.agentId),
-    ].join('\n'),
-    maxChars,
-  );
+  const lines = [
+    `Message ${outcome} for agent ${value.agentId}: input ${value.inputId} (${value.inputState}, ${value.deliveryMode}).`,
+  ];
+  if (value.scheduledFor !== undefined) lines.push(`Scheduled for: ${value.scheduledFor}`);
+  lines.push(`Retry key: ${value.idempotencyKey}`);
+  lines.push(watchNextStepLine(value.agentId));
+  return renderTextBlock(lines.join('\n'), maxChars);
 }
 
 export function renderCancelAgent(value: CancelAgentResult, maxChars: number): RenderBlock[] {

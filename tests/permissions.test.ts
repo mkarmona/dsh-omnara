@@ -416,6 +416,8 @@ const ALL_TOOL_NAMES = [
   'omnara_artifact',
   'omnara_memory_stores',
   'omnara_memory_files',
+  'omnara_agent_backlog',
+  'omnara_tokens',
 ] as const;
 
 interface MatrixCase {
@@ -448,44 +450,68 @@ const EXHAUSTIVE_MATRIX: MatrixCase[] = [
   { tool: 'omnara_wait_for_update', args: { agentId: 'agt_123' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_interactions', args: { action: 'list' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_interactions', args: { action: 'resolve' }, askDestructive: 'allow', askMutating: 'ask' },
-  { tool: 'omnara_interactions', args: { action: 'bogus' }, askDestructive: 'allow', askMutating: 'ask' },
-  { tool: 'omnara_interactions', args: {}, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_watch_agent', args: { action: 'bogus', agentId: 'agt_123' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_watch_agent', args: {}, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_interactions', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_interactions', args: {}, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_artifact', args: { action: 'get' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_artifact', args: { action: 'read' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_artifact', args: { action: 'list_from_timeline' }, askDestructive: 'allow', askMutating: 'allow' },
-  { tool: 'omnara_artifact', args: { action: 'delete' }, askDestructive: 'allow', askMutating: 'ask' },
-  { tool: 'omnara_artifact', args: {}, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_artifact', args: { action: 'delete' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_artifact', args: {}, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_artifact', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_memory_stores', args: { action: 'list' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_memory_stores', args: { action: 'list_org' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_memory_stores', args: { action: 'get' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_memory_stores', args: { action: 'create' }, askDestructive: 'allow', askMutating: 'ask' },
   { tool: 'omnara_memory_stores', args: { action: 'update' }, askDestructive: 'allow', askMutating: 'ask' },
   { tool: 'omnara_memory_stores', args: { action: 'delete' }, askDestructive: 'ask', askMutating: 'ask' },
-  { tool: 'omnara_memory_stores', args: { action: 'bogus' }, askDestructive: 'allow', askMutating: 'ask' },
-  { tool: 'omnara_memory_stores', args: { action: 42 }, askDestructive: 'allow', askMutating: 'ask' },
-  { tool: 'omnara_memory_stores', args: {}, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_memory_stores', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_memory_stores', args: { action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_memory_stores', args: {}, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_memory_files', args: { action: 'list' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_memory_files', args: { action: 'read' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_memory_files', args: { action: 'write' }, askDestructive: 'allow', askMutating: 'ask' },
   { tool: 'omnara_memory_files', args: { action: 'delete' }, askDestructive: 'ask', askMutating: 'ask' },
-  { tool: 'omnara_memory_files', args: { action: 'bogus' }, askDestructive: 'allow', askMutating: 'ask' },
-  { tool: 'omnara_memory_files', args: { action: 42 }, askDestructive: 'allow', askMutating: 'ask' },
-  { tool: 'omnara_memory_files', args: {}, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_memory_files', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_memory_files', args: { action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_memory_files', args: {}, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_agent_backlog', args: { action: 'list', agentId: 'agt_123' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_agent_backlog', args: { action: 'move', agentId: 'agt_123', inputId: 'ain_123' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_agent_backlog', args: { action: 'promote', agentId: 'agt_123', inputId: 'ain_123' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_agent_backlog', args: { action: 'demote', agentId: 'agt_123', inputId: 'ain_123' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_agent_backlog', args: { action: 'cancel', agentId: 'agt_123', inputId: 'ain_123' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_agent_backlog', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_agent_backlog', args: { action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_agent_backlog', args: {}, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_tokens', args: { action: 'list' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_tokens', args: { action: 'revoke', tokenId: 'pat_123' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_tokens', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_tokens', args: { action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_tokens', args: {}, askDestructive: 'ask', askMutating: 'ask' },
 ];
 
 describe('v0.4.0 ask-destructive default permission matrix', () => {
-  it('covers all 19 shipped tools across every action variant', () => {
+  it('covers all 21 shipped tools across every action variant', () => {
     expect(new Set(EXHAUSTIVE_MATRIX.map((entry) => entry.tool))).toEqual(new Set(ALL_TOOL_NAMES));
   });
 
-  it('asks only for archive and memory delete under ask-destructive and allows all other actions', () => {
+  it('asks only for archive, memory delete, token revoke, and unknown tools/actions under ask-destructive', () => {
     for (const entry of EXHAUSTIVE_MATRIX) {
       expect(
         classifyPermission(entry.tool, entry.args, 'ask-destructive'),
         `${entry.tool} ${JSON.stringify(entry.args)}`,
       ).toBe(entry.askDestructive);
     }
-    expect(classifyPermission('omnara_future_tool', {}, 'ask-destructive')).toBe('allow');
+    for (const mode of ['ask-destructive', 'ask-mutating'] as const) {
+      expect(classifyPermission('omnara_future_tool', {}, mode)).toBe('ask');
+      expect(classifyPermission('omnara_future_tool', { action: 'list' }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_agent_backlog', { action: 'bogus' }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_tokens', { action: 'bogus' }, mode)).toBe('ask');
+    }
+    expect(classifyPermission('omnara_future_tool', {}, 'allow-all')).toBe('allow');
+    expect(classifyPermission('omnara_future_tool', {}, 'ask-all')).toBe('ask');
+    expect(classifyPermission('other_tool', {}, 'ask-all')).toBe('allow');
   });
 
   it('preserves the stricter ask-mutating, ask-all, and allow-all semantics', () => {
@@ -521,6 +547,8 @@ describe('v0.4.0 ask-destructive default permission matrix', () => {
       ['ask-mutating', 'omnara_archive_agent', { agentId: 'agt_123' }],
       ['ask-mutating', 'omnara_memory_stores', { action: 'delete', memoryStoreId: 'mst_123' }],
       ['ask-mutating', 'omnara_memory_files', { action: 'delete', path: 'secret.txt' }],
+      ['ask-destructive', 'omnara_tokens', { action: 'revoke', tokenId: 'pat_123' }],
+      ['ask-mutating', 'omnara_tokens', { action: 'revoke', tokenId: 'pat_123' }],
     ] as const) {
       const { listener, next, exec } = setupGate(mode as PermissionMode);
       const result = await listener(
@@ -535,7 +563,8 @@ describe('v0.4.0 ask-destructive default permission matrix', () => {
         expect(result.reason).toMatch(/ask-destructive/);
         expect(result.reason).toMatch(/Fish Pocket/);
         expect(result.reason).toMatch(/approvals/i);
-        expect(result.reason).toMatch(/destructive|permanently delete|archives/i);
+        expect(result.reason).toMatch(/destructive|permanently delete|archives|revoke/i);
+        if (tool === 'omnara_tokens') expect(result.reason).toMatch(/revoke/i);
         expect(result.reason).not.toContain('ShouldNotAppearInPrompt');
         expect(result.displayReason?.en).toMatch(/permissionMode: allow-all/);
         expect(result.displayReason?.en).toMatch(/cordis\.patch\.yml/);

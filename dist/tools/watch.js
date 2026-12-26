@@ -3,7 +3,7 @@ import { sdk as omnaraSdk } from '@omnara/sdk';
 import { redactSecrets } from '../redact.js';
 import { READ_TIMEOUT_MS, assertNotAborted, normalizeToolError, redactDeep, renderFullTextBlock, renderTextBlock, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
 import { MAX_WAIT_TIMEOUT_MS } from '../stream-hub.js';
-import { NOTIFY_EVENTS, NOTIFY_MODES, isWakeAgentTarget, } from '../wake-bridge.js';
+import { DEFAULT_NOTIFY_EVENTS, NOTIFY_EVENTS, NOTIFY_MODES, isWakeAgentTarget, } from '../wake-bridge.js';
 import { deliveredSavedSequences, invalidArgument, parseNonNegativeSequence, renderEventLine, renderSingleEvent, requireId, timelineEventSchema, } from './timeline.js';
 import { presentersFor } from '../presentation.js';
 const WATCH_ACTIONS = ['start', 'status', 'stop'];
@@ -63,7 +63,7 @@ function parseNotify(notify) {
 function parseNotifyEvents(notifyEvents) {
     if (notifyEvents === undefined)
         return undefined;
-    const allowed = 'model_output, interaction, turn_error, or stream_error';
+    const allowed = 'model_output, interaction, tool_result_failed, or stream_error';
     if (!Array.isArray(notifyEvents)) {
         throw invalidArgument(`notifyEvents must be an array of event kinds: ${allowed}.`);
     }
@@ -155,7 +155,7 @@ export function reconcileActiveWakeArm(params) {
             ? [...params.notifyEvents]
             : params.currentWake.events !== undefined
                 ? [...params.currentWake.events]
-                : [...NOTIFY_EVENTS];
+                : [...DEFAULT_NOTIFY_EVENTS];
         const preservedIntermediate = params.includeIntermediateToolUse !== undefined
             ? params.includeIntermediateToolUse === true
             : params.currentWake.includeIntermediateToolUse === true;
@@ -165,7 +165,7 @@ export function reconcileActiveWakeArm(params) {
             ...(preservedIntermediate ? { includeIntermediateToolUse: true } : {}),
         };
     }
-    const requestedEvents = params.notifyEvents !== undefined ? [...params.notifyEvents] : [...NOTIFY_EVENTS];
+    const requestedEvents = params.notifyEvents !== undefined ? [...params.notifyEvents] : [...DEFAULT_NOTIFY_EVENTS];
     const currentEvents = params.currentWake.events ?? [];
     const requestedIntermediate = params.includeIntermediateToolUse === true;
     const sameConfig = params.currentWake.mode === params.notify &&
@@ -308,7 +308,7 @@ function pushWakeStatusLines(lines, wake, detailed = false) {
     if (wake.mode === 'off')
         return;
     if (detailed) {
-        const events = wake.events?.join(', ') ?? NOTIFY_EVENTS.join(', ');
+        const events = wake.events?.join(', ') ?? DEFAULT_NOTIFY_EVENTS.join(', ');
         const acknowledged = wake.acknowledgedSequence !== undefined
             ? `; acknowledgedSequence ${wake.acknowledgedSequence}`
             : '';
@@ -349,7 +349,7 @@ export function registerWatchAgentTool(ctx, config, service) {
     const watchAgentTool = defineTool({
         name: 'omnara_watch_agent',
         ...presentersFor('omnara_watch_agent', config.maxRenderTextChars),
-        description: 'Start, inspect, or stop a host-side live event watch for one agent. A watch delivers saved events and tool-call or interaction updates to omnara_wait_for_update and is bounded by the configured active-stream and idle limits. Start can opt in to delivering meaningful Omnara events to the calling dsh agent in-process: followup or steer wakes an idle agent, while inject only queues silent context for a running agent and never wakes an idle driver. model_output wakes only on terminal stop reasons unless includeIntermediateToolUse opts into tool_use steps.',
+        description: 'Start, inspect, or stop a host-side live event watch for one agent. A watch delivers saved events and tool-call or interaction updates to omnara_wait_for_update and is bounded by the configured active-stream and idle limits. Start can opt in to delivering meaningful Omnara events to the calling dsh agent in-process: followup or steer wakes an idle agent, while inject only queues silent context for a running agent and never wakes an idle driver. By default notify wakes only on terminal model_output answers, interactions, and stream errors; intermediate tool_use steps and recovered tool failures do not wake unless opted in with includeIntermediateToolUse or notifyEvents: ["tool_result_failed"].',
         parameters: {
             action: {
                 type: 'string',
@@ -382,7 +382,7 @@ export function registerWatchAgentTool(ctx, config, service) {
             notifyEvents: {
                 type: 'array',
                 items: { type: 'string', enum: NOTIFY_EVENTS },
-                description: 'Wake event kinds to deliver: model_output, interaction, turn_error, or stream_error; default all four. Start action only; requires notify other than off.',
+                description: 'Wake event kinds to deliver: model_output, interaction, tool_result_failed, or stream_error (the former turn_error value was renamed to tool_result_failed); default model_output, interaction, and stream_error (tool_result_failed is opt-in for failed/denied/canceled tool_result events). Start action only; requires notify other than off.',
             },
             includeIntermediateToolUse: {
                 type: 'boolean',
@@ -481,7 +481,7 @@ export function registerWatchAgentTool(ctx, config, service) {
                         service.wakeBridge.arm({
                             agentId,
                             mode: notify,
-                            events: reconciled.events ?? [...NOTIFY_EVENTS],
+                            events: reconciled.events ?? [...DEFAULT_NOTIFY_EVENTS],
                             includeIntermediateToolUse: reconciled.includeIntermediateToolUse === true,
                             ...(currentWake.baselineSequence !== undefined
                                 ? { baselineSequence: currentWake.baselineSequence }
@@ -533,7 +533,7 @@ export function registerWatchAgentTool(ctx, config, service) {
                     service.wakeBridge.arm({
                         agentId,
                         mode: notify,
-                        events: notifyEvents ?? [...NOTIFY_EVENTS],
+                        events: notifyEvents ?? [...DEFAULT_NOTIFY_EVENTS],
                         includeIntermediateToolUse: includeIntermediate,
                         baselineSequence: resumeSequence,
                         acknowledgedSequence: resumeSequence,

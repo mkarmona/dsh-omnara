@@ -34,6 +34,7 @@ import {
 } from './helpers/stream.js';
 import {
   ALL_EVENTS,
+  DEFAULT_EVENTS,
   INT_B,
   contextCheckpointRaw,
   directBridge,
@@ -104,7 +105,9 @@ describe('watch notify defaults and argument validation', () => {
       { ...base, notifyEvents: ['bogus'] },
       { ...base, notifyEvents: ['model_output', 'model_output'] },
       { ...base, notifyEvents: ['model_output', 42] },
-      { ...base, notifyEvents: ['model_output', 'interaction', 'turn_error', 'stream_error', 'model_output'] },
+      { ...base, notifyEvents: ['model_output', 'interaction', 'tool_result_failed', 'stream_error', 'model_output'] },
+      { ...base, notifyEvents: ['turn_error'] },
+      { action: 'start', agentId: AGT_A, notify: 'followup', notifyEvents: ['turn_error'] },
       { action: 'start', agentId: AGT_A, notifyEvents: ['model_output'] },
       { action: 'start', agentId: AGT_A, notify: 'off', notifyEvents: ['model_output'] },
       { action: 'status', agentId: AGT_A, notify: 'followup' },
@@ -130,6 +133,9 @@ describe('watch notify defaults and argument validation', () => {
       expect(['omnara_invalid_argument', 'INVALID_ARGS'], JSON.stringify(args)).toContain(
         (caught as { code?: string }).code,
       );
+      if (Array.isArray(args.notifyEvents) && args.notifyEvents.includes('turn_error')) {
+        expect((caught as Error).message, JSON.stringify(args)).toContain('tool_result_failed');
+      }
     }
     expect(fetchRecorder.spy).not.toHaveBeenCalled();
     expect(fakeStream.open).not.toHaveBeenCalled();
@@ -189,10 +195,17 @@ describe('watch notify defaults and argument validation', () => {
     expect(props.notify?.description).toMatch(/default off/i);
     expect(props.notify?.description).toMatch(/inject.*followup.*steer/i);
     expect(props.notifyEvents?.items?.enum).toEqual([...NOTIFY_EVENTS]);
-    expect(props.notifyEvents?.description).toMatch(/model_output.*interaction.*turn_error.*stream_error/i);
-    expect(props.notifyEvents?.description).toMatch(/default/i);
+    expect(props.notifyEvents?.description).toMatch(/model_output.*interaction.*tool_result_failed.*stream_error/i);
+    expect(props.notifyEvents?.description).toMatch(/default model_output, interaction, and stream_error/i);
+    expect(props.notifyEvents?.description).toMatch(/tool_result_failed.*opt-in/i);
+    expect(props.notifyEvents?.description).toMatch(
+      /former turn_error value was renamed to tool_result_failed/i,
+    );
     expect(tool.description).toMatch(/inject/i);
     expect(tool.description).toMatch(/never wakes an idle driver/i);
+    expect(tool.description).toMatch(/By default notify wakes only on terminal model_output answers, interactions, and stream errors/i);
+    expect(tool.description).toMatch(/recovered tool failures do not wake unless opted in/i);
+    expect(tool.description).toMatch(/notifyEvents: \["tool_result_failed"\]/i);
     expect(props.notify?.description).toMatch(/silent model-facing context/i);
     expect(props.notify?.description).toMatch(/never wakes an idle driver/i);
     expect(props.notify?.description).toMatch(/followup or steer wakes an idle agent/i);
@@ -217,7 +230,7 @@ describe('wake bridge mapping, message content, and safety', () => {
     );
     expect(started.wake).toEqual({
       mode,
-      events: ALL_EVENTS,
+      events: DEFAULT_EVENTS,
       paused: false,
       pending: false,
       wakesSent: 0,
@@ -283,7 +296,16 @@ describe('wake bridge mapping, message content, and safety', () => {
   it('never includes tool_result payload bodies or leaked secrets in wake content', async () => {
     const { harness, fakeStream, clock } = createWakeHarness();
     const agent = fakeAgent();
-    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
+    await startWatch(
+      harness,
+      {
+        action: 'start',
+        agentId: AGT_A,
+        notify: 'followup',
+        notifyEvents: ['tool_result_failed'],
+      },
+      agent,
+    );
     await pushFrame(
       fakeStream.stream(),
       toolResultRaw(4, 'failed', `secret payload ${PAT} Bearer token=abc`),
@@ -652,7 +674,7 @@ describe('wake batch bounding and overflow cursors', () => {
 });
 
 describe('wake event filtering', () => {
-  it('wakes only on meaningful events, never deltas, heartbeats/connection frames, own agent_input echoes, checkpoints, succeeded/canceled tool results, or plain tool_call_update', async () => {
+  it('wakes only on meaningful events, never deltas, heartbeats/connection frames, own agent_input echoes, checkpoints, failed/denied/canceled/succeeded tool results by default, or plain tool_call_update', async () => {
     const { harness, fakeStream, clock } = createWakeHarness();
     const agent = fakeAgent();
     await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
@@ -678,29 +700,66 @@ describe('wake event filtering', () => {
     expect(agent.followup).not.toHaveBeenCalled();
 
     await pushFrame(fakeStream.stream(), toolResultRaw(5, 'failed'));
+    await pushFrame(fakeStream.stream(), toolResultRaw(6, 'denied'));
+    await pushFrame(fakeStream.stream(), toolResultRaw(7, 'canceled'));
     clock.advance(1_000);
     await flush();
-    expect(agent.followup).toHaveBeenCalledTimes(1);
-    expect(deliveredText(agent.followup)).toMatch(/tool_result/i);
+    expect(agent.followup).not.toHaveBeenCalled();
     harness.service.dispose();
     harness.dispose();
   });
 
-  it('wakes on denied tool_result saved events and suppresses max_tokens model_output by default', async () => {
+  it('wakes on failed, denied, and canceled tool_result saved events only when tool_result_failed is opted in', async () => {
     const { harness, fakeStream, clock } = createWakeHarness();
     const agent = fakeAgent();
-    await startWatch(harness, { action: 'start', agentId: AGT_A, notify: 'followup' }, agent);
-    await pushFrame(fakeStream.stream(), modelOutputRaw(7, { text: 'cut off output', stopReason: 'max_tokens' }));
+    await startWatch(
+      harness,
+      {
+        action: 'start',
+        agentId: AGT_A,
+        notify: 'followup',
+        notifyEvents: ['tool_result_failed'],
+      },
+      agent,
+    );
+    await pushFrame(fakeStream.stream(), toolResultRaw(1, 'succeeded'));
+    await pushFrame(fakeStream.stream(), modelOutputRaw(2));
+    await pushFrame(fakeStream.stream(), toolResultRaw(3, 'failed'));
+    await pushFrame(fakeStream.stream(), toolResultRaw(4, 'denied'));
+    await pushFrame(fakeStream.stream(), toolResultRaw(5, 'canceled'));
     clock.advance(1_000);
     await flush();
-    expect(agent.followup).not.toHaveBeenCalled();
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text).toContain('tool_result_failed: tool_result failed');
+    expect(text).toContain('tool_result_failed: tool_result denied');
+    expect(text).toContain('tool_result_failed: tool_result canceled');
+    expect(text).not.toContain('turn_error');
+    harness.service.dispose();
+    harness.dispose();
+  });
 
+  it('suppresses max_tokens model_output and denied tool_result by default, and wakes denied when opted in', async () => {
+    const { harness, fakeStream, clock } = createWakeHarness();
+    const agent = fakeAgent();
+    await startWatch(
+      harness,
+      {
+        action: 'start',
+        agentId: AGT_A,
+        notify: 'followup',
+        notifyEvents: ['tool_result_failed'],
+      },
+      agent,
+    );
+    await pushFrame(fakeStream.stream(), modelOutputRaw(7, { text: 'cut off output', stopReason: 'max_tokens' }));
     await pushFrame(fakeStream.stream(), toolResultRaw(8, 'denied'));
     clock.advance(1_000);
     await flush();
     expect(agent.followup).toHaveBeenCalledTimes(1);
     expect(deliveredText(agent.followup)).toMatch(/denied/i);
     expect(deliveredText(agent.followup)).toContain('afterSequence 7');
+    expect(deliveredText(agent.followup)).not.toMatch(/turn_error/);
     harness.service.dispose();
     harness.dispose();
   });
@@ -784,13 +843,13 @@ describe('wake event filtering', () => {
       harness.service.dispose();
       harness.dispose();
     }
-    // turn_error only
+    // tool_result_failed only
     {
       const { harness, fakeStream, clock } = createWakeHarness();
       const agent = fakeAgent();
       await startWatch(
         harness,
-        { action: 'start', agentId: AGT_A, notify: 'followup', notifyEvents: ['turn_error'] },
+        { action: 'start', agentId: AGT_A, notify: 'followup', notifyEvents: ['tool_result_failed'] },
         agent,
       );
       await pushFrame(fakeStream.stream(), modelOutputRaw(1));
@@ -1247,7 +1306,7 @@ describe('wake bridge lifecycle and independence', () => {
     const [turn, model, toolStep, missingStopReason] = signals;
     expect(turn).toMatchObject({
       agentId: AGT_A,
-      kind: 'turn_error',
+      kind: 'tool_result_failed',
       sequence: 4,
       afterSequence: 3,
       outcome: 'failed',
@@ -1289,7 +1348,7 @@ describe('reconcileActiveWakeArm', () => {
   it('reconciles active watch wake arms across disarm, unchanged, rearm, and reject branches', () => {
     const current = (overrides: Partial<WakeStatus> = {}): WakeStatus => ({
       mode: 'followup',
-      events: [...NOTIFY_EVENTS],
+      events: [...DEFAULT_EVENTS],
       paused: false,
       pending: false,
       wakesSent: 0,
@@ -1330,7 +1389,7 @@ describe('reconcileActiveWakeArm', () => {
           agentId: AGT_A,
           notify: 'followup',
           notifyProvided: true,
-          notifyEvents: ['model_output', 'interaction', 'turn_error', 'stream_error'],
+          notifyEvents: [...DEFAULT_EVENTS],
           currentWake: current(),
         },
         action: 'unchanged',
@@ -1357,7 +1416,7 @@ describe('reconcileActiveWakeArm', () => {
           currentWake: current({ paused: true }),
         },
         action: 'rearm',
-        events: [...NOTIFY_EVENTS],
+        events: [...DEFAULT_EVENTS],
       },
       {
         name: 'rejects a different notify mode on an active unpaused arm',
@@ -1431,7 +1490,7 @@ describe('reconcileActiveWakeArm', () => {
           currentWake: current({ paused: true }),
         },
         action: 'rearm',
-        events: [...NOTIFY_EVENTS],
+        events: [...DEFAULT_EVENTS],
       },
       {
         name: 're-arms a paused watch preserving omitted opt-in and narrowed events',
@@ -1665,7 +1724,7 @@ describe('v0.6.0 wake stop-reason filtering, opt-in intermediate wakes, latest b
     expect(query.get('before_sequence')).toBe('0');
     expect(query.get('limit')).toBe('1');
     expect(fakeStream.stream().options.query).toEqual({
-      stream_deltas: true,
+      stream_deltas: false,
       after_sequence: 42,
     });
     expect(fakeStream.stream().options.headers).toEqual({ 'Last-Event-ID': 42 });
@@ -1699,7 +1758,7 @@ describe('v0.6.0 wake stop-reason filtering, opt-in intermediate wakes, latest b
     );
     expect(fetchRecorder.requests).toHaveLength(0);
     expect(fakeStream.stream().options.query).toEqual({
-      stream_deltas: true,
+      stream_deltas: false,
       after_sequence: 41,
     });
     expect(fakeStream.stream().options.headers).toEqual({ 'Last-Event-ID': 41 });
@@ -1723,7 +1782,7 @@ describe('v0.6.0 wake stop-reason filtering, opt-in intermediate wakes, latest b
     );
     expect(fetchRecorder.requests).toHaveLength(1);
     expect(fakeStream.stream().options.query).toEqual({
-      stream_deltas: true,
+      stream_deltas: false,
       after_sequence: 0,
     });
     expect(fakeStream.stream().options.headers).toEqual({ 'Last-Event-ID': 0 });

@@ -14,6 +14,7 @@ export interface Config {
     maxResponseBytes: number;
     maxActiveStreams: number;
     streamIdleTtlMs: number;
+    streamDeltas: boolean;
     defaultWaitTimeoutMs: number;
     maxPollWaitMs: number;
     maxPendingLogins: number;
@@ -37,6 +38,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     maxResponseBytes: z<number, number, "defined">;
     maxActiveStreams: z<number, number, "defined">;
     streamIdleTtlMs: z<number, number, "defined">;
+    streamDeltas: z<boolean, boolean, "defined">;
     defaultWaitTimeoutMs: z<number, number, "defined">;
     maxPollWaitMs: z<number, number, "defined">;
     maxPendingLogins: z<number, number, "defined">;
@@ -57,6 +59,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     maxResponseBytes: z<number, number, "defined">;
     maxActiveStreams: z<number, number, "defined">;
     streamIdleTtlMs: z<number, number, "defined">;
+    streamDeltas: z<boolean, boolean, "defined">;
     defaultWaitTimeoutMs: z<number, number, "defined">;
     maxPollWaitMs: z<number, number, "defined">;
     maxPendingLogins: z<number, number, "defined">;

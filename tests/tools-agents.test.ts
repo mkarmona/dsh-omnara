@@ -153,6 +153,7 @@ const USAGE_REPORT = {
 const VALID_ARGS: Record<string, unknown> = {
   omnara_list_agents: {},
   omnara_get_agent: { agentId: AGT_A },
+  omnara_agent_backlog: { action: 'list', agentId: AGT_A },
   omnara_launch_agent: { profile: APRF_A },
   omnara_send_message: { agentId: AGT_A, message: 'hello' },
   omnara_cancel_agent: { agentId: AGT_A },
@@ -165,11 +166,12 @@ afterEach(() => {
 });
 
 describe('registerAgentTools metadata', () => {
-  it('registers the six agent lifecycle tools with concurrency, timeouts, and bounded descriptions', () => {
+  it('registers the seven agent tools with concurrency, timeouts, and bounded descriptions', () => {
     const harness = createAgentHarness();
 
-    expect(harness.register).toHaveBeenCalledTimes(6);
+    expect(harness.register).toHaveBeenCalledTimes(7);
     expect([...harness.byName.keys()].sort()).toEqual([
+      'omnara_agent_backlog',
       'omnara_archive_agent',
       'omnara_cancel_agent',
       'omnara_get_agent',
@@ -208,6 +210,10 @@ describe('registerAgentTools metadata', () => {
         'cancelAgent',
         'cancelQueuedBacklogInput',
         'archiveAgent',
+        'listQueuedBacklogInputs',
+        'moveQueuedBacklogInput',
+        'promoteQueuedInputToSteering',
+        'demoteSteeringInputToQueued',
         'Idempotency-Key',
       ]) {
         expect(tool.description, `${tool.name} description`).not.toContain(implementationWord);
@@ -1078,7 +1084,7 @@ describe('agent tools credential and project resolution', () => {
       });
       expect((caught as Error).message, name).toMatch(/omnara_login_start/);
     }
-    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(6);
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(7);
     expect(spy).not.toHaveBeenCalled();
   });
 
@@ -1381,7 +1387,7 @@ describe('agent tool output schemas are strict', () => {
 });
 
 describe('agent tools per-call credentials, abort, and echo redaction', () => {
-  it('re-resolves credentials on every call for all six agent tools', async () => {
+  it('re-resolves credentials on every call for all seven agent tools', async () => {
     const handler = (request: Request): Response => {
       const { pathname } = pathAndQuery(request);
       if (pathname.endsWith('/archive')) {
@@ -1389,6 +1395,9 @@ describe('agent tools per-call credentials, abort, and echo redaction', () => {
       }
       if (pathname.endsWith('/cancel')) {
         return jsonResponse({ event: null, runtime_cancel_requested: true, affected: true });
+      }
+      if (pathname.endsWith('/inputs/backlog')) {
+        return jsonResponse({ data: [], next_cursor: null });
       }
       if (pathname.endsWith('/inputs')) {
         return jsonResponse({ agent_input: AGENT_INPUT }, 201);
@@ -1455,6 +1464,9 @@ describe('agent tools per-call credentials, abort, and echo redaction', () => {
         return jsonResponse({
           agent: { ...AGENT, name: `Archived ${PAT}`, state: 'archived', archived_at: ARCHIVED },
         });
+      }
+      if (pathname.endsWith('/inputs/backlog')) {
+        return jsonResponse({ data: [], next_cursor: null });
       }
       if (pathname.endsWith('/inputs')) {
         return jsonResponse({ agent_input: AGENT_INPUT }, 201);
@@ -1661,6 +1673,142 @@ describe('v0.5.0 watch/wait next-step guidance', () => {
         `Next: call omnara_watch_agent(action: "start", agentId: "${AGT_A}", notify: "followup") to wake on reply, or omnara_wait_for_update if watching — do not sleep/poll with bash.`,
       );
     }
+    harness.dispose();
+  });
+});
+
+
+describe('v0.7.0 omnara_send_message scheduling and cancelOpenInteractions', () => {
+  it('maps scheduledFor to scheduled_for and returns the server scheduled timestamp', async () => {
+    const scheduledFor = new Date(Date.now() + 3_600_000).toISOString();
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse(
+        {
+          agent_input: {
+            ...AGENT_INPUT,
+            state: 'scheduled',
+            scheduled_for: scheduledFor,
+          },
+        },
+        201,
+      ),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_send_message')!;
+    const result = await tool.execute(
+      { agentId: AGT_A, message: 'later', scheduledFor, idempotencyKey: 'sched-1' },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(await requests[0]!.json()).toEqual({
+      content_blocks: [{ type: 'text', text: 'later' }],
+      scheduled_for: scheduledFor,
+    });
+    expect(result).toMatchObject({
+      inputState: 'scheduled',
+      scheduledFor,
+      idempotencyKey: 'sched-1',
+      replayed: false,
+    });
+    const text = renderText(tool, { agentId: AGT_A, message: 'later' }, result, 4_096);
+    expect(text).toContain(`Scheduled for: ${scheduledFor}`);
+    harness.dispose();
+  });
+
+  it('maps cancelOpenInteractions to cancel_open_interactions only for steering sends without scheduledFor', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse({ agent_input: { ...AGENT_INPUT, delivery_mode: 'steering' } }, 201),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_send_message')!;
+    const result = await tool.execute(
+      {
+        agentId: AGT_A,
+        message: 'steer now',
+        deliveryMode: 'steering',
+        cancelOpenInteractions: true,
+        idempotencyKey: 'steer-cancel-1',
+      },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    expect(await requests[0]!.json()).toEqual({
+      content_blocks: [{ type: 'text', text: 'steer now' }],
+      delivery_mode: 'steering',
+      cancel_open_interactions: true,
+    });
+    const falseResult = await tool.execute(
+      {
+        agentId: AGT_A,
+        message: 'steer false',
+        deliveryMode: 'steering',
+        cancelOpenInteractions: false,
+        idempotencyKey: 'steer-cancel-2',
+      },
+      execFor(),
+    );
+    validateOutput(tool, falseResult);
+    expect(await requests[1]!.json()).toEqual({
+      content_blocks: [{ type: 'text', text: 'steer false' }],
+      delivery_mode: 'steering',
+      cancel_open_interactions: false,
+    });
+    harness.dispose();
+  });
+
+  it('rejects invalid, past, and over-90-day scheduledFor and invalid cancelOpenInteractions combinations before any request', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ agent_input: AGENT_INPUT }, 201),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_send_message')!;
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const tooFar = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000 + 60_000).toISOString();
+    const cases: Array<Record<string, unknown>> = [
+      { agentId: AGT_A, message: 'x', scheduledFor: 'tomorrow' },
+      { agentId: AGT_A, message: 'x', scheduledFor: '2026-01-01T00:00:00' },
+      { agentId: AGT_A, message: 'x', scheduledFor: '2027-01-01T00:00:00' },
+      { agentId: AGT_A, message: 'x', scheduledFor: '2099-12-31T23:59:59+24:00' },
+      { agentId: AGT_A, message: 'x', scheduledFor: '2026-02-30T00:00:00Z' },
+      { agentId: AGT_A, message: 'x', scheduledFor: '2027-02-30T00:00:00Z' },
+      { agentId: AGT_A, message: 'x', scheduledFor: '2027-01-01T24:00:00Z' },
+      { agentId: AGT_A, message: 'x', scheduledFor: 123 },
+      { agentId: AGT_A, message: 'x', scheduledFor: '2020-01-01T00:00:00.000Z' },
+      { agentId: AGT_A, message: 'x', scheduledFor: new Date().toISOString() },
+      { agentId: AGT_A, message: 'x', scheduledFor: tooFar },
+      { agentId: AGT_A, message: 'x', cancelOpenInteractions: 'yes' },
+      { agentId: AGT_A, message: 'x', cancelOpenInteractions: true },
+      { agentId: AGT_A, message: 'x', deliveryMode: 'queued', cancelOpenInteractions: true },
+      { agentId: AGT_A, message: 'x', deliveryMode: 'steering', scheduledFor: future, cancelOpenInteractions: true },
+    ];
+    for (const args of cases) {
+      let caught: unknown;
+      try {
+        await tool.execute(args, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(args)).toBeInstanceOf(Error);
+      const failure = caught as Error;
+      expect(failure.name, JSON.stringify(args)).toMatch(
+        /OmnaraInvalidArgumentError|ToolArgsError/,
+      );
+      expect(failure.message).toMatch(/scheduledFor|cancelOpenInteractions/);
+      if ('scheduledFor' in args) expect(failure.message).toMatch(/scheduledFor/);
+      if ('cancelOpenInteractions' in args) expect(failure.message).toMatch(/cancelOpenInteractions/);
+    }
+    expect(spy).not.toHaveBeenCalled();
     harness.dispose();
   });
 });

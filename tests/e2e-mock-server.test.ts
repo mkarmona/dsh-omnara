@@ -102,7 +102,7 @@ function publishedResourceCounts(): { tcpServers: number; tcpSockets: number; ti
 }
 
 describe('Batch 5 E2E mocked HTTP/SSE lifecycle', () => {
-  it('runs the 19-tool lifecycle over real HTTP/SSE with real Cordis mounting and zero dangling handles', async () => {
+  it('runs the 21-tool lifecycle over real HTTP/SSE with real Cordis mounting and zero dangling handles', async () => {
     const baselineResources = publishedResourceCounts();
     const server: MockOmnaraServer = createMockOmnaraServer();
     await server.start();
@@ -261,7 +261,7 @@ describe('Batch 5 E2E mocked HTTP/SSE lifecycle', () => {
       expect(connection1.request.path).toBe(
         `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/events/stream`,
       );
-      expect(connection1.request.query.get('stream_deltas')).toBe('true');
+      expect(connection1.request.query.get('stream_deltas')).toBe('false');
       connection1.send(sseEventFrame(buildAgentInputEvent(1, 'Event one')));
       const eventWait = (await callTool(mounted, 'omnara_wait_for_update', {
         agentId: AGT_A,
@@ -645,7 +645,7 @@ describe('Batch 5 E2E mocked HTTP/SSE lifecycle', () => {
         ).toBe(`Bearer ${PAT_E2E}`);
       }
       expect(listenSpy).not.toHaveBeenCalled();
-      expect(mounted.tools.size).toBe(19);
+      expect(mounted.tools.size).toBe(21);
       expect(mounted.service.streamHub.activeCount()).toBe(1);
       expect(server.openSockets()).toBeGreaterThan(0);
 

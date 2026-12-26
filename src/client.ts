@@ -39,26 +39,99 @@ export class OmnaraNotAuthenticatedError extends Error {
   }
 }
 
+/** Safe, redacted projection of one SDK `AgentConfigErrorIssue`. */
+export interface OmnaraErrorIssue {
+  path: string;
+  message: string;
+  line?: number;
+  column?: number;
+}
+
+/** Maximum characters stored or surfaced from redacted error text. */
+export const MAX_ERROR_TEXT_CHARS = 4096;
+/** Maximum number of field issues preserved from an upstream ApiError. */
+export const MAX_ERROR_ISSUES = 20;
+/** Maximum redacted characters preserved for one issue path. */
+export const MAX_ERROR_ISSUE_PATH_CHARS = 256;
+/** Maximum redacted characters preserved for one issue message. */
+export const MAX_ERROR_ISSUE_MESSAGE_CHARS = 512;
+/** Maximum redacted characters preserved for an upstream current digest. */
+export const MAX_ERROR_DIGEST_CHARS = 256;
+const ERROR_TRUNCATION_MARKER = '...[truncated]';
+
 /** Safe, redacted projection of an Omnara API error. */
 export class OmnaraApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
   readonly retryAfterMs: number | undefined;
+  readonly issues: OmnaraErrorIssue[];
+  readonly currentDigest: string | undefined;
 
-  constructor(status: number, message: string, code?: string, retryAfterMs?: number) {
+  constructor(
+    status: number,
+    message: string,
+    code?: string,
+    retryAfterMs?: number,
+    issues?: unknown,
+    currentDigest?: unknown,
+  ) {
     super(message);
     this.name = 'OmnaraApiError';
     this.status = status;
     this.code = code;
-    this.retryAfterMs = retryAfterMs;
+    this.retryAfterMs = sanitizeRetryAfterMs(retryAfterMs);
+    this.issues = sanitizeApiIssues(issues);
+    this.currentDigest = sanitizeCurrentDigest(currentDigest);
   }
 }
 
-const SAFE_ERROR_CODE = /^[a-z0-9_.-]{1,64}$/iu;
+/** Bound a redacted issue field string to `maxChars`. */
+function sanitizeIssueString(value: unknown, maxChars: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  return boundErrorText(value, maxChars);
+}
 
-/** Maximum characters stored or surfaced from redacted error text. */
-export const MAX_ERROR_TEXT_CHARS = 4096;
-const ERROR_TRUNCATION_MARKER = '...[truncated]';
+/** Redact and bound SDK `AgentConfigErrorIssue[]` for safe structured exposure. */
+export function sanitizeApiIssues(issues: unknown): OmnaraErrorIssue[] {
+  if (!Array.isArray(issues)) return [];
+  const output: OmnaraErrorIssue[] = [];
+  for (const raw of issues) {
+    if (output.length >= MAX_ERROR_ISSUES) break;
+    if (raw === null || typeof raw !== 'object') continue;
+    const candidate = raw as { path?: unknown; message?: unknown; line?: unknown; column?: unknown };
+    const path = sanitizeIssueString(candidate.path, MAX_ERROR_ISSUE_PATH_CHARS);
+    const message = sanitizeIssueString(candidate.message, MAX_ERROR_ISSUE_MESSAGE_CHARS);
+    if (path === undefined || message === undefined) continue;
+    const issue: OmnaraErrorIssue = { path, message };
+    if (typeof candidate.line === 'number' && Number.isSafeInteger(candidate.line) && candidate.line >= 1) {
+      issue.line = candidate.line;
+    }
+    if (
+      typeof candidate.column === 'number' &&
+      Number.isSafeInteger(candidate.column) &&
+      candidate.column >= 1
+    ) {
+      issue.column = candidate.column;
+    }
+    output.push(issue);
+  }
+  return output;
+}
+
+/** Redact and bound an upstream `current_digest` value before exposure. */
+export function sanitizeCurrentDigest(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const safe = boundErrorText(value, MAX_ERROR_DIGEST_CHARS);
+  return safe.length > 0 ? safe : undefined;
+}
+
+/** Keep only a finite non-negative integer retry delay. */
+export function sanitizeRetryAfterMs(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
+  return Math.floor(value);
+}
+
+const SAFE_ERROR_CODE = /^[a-z0-9_.-]{1,64}$/iu;
 
 /**
  * Redact secrets, then bound error text to `maxChars`. Redaction always runs
@@ -112,7 +185,14 @@ export function normalizeOmnaraError(error: unknown): Error {
     const message = boundErrorText(error.message);
     return message === error.message
       ? error
-      : new OmnaraApiError(error.status, message, error.code, error.retryAfterMs);
+      : new OmnaraApiError(
+          error.status,
+          message,
+          error.code,
+          error.retryAfterMs,
+          error.issues,
+          error.currentDigest,
+        );
   }
   if (error instanceof Error && error.name === 'OmnaraAuthError') {
     return error;
@@ -123,7 +203,9 @@ export function normalizeOmnaraError(error: unknown): Error {
       error.status,
       message,
       sanitizeErrorCode(error.code),
-      error.retryAfterMs,
+      sanitizeRetryAfterMs(error.retryAfterMs),
+      sanitizeApiIssues((error as { issues?: unknown }).issues),
+      sanitizeCurrentDigest((error as { currentDigest?: unknown }).currentDigest),
     );
   }
   const safe = new Error(message);
@@ -137,8 +219,9 @@ export function normalizeOmnaraError(error: unknown): Error {
     if (typeof candidate.status === 'number') {
       (safe as Error & { status?: number }).status = candidate.status;
     }
-    if (typeof candidate.retryAfterMs === 'number') {
-      (safe as Error & { retryAfterMs?: number }).retryAfterMs = candidate.retryAfterMs;
+    const retryAfterMs = sanitizeRetryAfterMs(candidate.retryAfterMs);
+    if (retryAfterMs !== undefined) {
+      (safe as Error & { retryAfterMs?: number }).retryAfterMs = retryAfterMs;
     }
   } else {
     safe.name = 'OmnaraError';

@@ -4,12 +4,14 @@ export type PermissionDecision = 'allow' | 'ask';
 /**
  * Classify one tool call for the configured permission mode. Only omnara
  * tools are policy subjects here; non-omnara tools always read as allowed and
- * the gate delegates them to the next waterfall listener.
+ * the gate delegates them to the next waterfall listener. Shipped tools and
+ * actions are explicitly enumerated; unknown or unlisted omnara tools/actions
+ * fail closed to `ask` in the approval modes.
  */
 export declare function classifyPermission(toolName: string, args: unknown, mode: PermissionMode): PermissionDecision;
 /** True when a memory delete action needs an explicit destructive warning. */
 export declare function isDestructiveMemoryAction(toolName: string, args: unknown): boolean;
-/** True for destructive/immediately consequential actions (archive or permanent delete). */
+/** True for destructive/irreversible actions (archive, permanent delete, token revoke). */
 export declare function isDestructiveAction(toolName: string, args: unknown): boolean;
 /**
  * Register the `tools/pre-execute` waterfall gate. Non-omnara calls pass
