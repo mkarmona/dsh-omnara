@@ -1117,6 +1117,7 @@ describe('docs parity', () => {
       'StreamHub.status',
       'Omnara watches (<N active, <M retained>):',
       'Omnara watches (0 active, 1 retained, 1 errored):',
+      '`/omnara watches` active/retained/errored grouping/summary',
       'Retained snapshots (no open stream or auto-wake):',
       'Errored watches (no open stream; last stream errored):',
       'stopped snapshot retained; no open stream or auto-wake',
@@ -1248,7 +1249,11 @@ describe('docs parity', () => {
       'no repository secret',
       'workflow_dispatch',
       'no `v0.9.1` tag on this release branch',
-      'no npm publish or GitHub Release has been created for',
+      'no npm publish or GitHub Release had been created for',
+      'at release time',
+      'npm state at v0.9.1 release time:',
+      '`dsh-omnara@0.9.1` itself was later published 2026-12-26T18:53:03Z via maintainer-dispatched OIDC trusted publishing with no GitHub Release',
+      '(see the `[0.9.2]` entry)',
       'v0.9.0` (`628f271`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`)',
       'pnpm-without-npm',
       'Plugin Manager UI',
@@ -1264,6 +1269,8 @@ describe('docs parity', () => {
     expect(v091).not.toContain('not yet published to npm');
     expect(v091).not.toContain('no npm publish and no GitHub Release');
     expect(v091).not.toContain('the `v0.9.1` tag is not on this release branch');
+    expect(v091).not.toContain('Live npm truth: only `dsh-omnara@0.9.0` was published');
+    expect(v091).not.toContain('and `0.9.1` has not been published');
 
     const v090 = changelog.slice(v090Start, v080Start);
     for (const required of [
@@ -4524,6 +4531,13 @@ describe('docs parity', () => {
       'safe headroom and never truncate',
       'full help 4,028 chars, 68-char headroom, longest rendered line 93 chars; detailed views max line 96 chars',
       'omnara_watch_agent(action: "start")',
+      'Errored watches (no open stream; last stream errored):',
+      ', <E> errored',
+      'labels `active`/`retained`/`errored`',
+      'connection: error',
+      'Retained snapshots (no open stream or auto-wake):',
+      'active, retained stopped, and errored',
+      'last-stream-errored headings',
     ]) {
       expect(readmeSection, `README /omnara section must contain ${required}`).toContain(required);
     }
@@ -5283,6 +5297,12 @@ describe('docs parity', () => {
     expect(commandRow('/omnara unwatch')[2]).toContain('agent execution on Omnara continues unaffected.');
     expect(commandRow('/omnara agents')[2]).toMatch(/limit 50/i);
     expect(commandRow('/omnara interactions')[2]).toContain('open-only');
+    expect(commandRow('/omnara watches')[2]).toContain(
+      'Lists active, retained stopped, and errored host-side watches grouped as `<N active, M retained>`',
+    );
+    expect(commandRow('/omnara watches')[2]).toContain('appending `, <E> errored` when nonzero');
+    expect(commandRow('/omnara watches')[2]).toContain('last-stream-errored headings');
+    expect(commandRow('/omnara watches')[2]).not.toContain('Lists active and retained host-side watches');
     expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.0'))?.[2]).toContain('B2a');
     expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.0'))?.[2]).toContain('B2b');
     expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.0'))?.[2]).toContain('B7');
@@ -5303,6 +5323,11 @@ describe('docs parity', () => {
       'compact budget-safe non-echoing error',
       'safe headroom and never truncate',
       'full help 4,028 chars, 68-char headroom, longest rendered line 93 chars; detailed views max line 96 chars',
+      'Errored watches (no open stream; last stream errored):',
+      ', <E> errored',
+      'labels `active`/`retained`/`errored`',
+      'connection: error',
+      'Retained snapshots (no open stream or auto-wake):',
       '/omnara agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>]',
       'interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>]',
       'unwatch <agentId>',
@@ -5474,7 +5499,7 @@ describe('docs parity', () => {
     const allTableRowLines = readme
       .split(/\r?\n/u)
       .filter((line) => line.startsWith('|'));
-    expect(Math.max(...allTableRowLines.map((line) => line.length)), 'longest table row').toBe(273);
+    expect(Math.max(...allTableRowLines.map((line) => line.length)), 'longest table row').toBe(274);
   });
 
   it('syncs VERSIONING, README, and docs/ci with the hardened manual-dispatch publish policy', () => {
@@ -6380,6 +6405,20 @@ describe('docs parity', () => {
     expect(v092Log).toContain('v0.9.1 published via maintainer-dispatched OIDC trusted publishing');
     expect(v092Log).toContain('`0.9.2` not published/no GitHub Release at PR time');
     expect(v092Log).toContain('Errored watches (no open stream; last stream errored):');
+    expect(v092Log).toContain('Fix round 2 at review head `702d33f038d19b4594ca141fbc982ffb11a8d3a3`');
+    expect(v092Log).toContain('active/retained/errored grouping/summary');
+    expect(v092Log).toContain('npm state at v0.9.1 release time:');
+    const summaryRow =
+      findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) =>
+        row[0]?.includes('v0.9.2'),
+      )?.[2] ?? '';
+    expect(summaryRow).toContain('`/omnara watches` active/retained/errored grouping');
+    expect(summaryRow).not.toContain('`/omnara watches` active/retained grouping');
+    expect(readme).toContain('active, retained stopped, and errored host-side watches');
+    expect(readme).toContain('Errored watches (no open stream; last stream errored):');
+    expect(readme).toContain('labels `active`/`retained`/`errored`');
+    expect(readme).toContain('connection: error');
+    expect(readme).toContain(', <E> errored');
     const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
     expect(commandsSrc).toContain('List host-side watch states.');
     expect(commandsSrc).toContain("summary: 'List host-side watch states.'");

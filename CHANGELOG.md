@@ -19,7 +19,7 @@ contradiction where retained stopped snapshots reported `connectionState: "not_s
 listing active and retained rows without separating them or stating that retained snapshots hold no
 open stream/auto-wake. It adds no new tools, actions, inputs, outputs, options, config keys, permission classification changes, or wire-protocol changes (`StatusConnectionState` already includes
 `'stopped'`; no schema widening); the only rendered-text changes are the bug-fix restoration of
-honest retained-snapshot status plus the `/omnara watches` active/retained grouping/summary, the
+honest retained-snapshot status plus the `/omnara watches` active/retained/errored grouping/summary, the
 stopped-snapshot render suffix on watch status/stop/wait paths, and the watches help note, so it is
 **`0.9.2`** (not a `0.9.1` re-release or `0.10.0`); under the pre-1.0 rendered-text clause this is
 treated as bug-fix consistency/restoration of documented behavior and the controller/Pan may
@@ -102,7 +102,7 @@ worker), inline media attachments, and admin surfaces.
   message drift, stop/errored render suffix removal/swap, help/registry alignment/render budget,
   bounded/redacted/no-token/no-fs, v0.9.1 live-publish facts and old false-claim restoration, current
   release bullet targeted pack/test drift, version/lock/CHANGELOG/VERSIONING/README/LIVE-CHECKLIST/plan/
-  pack/dist/engines-peers-dev/protected/OIDC/B4 gate/live-smoke/README metrics/test pins; temp files removed.
+  pack/dist/engines-peers-dev/protected/OIDC/B4 gate/live-smoke/README metrics/test pins; fix-round-2 probes **49/49 killed, 0 survivors** covered equal-length stale 2-bucket README/CHANGELOG lines, errored heading/suffix/labels pins, historical v0.9.1 npm scoping and v0.9.0/v0.9.2 facts, plan metric/head, retained/errored watches/stop-error suffix, live npm facts/current-release pin, and release/protected/OIDC/B4/live-smoke pins; temp files removed.
 - **UNVERIFIED / deferred:** live Omnara API/OAuth/SSE behavior, live `dsh` host install, Plugin Manager
   UI, translated es/zh Plugin Manager UI, rendered `/omnara watches`/command cards, and real provider
   tokenizer counts remain UNVERIFIED (`docs/LIVE-CHECKLIST.md`, every gate still unchecked); B4 remains
@@ -124,10 +124,10 @@ watch/wake copy plus the buffered-tail catch-up hint, so it is **`0.9.1`** (not 
 `0.9.0` → `0.9.1` (`package.json` and `package-lock.json` root/package version only) with no
 engines/peers/dev/dependency drift; earlier tags `v0.9.0` (`628f271`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` (`5e4b330`), and all earlier release tags remain
 immutable; there is no `v0.9.1` tag on this release branch (the controller applies the annotated tag
-on the release commit on `main` post-merge), and no npm publish or GitHub Release has been created for
-`0.9.1`. Live npm truth: only `dsh-omnara@0.9.0` was published manually by the maintainer via
-`Publish to npm` run `51967483701` using the then-current pre-#38 workflow, plus the `0.0.0-stage`
-placeholder stub; earlier releases remain unpublished; GitHub Release `v0.9.0` exists (immutable). The
+on the release commit on `main` post-merge), and no npm publish or GitHub Release had been created for
+`0.9.1` at release time. npm state at v0.9.1 release time: only `dsh-omnara@0.9.0` had been published
+manually by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow,
+plus the `0.0.0-stage` placeholder stub; earlier releases remain unpublished; GitHub Release `v0.9.0` exists (immutable); `dsh-omnara@0.9.1` itself was later published 2026-12-26T18:53:03Z via maintainer-dispatched OIDC trusted publishing with no GitHub Release (see the `[0.9.2]` entry). The
 current `.github/workflows/publish.yml` from PR #38 (`bd8d0bd`) is manual `workflow_dispatch`-only
 OIDC trusted publishing with no repository secret (see the `VERSIONING.md` publish policy). Permanently
 out of scope by maintainer decision: `omnara_tool_calls` / `createCustomToolWorker` (custom tool

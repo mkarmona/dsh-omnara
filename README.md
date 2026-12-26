@@ -23,7 +23,7 @@ Release highlights point to [`CHANGELOG.md`](CHANGELOG.md) and [`VERSIONING.md`]
 
 | Version | Tag / SHA | Highlights |
 |---|---|---|
-| `v0.9.2` | `v0.9.2` @ post-merge (`main`) | Current patch release: retained-snapshot `connectionState` honesty (`stopped`, not `not_started`) and `/omnara watches` active/retained grouping; B4 blocked on `@omnara/sdk@0.1.67`. |
+| `v0.9.2` | `v0.9.2` @ post-merge (`main`) | Current patch release: retained-snapshot `connectionState` honesty (`stopped`, not `not_started`) and `/omnara watches` active/retained/errored grouping; B4 blocked on `@omnara/sdk@0.1.67`. |
 | `v0.9.1` | `v0.9.1` @ `7f095a2` | Patch release: three dogfooding bug fixes (stale `pendingInteraction` clears, stall `stream_error` wake with buffered-tail hint, boundary-trimmed wake previews); B4 blocked on `@omnara/sdk@0.1.67`. |
 | `v0.9.0` | `v0.9.0` @ `628f271` | Minor release: B1 lowering totals from 36,578/9,154 to 32,077/8,027, B3 live-smoke/checklist/B4 gate, B2a/B2b/B7 `/omnara`, B6 es/zh metadata; B4 blocked on `@omnara/sdk@0.1.67`. |
 | `v0.8.0` | `v0.8.0` @ `5e4b330` | v0.8.0 was the config/usage/trace/slash-commands minor release; verified SDK `media_ref` limitation (PR #27). |
@@ -533,7 +533,7 @@ Help output is bounded plain text (zero ANSI, phone-friendly short lines, no wid
 | `/omnara agents` | `[--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>]` | Lists agents with limit 50; copyable next-page hints; zero model tokens. |
 | `/omnara archive` | `<agentId>` | Validates `^agt_[a-z2-7]{26}$`; server-side archive; 404 and idempotent wording. |
 | `/omnara interactions` | `[agentId] [--state <open\|resolved\|canceled>] [--cursor <c>]` | Lists interactions; project scope open-only, resolved/canceled agent-scope only; read-only. |
-| `/omnara watches` | — | Lists active and retained host-side watches grouped as `<N active, M retained>` with a retained no-open-stream/no-auto-wake note; no network call and no secrets. |
+| `/omnara watches` | — | Lists active, retained stopped, and errored host-side watches grouped as `<N active, M retained>` (appending `, <E> errored` when nonzero) with retained no-open-stream/no-auto-wake and last-stream-errored headings; no network call and no secrets. |
 | `/omnara unwatch` | `<agentId>` | Host-side SSE watch / auto-wake teardown only; never cancels agent execution; `agent execution on Omnara continues unaffected.` |
 | `/omnara logout` | — | Removes local credential, clears pending logins and session scope; dashboard revocation remains manual. |
 
@@ -608,7 +608,7 @@ Help output is bounded plain text (zero ANSI, phone-friendly short lines, no wid
 - Watches are started via the LLM tool `omnara_watch_agent(action: "start")`; `/omnara watches` and `/omnara unwatch` are host-side only.
 - Zero fs I/O, zero timers, zero ask-gate calls, zero model tokens; abort signals are honored.
 - `/omnara logout` — removes the locally stored credential, clears pending logins, clears the in-memory session scope, and notes that dashboard/API revocation remains manual.
-- `/omnara watches` — groups host-side watches under `Omnara watches (<N active, <M retained>):` (empty `Omnara watches (0):`), separating `Active:` from `Retained snapshots (no open stream or auto-wake):`, with copy-friendly agent ID, active/retained status, connection state (`stopped` for retained snapshots), last saved sequence cursor, buffered events, pending interaction, and wake mode/paused when armed; no network call and no secrets.
+- `/omnara watches` — header `Omnara watches (<N active, <M retained>):` (empty `Omnara watches (0):`; appends `, <E> errored` only when errored watches exist), groups `Active:`, `Retained snapshots (no open stream or auto-wake):`, `Errored watches (no open stream; last stream errored):`, labels `active`/`retained`/`errored`, `connection: error` included, cursor/buffered/pending/wake fields; no network call and no secrets.
 - Watches are started with the LLM tool `omnara_watch_agent(action: "start")`; `/omnara watches` and `/omnara unwatch <agentId>` are host-side only, and unwatch never cancels agent execution on Omnara.
 
 Copy-friendly `/omnara agents` examples:
