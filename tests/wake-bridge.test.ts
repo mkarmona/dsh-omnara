@@ -852,7 +852,7 @@ describe('v0.9.1 dogfooding regression: stall wake hints and clean preview trunc
     const text = deliveredText(agent.followup);
     expect(text.split('\n')[0]).toBe('[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]');
     expect(text).toContain(
-      'stream_error: stream error (stream reconnecting; 16 buffered event(s) not yet delivered) (afterSequence 2); read with omnara_read_timeline afterSequence 2 to retrieve the buffered tail.',
+      'stream_error: stream error (stream reconnecting; 16 buffered event(s) retained) (afterSequence 2); read with omnara_read_timeline afterSequence 2 to retrieve the buffered tail.',
     );
     expect(text).toContain('Summary: Agent event stream stalled');
     expect(bridge.status(AGT_A)).toMatchObject({ mode: 'followup', paused: false });
@@ -898,7 +898,7 @@ describe('v0.9.1 dogfooding regression: stall wake hints and clean preview trunc
     expect(agent.followup).toHaveBeenCalledTimes(1);
     bridge.handleSignal({ ...stall, afterSequence: 10, bufferedEvents: 24 });
     expect(agent.followup).toHaveBeenCalledTimes(2);
-    expect(deliveredText(agent.followup, 1)).toContain('24 buffered event(s) not yet delivered');
+    expect(deliveredText(agent.followup, 1)).toContain('24 buffered event(s) retained');
     expect(bridge.status(AGT_A)).toMatchObject({ mode: 'followup', wakesSent: 2 });
     bridge.dispose();
   });

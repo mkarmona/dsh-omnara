@@ -1095,7 +1095,7 @@ describe('docs parity', () => {
       'pendingInteraction',
       'Open interaction pending: check interactions or agent state before assuming',
       'awaitingToolCallIds',
-      'openInteractionIds',
+      'openInteractions',
       'model_output',
       'tool_result',
       'tool_call_update',
@@ -1121,7 +1121,7 @@ describe('docs parity', () => {
       'blocked on `@omnara/sdk@0.1.67`',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       'npm view @omnara/sdk version',
-      '948 tests across 31 files',
+      '950 tests across 31 files',
       '151 files',
       'dsh-omnara-0.9.1.tgz',
       '140 tracked LF files',
@@ -4801,7 +4801,7 @@ describe('docs parity', () => {
     expect(readme).toContain('**v0.8.0** was released/tagged on `main` at squash merge `5e4b330`');
     expect(readme).toContain('v0.8.0 was the config/usage/trace/slash-commands minor release');
     expect(readme).not.toContain('v0.8.0 is the config/usage/trace/slash-commands minor release');
-    expect(readme).toContain('948 tests across 31 files');
+    expect(readme).toContain('950 tests across 31 files');
     expect(readme).toContain('907 tests across 31 files');
     expect(readme).toContain('151 files');
     expect(readme).toContain('dsh-omnara-0.9.0.tgz');
@@ -5011,7 +5011,7 @@ describe('docs parity', () => {
     expect(readme).not.toContain('**v0.9.0** is the current release');
     expect(readme).toContain('`package.json` is at `0.9.1`, the current patch release');
     expect(readme).toContain('`v0.9.1` is the current release on this branch');
-    expect(readme).toContain('**948 tests across 31 files**');
+    expect(readme).toContain('**950 tests across 31 files**');
     expect(readme).toContain('dsh-omnara-0.9.1.tgz');
     expect(readme).toContain('`0.9.1` has not been published to npm');
     expect(readme).toContain('v0.9.1 publish status');
@@ -5932,7 +5932,7 @@ describe('docs parity', () => {
       'package.json',
       'package-lock.json',
       '140 tracked LF files',
-      '948 tests across 31 files',
+      '950 tests across 31 files',
       '151 files',
       'dsh-omnara-0.9.1.tgz',
       '32,077',
@@ -5991,7 +5991,7 @@ describe('docs parity', () => {
     expect(readme).toContain('dsh-omnara-0.9.0.tgz');
     expect(readme).toContain('dsh-omnara-0.9.1.tgz');
     expect(readme).toContain('907 tests across 31 files');
-    expect(readme).toContain('948 tests across 31 files');
+    expect(readme).toContain('950 tests across 31 files');
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
     expect(readme).toContain('**Total: 32,077 serialized chars → 8,027 estimated tokens**');

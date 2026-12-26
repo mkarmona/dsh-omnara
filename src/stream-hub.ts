@@ -178,10 +178,12 @@ interface StreamState {
   events: TimelineEvent[];
   droppedBeforeSequence: number;
   needsAuthoritativeRefresh: boolean;
-  /** Explicit interaction ids observed open and not yet resolved/canceled. */
-  openInteractionIds: Set<string>;
+  /** Explicit interaction ids observed open (id -> owning tool_call_id when known). */
+  openInteractions: Map<string, string | undefined>;
   /** Tool calls observed awaiting permission/authorization without an explicit interaction id. */
   awaitingToolCallIds: Set<string>;
+  /** Exclusive baseline cursor this watch started from (lower bound for catch-up hints). */
+  startAfterSequence: number;
   lastActivityAt: number;
   lastError?: string;
   abortController?: AbortController;
@@ -202,14 +204,29 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-/** Derived pending-interaction state: explicit open ids or an un-id'd awaiting tool call. */
+/** Derived pending-interaction state: explicit open interactions or an un-id'd awaiting tool call. */
 function pendingInteractionOf(state: StreamState): boolean {
-  return state.openInteractionIds.size > 0 || state.awaitingToolCallIds.size > 0;
+  return state.openInteractions.size > 0 || state.awaitingToolCallIds.size > 0;
 }
 
-function trackPendingId(set: Set<string>, id: string): void {
-  set.delete(id);
-  set.add(id);
+/**
+ * Track one pending id in bounded insertion order. Evicting the oldest entry
+ * keeps per-watch memory bounded; a later authoritative interactions list or
+ * resolve re-establishes the true open set.
+ */
+function trackPendingId<T>(map: Map<string, T>, id: string, value: T): void {
+  map.delete(id);
+  map.set(id, value);
+  while (map.size > MAX_TRACKED_PENDING_INTERACTIONS) {
+    const oldest = map.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function trackAwaitingToolCall(set: Set<string>, toolCallId: string): void {
+  set.delete(toolCallId);
+  set.add(toolCallId);
   while (set.size > MAX_TRACKED_PENDING_INTERACTIONS) {
     const oldest = set.values().next().value as string | undefined;
     if (oldest === undefined) break;
@@ -395,8 +412,9 @@ export class StreamHub {
       events: carriedEvents,
       droppedBeforeSequence: prior?.droppedBeforeSequence ?? 0,
       needsAuthoritativeRefresh: carryRefresh,
-      openInteractionIds: new Set(),
+      openInteractions: new Map(),
       awaitingToolCallIds: new Set(),
+      startAfterSequence: Math.max(0, resumeFrom ?? 0),
       lastActivityAt: this.now(),
       subscribers: new Set(),
     };
@@ -460,9 +478,11 @@ export class StreamHub {
     const state = this.states.get(agentId);
     if (state === undefined) return;
     state.awaitingToolCallIds.clear();
-    state.openInteractionIds.clear();
+    state.openInteractions.clear();
     for (const id of openInteractionIds) {
-      if (typeof id === 'string' && id.length > 0) trackPendingId(state.openInteractionIds, id);
+      if (typeof id === 'string' && id.length > 0) {
+        trackPendingId(state.openInteractions, id, undefined);
+      }
     }
   }
 
@@ -474,7 +494,7 @@ export class StreamHub {
   noteInteractionResolved(agentId: string, interactionId: string, toolCallId?: string): void {
     const state = this.states.get(agentId);
     if (state === undefined) return;
-    if (interactionId.length > 0) state.openInteractionIds.delete(interactionId);
+    if (interactionId.length > 0) state.openInteractions.delete(interactionId);
     if (toolCallId !== undefined && toolCallId.length > 0) {
       state.awaitingToolCallIds.delete(toolCallId);
     }
@@ -695,8 +715,15 @@ export class StreamHub {
   /** Exclusive cursor that retrieves the retained buffered tail via omnara_read_timeline. */
   private catchUpCursor(state: StreamState): number {
     const first = state.events[0];
-    if (first !== undefined) return Math.max(0, first.sequence - 1);
-    return state.lastSavedSequence;
+    const earliestRetained =
+      first !== undefined ? Math.max(0, first.sequence - 1) : state.lastSavedSequence;
+    // Ring eviction can drop events saved after this watch started (still on
+    // the server timeline). The earliest retained event no longer bounds the
+    // undelivered tail, so fall back to the watch baseline and never skip them.
+    if (state.droppedBeforeSequence > state.startAfterSequence) {
+      return Math.max(0, state.startAfterSequence);
+    }
+    return earliestRetained;
   }
 
   private failState(state: StreamState, error: unknown): void {
@@ -811,11 +838,14 @@ export class StreamHub {
   }
 
   /**
-   * A durable model_output means the agent is producing output again, so any
-   * earlier awaiting tool call or open interaction was resolved/canceled
-   * (possibly out-of-band without an interaction_update frame). A durable
-   * tool_result clears only the awaiting latch of its own tool call. Queued
-   * agent_input/context_checkpoint events never clear a genuinely open latch.
+   * A durable model_output proves this agent is producing output again, so any
+   * id-less awaiting tool-call latch is stale (the permission was resolved
+   * out-of-band without an interaction_update frame). Explicitly id-tracked
+   * open interactions are NOT cleared here: a concurrent subagent interaction
+   * can stay genuinely open while the parent produces output. A durable
+   * tool_result clears the awaiting latch of its own tool call plus any open
+   * interaction owned by that same tool call (never a parallel tool call).
+   * Queued agent_input/context_checkpoint events never clear a pending latch.
    */
   private clearStalePendingOnProgress(
     state: StreamState,
@@ -823,13 +853,16 @@ export class StreamHub {
   ): void {
     const eventKind = asString(record.event_kind);
     if (eventKind === 'model_output') {
-      state.openInteractionIds.clear();
       state.awaitingToolCallIds.clear();
       return;
     }
     if (eventKind === 'tool_result') {
       const toolCallId = asString(record.tool_call_id);
-      if (toolCallId !== undefined) state.awaitingToolCallIds.delete(toolCallId);
+      if (toolCallId === undefined) return;
+      state.awaitingToolCallIds.delete(toolCallId);
+      for (const [interactionId, owner] of [...state.openInteractions]) {
+        if (owner === toolCallId) state.openInteractions.delete(interactionId);
+      }
     }
   }
 
@@ -879,10 +912,10 @@ export class StreamHub {
       const interactionState = asString(interaction.state);
       if (id !== undefined && id.length > 0) {
         if (interactionState === 'open') {
-          trackPendingId(state.openInteractionIds, id);
+          trackPendingId(state.openInteractions, id, toolCallId);
           if (toolCallId !== undefined) state.awaitingToolCallIds.delete(toolCallId);
         } else {
-          state.openInteractionIds.delete(id);
+          state.openInteractions.delete(id);
           if (
             (interactionState === 'resolved' || interactionState === 'canceled') &&
             toolCallId !== undefined
@@ -908,7 +941,7 @@ export class StreamHub {
       record.state === 'awaiting_authorization' ||
       record.state === 'awaiting_permission'
     ) {
-      if (toolCallId !== undefined) trackPendingId(state.awaitingToolCallIds, toolCallId);
+      if (toolCallId !== undefined) trackAwaitingToolCall(state.awaitingToolCallIds, toolCallId);
     } else if (toolCallId !== undefined) {
       // The tool call left an awaiting state without an interaction_update
       // frame (for example an out-of-band approval), so its latch is stale.

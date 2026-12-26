@@ -21,8 +21,7 @@ window) while buffered saved events went undelivered, and wake preview snippets 
 ellipsis. It adds no new tools, actions, inputs, options, permission classification changes, config keys, or
 wire-protocol changes; the only rendered-text changes are the bug-fix restorations of that existing
 watch/wake copy plus the buffered-tail catch-up hint, so it is **`0.9.1`** (not a `0.9.0` re-release or
-`0.10.0`). `1.0.0` still waits on the full live checks in `VERSIONING.md`; B4 remains blocked on
-B4 remains blocked on `@omnara/sdk@0.1.67` (`B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`). Package and lockfile versions move in a single version bump
+`0.10.0`). `1.0.0` still waits on the full live checks in `VERSIONING.md`; B4 remains blocked on `@omnara/sdk@0.1.67` (`B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`). Package and lockfile versions move in a single version bump
 `0.9.0` → `0.9.1` (`package.json` and `package-lock.json` root/package version only) with no
 engines/peers/dev/dependency drift; earlier tags `v0.9.0` (`628f271`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` (`5e4b330`), and all earlier release tags remain
 immutable; there is no `v0.9.1` tag on this release branch (the controller applies the annotated tag
@@ -38,21 +37,24 @@ worker), inline media attachments, and admin surfaces.
 ### Fixed
 
 - **Stale `pendingInteraction` flag (`src/stream-hub.ts`, `src/tools/interactions.ts`):** the flag is now
-  derived from bounded `openInteractionIds` (explicit `interaction_update` ids) and
-  `awaitingToolCallIds` (tool calls in `awaiting_permission`/`awaiting_authorization` without an
-  interaction id) sets instead of a one-way latch that only an `interaction_update` resolved/canceled
-  frame could clear. Durable `model_output` turn progress, a `tool_result` for its own tool call, a
-  non-awaiting `tool_call_update` for the same tool call, a clean stop, and an authoritative complete
-  agent-scope `omnara_interactions` open list (cursor-free, no next page) or successful resolve now
-  clear stale latches, while genuinely open interactions stay flagged across plain tool-call updates,
-  reconnect, and errored watches. Watch status/wait render the `Open interaction pending: …` note only
-  while genuinely pending.
+  derived from bounded `openInteractions` (explicit `interaction_update` ids mapped to their owning tool
+  call) plus `awaitingToolCallIds` (tool calls in `awaiting_permission`/`awaiting_authorization` without
+  an interaction id) instead of a one-way latch that only an `interaction_update` resolved/canceled frame
+  could clear. An `interaction_update` resolved/canceled frame, the owning tool call's durable
+  `tool_result` (never a parallel tool call), a non-awaiting `tool_call_update` or durable `model_output`
+  progress (awaiting latch only), a clean stop, and a complete subagent-inclusive agent-scope
+  `omnara_interactions` open list (cursor-free, no next page, `includeSubagents: true`) or successful
+  resolve now clear stale latches; explicitly id-tracked open interactions are never cleared by
+  `model_output` or a parallel tool call and stay flagged across plain tool-call updates, reconnect, and
+  errored watches (pending-id tracking is bounded to 256 ids, oldest evicted). Watch status/wait render
+  the `Open interaction pending: …` note only while genuinely pending.
 - **Silent stream stalls and suppressed terminal `stream_error` wakes (`src/stream-hub.ts`, `src/wake-bridge.ts`):**
   SDK retryable failures (including the 35 s `Agent event stream stalled` transport timeout) are retried
   inside `@omnara/sdk@0.1.67` and never reached `failState`, so no `stream_error` wake ever fired for a
   stall. Entering `reconnecting` from a non-reconnecting state now emits one recoverable `stream_error`
   wake per outage with the buffered-tail `afterSequence` cursor (earliest retained buffered sequence
-  minus one, else `lastSavedSequence`) and the retained buffered event count; reconnecting also marks
+  minus one, falling back to the watch baseline when ring eviction dropped post-baseline events) and the
+  retained buffered event count; reconnecting also marks
   `needsAuthoritativeRefresh`, and a healthy reconnect clears the stale `lastError` banner without
   disarming the wake arm. Terminal `stream_error` wakes flush immediately (never parked in
   `notifyDebounceMs`) so a stop, idle eviction, or disarm inside the debounce window cannot drop them;
@@ -64,9 +66,9 @@ worker), inline media attachments, and admin surfaces.
   preview summaries (producer `model_output`/`stream_error` summaries and wake-bridge `boundSnippet`)
   now use `trimSnippetToBoundary` to trim on the latest word or sentence/clause boundary inside `MAX_WAKE_SNIPPET_CHARS` (200) and
   append an explicit `…`; short text is verbatim, boundary-free text hard-cuts on a safe code-point
-  boundary, and decimals/versions/abbreviations are not split as sentence boundaries. Redaction,
-  `UNTRUSTED` tagging, and strict caps are preserved (never over 200 code units, no lone surrogates,
-  CJK punctuation safe).
+  boundary, and decimals/versions are not split as sentence boundaries. Redaction runs before bounding,
+  `UNTRUSTED` tagging and strict caps are preserved (never over 200 code units, never splits surrogate
+  pairs, CJK punctuation safe).
 
 ### Changed
 
@@ -76,15 +78,15 @@ worker), inline media attachments, and admin surfaces.
   `tests/wake-bridge-tool.test.ts` pending/stall/catch-up/preview regressions; existing wake tests were
   updated to the immediate `stream_error` and recoverable-reconnect behavior. `README.md`,
   `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and the plan log are updated for `v0.9.1` with the B8
-  README metric recomputed; `dist/**` is rebuilt LF (140 tracked files).
+  README metric recomputed; `dist/**` is rebuilt LF (140 tracked files); suite **950 tests across 31 files**.
 
 ### Verification
 
 - **B4 mandatory gate check:** `npm view @omnara/sdk version` → `0.1.67`; `npx vitest run tests/sdk-drift.test.ts`
   → 6 passed plus the verbatim status line `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing
   media_ref, list/upload/delete artifact endpoints)`. B4 stays blocked; no SDK bump.
-- **Tests & verification:** full suite **948 tests across 31 files**; `rm -rf dist && npm run verify`
-  green (typecheck main + scripts clean, build clean, vitest 947/947, `npm pack --dry-run` **151 files**,
+- **Tests & verification:** full suite **950 tests across 31 files**; `rm -rf dist && npm run verify`
+  green (typecheck main + scripts clean, build clean, vitest 950/950, `npm pack --dry-run` **151 files**,
   `dsh-omnara-0.9.1.tgz`, no checklist/scripts); committed `dist/**` **140 tracked LF files**
   (dist-freshness green); tokens unchanged **32,077/8,027**; descriptions **272/272**;
   `node scripts/live-smoke.mjs --dry-run` clean with the deliberate B4 skip; protected diff vs

@@ -2554,7 +2554,7 @@ describe('v0.9.1 dogfooding regression: end-to-end stall wake with buffered tail
     expect(agent.followup).toHaveBeenCalledTimes(1);
     const text = deliveredText(agent.followup);
     expect(text.split('\n')[0]).toBe('[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]');
-    expect(text).toContain('stream_error: stream error (stream reconnecting; 16 buffered event(s) not yet delivered) (afterSequence 0); read with omnara_read_timeline afterSequence 0 to retrieve the buffered tail.');
+    expect(text).toContain('stream_error: stream error (stream reconnecting; 16 buffered event(s) retained) (afterSequence 0); read with omnara_read_timeline afterSequence 0 to retrieve the buffered tail.');
     expect(text).toContain('Summary: Agent event stream stalled');
     expect(text).not.toContain(PAT);
     expect(harness.service.wakeBridge.status(AGT_A)).toMatchObject({
@@ -2610,7 +2610,7 @@ describe('v0.9.1 dogfooding regression: end-to-end stall wake with buffered tail
     const text = deliveredText(agent.followup);
     expect(text).toContain('model_output: saved event sequence 1');
     expect(text).toContain(
-      'stream_error: stream error (terminal stream failure; 1 buffered event(s) not yet delivered) (afterSequence 0); read with omnara_read_timeline afterSequence 0 to retrieve the buffered tail.',
+      'stream_error: stream error (terminal stream failure; 1 buffered event(s) retained) (afterSequence 0); read with omnara_read_timeline afterSequence 0 to retrieve the buffered tail.',
     );
     expect(text).toContain('Summary: terminal stream failure');
     await tool.execute({ action: 'stop', agentId: AGT_A }, execWithAgent());

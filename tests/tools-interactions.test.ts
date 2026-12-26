@@ -29,6 +29,7 @@ import {
 } from './helpers/stream.js';
 
 const AGT_A = 'agt_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const AGT_B = 'agt_bbbbbbbbbbbbbbbbbbbbbbbbbb';
 const INT_A = 'int_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const INT_B = 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb';
 const TC_A = 'tcl_aaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -1630,6 +1631,9 @@ describe('v0.9.1 dogfooding regression: authoritative interaction reconciliation
       if (url.searchParams.get('cursor') === 'next_in') {
         return jsonResponse({ data: [], next_cursor: null });
       }
+      if (url.searchParams.get('include_subagents') === 'false') {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
       return jsonResponse({ data: [], next_cursor: 'next_in' });
     });
     fakeStream.stream().push(toolCallUpdate('awaiting_permission'));
@@ -1645,7 +1649,44 @@ describe('v0.9.1 dogfooding regression: authoritative interaction reconciliation
       execFor(),
     );
     expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    await tool.execute(
+      { action: 'list', agentId: AGT_A, includeSubagents: false },
+      execFor(),
+    );
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
     await tool.execute({ action: 'list' }, execFor());
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('keeps the warning for open subagent interactions and never trusts a root-only list', async () => {
+    const openSubagent = interactionFixture({
+      id: INT_B,
+      agent_id: AGT_B,
+      parent_agent_id: AGT_A,
+      tool_call_id: 'tcl_bbbbbbbbbbbbbbbbbbbbbbbbbb',
+    });
+    const { harness, fakeStream } = createReconcileHarness((request) => {
+      const url = new URL(request.url);
+      if (url.searchParams.get('include_subagents') === 'false') {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      return jsonResponse({ data: [openSubagent], next_cursor: null });
+    });
+    fakeStream.stream().push(toolCallUpdate('awaiting_permission'));
+    await flush();
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    // A subagent-inclusive complete list with one open subagent interaction keeps the warning.
+    await tool.execute({ action: 'list', agentId: AGT_A }, execFor());
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    // A root-only listing cannot prove subagents have no open interactions.
+    await tool.execute(
+      { action: 'list', agentId: AGT_A, includeSubagents: false },
+      execFor(),
+    );
     expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
     harness.service.dispose();
     harness.dispose();

@@ -96,7 +96,7 @@ function signalLine(signal) {
     const bufferedCount = signal.bufferedEvents !== undefined && signal.bufferedEvents > 0
         ? Math.floor(signal.bufferedEvents)
         : 0;
-    const buffered = bufferedCount > 0 ? `; ${bufferedCount} buffered event(s) not yet delivered` : '';
+    const buffered = bufferedCount > 0 ? `; ${bufferedCount} buffered event(s) retained` : '';
     const catchUp = bufferedCount > 0 ? ' to retrieve the buffered tail' : '';
     return `- stream_error: stream error (${scope}${buffered}) (afterSequence ${after}); read with omnara_read_timeline afterSequence ${after}${catchUp}.${summary}`;
 }

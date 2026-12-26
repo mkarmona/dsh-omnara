@@ -66,19 +66,22 @@ While the major version is `0`, the public surface is still settling:
   package metadata that could affect a host), so it is **`0.9.0`**; B4 `media_ref`/artifact write
   support remains blocked on `@omnara/sdk@0.1.67` (missing `media_ref` and list/upload/delete artifact
   endpoints), and `1.0.0` still waits on the full live checks listed below.
-  Likewise `0.9.1` is a **patch** release (not `0.9.2`/`0.10.0`) even though it changes watch/wake
-  rendered copy, because the three dogfooding changes are correctness bug fixes that restore
-  documented/expected behavior rather than new surface: the stale `pendingInteraction` flag now clears
-  accurately when interactions resolve or turns progress instead of printing `Open interaction pending:
-  …` with zero open interactions; a stream stall/reconnect (`Agent event stream stalled`) now emits the
-  existing `stream_error` wake (never dropped by a stop inside the debounce window) with the existing
-  `afterSequence` catch-up hint plus the buffered-tail count; and wake preview snippets trim on a
-  word/sentence boundary with an explicit `…` instead of cutting mid-word. It adds no tools, actions,
-  inputs, options, config keys, permission classification changes, output/input schema changes, or
-  wire-protocol changes (the internal `WakeSignal` gains only optional recoverable/buffered-count
-  fields, and the rendered-text changes are the restored watch/wake copy and the catch-up hint), so it
-  is **`0.9.1`**; B4 remains blocked on `@omnara/sdk@0.1.67`, and `1.0.0` still waits on the full live
-  checks listed below.
+  Likewise `0.9.1` is a **patch** release (not `0.9.2`/`0.10.0`): the three dogfooding changes are
+  correctness bug fixes that restore documented/expected behavior rather than new surface — the stale
+  `pendingInteraction` flag now clears accurately when interactions resolve or turns progress instead of
+  printing `Open interaction pending: …` with zero open interactions; a stream stall/reconnect (`Agent
+  event stream stalled`) now emits the existing `stream_error` wake (never dropped by a stop inside the
+  debounce window) with the existing `afterSequence` catch-up hint plus the retained buffered-tail
+  count; and wake preview snippets trim on a word/sentence boundary with an explicit `…` instead of
+  cutting mid-word. This patch does change rendered watch/wake copy (restored pending-note behavior,
+  the `stream_error` scope/retained-buffered-count/catch-up hint, and boundary-trimmed previews) and
+  adds optional internal `WakeSignal` fields; under the pre-1.0 rule that names rendered text as a
+  minor trigger, this is treated as bug-fix restoration of documented behavior rather than a new
+  surface, and the controller/Pan may reclassify to a minor release before merge if they read that
+  clause as absolute. It adds no new tools, actions, inputs, outputs, options, config keys, permission
+  classification changes, or wire-protocol changes, so the branch keeps the **`0.9.1`** bump; B4
+  remains blocked on `@omnara/sdk@0.1.67`, and `1.0.0` still waits on the full live checks listed
+  below.
 - `package.json` and `package-lock.json` move together; dependency pins only change when verified.
 
 ## Tags are immutable annotated tags

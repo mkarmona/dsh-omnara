@@ -773,16 +773,18 @@ export function registerInteractionTools(ctx, config, service) {
                         nextCursor,
                         truncated: rawItems.some((item) => interactionWasCapped(item)),
                     };
-                    // Only a complete, cursor-free open listing is authoritative for the
-                    // live watch's pending-interaction flag: zero open interactions for
-                    // this agent clear a stale latch; reported open ids keep it set.
+                    // Only a complete, cursor-free, subagent-inclusive open listing is
+                    // authoritative for the live watch's pending-interaction flag: the
+                    // stream's tool_call_update frames cover the agent and every subagent
+                    // beneath it, so a root-only or paginated listing must not hide a
+                    // genuinely open subagent interaction. Zero open interactions clear a
+                    // stale latch; reported open ids keep it set.
                     if (cursor === undefined &&
                         nextCursor === null &&
+                        includeSubagents === true &&
                         (state === undefined || state === 'open')) {
                         const openIds = rawItems.flatMap((item) => {
                             if (!isRecord(item) || item.state !== 'open')
-                                return [];
-                            if (asString(item.agent_id) !== agentId)
                                 return [];
                             const id = asString(item.id);
                             return id !== undefined && id.length > 0 ? [id] : [];

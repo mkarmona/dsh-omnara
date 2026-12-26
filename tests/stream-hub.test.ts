@@ -1524,7 +1524,7 @@ describe('v0.9.1 dogfooding regression: pendingInteraction lifecycle', () => {
     return { config, fake, clock, hub, signals };
   }
 
-  it('clears stale pendingInteraction (awaiting latch and open interaction id) when a new turn model_output is saved', async () => {
+  it('clears the awaiting latch on model_output while keeping an explicitly open interaction until resolved', async () => {
     const awaiting = createHub();
     startAgent(awaiting.hub);
     awaiting.fake.stream().push(toolCallUpdate('awaiting_permission'));
@@ -1542,6 +1542,9 @@ describe('v0.9.1 dogfooding regression: pendingInteraction lifecycle', () => {
     expect(waited.pendingInteraction).toBe(false);
     awaiting.hub.dispose();
 
+    // An explicitly open interaction can belong to a concurrent subagent while
+    // the parent produces model output, so only an explicit resolution,
+    // owning tool_result, authoritative list, or stop clears it.
     const open = createHub();
     startAgent(open.hub);
     open.fake.stream().push(
@@ -1555,8 +1558,61 @@ describe('v0.9.1 dogfooding regression: pendingInteraction lifecycle', () => {
     expect(open.hub.status(AGT_A).pendingInteraction).toBe(true);
     open.fake.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'turn advanced' }]));
     await flush();
+    expect(open.hub.status(AGT_A).pendingInteraction).toBe(true);
+    open.fake.stream().push(
+      toolCallUpdate('running', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'resolved',
+      }),
+    );
+    await flush();
     expect(open.hub.status(AGT_A).pendingInteraction).toBe(false);
     open.hub.dispose();
+  });
+
+  it('clears an open interaction id on its own tool_result without hiding a parallel open interaction', async () => {
+    const { hub, fake } = createHub();
+    const tclB = 'tcl_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const intB = 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    startAgent(hub);
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    fake.stream().push({
+      ...toolCallUpdate('awaiting_permission', {
+        id: intB,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+      tool_call_id: tclB,
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    fake.stream().push({
+      ...modelOutputEvent(1, [{ type: 'text', text: 'tool output' }]),
+      event_kind: 'tool_result',
+      tool_call_id: TCL_A,
+      outcome: 'succeeded',
+    } as never);
+    await flush();
+    // Only TCL_A's interaction cleared; the parallel TCL_B interaction stays flagged.
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    fake.stream().push({
+      ...modelOutputEvent(2, [{ type: 'text', text: 'tool output' }]),
+      event_kind: 'tool_result',
+      tool_call_id: tclB,
+      outcome: 'succeeded',
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    hub.dispose();
   });
 
   it('clears the awaiting latch when the same tool call leaves awaiting state without interaction_update', async () => {
@@ -1767,37 +1823,38 @@ describe('v0.9.1 dogfooding regression: stalled stream wake and catch-up hint', 
     hub.dispose();
   });
 
-  it('uses the earliest buffered sequence minus one as the catch-up cursor and advances as the ring advances', async () => {
-    const { hub, fake, signals } = createSignalingHub({ maxEventsPerRead: 4 });
-    startAgent(hub);
-    for (let sequence = 1; sequence <= 6; sequence += 1) {
-      fake.stream().push(inputEvent(sequence));
-    }
+  it('uses the earliest buffered sequence minus one when intact and the watch baseline when ring overflow dropped undelivered events', async () => {
+    // No overflow after an explicit baseline 2: ring keeps 6..7, so after 5 retrieves the tail.
+    const intact = createSignalingHub({ maxEventsPerRead: 10 });
+    startAgent(intact.hub, AGT_A, 2);
+    for (const sequence of [6, 7]) intact.fake.stream().push(inputEvent(sequence));
     await flush();
-    expect(hub.status(AGT_A).bufferedEvents).toBe(4);
-    fake.stream().emitConnection({
+    intact.fake.stream().emitConnection({
       state: 'reconnecting',
       attempt: 1,
       delayMs: 100,
       error: new AgentEventStreamError({ kind: 'transport', message: 'Agent event stream stalled' }),
     });
-    const first = signals.find((signal) => signal.kind === 'stream_error');
-    // Ring keeps sequences 3..6, so reading after 2 retrieves the whole buffered tail.
-    expect(first).toMatchObject({ recoverable: true, afterSequence: 2, bufferedEvents: 4 });
+    const intactWake = intact.signals.find((signal) => signal.kind === 'stream_error');
+    expect(intactWake).toMatchObject({ recoverable: true, afterSequence: 5, bufferedEvents: 2 });
+    intact.hub.dispose();
 
-    fake.stream().emitConnection({ state: 'connected', reconnected: true });
-    fake.stream().push(inputEvent(7));
+    // Ring cap 2 drops event 6 after baseline 2: fall back to baseline 2 so the
+    // catch-up cue still covers the dropped-but-undelivered post-baseline event.
+    const overflow = createSignalingHub({ maxEventsPerRead: 2 });
+    startAgent(overflow.hub, AGT_A, 2);
+    for (const sequence of [6, 7, 8]) overflow.fake.stream().push(inputEvent(sequence));
     await flush();
-    fake.stream().emitConnection({
+    expect(overflow.hub.status(AGT_A)).toMatchObject({ bufferedEvents: 2, lastSavedSequence: 8 });
+    overflow.fake.stream().emitConnection({
       state: 'reconnecting',
       attempt: 1,
       delayMs: 100,
       error: new AgentEventStreamError({ kind: 'transport', message: 'Agent event stream stalled' }),
     });
-    const wakes = signals.filter((signal) => signal.kind === 'stream_error');
-    expect(wakes).toHaveLength(2);
-    expect(wakes[1]).toMatchObject({ recoverable: true, afterSequence: 3, bufferedEvents: 4 });
-    hub.dispose();
+    const overflowWake = overflow.signals.find((signal) => signal.kind === 'stream_error');
+    expect(overflowWake).toMatchObject({ recoverable: true, afterSequence: 2, bufferedEvents: 2 });
+    overflow.hub.dispose();
   });
 
   it('emits a terminal stream_error wake with the buffered tail hint and never clears buffered events', async () => {

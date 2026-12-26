@@ -167,11 +167,14 @@ export declare class StreamHub {
     private applyFrame;
     private applySavedEvent;
     /**
-     * A durable model_output means the agent is producing output again, so any
-     * earlier awaiting tool call or open interaction was resolved/canceled
-     * (possibly out-of-band without an interaction_update frame). A durable
-     * tool_result clears only the awaiting latch of its own tool call. Queued
-     * agent_input/context_checkpoint events never clear a genuinely open latch.
+     * A durable model_output proves this agent is producing output again, so any
+     * id-less awaiting tool-call latch is stale (the permission was resolved
+     * out-of-band without an interaction_update frame). Explicitly id-tracked
+     * open interactions are NOT cleared here: a concurrent subagent interaction
+     * can stay genuinely open while the parent produces output. A durable
+     * tool_result clears the awaiting latch of its own tool call plus any open
+     * interaction owned by that same tool call (never a parallel tool call).
+     * Queued agent_input/context_checkpoint events never clear a pending latch.
      */
     private clearStalePendingOnProgress;
     private emitSavedEventWake;
