@@ -114,7 +114,7 @@ worker), inline media attachments, and admin surfaces.
   `rc30` (`0.3.0-rc.5`, cordis 4.2.1, schemastery 3.20.1), and `rc4` (`0.3.0-rc.4`, cordis 4.2.1,
   schemastery 3.20.1) all install exit 0, lifecycle `[]`, exports/resolve green, `pnpm peers check` →
   `No peer dependency issues found`.
-- **Probes (manual, in-place mutate → targeted/full tests → exact restore, hash-checked):** **75/75 killed, 0 survivors** (ledger in the plan v0.9.1 log) covering the pending/stall/preview fixes, version/lock/docs/pack/dist drift, protected files, B4 gate/live-smoke skip/checklist pointer, OIDC workflow/proposed equality, README structural/metrics pins, and test-pin weakening; temp tarballs/probe dirs removed.
+- **Probes (manual, in-place mutate → targeted/full tests → exact restore, hash-checked):** **87/87 killed, 0 survivors** (ledger in the plan v0.9.1 log) covering the pending/stall/preview fixes plus fix-round-1 outage epoch, awaiting-latch ownership, authoritative-list revision/ownership/cross-watch resolve, version/lock/docs/pack/dist drift, protected files, B4 gate/live-smoke skip/checklist pointer, OIDC workflow/proposed equality, README structural/metrics pins, and test-pin weakening; temp tarballs/probe dirs removed.
 - **UNVERIFIED / deferred:** live Omnara API/OAuth/SSE behavior, live `dsh` host install, Plugin Manager
   UI, translated es/zh Plugin Manager UI, rendered command cards, and real provider tokenizer counts
   remain UNVERIFIED (`docs/LIVE-CHECKLIST.md`, every gate still unchecked); B4 remains blocked on
