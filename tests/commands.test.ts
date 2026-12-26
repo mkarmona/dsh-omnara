@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Context } from '@deepseek-ai/cordis';
 import { CommandRuntime, parseCommand } from '@deepseek-ai/dsh-commands';
@@ -28,6 +30,11 @@ import { INT_A, createFakeClock, createFakeOpenStream, flush, inputEvent, toolCa
 import { fakeAgent } from './helpers/wake.js';
 
 const MASKED = 'omnara_pat_v1_masked_preview_sentinel';
+
+function pathAndQueryFor(request: Request): { pathname: string; query: URLSearchParams } {
+  const url = new URL(request.url);
+  return { pathname: url.pathname, query: url.searchParams };
+}
 const DEVICE_CODE = 'devcode_commands_secret_sentinel_9f8e7d6c5b4a';
 const USER_BODY = {
   user: { id: 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa', email: 'user@example.test', display_name: 'Test User' },
@@ -137,10 +144,12 @@ describe('optional /omnara command registration', () => {
     expect(definition.description).toMatch(/scope|use/i);
     expect(definition.description).toMatch(/logout/i);
     expect(definition.description).toMatch(/watch/i);
+    expect(definition.description).toMatch(/agents/i);
+    expect(definition.description).toMatch(/archive/i);
     for (const word of ['ctx.', 'sdk.', 'CommandRuntime', 'dsh-commands']) {
       expect(definition.description).not.toContain(word);
     }
-    expect(definition.input?.hint).toBe('status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | logout | watches');
+    expect(definition.input?.hint).toBe('status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | logout | watches');
     expect(definition.input?.hint).toMatch(/status/);
     expect(definition.input?.hint).toMatch(/login/);
     expect(definition.input?.hint).toMatch(/poll \[loginSessionId\]/);
@@ -165,7 +174,7 @@ describe('optional /omnara command registration', () => {
     expect(register).toHaveBeenCalledTimes(1);
     const definition = register.mock.calls[0]?.[0];
     expect(definition?.name).toBe('omnara');
-    expect(definition?.input?.hint).toBe('status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | logout | watches');
+    expect(definition?.input?.hint).toBe('status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | logout | watches');
     dispose();
     expect(unregister).toHaveBeenCalledTimes(1);
   });
@@ -213,7 +222,7 @@ describe('optional /omnara command registration', () => {
     expect(register).toHaveBeenCalledTimes(1);
     expect(registered).toHaveLength(1);
     expect(registered[0]?.name).toBe('omnara');
-    expect(mounted.tools.size).toBe(21);
+    expect(mounted.tools.size).toBe(23);
     expect(mounted.tools.has('omnara')).toBe(false);
 
     const definition = registered[0]!;
@@ -231,7 +240,7 @@ describe('optional /omnara command registration', () => {
     const fiber = await mountPlugin(mounted.ctx);
     await flush();
 
-    expect(mounted.tools.size).toBe(21);
+    expect(mounted.tools.size).toBe(23);
     expect(mounted.ctx.get('commands')).toBeUndefined();
     await expect(fiber.dispose()).resolves.toBeUndefined();
   });
@@ -346,7 +355,7 @@ describe('optional /omnara command registration', () => {
       credentials: fake.ctx.credentials,
     };
     expect(() => apply(ctx as never, Config({}))).not.toThrow();
-    expect(tools).toHaveLength(21);
+    expect(tools).toHaveLength(23);
     expect(register).not.toHaveBeenCalled();
   });
 });
@@ -366,6 +375,8 @@ describe('/omnara subcommand parsing', () => {
       expect(text).toContain('projects');
       expect(text).toContain('use <projectId> [orgId]');
       expect(text).toContain('use clear');
+      expect(text).toContain('agents');
+      expect(text).toContain('archive <agentId>');
       expect(text).toContain('logout');
       expect(text).toContain('watches');
       expect(text).toContain('/omnara login → approve in browser →');
@@ -1476,7 +1487,7 @@ describe('/omnara signal forwarding and redacted errors', () => {
       dispose(): Promise<void>;
     };
     await flush();
-    expect(tools).toHaveLength(21);
+    expect(tools).toHaveLength(23);
     expect(tools.some((tool) => tool.name === 'omnara')).toBe(false);
     expect(register).toHaveBeenCalledTimes(1);
     await fiber.dispose();
@@ -2517,5 +2528,388 @@ describe('v0.4.0 review round 1: login link safety, bounded /omnara use, project
       );
       expect(failing.requests).toHaveLength(2);
     });
+  });
+});
+
+describe('/omnara agents and archive commands (v0.8.0)', () => {
+  const AGT_SUB_LOCAL = 'agt_ssssssssssssssssssssssssss';
+  const CREATED_LOCAL = '2026-01-01T00:00:00.000Z';
+  const UPDATED_LOCAL = '2026-01-02T00:00:00.000Z';
+  const ARCHIVED_LOCAL = '2026-01-03T00:00:00.000Z';
+
+  function agentRecord(overrides: Record<string, unknown> = {}) {
+    return {
+      id: AGT_A,
+      org_id: ORG_A,
+      project_id: PROJ_A,
+      state: 'active',
+      name: 'Builder',
+      activity: {
+        state: 'waiting_on_interaction',
+        last_activity_at: UPDATED_LOCAL,
+        open_interactions: { question_count: 1, permission_request_count: 2 },
+        running_processes: { count: 0, process_ids: [] },
+        working_subagents: { count: 0, agent_ids: [] },
+      },
+      created_at: CREATED_LOCAL,
+      updated_at: UPDATED_LOCAL,
+      ...overrides,
+    };
+  }
+
+  it('lists top-level non-archived agents with activity/open-interaction lines and a bounded pagination note', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQueryFor(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents`);
+      expect(query.get('limit')).toBe('50');
+      expect(query.get('include_subagents')).toBe('false');
+      expect(query.get('include_archived')).toBe('false');
+      expect(query.get('cursor')).toBeNull();
+      return jsonResponse({
+        data: [
+          agentRecord(),
+          agentRecord({
+            id: AGT_SUB_LOCAL,
+            parent_agent_id: AGT_A,
+            subagent_key: 'worker',
+            name: 'Subagent',
+          }),
+          agentRecord({
+            id: AGT_B,
+            state: 'archived',
+            name: 'Archived agent',
+            archived_at: ARCHIVED_LOCAL,
+          }),
+        ],
+        next_cursor: `cur_secret_${PAT}`,
+      });
+    });
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke('agents');
+    expect(result.kind).toBe('success');
+    const text = result.text;
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe('GET');
+    expect(requests[0]?.headers.get('authorization')).toBe(`Bearer ${PAT}`);
+    expect(text).toContain(`Omnara agents in project ${PROJ_A} (1):`);
+    expect(text).toContain(
+      `- ${AGT_A} Builder [waiting_on_interaction] open interactions: 3 (1 question(s), 2 permission request(s))`,
+    );
+    expect(text).not.toContain(AGT_SUB_LOCAL);
+    expect(text).not.toContain('Archived agent');
+    expect(text).toContain('More agents available');
+    expect(text).toContain('omnara_list_agents with cursor');
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+  });
+
+  it('caps the bounded agents list at 50 and notes truncation without echoing secrets', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({
+        data: Array.from({ length: 51 }, () => agentRecord({ name: `Agent ${PAT}` })),
+        next_cursor: null,
+      }),
+    );
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxRenderTextChars: 4_096 }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke('agents');
+    expect(result.kind).toBe('success');
+    const text = result.text;
+    expect(text).toContain(`Omnara agents in project ${PROJ_A} (50):`);
+    expect(text).toContain('More agents available (truncated to 50)');
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(PAT);
+  });
+
+  it('uses session scope precedence and reports empty agents cleanly without extra scope lookups', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQueryFor(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_B}/projects/${PROJ_B}/agents`);
+      expect(query.get('limit')).toBe('50');
+      return jsonResponse({ data: [], next_cursor: null });
+    });
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    harness.service.setSessionScope({ orgId: ORG_B, projectId: PROJ_B });
+    const result = await harness.invoke('agents');
+    expect(result.kind).toBe('success');
+    expect(requests).toHaveLength(1);
+    expect(result.text).toContain(`Omnara agents in project ${PROJ_B} (0):`);
+    expect(result.text).toContain('No top-level non-archived agents found.');
+  });
+
+  it('auto-selects the sole visible org/project for agents and reports auth/scope errors clearly', async () => {
+    const auto = createRecordingFetch((request) => {
+      const { pathname } = pathAndQueryFor(request);
+      if (pathname === '/v1/me') return jsonResponse(USER_BODY);
+      if (pathname === `/v1/orgs/${ORG_A}/projects`) {
+        return jsonResponse({
+          data: [
+            {
+              id: PROJ_A,
+              org_id: ORG_A,
+              name: 'Project A',
+              created_at: CREATED_LOCAL,
+              updated_at: UPDATED_LOCAL,
+              access: {
+                can_read: true,
+                can_manage: true,
+                can_manage_access: true,
+                can_operate: true,
+              },
+            },
+          ],
+          next_cursor: null,
+        });
+      }
+      if (pathname === `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents`) {
+        return jsonResponse({ data: [agentRecord()], next_cursor: null });
+      }
+      throw new Error(`unexpected request ${pathname}`);
+    });
+    const autoHarness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: auto.fetchImpl },
+    });
+    const autoResult = await autoHarness.invoke('agents');
+    expect(autoResult.kind).toBe('success');
+    expect(autoResult.text).toContain(`Omnara agents in project ${PROJ_A} (1):`);
+
+    const unauthenticated = createCommandHarness();
+    const authError = await unauthenticated.invoke('agents');
+    expect(authError.kind).toBe('error');
+    expect(authError.text).toMatch(/omnara_login_start|\/omnara login/);
+
+    const ambiguous = createRecordingFetch(() =>
+      jsonResponse({
+        user: USER_BODY.user,
+        orgs: [
+          USER_BODY.orgs[0],
+          { id: ORG_B, name: 'Org B', role: 'member', created_at: CREATED_LOCAL },
+        ],
+      }),
+    );
+    const ambiguousHarness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: ambiguous.fetchImpl },
+    });
+    const scopeError = await ambiguousHarness.invoke('agents');
+    expect(scopeError.kind).toBe('error');
+    expect(scopeError.text).toMatch(/multiple organizations/i);
+    expect(scopeError.text).toContain(ORG_A);
+    expect(scopeError.text).toContain(ORG_B);
+    expect(scopeError.text).not.toContain(PAT);
+  });
+
+  it('honors abort signals for agents listing and rejects extra arguments', async () => {
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+    });
+    const extra = await harness.invoke('agents extra');
+    expect(extra.kind).toBe('error');
+    expect(extra.text).toContain('takes no arguments');
+
+    const aborted = new AbortController();
+    aborted.abort();
+    const preAborted = await harness.invoke('agents', aborted.signal);
+    expect(preAborted.kind).toBe('error');
+    expect(preAborted.text).toContain('aborted');
+
+    const controller = new AbortController();
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const hangingFetch = vi.fn(async () => {
+      markStarted();
+      return await new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+    const hanging = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: hangingFetch },
+    });
+    const pending = hanging.invoke('agents', controller.signal);
+    await started;
+    controller.abort();
+    const result = await pending;
+    expect(result.kind).toBe('error');
+    expect(result.text).toContain('aborted');
+  });
+
+  it('archives a valid agentId with exact path, confirmation, and idempotent no-op wording', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQueryFor(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/archive`);
+      expect(request.method).toBe('POST');
+      return jsonResponse({
+        agent: agentRecord({
+          state: 'archived',
+          archived_at: ARCHIVED_LOCAL,
+          name: 'Builder',
+        }),
+      });
+    });
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke(`archive ${AGT_A}`);
+    expect(result.kind).toBe('success');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.headers.get('authorization')).toBe(`Bearer ${PAT}`);
+    const text = result.text;
+    expect(text).toContain(`Agent Builder (${AGT_A}) is archived`);
+    expect(text).toContain(`in project ${PROJ_A}`);
+    expect(text).toContain('state: archived');
+    expect(text).toContain(`archivedAt: ${ARCHIVED_LOCAL}`);
+    expect(text).toContain('repeat calls are a no-op');
+    expect(text).not.toContain(PAT);
+    expect(text).not.toContain(MASKED);
+  });
+
+  it('validates archive agentId strictly and never echoes malformed input', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const malformed = [
+      'agt_bad',
+      'agt_AAAAAAAAAAAAAAAAAAAAAAAAAA',
+      `agt_${PAT}`,
+      `secret_${PAT}`,
+      'agt_aaaaaaaaaaaaaaaaaaaaaaaaaa_extra',
+      'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+    ];
+    for (const candidate of malformed) {
+      const result = await harness.invoke(`archive ${candidate}`);
+      expect(result.kind, candidate).toBe('error');
+      expect(result.text, candidate).toMatch(/Invalid agentId format/i);
+      expect(result.text, candidate).toMatch(/not echoed/i);
+      expect(result.text, candidate).not.toContain(candidate);
+      expect(result.text, candidate).not.toContain(PAT);
+    }
+    for (const raw of ['archive', 'archive a b']) {
+      const result = await harness.invoke(raw);
+      expect(result.kind, raw).toBe('error');
+      expect(result.text, raw).toMatch(/exactly one agentId/i);
+      expect(result.text, raw).not.toContain(PAT);
+    }
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('handles archive 404 cleanly with a redacted message and no secret echo', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse(
+        { error: `agent missing Bearer ${PAT}`, code: 'not_found' },
+        404,
+      ),
+    );
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke(`archive ${AGT_A}`);
+    expect(result.kind).toBe('error');
+    expect(requests).toHaveLength(1);
+    expect(result.text).toContain(`Agent ${AGT_A} was not found`);
+    expect(result.text).toContain('HTTP 404');
+    expect(result.text).toContain('nothing was changed');
+    expect(result.text).toContain('/omnara agents');
+    expect(result.text).not.toContain(PAT);
+    expect(result.text).not.toContain('[REDACTED]');
+  });
+
+  it('handles already-archived archive responses as clean confirmations and honors abort/signal', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      expect(request.signal.aborted).toBe(false);
+      return jsonResponse({
+        agent: agentRecord({
+          state: 'archived',
+          archived_at: ARCHIVED_LOCAL,
+          name: `Archived ${PAT}`,
+        }),
+      });
+    });
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const result = await harness.invoke(`archive ${AGT_A}`);
+    expect(result.kind).toBe('success');
+    expect(result.text).toContain('(state: archived');
+    expect(result.text).toContain('[REDACTED]');
+    expect(result.text).not.toContain(PAT);
+    expect(requests).toHaveLength(1);
+
+    const aborted = new AbortController();
+    aborted.abort();
+    const preAborted = await harness.invoke(`archive ${AGT_A}`, aborted.signal);
+    expect(preAborted.kind).toBe('error');
+    expect(preAborted.text).toContain('aborted');
+    expect(requests).toHaveLength(1);
+
+    const controller = new AbortController();
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const hangingFetch = vi.fn(async () => {
+      markStarted();
+      return await new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+    const hanging = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: hangingFetch },
+    });
+    const pending = hanging.invoke(`archive ${AGT_A}`, controller.signal);
+    await started;
+    controller.abort();
+    const abortedResult = await pending;
+    expect(abortedResult.kind).toBe('error');
+    expect(abortedResult.text).toContain('aborted');
+  });
+
+  it('resolves session scope for archive and keeps the LLM archive tool ask under ask-destructive', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQueryFor(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_B}/projects/${PROJ_B}/agents/${AGT_A}/archive`);
+      return jsonResponse({ agent: agentRecord({ state: 'archived', archived_at: ARCHIVED_LOCAL }) });
+    });
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    harness.service.setSessionScope({ orgId: ORG_B, projectId: PROJ_B });
+    const result = await harness.invoke(`archive ${AGT_A}`);
+    expect(result.kind).toBe('success');
+    expect(requests).toHaveLength(1);
+
+    const { classifyPermission } = await import('../src/permissions.js');
+    expect(classifyPermission('omnara_archive_agent', { agentId: AGT_A }, 'ask-destructive')).toBe(
+      'ask',
+    );
+    const commandsSrc = readFileSync(join(import.meta.dirname, '..', 'src/commands.ts'), 'utf8');
+    expect(commandsSrc).not.toMatch(/node:fs|from 'fs'|child_process/);
+    expect(commandsSrc).toContain("if (subcommand === 'agents')");
+    expect(commandsSrc).toContain("if (subcommand === 'archive')");
   });
 });

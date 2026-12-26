@@ -5,6 +5,7 @@ const MAX_RAW_STRING_CHARS = 200;
 const MAX_RAW_ARRAY_ITEMS = 20;
 const KNOWN_TOOLS = new Set([
     'omnara_agent_backlog',
+    'omnara_agent_config',
     'omnara_archive_agent',
     'omnara_artifact',
     'omnara_auth_status',
@@ -23,6 +24,7 @@ const KNOWN_TOOLS = new Set([
     'omnara_read_timeline',
     'omnara_send_message',
     'omnara_tokens',
+    'omnara_usage',
     'omnara_wait_for_update',
     'omnara_watch_agent',
 ]);
@@ -345,6 +347,28 @@ function describeCall(toolName, args) {
             return agentBacklogTitle(args);
         case 'omnara_tokens':
             return tokensTitle(args);
+        case 'omnara_agent_config': {
+            const action = textOf(args.action);
+            if (action === 'update') {
+                return {
+                    title: `Update Omnara agent config${agentId ? ` for ${agentId}` : ''}`,
+                    kind: 'edit',
+                };
+            }
+            const configId = textOf(args.agentConfigId);
+            return {
+                title: `Read Omnara agent config${configId ? ` ${configId}` : ''}`,
+                kind: 'read',
+            };
+        }
+        case 'omnara_usage': {
+            const target = textOf(args.target);
+            const view = textOf(args.view);
+            return {
+                title: `Read Omnara ${view === 'timeseries' ? 'usage timeseries' : 'usage'}${target ? ` (${target})` : ''}`,
+                kind: 'read',
+            };
+        }
         default:
             return { title: 'Omnara tool', kind: 'other' };
     }
@@ -512,6 +536,33 @@ function rawInputFor(toolName, args) {
                 ['tokenId', textOf(args.tokenId)],
                 ['cursor', textOf(args.cursor)],
                 ['limit', args.limit],
+            ]);
+        case 'omnara_agent_config':
+            return compact([
+                ['action', textOf(args.action)],
+                ['orgId', textOf(args.orgId)],
+                ['projectId', textOf(args.projectId)],
+                ['agentConfigId', textOf(args.agentConfigId)],
+                ['agentId', textOf(args.agentId)],
+                ['sourceFormat', textOf(args.sourceFormat)],
+                ['expectedCurrentConfigId', textOf(args.expectedCurrentConfigId)],
+                ['idempotencyKey', textOf(args.idempotencyKey)],
+            ]);
+        case 'omnara_usage':
+            return compact([
+                ['target', textOf(args.target)],
+                ['view', textOf(args.view)],
+                ['orgId', textOf(args.orgId)],
+                ['projectId', textOf(args.projectId)],
+                ['agentProfileId', textOf(args.agentProfileId)],
+                ['agentId', textOf(args.agentId)],
+                ['since', textOf(args.since)],
+                ['until', textOf(args.until)],
+                ['includeSubagents', args.includeSubagents],
+                ['interval', textOf(args.interval)],
+                ['metric', textOf(args.metric)],
+                ['groupBy', textOf(args.groupBy)],
+                ['groupLimit', args.groupLimit],
             ]);
         default:
             return undefined;

@@ -16,6 +16,7 @@ import {
   paginationQuery,
   parseCursor,
   parsePageLimit,
+  parseUsageWindow,
   redactDeep,
   resolveScope,
   validateScopeArgs,
@@ -23,11 +24,14 @@ import {
 import {
   mapAgentActivity,
   mapAgentSummary,
+  mapAncestorSummary,
   mapSubagentSummary,
+  mapUsageSummary,
   renderAgentList,
   renderGetAgent,
 } from './agent-mappers.js';
 import type {
+  AgentAncestorSummary,
   AgentListResult,
   AgentState,
   AgentUsageSummary,
@@ -44,7 +48,10 @@ const SUBAGENT_UNSUPPORTED_FILTERS = [
   'includeArchived',
   'activityState',
   'sort',
+  'includeUsage',
 ] as const;
+
+const MAX_AGENT_ANCESTORS = 100;
 
 /** Register the Batch 2 agent read tools and return their combined disposer. */
 export function registerAgentReadTools(
@@ -107,6 +114,11 @@ export function registerAgentReadTools(
         enum: RESOURCE_SORTS,
         description: 'Sort order; prefix with - for descending. Defaults to newest first.',
       },
+      includeUsage: {
+        type: 'boolean',
+        description:
+          "Include each agent's bounded all-time usage totals (model calls, tokens, effective USD). Not supported with parentAgentId.",
+      },
     },
     timeoutMs: READ_TIMEOUT_MS,
     isConcurrencySafe: () => true,
@@ -137,6 +149,16 @@ export function registerAgentReadTools(
                 createdAt: { type: 'string', required: true },
                 updatedAt: { type: 'string', required: true },
                 archivedAt: { type: 'string' },
+                usage: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    modelCalls: { type: 'number', required: true },
+                    inputTokens: { type: 'number', required: true },
+                    outputTokens: { type: 'number', required: true },
+                    effectiveUsd: { type: 'string', required: true },
+                  },
+                },
               },
             },
           },
@@ -152,6 +174,9 @@ export function registerAgentReadTools(
         assertNotAborted(exec.signal);
         validateScopeArgs(args);
         const parentAgentId = explicitId(args.parentAgentId, 'parentAgentId');
+        if (args.includeUsage !== undefined && typeof args.includeUsage !== 'boolean') {
+          throw new OmnaraInvalidArgumentError('includeUsage must be a boolean.');
+        }
         const cursor = parseCursor(args.cursor);
         const limit = parsePageLimit(args.limit);
         const client = await service.resolveClient(ctx);
@@ -202,6 +227,7 @@ export function registerAgentReadTools(
               ? { activity_state: args.activityState }
               : {}),
             ...(args.sort !== undefined ? { sort: args.sort } : {}),
+            ...(args.includeUsage !== undefined ? { include_usage: args.includeUsage } : {}),
           },
           ...signal,
         });
@@ -243,7 +269,28 @@ export function registerAgentReadTools(
       },
       includeUsage: {
         type: 'boolean',
-        description: 'Include bounded all-time model usage totals for the agent.',
+        description:
+          'Include bounded model usage totals for the agent (all-time unless since/until narrow the window).',
+      },
+      since: {
+        type: 'string',
+        description:
+          'Usage window start (includeUsage only): ISO 8601 timestamp with timezone on a whole UTC hour (e.g. 2026-01-01T00:00:00Z).',
+      },
+      until: {
+        type: 'string',
+        description:
+          'Usage window end, exclusive (includeUsage only): ISO 8601 whole-UTC-hour timestamp later than since.',
+      },
+      includeSubagents: {
+        type: 'boolean',
+        description:
+          'With includeUsage: also include usage from this agent\'s subagents at every depth (SDK include_subagents, default false).',
+      },
+      includeAncestors: {
+        type: 'boolean',
+        description:
+          'Include the ancestor chain from the top-level root down to this agent\'s immediate parent.',
       },
     },
     timeoutMs: READ_TIMEOUT_MS,
@@ -265,6 +312,7 @@ export function registerAgentReadTools(
           subagentKey: { type: 'string' },
           modelProvider: { type: 'string' },
           modelName: { type: 'string' },
+          currentConfigId: { type: 'string' },
           createdAt: { type: 'string', required: true },
           updatedAt: { type: 'string', required: true },
           archivedAt: { type: 'string' },
@@ -291,6 +339,27 @@ export function registerAgentReadTools(
               effectiveUsd: { type: 'string', required: true },
             },
           },
+          ancestors: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string', required: true },
+                name: { type: 'string', required: true },
+                state: { type: 'string', enum: ['active', 'archived'], required: true },
+                activityState: { type: 'string', enum: ACTIVITY_STATES },
+                parentAgentId: { type: 'string' },
+                agentProfileId: { type: 'string' },
+                subagentKey: { type: 'string' },
+                hasSubagents: { type: 'boolean', required: true },
+                createdAt: { type: 'string', required: true },
+                updatedAt: { type: 'string', required: true },
+                archivedAt: { type: 'string' },
+              },
+            },
+          },
+          ancestorsOmitted: { type: 'integer' },
         },
       },
       render(_args, value) {
@@ -302,33 +371,69 @@ export function registerAgentReadTools(
         assertNotAborted(exec.signal);
         validateScopeArgs(args);
         const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
+        if (args.includeUsage !== undefined && typeof args.includeUsage !== 'boolean') {
+          throw new OmnaraInvalidArgumentError('includeUsage must be a boolean.');
+        }
+        if (args.includeAncestors !== undefined && typeof args.includeAncestors !== 'boolean') {
+          throw new OmnaraInvalidArgumentError('includeAncestors must be a boolean.');
+        }
+        if (args.includeSubagents !== undefined && typeof args.includeSubagents !== 'boolean') {
+          throw new OmnaraInvalidArgumentError('includeSubagents must be a boolean.');
+        }
+        if (
+          args.includeUsage !== true &&
+          (args.since !== undefined || args.until !== undefined || args.includeSubagents !== undefined)
+        ) {
+          throw new OmnaraInvalidArgumentError(
+            'since, until, and includeSubagents require includeUsage: true.',
+          );
+        }
+        const usageWindow = parseUsageWindow(args.since, args.until);
         const client = await service.resolveClient(ctx);
         const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const signal = exec.signal !== undefined ? { signal: exec.signal } : {};
         const path = { orgID: orgId, projectID: projectId, agentID: agentId };
-        const response = await omnaraSdk.getAgent({ client, path, ...signal });
+        const response = await omnaraSdk.getAgent({
+          client,
+          path,
+          query:
+            args.includeAncestors !== undefined
+              ? { include_ancestors: args.includeAncestors }
+              : undefined,
+          ...signal,
+        });
         const data = response.data;
         const agent = data.agent;
 
         let usage: AgentUsageSummary | undefined;
         if (args.includeUsage === true) {
-          const usageResponse = await omnaraSdk.getAgentUsage({ client, path, ...signal });
-          const totals = usageResponse.data.totals;
-          usage = {
-            modelCalls: typeof totals?.model_calls === 'number' ? totals.model_calls : 0,
-            inputTokens:
-              typeof totals?.tokens?.input_tokens_total === 'number'
-                ? totals.tokens.input_tokens_total
-                : 0,
-            outputTokens:
-              typeof totals?.tokens?.output_tokens_total === 'number'
-                ? totals.tokens.output_tokens_total
-                : 0,
-            effectiveUsd: redactSecrets(
-              typeof totals?.cost?.effective_usd === 'string' ? totals.cost.effective_usd : '0',
-            ),
-          };
+          const usageResponse = await omnaraSdk.getAgentUsage({
+            client,
+            path,
+            query: {
+              ...(usageWindow.since !== undefined ? { since: usageWindow.since } : {}),
+              ...(usageWindow.until !== undefined ? { until: usageWindow.until } : {}),
+              ...(args.includeSubagents !== undefined
+                ? { include_subagents: args.includeSubagents }
+                : {}),
+            },
+            ...signal,
+          });
+          usage = mapUsageSummary(usageResponse.data.totals);
         }
+
+        const rawAncestors = Array.isArray(data.ancestors) ? data.ancestors : [];
+        const mappedAncestors: AgentAncestorSummary[] = rawAncestors
+          .slice(0, MAX_AGENT_ANCESTORS)
+          .flatMap((node) =>
+            node !== null && typeof node === 'object'
+              ? [mapAncestorSummary(node as Parameters<typeof mapAncestorSummary>[0])]
+              : [],
+          );
+        const ancestorsOmitted =
+          rawAncestors.length > MAX_AGENT_ANCESTORS
+            ? rawAncestors.length - MAX_AGENT_ANCESTORS
+            : undefined;
 
         const result: GetAgentResult = {
           orgId: redactSecrets(orgId),
@@ -353,6 +458,9 @@ export function registerAgentReadTools(
           ...(agent.model?.name !== undefined
             ? { modelName: redactSecrets(agent.model.name) }
             : {}),
+          ...(agent.current_config_id !== undefined
+            ? { currentConfigId: redactSecrets(agent.current_config_id) }
+            : {}),
           createdAt: redactSecrets(agent.created_at),
           updatedAt: redactSecrets(agent.updated_at),
           ...(agent.archived_at !== undefined
@@ -360,6 +468,8 @@ export function registerAgentReadTools(
             : {}),
           activity: mapAgentActivity(agent),
           ...(usage !== undefined ? { usage } : {}),
+          ...(mappedAncestors.length > 0 ? { ancestors: mappedAncestors } : {}),
+          ...(ancestorsOmitted !== undefined ? { ancestorsOmitted } : {}),
         };
         return redactDeep(result);
       } catch (error) {

@@ -206,7 +206,7 @@ describe('registerProjectTools metadata', () => {
       'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
     );
     expect(props.projectId?.description).toBe(
-      'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; required for agent_profiles and machines; find one with omnara_list_projects.',
+      'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; required for agent_profiles and machines lists; find one with omnara_list_projects.',
     );
     const listProjects = harness.byName.get('omnara_list_projects')!;
     const listProps = (listProjects.parameters as { properties?: Record<string, { description?: string }> })
@@ -1504,5 +1504,338 @@ describe('v0.4.0 review round 1: bounded project discovery cap', () => {
     expect(message).toMatch(/multiple projects are visible/);
     expect(projectCalls).toBe(5);
     expect(requests).toHaveLength(5);
+  });
+});
+
+describe('v0.8.0 list_resources statsSince, machine/pool get, and connection check', () => {
+  it('passes stats_since for agent_profiles with includeStats and validates whole-UTC-hour bounds', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agent-profiles`);
+      expect(query.get('include_stats')).toBe('true');
+      expect(query.get('stats_since')).toBe('2026-01-01T00:00:00Z');
+      return jsonResponse({ data: [], next_cursor: null });
+    });
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_resources')!;
+    const result = await tool.execute(
+      {
+        resource: 'agent_profiles',
+        includeStats: true,
+        statsSince: '2026-01-01T00:00:00Z',
+      },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+
+    for (const args of [
+      { resource: 'agent_profiles', statsSince: '2026-01-01T00:00:00Z' },
+      { resource: 'agent_profiles', includeStats: true, statsSince: '2026-01-01T00:30:00Z' },
+      { resource: 'machine_pools', includeStats: true, statsSince: 'bad' },
+      { resource: 'agent_profiles', includeStats: true, statsSince: 'bad' },
+    ]) {
+      let caught: unknown;
+      try {
+        await tool.execute(args, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(args)).toBeInstanceOf(Error);
+      expect((caught as Error).name, JSON.stringify(args)).toMatch(
+        /OmnaraInvalidArgumentError|ToolArgsError/,
+      );
+    }
+    expect(requests).toHaveLength(1);
+  });
+
+  it('gets one machine by org-scoped ID without leaking env, secret_env, or metadata', async () => {
+    const machineBody = {
+      id: MACHINE_A,
+      org_id: ORG_A,
+      source_kind: 'byo',
+      machine_pool_id: POOL_A,
+      display_name: 'Laptop',
+      description: 'My laptop',
+      provider: 'byo',
+      lifecycle_state: 'active',
+      connection_state: 'online',
+      connection_state_reason: 'daemon_connected',
+      last_observed_at: UPDATED,
+      cwd: '/workspace',
+      env: { SECRET_ENV: PAT },
+      secret_env: { API_KEY: 'sec_aaaaaaaaaaaaaaaaaaaaaaaaaa' },
+      lifecycle_reason_code: 'none',
+      lifecycle_reason_message: '',
+      next_reconcile_after: null,
+      provision_attempts: 1,
+      delete_attempts: 0,
+      metadata: { owner: PAT },
+      deleted_at: null,
+      created_at: CREATED,
+      updated_at: UPDATED,
+    };
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/machines/${MACHINE_A}`);
+      expect(query.toString()).toBe('');
+      return jsonResponse(machineBody);
+    });
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_resources')!;
+    const result = await tool.execute(
+      { resource: 'machines', action: 'get', machineId: MACHINE_A },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(result).toEqual({
+      resource: 'machines',
+      action: 'get',
+      orgId: ORG_A,
+      item: {
+        id: MACHINE_A,
+        displayName: 'Laptop',
+        sourceKind: 'byo',
+        provider: 'byo',
+        lifecycleState: 'active',
+        connectionState: 'online',
+        description: 'My laptop',
+        machinePoolId: POOL_A,
+        connectionStateReason: 'daemon_connected',
+        cwd: '/workspace',
+        lastObservedAt: UPDATED,
+        createdAt: CREATED,
+        updatedAt: UPDATED,
+      },
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain(PAT);
+    expect(serialized).not.toContain('secret_env');
+    expect(serialized).not.toContain('sec_aaaaaaaaaaaaaaaaaaaaaaaaaa');
+    expect(renderText(tool, {}, result, 4_096)).toContain(`Machine Laptop (${MACHINE_A})`);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('gets one machine pool by org-scoped ID without leaking provider auth, env, or metadata', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/machine-pools/${POOL_A}`);
+      return jsonResponse(
+        machinePoolBody({
+          provider_auth_secret_id: 'sec_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+          default_machine_env: { TOKEN: PAT },
+          default_machine_secret_env: { X: 'sec_bbbbbbbbbbbbbbbbbbbbbbbbbb' },
+          default_machine_provider_options: { token: PAT },
+          provider_config: { token: PAT },
+          runtime_protection_enabled: true,
+        }),
+      );
+    });
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_resources')!;
+    const result = await tool.execute(
+      { resource: 'machine_pools', action: 'get', machinePoolId: POOL_A },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(result).toEqual({
+      resource: 'machine_pools',
+      action: 'get',
+      orgId: ORG_A,
+      item: {
+        id: POOL_A,
+        name: 'Build pool',
+        provider: 'modal',
+        description: 'Pool description',
+        managementKind: 'tenant',
+        machines: 2,
+        cpu: 4,
+        memoryMb: 8192,
+        maxTotalMachines: 10,
+        runtimeProtectionEnabled: true,
+        createdAt: CREATED,
+        updatedAt: UPDATED,
+      },
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain(PAT);
+    expect(serialized).not.toContain('sec_');
+    expect(renderText(tool, {}, result, 4_096)).toContain(`Machine pool Build pool (${POOL_A})`);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('checks machine pool connection with exact body mapping and normalized 422/424 errors', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/machine-pools/check-connection`);
+      expect(request.method).toBe('POST');
+      return new Response(null, { status: 204 });
+    });
+    const harness = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_resources')!;
+    const result = await tool.execute(
+      {
+        resource: 'machine_pools',
+        action: 'check_connection',
+        provider: 'modal',
+        providerAuthSecretId: 'sec_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        providerConfig: { region: 'us-east' },
+        defaultMachineProviderOptions: { image: 'base' },
+      },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(await requests[0]!.json()).toEqual({
+      provider: 'modal',
+      provider_auth_secret_id: 'sec_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+      provider_config: { region: 'us-east' },
+      default_machine_provider_options: { image: 'base' },
+    });
+    expect(result).toEqual({
+      resource: 'machine_pools',
+      action: 'check_connection',
+      orgId: ORG_A,
+      provider: 'modal',
+      connected: true,
+    });
+    expect(renderText(tool, {}, result, 4_096)).toContain('Machine pool connection check');
+
+    const fail422 = createProjectHarness({
+      config: Config({ defaultOrgId: ORG_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        fetch: createRecordingFetch(() =>
+          jsonResponse(
+            {
+              error: `provider rejected credential Bearer ${PAT}`,
+              code: 'unprocessable',
+              details: `bad token ${PAT}`,
+            },
+            422,
+          ),
+        ).fetchImpl,
+      },
+    });
+    let caught: unknown;
+    try {
+      await fail422.byName.get('omnara_list_resources')!.execute(
+        {
+          resource: 'machine_pools',
+          action: 'check_connection',
+          provider: 'modal',
+          providerAuthSecretId: 'sec_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        },
+        execFor(),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).not.toContain(PAT);
+  });
+
+  it('rejects incompatible action/get/check arguments before credentials or network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+    const harness = createProjectHarness({ deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_list_resources')!;
+    const cases: Array<Record<string, unknown>> = [
+      { resource: 'machines', action: 'get' },
+      { resource: 'machines', action: 'get', machineId: MACHINE_A, machinePoolId: POOL_A },
+      { resource: 'machine_pools', action: 'get' },
+      { resource: 'agent_profiles', action: 'get' },
+      { resource: 'machines', action: 'get', machineId: MACHINE_A, cursor: 'c' },
+      { resource: 'machine_pools', action: 'get', machinePoolId: POOL_A, limit: 5 },
+      { resource: 'machines', action: 'check_connection', provider: 'modal', providerAuthSecretId: 's' },
+      { resource: 'machine_pools', action: 'check_connection' },
+      {
+        resource: 'machine_pools',
+        action: 'check_connection',
+        provider: 'modal',
+      },
+      {
+        resource: 'machine_pools',
+        action: 'check_connection',
+        provider: 'modal',
+        providerAuthSecretId: 'sec_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        machinePoolId: POOL_A,
+      },
+      {
+        resource: 'machine_pools',
+        action: 'check_connection',
+        provider: 'modal',
+        providerAuthSecretId: 'sec_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        providerConfig: [],
+      },
+      { resource: 'machine_pools', action: 'list', provider: 'modal' },
+      { resource: 'machine_pools', action: 'list', machineId: MACHINE_A },
+    ];
+    for (const args of cases) {
+      let caught: unknown;
+      try {
+        await tool.execute(args, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(args)).toBeInstanceOf(Error);
+      expect((caught as Error).name, JSON.stringify(args)).toMatch(
+        /OmnaraInvalidArgumentError|ToolArgsError/,
+      );
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('rejects extra secret-like fields on the new get/check output branches', () => {
+    const harness = createProjectHarness();
+    const tool = harness.byName.get('omnara_list_resources')!;
+    const machineGet = {
+      resource: 'machines',
+      action: 'get',
+      orgId: ORG_A,
+      item: {
+        id: MACHINE_A,
+        displayName: 'Laptop',
+        sourceKind: 'byo',
+        provider: 'byo',
+        lifecycleState: 'active',
+        connectionState: 'online',
+        description: 'desc',
+      },
+    };
+    const poolGet = {
+      resource: 'machine_pools',
+      action: 'get',
+      orgId: ORG_A,
+      item: { id: POOL_A, name: 'Pool', provider: 'modal', description: 'desc' },
+    };
+    const check = {
+      resource: 'machine_pools',
+      action: 'check_connection',
+      orgId: ORG_A,
+      provider: 'modal',
+      connected: true,
+    };
+    for (const valid of [machineGet, poolGet, check]) {
+      expect(validateJsonSchemaValue(tool.output.schema, valid)).toEqual([]);
+      expect(
+        validateJsonSchemaValue(tool.output.schema, { ...valid, token: PAT }).length,
+      ).toBeGreaterThan(0);
+    }
   });
 });

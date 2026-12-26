@@ -509,7 +509,7 @@ function optionsOmitted(request: InteractionFormSummary): number {
 
 function renderList(value: InteractionListResult, maxChars: number): RenderBlock[] {
   const lines = [
-    `Omnara ${value.source} interactions in project ${value.projectId}${value.agentId ? ` for agent ${value.agentId}${value.includeSubagents ? ' (including subagents)' : ''}` : ''} (${value.interactions.length}):`,
+    `Omnara ${value.source} interactions in project ${value.projectId}${value.agentId ? ` for agent ${value.agentId}${value.includeSubagents === false ? ' (excluding subagents)' : value.includeSubagents ? ' (including subagents)' : ''}` : ''} (${value.interactions.length}):`,
   ];
   if (value.interactions.length === 0) lines.push('No interactions found.');
   for (const interaction of value.interactions) {
@@ -688,6 +688,14 @@ function parseAnswers(value: unknown): WireAnswer[] {
   });
 }
 
+function parseIncludeSubagents(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== 'boolean') {
+    throw invalid('includeSubagents must be a boolean.');
+  }
+  return value;
+}
+
 /** Register the Batch 4 interactions tool and return its disposer. */
 export function registerInteractionTools(
   ctx: Context,
@@ -697,7 +705,7 @@ export function registerInteractionTools(
   const interactionsTool = defineTool({
     name: 'omnara_interactions',
     description:
-      'Lists Omnara interactions for a project or for one agent including its subagents, or resolves an open interaction. Resolving is a gated mutation.',
+      'Lists Omnara interactions for a project or for one agent (including its subagents by default; pass includeSubagents: false to exclude them), or resolves an open interaction. Resolving is a gated mutation.',
     parameters: {
       action: {
         type: 'string',
@@ -719,7 +727,7 @@ export function registerInteractionTools(
       agentId: {
         type: 'string',
         description:
-          'Agent ID (agt_...). For list, restricts to that agent and its subagents; for resolve, the agent that owns the interaction (use the subagent id for subagent interactions).',
+          'Agent ID (agt_...). For list, restricts to that agent and its subagents (unless includeSubagents is false); for resolve, the agent that owns the interaction (use the subagent id for subagent interactions).',
       },
       interactionId: {
         type: 'string',
@@ -739,6 +747,11 @@ export function registerInteractionTools(
         type: 'string',
         description:
           'Return only interactions from agents launched from this agent profile. Project-wide lists only.',
+      },
+      includeSubagents: {
+        type: 'boolean',
+        description:
+          'Agent lists only: include interactions from every subagent beneath agentId. Defaults to true; false excludes subagents.',
       },
       answers: {
         type: 'array',
@@ -831,6 +844,9 @@ export function registerInteractionTools(
           if (args.agentProfileId !== undefined) {
             throw invalid('agentProfileId is only supported for project-wide lists.');
           }
+          if (args.includeSubagents !== undefined) {
+            throw invalid('includeSubagents is only supported for list.');
+          }
           if (cursor !== undefined) throw invalid('cursor is only supported for list.');
           if (limit !== undefined) throw invalid('limit is only supported for list.');
           const answers = parseAnswers(args.answers);
@@ -863,6 +879,7 @@ export function registerInteractionTools(
         const state = parseStateFilter(args.state);
         const interactionKind = parseKindFilter(args.interactionKind);
         const agentProfileId = explicitId(args.agentProfileId, 'agentProfileId');
+        const includeSubagents = parseIncludeSubagents(args.includeSubagents);
 
         if (agentId !== undefined) {
           if (interactionKind !== undefined) {
@@ -878,7 +895,7 @@ export function registerInteractionTools(
             client,
             path: { orgID: orgId, projectID: projectId, agentID: agentId },
             query: {
-              include_subagents: true,
+              include_subagents: includeSubagents,
               ...(state !== undefined ? { state } : {}),
               ...paginationQuery(cursor, limit),
             },
@@ -891,7 +908,7 @@ export function registerInteractionTools(
             orgId: redactSecrets(orgId),
             projectId: redactSecrets(projectId),
             agentId: redactSecrets(agentId),
-            includeSubagents: true,
+            includeSubagents,
             interactions: rawItems.map((item) =>
               mapInteraction(item, config.maxEventTextBytes),
             ),
@@ -905,6 +922,11 @@ export function registerInteractionTools(
           throw invalid('state is only supported when listing interactions for one agent.');
         }
         if (interactionId !== undefined) throw invalid('interactionId is only supported for resolve.');
+        if (args.includeSubagents !== undefined) {
+          throw invalid(
+            'includeSubagents is only supported when listing interactions for one agent.',
+          );
+        }
         const client = await service.resolveClient(ctx);
         const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const response = await omnaraSdk.listProjectInteractions({

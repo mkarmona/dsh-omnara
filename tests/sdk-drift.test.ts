@@ -42,8 +42,10 @@ const REQUIRED_SDK_METHODS = [
   'getArtifactContent',
   'getCurrentUser',
   'getMachine',
+  'getMachinePool',
   'getMemoryStore',
   'getOrgUsage',
+  'getOrgUsageTimeseries',
   'getProjectUsage',
   'getTurnTrace',
   'listAgentInteractions',
@@ -104,7 +106,7 @@ export function assertSdkSurface(input: AssertInput): void {
   }
 }
 
-describe('v0.7.0 SDK drift guard', () => {
+describe('v0.8.0 SDK drift guard', () => {
   it('pins the installed @omnara/sdk version to package.json and required exports/methods', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
@@ -173,6 +175,15 @@ describe('v0.7.0 SDK drift guard', () => {
     );
     const nonCallable = { ...base.exports, ApiError: {} };
     expect(() => assertSdkSurface({ ...base, exports: nonCallable })).toThrow(/not callable/);
+  });
+
+  it('does not ship media_ref or artifactIds forwarding in create/send paths', () => {
+    for (const relative of ['src/tools/agents-lifecycle.ts', 'src/tools/config-mappers.ts']) {
+      const source = readFileSync(join(repoRoot, relative), 'utf8');
+      expect(source, `${relative} must not ship media_ref`).not.toContain('media_ref');
+      expect(source, `${relative} must not ship artifactIds`).not.toContain('artifactIds');
+      expect(source, `${relative} must not ship artifact_id`).not.toContain('artifact_id');
+    }
   });
 
   it('does not use the maintainer-excluded custom tool worker surface anywhere in src', () => {

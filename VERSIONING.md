@@ -47,6 +47,14 @@ While the major version is `0`, the public surface is still settling:
   `ask`; token revoke asks in `ask-destructive`), and changes error/rendered text (`ApiError`
   `issues`/`currentDigest`/`retryAfterMs` preservation/redaction and tightened watch copy), so it is
   **`0.7.0`**; `1.0.0` still waits on the full live checks listed below.
+  Likewise `0.8.0` is a **minor** release (not `0.7.1`) because it adds config/trace/usage
+  capabilities, new tools/actions/options (`omnara_agent_config`, `omnara_usage`,
+  `omnara_launch_agent` `config`/`configSource`/`tools`/`budgets`/`initialInput`,
+  `omnara_read_timeline` `view: "trace"`, list/get/resources/interactions options, and UI-only
+  `/omnara agents`/`/omnara archive <agentId>` slash commands), and changes tool output schemas and
+  rendered text, so it is **`0.8.0`**; the verified `@omnara/sdk@0.1.67` limitation keeps
+  `media_ref`/`artifactIds` forwarding out of scope until SDK support, and `1.0.0` still waits on the
+  full live checks listed below.
 - `package.json` and `package-lock.json` move together; dependency pins only change when verified.
 
 ## Tags are immutable annotated tags
@@ -59,8 +67,9 @@ While the major version is `0`, the public surface is still settling:
   release merge on `main`, tag object `198d1a21b89e66c77c2aeed094f239a0c8dc88f8`), `v0.4.0` stays at `1a97fdb` (the
   `v0.4.0` release merge on `main`, tag object `b6ee3d4485b2c43065f4880d5d54cde3eb5b9bd2`), `v0.5.0` stays at `e9ef0d4` (the
   `v0.5.0` release merge on `main`, tag object `d2bb5675f89d35aea216c02d49ce1fc07b20d2fe`), `v0.5.1` stays at `26e8b90` (the
-  `v0.5.1` release merge on `main`, tag object `ae37d3ec094d9c928bc47dc871a772f7b96868d8`), and `v0.6.0` stays at `37a7394` (the
-  `v0.6.0` release merge on `main`, tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`). Tags are never moved,
+  `v0.5.1` release merge on `main`, tag object `ae37d3ec094d9c928bc47dc871a772f7b96868d8`), `v0.6.0` stays at `37a7394` (the
+  `v0.6.0` release merge on `main`, tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`), and `v0.7.0` stays at `fccf2a7` (the
+  `v0.7.0` release merge on `main`, tag object `d10ae15c768e0bab1c14022a972e7b845452547c`). Tags are never moved,
   deleted, retagged, or rewritten — a fix ships as a new version with a new tag.
 - Do not force-push or rewrite history that a tag points at.
 

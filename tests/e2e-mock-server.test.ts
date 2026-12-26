@@ -102,7 +102,7 @@ function publishedResourceCounts(): { tcpServers: number; tcpSockets: number; ti
 }
 
 describe('Batch 5 E2E mocked HTTP/SSE lifecycle', () => {
-  it('runs the 21-tool lifecycle over real HTTP/SSE with real Cordis mounting and zero dangling handles', async () => {
+  it('runs the 23-tool lifecycle over real HTTP/SSE with real Cordis mounting and zero dangling handles', async () => {
     const baselineResources = publishedResourceCounts();
     const server: MockOmnaraServer = createMockOmnaraServer();
     await server.start();
@@ -645,7 +645,7 @@ describe('Batch 5 E2E mocked HTTP/SSE lifecycle', () => {
         ).toBe(`Bearer ${PAT_E2E}`);
       }
       expect(listenSpy).not.toHaveBeenCalled();
-      expect(mounted.tools.size).toBe(21);
+      expect(mounted.tools.size).toBe(23);
       expect(mounted.service.streamHub.activeCount()).toBe(1);
       expect(server.openSockets()).toBeGreaterThan(0);
 

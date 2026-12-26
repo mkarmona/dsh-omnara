@@ -10,6 +10,8 @@ import { registerInteractionTools } from './tools/interactions.js';
 import { registerArtifactTools } from './tools/artifacts.js';
 import { registerMemoryTools } from './tools/memory.js';
 import { registerTokenTool } from './tools/tokens.js';
+import { registerAgentConfigTool } from './tools/agent-config.js';
+import { registerUsageTool } from './tools/usage.js';
 import { registerOmnaraCommand } from './commands.js';
 export { Config };
 export const name = 'dsh-omnara';
@@ -46,7 +48,11 @@ export function apply(ctx, config) {
         const disposeMemory = registerMemoryTools(ctx, config, service);
         const disposeAuth = registerAuthTools(ctx, config, service);
         const disposeTokens = registerTokenTool(ctx, config, service);
+        const disposeAgentConfig = registerAgentConfigTool(ctx, config, service);
+        const disposeUsage = registerUsageTool(ctx, config, service);
         return () => {
+            disposeUsage();
+            disposeAgentConfig();
             disposeTokens();
             disposeAuth();
             disposeMemory();

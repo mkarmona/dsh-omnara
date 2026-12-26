@@ -69,6 +69,14 @@ const ACTION_TOOLS = {
         destructive: { list: 'allow', revoke: 'ask' },
         mutating: { list: 'allow', revoke: 'ask' },
     },
+    omnara_agent_config: {
+        destructive: { get: 'allow', update: 'allow' },
+        mutating: { get: 'allow', update: 'ask' },
+    },
+    omnara_list_resources: {
+        destructive: { list: 'allow', get: 'allow', check_connection: 'allow' },
+        mutating: { list: 'allow', get: 'allow', check_connection: 'allow' },
+    },
 };
 /** Explicit classifications for shipped tools without an `action` argument. */
 const PLAIN_TOOLS = {
@@ -77,7 +85,6 @@ const PLAIN_TOOLS = {
     omnara_login_poll: { destructive: 'allow', mutating: 'ask' },
     omnara_logout: { destructive: 'allow', mutating: 'ask' },
     omnara_list_projects: { destructive: 'allow', mutating: 'allow' },
-    omnara_list_resources: { destructive: 'allow', mutating: 'allow' },
     omnara_list_agents: { destructive: 'allow', mutating: 'allow' },
     omnara_get_agent: { destructive: 'allow', mutating: 'allow' },
     omnara_launch_agent: { destructive: 'allow', mutating: 'ask' },
@@ -86,6 +93,7 @@ const PLAIN_TOOLS = {
     omnara_archive_agent: { destructive: 'ask', mutating: 'ask' },
     omnara_read_timeline: { destructive: 'allow', mutating: 'allow' },
     omnara_wait_for_update: { destructive: 'allow', mutating: 'allow' },
+    omnara_usage: { destructive: 'allow', mutating: 'allow' },
 };
 function actionOf(args) {
     if (typeof args !== 'object' || args === null || !('action' in args))
