@@ -10,7 +10,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write # required for --provenance (and future OIDC trusted publishing)
+  id-token: write # Publish to npm via OIDC trusted publishing
 
 concurrency:
   group: npm-publish-${{ inputs.tag || github.ref }}
@@ -51,7 +51,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Verify HEAD matches exact v* tag and package.json version
         shell: bash
@@ -94,6 +93,4 @@ jobs:
         run: test -z "$(git status --porcelain)"
 
       - name: Publish to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.DSH_OMNARA_NPMJS }}
         run: npm publish --access public --provenance
