@@ -13,6 +13,7 @@ import type { OmnaraServiceDeps } from '../src/service.js';
 import {
   OMNARA_AGENTS_PARAMS,
   OMNARA_AGENTS_STATE_VALUES,
+  OMNARA_COMMAND_USAGE,
   OMNARA_INTERACTIONS_DEFAULT_STATE,
   OMNARA_INTERACTIONS_PARAMS,
   OMNARA_INTERACTIONS_STATE_VALUES,
@@ -3689,11 +3690,10 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
       'agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>]',
       '--subagents',
       '--archived',
-      '--state <running|idle|waiting_on_interaction|archived>',
       '--name <glob>',
       '--cursor <c>',
       '--state archived includes archived rows even without --archived',
-      'include_archived: true with activity_state=archived',
+      'it sends include_archived: true with activity_state=archived.',
       'top-level, non-archived, limit 50',
       'single-token case-insensitive glob',
       '* matches zero or more',
@@ -3705,9 +3705,10 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
       'rejected without a network call',
       '/omnara agents --cursor <nextCursor>',
       'active flags are carried in order',
-      'non-copyable note',
-      'redacted or is invalid/unusable',
-      'not -- prefixed',
+      'If next_cursor is redacted or is invalid/unusable, a non-copyable note points to',
+      'omnara_list_agents instead of printing an unusable command.',
+      '--cursor takes one opaque token (no spaces, quotes, or control chars);',
+      'it is not -- prefixed.',
     ]) {
       expect(text, `help must contain ${required}`).toContain(required);
     }
@@ -4792,10 +4793,11 @@ describe('/omnara interactions command (v0.9.0 B2b)', () => {
       'resolved/canceled are agent-scope only',
       'rejected pre-network',
       'rejected without a network call',
-      'No active host-side watch for <agentId>.',
+      'When the watch and wake were both armed it prints:',
+      '"Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>."',
+      'With nothing active it prints "No active host-side watch for <agentId>."',
       'never cancels the agent',
       'no server-side unsubscribe',
-      'Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>.',
     ]) {
       expect(text, `help must contain ${required}`).toContain(required);
     }
@@ -4838,6 +4840,17 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     expect(names).toEqual([...EXPECTED_NAMES]);
     expect(new Set(names).size).toBe(names.length);
     expect(names).not.toContain('watch');
+    expect(specFor('status').summary).toBe(
+      'Show Omnara credential, sign-in status, active scope, and pending logins.',
+    );
+    const useSpec = specFor('use');
+    const projectIdParam = useSpec.params.find(
+      (param) => param.kind === 'positional' && param.name === 'projectId',
+    );
+    expect(projectIdParam?.required).toBe(true);
+    expect(useSpec.note ?? '').toContain(
+      'Pass either /omnara use <projectId> [orgId] or /omnara use clear.',
+    );
     for (const spec of OMNARA_SUBCOMMANDS) {
       expect(spec.name).toMatch(/^[a-z]+$/u);
       expect(spec.usage.startsWith(spec.name)).toBe(true);
@@ -4973,10 +4986,15 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     const sentinel = 'bogus_secret_sentinel_extra';
     const unknown = await unknownHarness.invoke(`${sentinel} extra`);
     expect(unknown.kind).toBe('error');
-    expect(unknown.text ?? '').toMatch(/Unknown \/omnara subcommand/u);
-    expect(unknown.text ?? '').not.toContain(sentinel);
-    expect(unknown.text ?? '').toContain(OMNARA_SUBCOMMANDS.map((spec) => spec.name).join('\n').split('\n')[0] ?? '');
-    for (const name of EXPECTED_NAMES) expect(unknown.text ?? '').toContain(name);
+    const unknownText = unknown.text ?? '';
+    expect(unknownText).toMatch(/Unknown \/omnara subcommand/u);
+    expect(unknownText).not.toContain(sentinel);
+    expect(unknownText).not.toContain('[truncated]');
+    expect(unknownText).toContain('Valid subcommands:');
+    expect(unknownText).toContain(OMNARA_SUBCOMMANDS.map((spec) => spec.name).join(', '));
+    expect(unknownText).toContain('/omnara help');
+    expect(unknownText).toContain('/omnara help <command>');
+    for (const name of EXPECTED_NAMES) expect(unknownText).toContain(name);
     expect(spy).not.toHaveBeenCalled();
     expect(unknownHarness.fake.spies.resolve).not.toHaveBeenCalled();
     expect(unknownHarness.fake.spies.describe).not.toHaveBeenCalled();
@@ -4991,6 +5009,9 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
       const text = result.text ?? '';
       expect(text).toBe(renderOmnaraHelp(OMNARA_SUBCOMMANDS));
       expect(text.length).toBeLessThanOrEqual(4_096);
+      expect(text.length).toBeLessThan(Config({}).maxRenderTextChars - 64);
+      expect(OMNARA_COMMAND_USAGE.length).toBeLessThan(Config({}).maxRenderTextChars - 64);
+      expect(text).not.toContain('[truncated]');
       expect(text).not.toMatch(/\u001b\[/u);
       expect(text).not.toContain('\u001b');
       expect(text).not.toContain('\u0000');
@@ -5058,6 +5079,11 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
       expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
       expect(harness.fake.spies.describe).not.toHaveBeenCalled();
     }
+    const useDetail = renderOmnaraSubcommandHelp(specFor('use'));
+    expect(useDetail).toContain('- <projectId>');
+    expect(useDetail).toContain('positional, id, takes value, required');
+    expect(useDetail).not.toContain('[projectId]');
+    expect(useDetail).toContain('Pass either /omnara use <projectId> [orgId] or /omnara use clear.');
   });
 
   it('rejects unknown or malformed /omnara help topics without echo, network, credentials, or fs/timers', async () => {
@@ -5089,6 +5115,48 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     expect(src).not.toContain('cancelAgent');
   });
 
+  it('keeps unknown subcommand errors compact, non-echoing, and within the default render budget', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}));
+    const harness = createCommandHarness({ deps: { fetch: fetchImpl } });
+    const sentinel = 'unknown_subcommand_secret_sentinel_9c1b';
+    const result = await harness.invoke(`${sentinel} extra`);
+    expect(result.kind).toBe('error');
+    const text = result.text ?? '';
+    expect(text).not.toContain(sentinel);
+    expect(text).not.toContain('[truncated]');
+    expect(text.length).toBeLessThan(Config({}).maxRenderTextChars - 64);
+    expect(text).toContain('Unknown /omnara subcommand.');
+    expect(text).toContain(
+      'Valid subcommands: help, status, login, poll, projects, use, agents, archive, interactions, watches, unwatch, logout',
+    );
+    expect(text).toContain(
+      'Run /omnara help for usage or /omnara help <command> for details.',
+    );
+    expect(text).not.toContain('English-only in v0.9.0');
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    expect(harness.fake.spies.describe).not.toHaveBeenCalled();
+  });
+
+  it('keeps full and detailed help within the default render budget with headroom and no truncation', async () => {
+    const maxChars = Config({}).maxRenderTextChars;
+    expect(OMNARA_COMMAND_USAGE.length).toBeLessThan(maxChars - 64);
+    expect(OMNARA_COMMAND_USAGE).not.toContain('[truncated]');
+    for (const spec of OMNARA_SUBCOMMANDS) {
+      const detail = renderOmnaraSubcommandHelp(spec);
+      expect(detail.length, `detail length for ${spec.name}`).toBeLessThan(maxChars - 64);
+      expect(detail, `detail truncation for ${spec.name}`).not.toContain('[truncated]');
+      expect(detail).toContain('Params:');
+    }
+    const harness = createCommandHarness();
+    for (const raw of ['', 'help']) {
+      const result = await harness.invoke(raw);
+      expect(result.kind).toBe('success');
+      expect(result.text).toBe(OMNARA_COMMAND_USAGE);
+      expect(result.text ?? '').not.toContain('[truncated]');
+    }
+  });
+
   it('surfaces honesty caveats inline in specs and help and never lists a nonexistent watch command', async () => {
     const names = OMNARA_SUBCOMMANDS.map((spec) => spec.name);
     expect(names).not.toContain('watch');
@@ -5098,6 +5166,15 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     expect(unwatch.note ?? '').toContain('never cancels the agent');
     expect(unwatch.note ?? '').toContain('no server-side unsubscribe');
     expect(unwatch.note ?? '').toContain('omnara_watch_agent(action: "start")');
+    expect(unwatch.note ?? '').toContain('When the watch and wake were both armed it prints:');
+    expect(unwatch.note ?? '').toContain(
+      '"Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>."',
+    );
+    expect(unwatch.note ?? '').toContain(
+      'With nothing active it prints "No active host-side watch for <agentId>."',
+    );
+    expect(unwatch.note ?? '').not.toMatch(/^Stopped /mu);
+    expect(unwatch.note ?? '').not.toMatch(/^No active /mu);
     const watches = specFor('watches');
     expect(watches.note ?? '').toContain('omnara_watch_agent(action: "start")');
     expect(watches.note ?? '').toMatch(/host-side only/u);
@@ -5106,6 +5183,29 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     expect(archive.note ?? '').toMatch(/server-side/iu);
     expect(archive.note ?? '').toContain('omnara_archive_agent');
     expect(archive.note ?? '').toMatch(/strictly ask/u);
+    expect(archive.note ?? '').toContain(
+      'Prefer enabling interactive approvals; setting allow-all in cordis.patch.yml',
+    );
+    expect(archive.note ?? '').toContain(
+      'is a temporary workaround only — revert it right after archive/delete.',
+    );
+    const agents = specFor('agents');
+    expect(agents.note ?? '').toContain(
+      'it sends include_archived: true with activity_state=archived.',
+    );
+    expect(agents.note ?? '').toContain(
+      'If next_cursor is redacted or is invalid/unusable, a non-copyable note points to',
+    );
+    expect(agents.note ?? '').toContain(
+      'omnara_list_agents instead of printing an unusable command.',
+    );
+    expect(agents.note ?? '').toContain(
+      '--cursor takes one opaque token (no spaces, quotes, or control chars);',
+    );
+    expect(agents.note ?? '').toContain('it is not -- prefixed.');
+    expect(agents.note ?? '').not.toContain(
+      '--state <running|idle|waiting_on_interaction|archived>',
+    );
     const interactions = specFor('interactions');
     expect(interactions.note ?? '').toContain('resolved/canceled are agent-scope only');
     expect(interactions.note ?? '').toContain(
@@ -5125,7 +5225,6 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     expect(help.note ?? '').toMatch(/zero model tokens/iu);
     expect(help.note ?? '').toMatch(/zero network/iu);
     expect(help.note ?? '').toMatch(/zero fs\/timers/iu);
-    const agents = specFor('agents');
     expect(agents.note ?? '').toContain('top-level, non-archived, limit 50');
     expect(agents.note ?? '').toContain('--state archived includes archived rows even without --archived');
     expect(agents.note ?? '').toContain('include_archived: true with activity_state=archived');
@@ -5143,6 +5242,10 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
       'resolved/canceled are agent-scope only',
       'project interactions endpoint has no state filter and returns open interactions only',
       'dashboard/API revocation remains manual',
+      'Prefer enabling interactive approvals; setting allow-all in cordis.patch.yml',
+      'is a temporary workaround only — revert it right after archive/delete.',
+      'When the watch and wake were both armed it prints:',
+      'With nothing active it prints "No active host-side watch for <agentId>."',
       'English-only in v0.9.0',
     ]) {
       expect(text, `help must contain ${required}`).toContain(required);

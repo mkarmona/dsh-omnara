@@ -1055,10 +1055,8 @@ async function handleInteractionsCommand(authCtx, config, service, invocation, a
 }
 const OMNARA_HELP_FOOTER_LINES = [
     'English-only in v0.9.0; plain text, no ANSI.',
-    'Scope precedence: explicit tool arg > /omnara use session default >',
-    'cordis.patch.yml defaults > sole visible org/project.',
-    'A standalone omnara CLI login is not read by dsh-omnara',
-    '(it reads only ctx.credentials).',
+    'Scope: explicit arg > /omnara use session > config > sole visible.',
+    'A standalone omnara CLI login is not read by dsh-omnara (ctx.credentials).',
 ];
 function agentsParamSpecs() {
     return OMNARA_AGENTS_PARAMS.map((param) => {
@@ -1129,11 +1127,8 @@ export function renderOmnaraHelp(specs = OMNARA_SUBCOMMANDS) {
         lines.push(`• /omnara ${spec.usage}`);
         lines.push(`  ${spec.summary}`);
         const noteLines = omnaraNoteLines(spec.note);
-        if (noteLines.length > 0) {
-            lines.push('  Note:');
-            for (const line of noteLines)
-                lines.push(`    ${line}`);
-        }
+        for (const line of noteLines)
+            lines.push(`  ${line}`);
     }
     lines.push(...OMNARA_HELP_FOOTER_LINES);
     return lines.join('\n');
@@ -1195,7 +1190,7 @@ export const OMNARA_SUBCOMMANDS = [
     {
         name: 'help',
         usage: 'help [command]',
-        summary: 'Show this help or detailed help for one subcommand.',
+        summary: 'Show help or details for one subcommand.',
         params: [
             {
                 kind: 'positional',
@@ -1206,13 +1201,13 @@ export const OMNARA_SUBCOMMANDS = [
                 description: 'subcommand name to show detailed help for',
             },
         ],
-        note: 'Zero model tokens, zero network, zero credentials, zero fs/timers.',
+        note: 'Zero model tokens, zero network, zero fs/timers.',
         handler: ({ config, args }) => handleHelpCommand(config, args),
     },
     {
         name: 'status',
         usage: 'status',
-        summary: 'Show Omnara credential, sign-in status, and active scope.',
+        summary: 'Show Omnara credential, sign-in status, active scope, and pending logins.',
         params: [],
         note: 'Zero model tokens.',
         handler: async ({ authCtx, config, service, invocation }) => {
@@ -1226,10 +1221,10 @@ export const OMNARA_SUBCOMMANDS = [
         summary: 'Start a device-code sign-in; finish with /omnara poll.',
         params: [],
         note: [
-            'When interactive tool approvals are disabled (ask auto-denied):',
+            'When approvals are disabled (ask auto-denied):',
             'use /omnara login → approve in browser → /omnara poll',
-            '(the default ask-destructive mode allows login tools).',
-            'Secondary fallback: set OMNARA_TOKEN in dsh credentials.',
+            '(ask-destructive allows login tools);',
+            'fallback: set OMNARA_TOKEN in dsh credentials.',
         ].join('\n'),
         handler: async ({ authCtx, config, service, invocation }) => {
             const started = await service.startLogin(authCtx, invocation.signal);
@@ -1239,7 +1234,7 @@ export const OMNARA_SUBCOMMANDS = [
     {
         name: 'poll',
         usage: 'poll [loginSessionId]',
-        summary: 'Check a pending device login; picks the only pending session when omitted.',
+        summary: 'Check a pending login; picks the only pending session when omitted.',
         params: [
             {
                 kind: 'positional',
@@ -1250,7 +1245,7 @@ export const OMNARA_SUBCOMMANDS = [
                 description: 'opaque loginSessionId printed by /omnara login; omit to pick the only pending session',
             },
         ],
-        note: 'Never guesses among multiple pending logins.',
+        note: 'Never guesses.',
         handler: (context) => handlePollCommand(context.authCtx, context.config, context.service, context.invocation, context.args),
     },
     {
@@ -1258,7 +1253,7 @@ export const OMNARA_SUBCOMMANDS = [
         usage: 'projects',
         summary: 'List visible organizations and projects and mark the active scope.',
         params: [],
-        note: 'Requires auth; read-only. Zero model tokens.',
+        note: 'Auth required; read-only.',
         handler: async ({ authCtx, config, service, invocation, args }) => {
             if (args.length > 0) {
                 return failure('The /omnara projects command takes no arguments.', config);
@@ -1269,14 +1264,14 @@ export const OMNARA_SUBCOMMANDS = [
     {
         name: 'use',
         usage: 'use <projectId> [orgId] | use clear',
-        summary: 'Validate live and save an in-memory session scope default; use clear resets it.',
+        summary: 'Validate live and save an in-memory session scope; clear resets it.',
         params: [
             {
                 kind: 'positional',
                 name: 'projectId',
                 type: 'id',
                 takesValue: true,
-                required: false,
+                required: true,
                 description: 'project ID shown by /omnara projects, or clear to reset the session default',
             },
             {
@@ -1289,10 +1284,9 @@ export const OMNARA_SUBCOMMANDS = [
             },
         ],
         note: [
-            'Saved as an in-memory session default; persists across turns until',
-            '/omnara logout, /omnara use clear, or plugin dispose.',
-            'The sole persistent config file remains',
-            '$DSH_HOME/profiles/<name>/cordis.patch.yml.',
+            'Pass either /omnara use <projectId> [orgId] or /omnara use clear.',
+            'Saved as an in-memory session default until clear, logout, or dispose.',
+            'The sole persistent config file is $DSH_HOME/profiles/<name>/cordis.patch.yml.',
         ].join('\n'),
         handler: (context) => handleUseCommand(context.authCtx, context.config, context.service, context.invocation, context.args),
     },
@@ -1303,24 +1297,25 @@ export const OMNARA_SUBCOMMANDS = [
         params: agentsParamSpecs(),
         note: [
             'Defaults (no flags): top-level, non-archived, limit 50.',
-            '--state <running|idle|waiting_on_interaction|archived>',
             '--state archived includes archived rows even without --archived;',
-            'include_archived: true with activity_state=archived.',
+            'it sends include_archived: true with activity_state=archived.',
             '--name <glob> is a single-token case-insensitive glob; unquoted.',
             '* matches zero or more, ? matches one, \\ escapes.',
             'Flags may be combined in any order;',
             'values are separate tokens (--state idle, not --state=idle).',
             'duplicates, unknown flags, and trailing arguments are rejected without a network call.',
             'Continue pages: /omnara agents --cursor <nextCursor>; active flags are carried in order.',
-            'The cursor is redacted or is invalid/unusable; print a non-copyable note.',
-            '(not -- prefixed).',
+            'If next_cursor is redacted or is invalid/unusable, a non-copyable note points to',
+            'omnara_list_agents instead of printing an unusable command.',
+            '--cursor takes one opaque token (no spaces, quotes, or control chars);',
+            'it is not -- prefixed.',
         ].join('\n'),
         handler: (context) => handleAgentsCommand(context.authCtx, context.config, context.service, context.invocation, context.args),
     },
     {
         name: 'archive',
         usage: 'archive <agentId>',
-        summary: 'Archive one agent server-side in the active scope.',
+        summary: 'Archive one agent server-side in active scope.',
         params: [
             {
                 kind: 'positional',
@@ -1335,6 +1330,8 @@ export const OMNARA_SUBCOMMANDS = [
             'Server-side archive (idempotent; repeat calls are a no-op).',
             'LLM tool omnara_archive_agent stays strictly ask.',
             'For archive/delete in approvals-disabled apps: temporarily set permissionMode: allow-all.',
+            'Prefer enabling interactive approvals; setting allow-all in cordis.patch.yml',
+            'is a temporary workaround only — revert it right after archive/delete.',
         ].join('\n'),
         handler: (context) => handleArchiveCommand(context.authCtx, context.config, context.service, context.invocation, context.args),
     },
@@ -1358,17 +1355,17 @@ export const OMNARA_SUBCOMMANDS = [
             'The project interactions endpoint has no state filter and returns open interactions only.',
             'resolved/canceled are agent-scope only; rejected pre-network.',
             'Invalid flags are rejected without a network call.',
-            'Agent scope sends include_subagents: true; client-side filters; limit 50.',
+            'Agent scope sends include_subagents: true; client-side; limit 50.',
         ].join('\n'),
         handler: (context) => handleInteractionsCommand(context.authCtx, context.config, context.service, context.invocation, context.args),
     },
     {
         name: 'watches',
         usage: 'watches',
-        summary: 'List host-side Omnara watch states (no network call).',
+        summary: 'List host-side watch states (no network call).',
         params: [],
         note: [
-            'Watches are started via LLM tool omnara_watch_agent(action: "start");',
+            'Watches start via omnara_watch_agent(action: "start");',
             '/omnara watches and /omnara unwatch are host-side only.',
         ].join('\n'),
         handler: ({ config, service }) => success(formatWatches(service.listWatches()), config),
@@ -1391,15 +1388,16 @@ export const OMNARA_SUBCOMMANDS = [
             'host-side SSE watch / auto-wake only; agent execution on Omnara continues unaffected.',
             'It never cancels the agent; no server-side unsubscribe or cancel is sent.',
             'Watches start via omnara_watch_agent(action: "start").',
-            'Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>.',
-            'No active host-side watch for <agentId>.',
+            'When the watch and wake were both armed it prints:',
+            '"Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>."',
+            'With nothing active it prints "No active host-side watch for <agentId>."',
         ].join('\n'),
         handler: (context) => handleUnwatchCommand(context.config, context.service, context.invocation, context.args),
     },
     {
         name: 'logout',
         usage: 'logout',
-        summary: 'Remove host credential, clear pending logins, and clear session scope.',
+        summary: 'Remove host credential and clear pending logins/session scope.',
         params: [],
         note: 'dashboard/API revocation remains manual.',
         handler: async ({ authCtx, config, service, invocation }) => {
@@ -1419,7 +1417,8 @@ async function handleOmnaraCommand(authCtx, config, service, invocation) {
         const { subcommand, args } = parseCommandInput(invocation.rawInput);
         const spec = OMNARA_SUBCOMMANDS.find((candidate) => candidate.name === subcommand);
         if (spec === undefined) {
-            return failure(`Unknown /omnara subcommand.\n${OMNARA_COMMAND_USAGE}`, config);
+            const names = OMNARA_SUBCOMMANDS.map((candidate) => candidate.name).join(', ');
+            return failure(`Unknown /omnara subcommand.\nValid subcommands: ${names}\nRun /omnara help for usage or /omnara help <command> for details.`, config);
         }
         return await spec.handler({ authCtx, config, service, invocation, args });
     }
