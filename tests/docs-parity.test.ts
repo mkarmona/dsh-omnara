@@ -5356,6 +5356,45 @@ describe('docs parity', () => {
     expect(versioningNeverPublishLine).toContain('published manually by the maintainer');
     expect(versioningNeverPublishLine).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
     expect(versioningNeverPublishLine).toContain('pre-#38 workflow');
+    const versioningWorkflowBullet = versioningNormalized.slice(
+      versioningNormalized.indexOf(
+        '- **Manual publish workflow (`.github/workflows/publish.yml`',
+      ),
+      versioningNormalized.indexOf('- **Manual publish record:**'),
+    );
+    expect(
+      versioningWorkflowBullet,
+      'VERSIONING primary workflow bullet must be present and non-empty',
+    ).not.toBe('');
+    for (const required of [
+      'hardened in PR #35 `99857af`',
+      'switched to OIDC trusted publishing in PR #38 `bd8d0bd`',
+      `blob \`${B8_GUARDS.publishWorkflowBlobHash}\``,
+      `sha256 \`${B8_GUARDS.proposedPublishSha256}\``,
+      '`id-token: write # Publish to npm via OIDC trusted publishing`',
+      '**no `NODE_AUTH_TOKEN` env**',
+      '**no `registry-url`**',
+      '**no repository secret**',
+      'push-tag auto-publish is disabled',
+      '`.github/workflows/release.yml` stays pack-only',
+    ]) {
+      expect(
+        versioningWorkflowBullet,
+        `VERSIONING primary workflow bullet must mention ${required}`,
+      ).toContain(required);
+    }
+    expect(
+      versioningWorkflowBullet,
+      'VERSIONING primary workflow bullet must not contain NODE_AUTH_TOKEN interpolation',
+    ).not.toMatch(/NODE_AUTH_TOKEN:\s*\$\{\{/u);
+    expect(
+      versioningWorkflowBullet,
+      'VERSIONING primary workflow bullet must not contain registry-url assignment',
+    ).not.toMatch(/registry-url:\s*https?/u);
+    expect(
+      versioningWorkflowBullet,
+      'VERSIONING primary workflow bullet must not carry the old OIDC comment wording',
+    ).not.toMatch(/required for --provenance \(and future OIDC trusted publishing\)/u);
     const versioningManualRecordLine = versioningLine('- **Manual publish record:**');
     expect(versioningManualRecordLine).toContain(
       '`npm view dsh-omnara version` reports `0.9.0`',
@@ -5654,10 +5693,14 @@ describe('docs parity', () => {
       'Fix round 3 at review head `e7c036217004067e7eec1ce405d983ce288c42e1`',
       'pairedTag',
       '2/2 killed, 0 survivors',
-      'Fix round 5 at review head `4b78328e8bf7e6460d016ac1a4b01787b9bf15fa`',
+      'Fix round 4 at review head `c5eade563fc054fd9bf816b04f9de68b839cad82`',
+      'rebased round-4 parent `ed192dc`',
+      'Fix round 5 at review head `c5eade563fc054fd9bf816b04f9de68b839cad82`',
       'rebased `feat/v0.9.0-b8-postrelease-docs` cleanly from original base `628f271` onto `origin/main` @ `bd8d0bd517e98ed8e998dab08bc7ee1211d669ec`',
       'PR #38 "Update publish.yml"',
       '34/34 killed, 0 survivors',
+      'Fix round 6 at review head `1235d815d6f2e18578bf05aa85da156774b80073`',
+      '3/3 killed, 0 survivors',
     ]) {
       expect(b8Log, `v0.9.0 B8 plan log must mention ${required}`).toContain(required);
     }
@@ -5667,6 +5710,8 @@ describe('docs parity', () => {
       b8Log.split(/\r?\n/u).find((line) => line.startsWith('- **Fix round 5 at review head')) ?? '';
     expect(fixRound5Line, 'plan fix round 5 log line').not.toBe('');
     for (const required of [
+      'c5eade563fc054fd9bf816b04f9de68b839cad82',
+      'rebased round-4 parent `ed192dc`',
       'PR #38 "Update publish.yml"',
       'bd8d0bd517e98ed8e998dab08bc7ee1211d669ec',
       'OIDC trusted publishing',
@@ -5675,6 +5720,18 @@ describe('docs parity', () => {
     ]) {
       expect(fixRound5Line, `plan fix round 5 line must mention ${required}`).toContain(required);
     }
+    const fixRound4Line =
+      b8Log.split(/\r?\n/u).find((line) => line.startsWith('- **Fix round 4 at review head')) ?? '';
+    expect(fixRound4Line, 'plan fix round 4 log line').not.toBe('');
+    for (const required of [
+      'c5eade563fc054fd9bf816b04f9de68b839cad82',
+      'rebased round-4 parent `ed192dc`',
+      '147,557 chars / 392 lines',
+      '147,558',
+    ]) {
+      expect(fixRound4Line, `plan fix round 4 line must mention ${required}`).toContain(required);
+    }
+    expect(fixRound5Line).not.toContain('4b78328e8bf7e6460d016ac1a4b01787b9bf15fa');
 
     const readmeBody = readme.endsWith('\n') ? readme.slice(0, -1) : readme;
     const readmeLineCount = readmeBody.split(/\r?\n/u).length;
@@ -5695,9 +5752,10 @@ describe('docs parity', () => {
       summaryReadmeMetricLine,
       'plan old README metric must use the same body-without-trailing-newline convention',
     ).toContain('old README 147,557 chars / 392 lines');
-    expect(b8Log, 'plan must not restore mixed-convention old README metric 147,558').not.toContain(
-      'old README 147,558 chars',
-    );
+    expect(
+      summaryReadmeMetricLine,
+      'plan summary must not restore mixed-convention old README metric 147,558',
+    ).not.toContain('old README 147,558 chars');
     for (const line of currentReadmeMetricLines) {
       expect(
         line,
