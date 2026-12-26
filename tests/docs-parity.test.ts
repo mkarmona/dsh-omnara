@@ -5572,11 +5572,37 @@ describe('docs parity', () => {
       '0.0.0-stage',
       '71/71 killed, 0 survivors',
       'R03 gutted `assertTagObjectPairings` body',
+      'Fix round 3 at review head `e7c036217004067e7eec1ce405d983ce288c42e1`',
+      'pairedTag',
+      '2/2 killed, 0 survivors',
     ]) {
       expect(b8Log, `v0.9.0 B8 plan log must mention ${required}`).toContain(required);
     }
     expect(b8Log).not.toMatch(/__[A-Z_]+__/u);
     expect(b8Log).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
+
+    const readmeBody = readme.endsWith('\n') ? readme.slice(0, -1) : readme;
+    const readmeLineCount = readmeBody.split(/\r?\n/u).length;
+    const expectedReadmeMetric = `${readmeBody.length.toLocaleString('en-US')} chars / ${readmeLineCount.toLocaleString('en-US')} lines`;
+    expect(b8Log, `plan README metric must equal live README (${expectedReadmeMetric})`).toContain(
+      expectedReadmeMetric,
+    );
+    const currentReadmeMetricLines = b8Log
+      .split(/\r?\n/u)
+      .filter(
+        (line) =>
+          line.includes('**Metrics:**') || line.includes('README metrics after fix round 2:'),
+      );
+    expect(currentReadmeMetricLines.length, 'current B8 README metric lines').toBeGreaterThanOrEqual(2);
+    for (const line of currentReadmeMetricLines) {
+      expect(
+        line,
+        `plan current README metric line must equal live README (${expectedReadmeMetric})`,
+      ).toContain(expectedReadmeMetric);
+      expect(line).not.toContain('144,119 chars');
+      expect(line).not.toContain('143,447 chars');
+      expect(line).not.toContain('144,308 chars');
+    }
 
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { version?: string };
     const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
@@ -5749,6 +5775,8 @@ describe('docs parity', () => {
     expect(helperVar('objectToTag')).toContain('newMap');
     expect(helperVar('objectToTag')).toContain('KNOWN_TAG_OBJECTS');
     expect(helperVar('expectedTag')).toContain('.get(');
+    expect(helperVar('pairedTag')).toContain('tagsBefore[');
+    expect(helperVar('pairedTag')).not.toContain('expectedTag');
     expect(
       helperMeta.calls.some(
         (call) =>
