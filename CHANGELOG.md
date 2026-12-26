@@ -156,9 +156,10 @@ admin surfaces.
   B6/B7 pins drift, README/CHANGELOG/VERSIONING stale current release, plan B5 log/gate/pnpm-proof
   drift, and `publish.yml` mutation. Temp probe files/directories cleaned up.
 - **UNVERIFIED / deferred:** live Omnara API/SSE/OAuth behavior, live `dsh` host install and Plugin
-  Manager UI, translated Plugin Manager UI (es/zh), and rendered `/omnara` command cards remain
-  UNVERIFIED (see `docs/LIVE-CHECKLIST.md`, every gate still unchecked), translated Plugin Manager UI and rendered command cards included; B4 remains blocked on
-  `@omnara/sdk@0.1.67`; no npm publish/GitHub Release; no `v0.9.0` tag on this branch.
+  Manager UI, translated Plugin Manager UI (es/zh), and rendered command cards (including `/omnara`
+  command cards) remain UNVERIFIED (see `docs/LIVE-CHECKLIST.md`, every gate still unchecked); B4
+  remains blocked on `@omnara/sdk@0.1.67`; no npm publish/GitHub Release; no `v0.9.0` tag on this
+  branch.
 
 ## [0.8.0] - 2026-12-26
 

@@ -982,6 +982,8 @@ describe('docs parity', () => {
     expect(v090).toMatch(/### Changed/);
     expect(v090).toMatch(/### Fixed/);
     expect(v090).toMatch(/### Verification/);
+    expect(v090).not.toContain('translated Plugin Manager UI and rendered command cards included');
+    expect(v090).not.toContain('every gate still unchecked), translated Plugin Manager UI');
     expect(v090).toContain('single version bump');
     expect(v090).toContain('no dependency/engines/peers/dev-pin drift');
     expect(v090).toContain('tag is not on this release branch');
@@ -1683,6 +1685,9 @@ describe('docs parity', () => {
     );
     expect(versioning).not.toMatch(/older `?@v4`?/i);
     expect(versioning).not.toMatch(/warnings remain until|keep producing Node 20 deprecation warnings/i);
+    expect(versioning).toContain('triggers `release.yml` packaging only; there is');
+    expect(versioning).toContain('no publish step, and npm publish remains a manual maintainer action');
+    expect(versioning).not.toMatch(/triggers?[^\n]*release\.yml[^\n]*publish/i);
   });
 
   it('stages upgraded least-privilege CI/release templates under docs/ci and validates all YAMLs', () => {
@@ -2527,7 +2532,7 @@ describe('docs parity', () => {
     for (const required of [
       'v0.9.0 release surface',
       '/omnara help [command]',
-      '/omnara agents --subagents --archived --state --name --cursor',
+      '/omnara agents --subagents --archived --state <running|idle|waiting_on_interaction|archived> --name <glob> --cursor <c>',
       '/omnara interactions',
       '/omnara unwatch',
       'es/zh Plugin Manager metadata fallback',
@@ -2537,6 +2542,9 @@ describe('docs parity', () => {
     ]) {
       expect(checklist, `LIVE-CHECKLIST v0.9.0 coverage must mention ${required}`).toContain(required);
     }
+    expect(checklist, 'old invalid agents flag example must stay removed').not.toContain(
+      '/omnara agents --subagents --archived --state --name --cursor',
+    );
   });
 
   it('pins the single-source B4_MEDIA_REF_GATE constant and status line in tests/sdk-drift.test.ts', () => {
@@ -4496,14 +4504,27 @@ describe('docs parity', () => {
     expect(b5Log).not.toMatch(/__[A-Z_]+__/);
     expect(b5Log).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
     expect(b5Log).not.toMatch(/v0\.9\.0[^\n]*tag created/i);
+    expect(b5Log).not.toContain('(live Omnara API)');
+    expect(b5Log).not.toContain('(rendered `/omnara` command cards)');
 
     expect(readme).toContain('**v0.9.0** is the current release');
+    expect(readme).toContain('`package.json` is at `0.9.0`, the current minor release');
+    expect(readme).toContain('`v0.9.0` is the current release on this branch');
+    expect(readme).not.toContain('`package.json` is at `0.8.0`, the current minor release');
+    expect(readme).toContain('`v0.8.0` was released/tagged on `main` at `5e4b330`');
+    expect(readme).toContain('v0.8.0 was the config/usage/trace/slash-commands minor release');
+    expect(readme).not.toContain('v0.8.0 is the config/usage/trace/slash-commands minor release');
     expect(readme).toContain('907 tests across 31 files');
     expect(readme).toContain('151 files');
     expect(readme).toContain('dsh-omnara-0.9.0.tgz');
     expect(readme).toContain('v0.9.0 release consolidation (UNVERIFIED live)');
+    expect(readme).toContain('**272/272** descriptions');
+    expect(readme).toContain('B4 remains blocked on `@omnara/sdk@0.1.67`');
     expect(readme).toContain(
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+    );
+    expect(readme, 'README must not pin any SDK version other than 0.1.67').not.toMatch(
+      /@omnara\/sdk@(?!0\.1\.67)/,
     );
     expect(readme).toContain('publish.yml');
     expect(readme).toContain('workflow_dispatch');
