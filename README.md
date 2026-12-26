@@ -1,7 +1,6 @@
 # dsh-omnara
 
 DeepSeek Harness (`dsh`) Cordis plugin bundle wrapping `@omnara/sdk` for authenticated, permission-gated management of Omnara agents, including agent config/usage/turn-trace inspection, durable timeline reads, host-side live event watches, optional in-process reactive wake-ups for the calling `dsh` agent, queued backlog control, personal access token management, interaction resolution, bounded artifact reads,
-
 and in-memory memory store/file management.
 
 The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a client of `dsh` (Safari/PWA or a companion app): no code from this plugin runs on iOS, and nothing here installs a daemon, listening socket, webhook ingress, or child process.
@@ -37,7 +36,7 @@ Release highlights point to [`CHANGELOG.md`](CHANGELOG.md) and [`VERSIONING.md`]
 | `v0.2.0` | `v0.2.0` @ `a4b76c7` | Optional `/omnara` command; PR #11–#13; see `CHANGELOG.md`. |
 | `v0.1.0` | `v0.1.0` @ `4b00de5` | Initial release: 19 tools, auth, SSE hub, interactions/artifacts/memory, wake bridge. |
 
-- **Current live status:** all planned v0.1.0 batches (0–6) and v0.2.0 batches (7–9) are complete; v0.9.0 is released/tagged on `main` at `628f271`; not yet published to npm (install from git or a local checkout).
+- **Current live status:** all planned v0.1.0 batches (0–6) and v0.2.0 batches (7–9) are complete; v0.9.0 is released/tagged on `main` at `628f271`; `dsh-omnara@0.9.0` was published manually to npm by the maintainer via `Publish to npm` run `51967483701` (install from npm or git/local checkout).
 - **B4 SDK limitation:** `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`; see [`tests/sdk-drift.test.ts`](tests/sdk-drift.test.ts) `B4_MEDIA_REF_GATE` (single source of truth). `media_ref`/artifact write endpoints remain unavailable; `omnara_artifact` only exposes `getArtifact`/`getArtifactContent`.
 - **Immutable earlier tags:** **v0.7.0** at `fccf2a7`, **v0.6.0** at `37a7394`, **v0.5.1** at `26e8b90`, **v0.5.0** at `e9ef0d4`, **v0.4.0** at `1a97fdb`, **v0.3.0** at `1c8ba53`, **v0.2.2** at `efe0d9f`, **v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags.
 - **Previous release tags:** **v0.8.0** was released/tagged on `main` at squash merge `5e4b330` (tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`; PR #27); **v0.7.0** was released/tagged on `main` at squash merge `fccf2a7` (tag object `d10ae15c768e0bab1c14022a972e7b845452547c`; PR #26).
@@ -51,7 +50,8 @@ Release highlights point to [`CHANGELOG.md`](CHANGELOG.md) and [`VERSIONING.md`]
 - **Gates before publish:** `environment: npm` approval gate; least-privilege `permissions` (`contents: read`, `id-token: write` for provenance); `timeout-minutes: 20`; Node 24 with `actions/checkout@v7` and `actions/setup-node@v7`.
 - **Tag verification:** exact tag checkout (`ref: refs/tags/${{ steps.meta.outputs.tag }}`, `fetch-depth: 0`), semver tag validation via env vars, tag/`package.json` version match plus `git describe --tags --exact-match HEAD`, fail-fast `npm view` already-published check, `npm ci`, `npm run verify`, and clean-tree `git status --porcelain` check.
 - **Secret by name only:** the publish step reads secret **name** `DSH_OMNARA_NPMJS` (never a secret value) as `NODE_AUTH_TOKEN` and runs `npm publish --access public --provenance`; automation never edits `.github/**`.
-- **Sign-off and current status:** no automation or external caller triggers a publish; manual maintainer dispatch plus explicit maintainer sign-off remains required. No npm publish has been executed by maintainers or bot in this batch; no npm publish automation is added or claimed.
+- **Sign-off and live status:** No automation, agent, or external caller triggers a publish; the bot has not published. Future publishes remain manual maintainer dispatch plus explicit maintainer sign-off.
+- **Manual v0.9.0 publish:** v0.9.0 was published manually by the maintainer via `Publish to npm` run `51967483701` (`workflow_dispatch`, `environment: npm` gate, secret **name** `DSH_OMNARA_NPMJS` only). No npm publish has been executed by automation or the bot in B8; push-tag auto-publish remains disabled.
 - **Staged templates:** maintainer-installed `.github/workflows/ci.yml` and `.github/workflows/release.yml` are **byte-identical** to `docs/ci/proposed-ci.yml` and `docs/ci/proposed-release.yml`; installed `publish.yml` is byte-identical to `docs/ci/proposed-publish.yml`; `docs/ci/` is repo-only and never packed.
 - **Refresh commands:** `mkdir -p .github/workflows`; `cp docs/ci/proposed-ci.yml .github/workflows/ci.yml`; `cp docs/ci/proposed-release.yml .github/workflows/release.yml`; `cp docs/ci/proposed-publish.yml .github/workflows/publish.yml`.
 
@@ -260,7 +260,8 @@ Batch 6 adds no new tool: the opt-in wake bridge extends `omnara_watch_agent` (d
 
 Method: each tool's model-facing schema is projected with `projectToolSchema(tool, true)` from `@deepseek-ai/dsh-tools` (only `name`, `description`, and `parameters`; execution, output schemas, renderers, and presenters are excluded), serialized as `{ name, description, parameters }` JSON, and estimated as `Math.ceil(chars / 4)` using the UTF-16 code-unit length.
 
-This is a deterministic **`chars / 4`** heuristic (no tokenizer dependency is installed), not a provider-exact tokenizer; the recorded numbers are pinned by `tests/tool-prompt-budget.test.ts` together with the README and plan log, so a model-facing definition change cannot drift silently.
+This is a deterministic **`chars / 4`** heuristic (no tokenizer dependency is installed), not a provider-exact tokenizer, so actual token counts vary slightly by tokenizer vocabulary; system prompt guidance, tool-result content, and provider-specific tokenizer overhead are not included,
+and the recorded numbers are pinned by `tests/tool-prompt-budget.test.ts` together with the README and plan log so a model-facing definition change cannot drift silently.
 
 ## Configuration
 
@@ -503,7 +504,6 @@ The command runs in the host UI command plane with log-only `command/run`/`comma
 Registration is effect-owned by the plugin fiber and is disposed on unload or when the commands service disappears.
 
 Subcommands (case-insensitive; extra whitespace is ignored; unknown subcommands return an error with usage): all 12 live in the exported `OMNARA_SUBCOMMANDS` descriptor registry in `src/commands.ts` (`help`, `status`, `login`, `poll`, `projects`, `use`, `agents`, `archive`, `interactions`, `watches`, `unwatch`, `logout`), which drives dispatch lookup, `COMMAND_INPUT_HINT`, `/omnara help`, empty `/omnara`,
-
 and `/omnara help [command]` so the command list, usage, params, and honesty notes cannot drift.
 
 Help output is bounded plain text (zero ANSI, phone-friendly short lines, no wide tables) and English-only in v0.9.0 (locale JSON stays Plugin Manager metadata only), with zero model tokens, zero network, zero credential reads, and zero fs/timers for help.
@@ -637,7 +637,6 @@ A standalone `omnara` CLI login is not read by `dsh-omnara` (it reads only `ctx.
 Every command honors the caller's abort signal, normalizes errors, and returns bounded redacted text (bounded by `maxRenderTextChars`); `deviceCode`, tokens, masked previews, and payloads never appear in command text or errors.
 
 The maintainer exercised `/omnara login` start live on dsh 0.2.2-rc.5 (device code + `loginSessionId`) and, on a live Fish Pocket iPhone session (dsh 0.2.2-rc.5, v0.3.0), completed `/omnara login` → `/omnara poll` plus memory/timeline reads; live `dsh` command discovery/rendering of `/omnara projects`/`use`/`poll`/`interactions`/`unwatch` and rendered command cards remain UNVERIFIED (no `dsh` CLI here);
-
 see "Known limits and unverified items".
 
 ## Opt-in reactive wake bridge
@@ -647,7 +646,6 @@ Batch 6 extends `omnara_watch_agent` (no new tool added by Batch 6; v0.9.0 ships
 `notify` defaults to `off`, so a normal watch makes zero wake calls, creates zero wake timers, and needs no agent context.
 
 Only `omnara_watch_agent(action: "start", notify: "inject" | "followup" | "steer")` opts in; in `ask-mutating` mode that call asks for approval: `followup`/`steer` authorize background turn wake-ups that may spend model tokens,
-
 while `inject` queues silent model-facing context that a running agent claims at its next step and never wakes an idle driver (it can spend tokens only if the agent is already running or is woken by something else).
 
 - **Exact mapping:** `"inject"` calls `agent.inject(message)`, `"followup"` calls `agent.followup(message)`, and `"steer"` calls `agent.steer(message)` on the in-process `dsh` agent that executed the tool call (`exec.agent`).
@@ -707,7 +705,7 @@ while `inject` queues silent model-facing context that a running agent claims at
 
 ## Install (use in dsh)
 
-This is **v0.9.0**, the current release, tagged on `main` at `628f271` (annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`); none of these releases is published to npm yet, so install into a `dsh` profile from the git repository or a local checkout:
+This is **v0.9.0**, the current release, tagged on `main` at `628f271` (annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`); `dsh-omnara@0.9.0` was published manually to npm by the maintainer via `Publish to npm` run `51967483701`, while earlier releases are not published to npm, so install `0.9.0` from npm or any release from the git repository or a local checkout:
 
 - `v0.8.0` remains an immutable earlier release (annotated tag `v0.8.0` at `5e4b330`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`; PR #27); `v0.7.0` remains an immutable earlier release (annotated tag `v0.7.0` at `fccf2a7`, tag object `d10ae15c768e0bab1c14022a972e7b845452547c`).
 - `v0.6.0` remains an immutable earlier release (annotated tag `v0.6.0` at `37a7394`, tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`); `v0.5.1` remains an immutable earlier release (annotated tag `v0.5.1` at `26e8b90`); `v0.5.0` remains an immutable earlier release (annotated tag `v0.5.0` at `e9ef0d4`).
@@ -726,11 +724,11 @@ Development pins stay on the tested `0.3.0-rc.5` line (`@deepseek-ai/cordis` `~4
 A read-only probe against `dsh-*@0.4.0-alpha.2` is recorded as UNVERIFIED/not supported (the 0.4 line requires different `@deepseek-ai/cordis` `~4.2.2-alpha.4` and `@deepseek-ai/schemastery` `~3.20.2-alpha.4`); `engines.dsh` and peers are NOT widened to `0.4.x`.
 
 ```sh
-# git spec (recommended until published to npm)
+# git spec (supported; v0.9.0 is also on npm)
 dsh plugin --profile web add github:mkarmona/dsh-omnara
 # or a local checkout path
 dsh plugin --profile web add /path/to/dsh-omnara
-# once published to npm
+# npm install (v0.9.0 published manually by maintainer)
 dsh plugin --profile web add dsh-omnara
 ```
 
@@ -754,7 +752,6 @@ Configure a token or log in from a `dsh` session:
 **UNVERIFIED in this development environment:** live `dsh plugin add`, `dsh --profile … --dump-config`, and plugin activation have not been run here (no `dsh` CLI is installed here); the maintainer's separate live 0.2.2-rc.5 install/login start and Fish Pocket v0.3.0 login→poll/notes store read/live pan timeline read are recorded under Known limits.
 
 Rendered Plugin Manager UI/icon/detail are unverified here (no browser launch, `HOME` change, profile inspection, or SVG extraction was performed), and full live host UI/command verification (Plugin Manager UI/icon/detail, rendered `/omnara projects`/`use`/`poll` cards), remaining live Omnara API/SSE endpoint behavior, real iPhone checks beyond the observed Fish Pocket flows,
-
 and real provider tokenizer counts remain UNVERIFIED.
 
 The bundle manifest, patch row, metadata, asset bytes, and packed file list are verified structurally.
@@ -794,7 +791,6 @@ npm run verify        # one-shot gate: typecheck + build + test (incl. dist fres
 `dist/` is committed so git/local installs ship runnable JS and need no npm/build step on the target host.
 
 After editing `src/`, run `npm run build` and commit `dist/` with the source change: `tests/dist-freshness.test.ts` compiles `src/` fresh with `tsc -p tsconfig.build.json --outDir .dist-check-${process.pid}` (per-process temporary directory at the same depth as `dist/`, gitignored via `.dist-check*/`),
-
 compares file list and bytes against working-tree `dist/` (LF line endings pinned by `.gitattributes` and `tsconfig.build.json`), asserts `dist/` is not git-ignored and every fresh-build file is tracked (`git ls-files dist`), and (when `.git` exists) requires working-tree `dist/` to equal `HEAD:dist` with no untracked files.
 
 `npm test` does not rebuild or mutate committed `dist/`.
@@ -856,7 +852,7 @@ OMNARA_API_KEY=... node scripts/live-smoke.mjs --live --allow-mutations  # opt-i
 - `v0.7.0` remains an immutable annotated earlier tag at `fccf2a7` (core collaboration tools, wake `turn_error` → `tool_result_failed` cleanup with opt-in tool-failure wakes, fail-closed unknown-tool/action permissions, ApiError preservation, and `streamDeltas` opt-in; tag object `d10ae15c768e0bab1c14022a972e7b845452547c`);
 - `v0.8.0` remains an immutable annotated earlier tag at `5e4b330` (tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`, PR #27; config/usage/trace/slash-command additions and the verified SDK `media_ref` limitation; test recordings below; live endpoints/UI remain UNVERIFIED);
 - `v0.9.0` is the current release, released/tagged on `main` at `628f271` (annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`; B1/B3/B2a/B2b/B7/B6 shipped; B4 blocked on `@omnara/sdk@0.1.67`; **907 tests across 31 files**; **151 files** `dsh-omnara-0.9.0.tgz`; live endpoints/UI/rendered command cards remain UNVERIFIED).
-- All twelve releases are not yet published to npm, so the git/local-path install instructions are the supported path and no npm registry-install verification has been run; the v0.2.1/v0.2.2/v0.3.0/v0.4.0/v0.5.0/v0.5.1/v0.6.0/v0.7.0/v0.8.0/v0.9.0 git/local/tarball install path was verified with `pnpm` on a host `PATH` without `npm` (install runs no npm, tsc, or build step).
+- Only `dsh-omnara@0.9.0` has been published to npm (manual maintainer publish via `Publish to npm` run `51967483701`); earlier releases remain unpublished, no npm registry-install verification has been run, and the v0.2.1/v0.2.2/v0.3.0/v0.4.0/v0.5.0/v0.5.1/v0.6.0/v0.7.0/v0.8.0/v0.9.0 git/local/tarball install path was verified with `pnpm` on a host `PATH` without `npm` (install runs no npm, tsc, or build step).
 
 ### Live observations and compatibility evidence
 
@@ -908,7 +904,6 @@ OMNARA_API_KEY=... node scripts/live-smoke.mjs --live --allow-mutations  # opt-i
 - **GitHub Actions CI workflows:** the maintainer-installed `.github/workflows/ci.yml` and `.github/workflows/release.yml` are present on `main` (PRs #20 `073d635` and #21 `8859958`, merged via `origin/main` `8859958`) and are **byte-identical** to `docs/ci/proposed-ci.yml` and `docs/ci/proposed-release.yml` (`git diff --exit-code`).
 - **CI workflow upgrades:** Node-24 action majors (`actions/checkout@v7`, `actions/setup-node@v7`, `actions/upload-artifact@v7`, `pnpm/action-setup@v6`) and v0.5.0 upgrades (`git diff --exit-code` dist/lock freshness, fast pnpm-without-npm smoke with `consumer-rc5`=`0.2.2-rc.5` + `consumer-rc4`=`0.3.0-rc.4` `pnpm peers check` and export check, release tag/version guard, duplicate `Pack dry-run` removed, no publish step, `contents: read`).
 - **CI warnings:** the earlier GitHub Actions Node 20 deprecation warnings are resolved/gone.
-- Live GitHub Actions CI on Node 22 + 24 ran **672/673** tests, with the sole failure the obsolete docs-parity assertion expecting `.github/workflows` to be absent (fixed in v0.5.0).
 - Live GitHub Actions CI on Node 22 + 24 ran **672/673** tests, with the sole failure the obsolete docs-parity assertion expecting `.github/workflows` to be absent (fixed in v0.5.0).
 - `docs/ci/` remains the reference/copy templates, refreshed with `cp docs/ci/proposed-ci.yml .github/workflows/ci.yml` and `cp docs/ci/proposed-release.yml .github/workflows/release.yml` (including `mkdir -p .github/workflows` for fresh copies; see [`docs/ci/README.md`](docs/ci/README.md)); automation never edits `.github/**`.
 - Pushing a `v*` release tag triggers the release packaging workflow only (no npm publish; manual maintainer sign-off remains).
@@ -997,7 +992,8 @@ OMNARA_API_KEY=... node scripts/live-smoke.mjs --live --allow-mutations  # opt-i
 - The maintainer-merged `.github/workflows/publish.yml` (external PR #34, `a9a755a`; hardened by PR #35, `99857af`) is manual `workflow_dispatch`-only with environment `npm`; earlier tags remain immutable and `v0.9.0` is released/tagged on `main` at `628f271` (annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`); B8 adds `docs/ci/proposed-publish.yml` byte-identical to it.
 - Live Omnara API, Plugin Manager UI, translated Plugin Manager UI, and rendered command cards remain UNVERIFIED (see `docs/LIVE-CHECKLIST.md`).
 
-- **No npm publish performed:** No npm publish has been executed by maintainers or bot in this batch; manual maintainer dispatch plus explicit maintainer sign-off remains required (workflow_dispatch only, `environment: npm` gate, secret name `DSH_OMNARA_NPMJS`, push-tag auto-publish disabled).
+- **Publish live status:** v0.9.0 was published manually by the maintainer via `Publish to npm` run `51967483701` (`workflow_dispatch`, `environment: npm` gate, secret **name** `DSH_OMNARA_NPMJS` only); the bot has not published. No npm publish has been executed by automation or the bot in B8.
+- No automation, agent, or external caller triggers a publish; future publishes remain manual maintainer dispatch plus explicit maintainer sign-off; push-tag auto-publish remains disabled.
 
 ### Runtime and iOS constraints
 

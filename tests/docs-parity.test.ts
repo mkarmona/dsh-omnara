@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import semver from 'semver';
+import ts from 'typescript';
 import { parse as parseYaml } from 'yaml';
 
 const repoRoot = join(import.meta.dirname, '..');
@@ -100,6 +101,65 @@ const KNOWN_DOC_SHAS = new Set<string>([
   '628f271',
   '99857af',
 ]);
+
+const B8_GUARDS = {
+  toolPurposeMaxChars: 140,
+  tableCellMaxChars: 280,
+  readmeLineMaxChars: 450,
+  proposedPublishSha256: 'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
+  publishWorkflowBlobHash: '11eee042b91c21989810729f190dcb8a9b0bb2a0',
+  publishSecretName: 'DSH_OMNARA_NPMJS',
+} as const;
+const LIVE_MANUAL_PUBLISH_RUN_ID = '51967483701';
+const KNOWN_TAG_OBJECTS = {
+  'v0.9.0': 'bc06ef53e58c8c4528a0e961629936db20652e4b',
+  'v0.8.0': 'cbd3c6485711ab2f7ca0af6ef0219b58e2379f15',
+  'v0.7.0': 'd10ae15c768e0bab1c14022a972e7b845452547c',
+  'v0.6.0': 'dc586fff3ff410853fedd5f9b7fdf265eedd7b6e',
+  'v0.5.1': 'ae37d3ec094d9c928bc47dc871a772f7b96868d8',
+  'v0.5.0': 'd2bb5675f89d35aea216c02d49ce1fc07b20d2fe',
+  'v0.4.0': 'b6ee3d4485b2c43065f4880d5d54cde3eb5b9bd2',
+  'v0.3.0': '198d1a21b89e66c77c2aeed094f239a0c8dc88f8',
+  'v0.2.0': '41e2cda7ce66d9c1dd01f4fc708e76c6e3cb2c4a',
+} as const;
+const ALLOWED_NON_TAG_40_HEX = new Set<string>([
+  '628f2710f7f6bb5da3ba9ef7b57d7e0cc9105602',
+  '11eee042b91c21989810729f190dcb8a9b0bb2a0',
+]);
+
+function assertTagObjectPairings(
+  label: string,
+  text: string,
+  expectedTags?: readonly string[],
+): void {
+  const objectToTag = new Map<string, string>(
+    Object.entries(KNOWN_TAG_OBJECTS).map(([tag, objectHash]) => [objectHash, tag]),
+  );
+  const seenTags = new Set<string>();
+  const matches = [...text.matchAll(/[0-9a-f]{40}/gu)];
+  for (const match of matches) {
+    const objectHash = match[0];
+    if (ALLOWED_NON_TAG_40_HEX.has(objectHash)) continue;
+    const expectedTag = objectToTag.get(objectHash);
+    expect(expectedTag, `${label} unexpected 40-hex hash ${objectHash}`).toBeDefined();
+    const start = match.index ?? 0;
+    const before = text.slice(Math.max(0, start - 500), start);
+    const tagsBefore = [...before.matchAll(/`?(v\d+\.\d+\.\d+)`?/gu)].map(
+      (tagMatch) => tagMatch[1],
+    );
+    const pairedTag = tagsBefore[tagsBefore.length - 1];
+    expect(
+      pairedTag,
+      `${label} tag object ${objectHash} must pair with ${expectedTag}`,
+    ).toBe(expectedTag);
+    seenTags.add(expectedTag as string);
+  }
+  expect(seenTags.size, `${label} paired tag-object occurrences`).toBeGreaterThan(0);
+  if (expectedTags) {
+    expect([...seenTags].sort()).toEqual([...expectedTags].sort());
+  }
+}
+
 
 function sentenceCount(text: string): number {
   return (text.match(/[.!?](?:\s|$)/gu) ?? []).length;
@@ -332,7 +392,8 @@ describe('docs parity', () => {
     expect(installSection).toContain('As of v0.2.1, git and local installs ship the built `dist/` output');
     expect(installSection).toMatch(/no npm or build step/i);
     expect(installSection).toMatch(/hosts that have `pnpm` and `node` but no `npm`/i);
-    expect(installSection).toMatch(/published to npm yet/i);
+    expect(installSection).toContain('published manually to npm by the maintainer');
+    expect(installSection).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
     expect(installSection).toContain(
       'supports the dsh `0.2.2-rc.5` and `0.3.0` lines through `engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`) and host peer ranges (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`, `@deepseek-ai/schemastery` `^3.19.0`)',
     );
@@ -376,7 +437,8 @@ describe('docs parity', () => {
     expect(readme).not.toMatch(/older @v4/i);
     expect(readme).toMatch(/\*\*Status \(live on `main`\):\*\*/);
     expect(readme).toMatch(/all planned v0\.1\.0 batches \(0–6\) and v0\.2\.0 batches \(7–9\) are complete/);
-    expect(readme).toMatch(/not yet published to npm/i);
+    expect(readme).toContain('published manually to npm by the maintainer');
+    expect(readme).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
     const releaseTable = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']);
     expect(releaseTable.rows).toHaveLength(12);
     expect(readme).toContain('PR #11–#13');
@@ -384,9 +446,7 @@ describe('docs parity', () => {
     expect(readme).toContain(
       '**v0.8.0** was released/tagged on `main` at squash merge `5e4b330` (tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`; PR #27)',
     );
-    expect(readme).toContain('tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`');
     expect(readme).toMatch(/\*\*v0\.7\.0\*\* was released\/tagged on `main` at squash merge `fccf2a7`/);
-    expect(readme).toContain('tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`');
     expect(readme).toMatch(
       /\*\*v0\.7\.0\*\* at `fccf2a7`, \*\*v0\.6\.0\*\* at `37a7394`, \*\*v0\.5\.1\*\* at `26e8b90`, \*\*v0\.5\.0\*\* at `e9ef0d4`, \*\*v0\.4\.0\*\* at `1a97fdb`, \*\*v0\.3\.0\*\* at `1c8ba53`, \*\*v0\.2\.2\*\* at `efe0d9f`, \*\*v0\.2\.1\*\* at `f3f63a4`, \*\*v0\.2\.0\*\* at `a4b76c7`, and \*\*v0\.1\.0\*\* at `4b00de5` remain immutable earlier tags/,
     );
@@ -586,7 +646,8 @@ describe('docs parity', () => {
     );
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toMatch(/First release \(v0\.1\.0\)/);
-    expect(knownLimits).toMatch(/not yet published to npm/i);
+    expect(knownLimits).toContain('published manually by the maintainer');
+    expect(knownLimits).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
     expect(readme).toMatch(/organization API keys work as bearer credentials/i);
     expect(readme).toMatch(/self-hosted Omnara deployment/i);
   });
@@ -2872,7 +2933,7 @@ describe('docs parity', () => {
     expect(versioning).toContain('f3f63a4');
     expect(versioning).toContain('efe0d9f');
     expect(versioning).toContain('1a97fdb');
-    expect(versioning).toContain('b6ee3d4485b2c43065f4880d5d54cde3eb5b9bd2');
+    assertTagObjectPairings('VERSIONING.md', versioning);
     expect(versioning).toMatch(/\(range\s+membership; not a claim of runtime verification\)/);
     expect(versioning).toMatch(/isolated install\/typecheck\/test run/i);
     expect(versioning).toMatch(/dev-pin\/pnpm gate/i);
@@ -3699,7 +3760,6 @@ describe('docs parity', () => {
     expect(v080).toContain('### Verification');
     expect(versioning).toContain('Likewise `0.8.0` is a **minor** release (not `0.7.1`)');
     expect(versioning).toContain('`v0.7.0` stays at `fccf2a7`');
-    expect(versioning).toContain('d10ae15c768e0bab1c14022a972e7b845452547c');
     expect(versioning).toContain('media_ref');
     expect(versioning).toContain('/omnara agents');
     expect(versioning).toContain('/omnara archive <agentId>');
@@ -4635,7 +4695,6 @@ describe('docs parity', () => {
     expect(versioning).toContain('locale/es.json');
     expect(versioning).toContain('locale/zh.json');
     expect(versioning).toContain('v0.8.0` stays at `5e4b330');
-    expect(versioning).toContain('cbd3c6485711ab2f7ca0af6ef0219b58e2379f15');
     expect(versioning).toContain('a9a755a');
     expect(versioning).toContain('publish.yml');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
@@ -4712,6 +4771,31 @@ describe('docs parity', () => {
       expect(headingLines, `missing heading ${requiredHeading}`).toContain(requiredHeading);
     }
 
+    const longBullets = proseLines.filter((line) => line.startsWith('- ') && line.length > 80);
+    const seenLongBullets = new Set<string>();
+    for (const bullet of longBullets) {
+      expect(
+        seenLongBullets.has(bullet),
+        `duplicate long README bullet: ${bullet.slice(0, 100)}`,
+      ).toBe(false);
+      seenLongBullets.add(bullet);
+    }
+    let previousProseBlank = false;
+    for (const line of proseLines) {
+      if (line.trim() === '') {
+        previousProseBlank = true;
+        continue;
+      }
+      if (
+        previousProseBlank &&
+        /^[a-z]/u.test(line) &&
+        !/^v\d+\.\d+\.\d+\b/u.test(line)
+      ) {
+        throw new Error(`README paragraph starts lowercase after blank line: ${line.slice(0, 100)}`);
+      }
+      previousProseBlank = false;
+    }
+
     const tables = parseMarkdownTables(readme);
     expect(tables.length, 'README must contain compact tables').toBeGreaterThanOrEqual(4);
     for (const table of tables) {
@@ -4725,7 +4809,7 @@ describe('docs parity', () => {
       });
       for (const row of table.rows) {
         for (const cell of row) {
-          expect(cell.length, `oversized table cell: ${cell.slice(0, 100)}`).toBeLessThanOrEqual(280);
+          expect(cell.length, `oversized table cell: ${cell.slice(0, 100)}`).toBeLessThanOrEqual(B8_GUARDS.tableCellMaxChars);
         }
       }
     }
@@ -4738,7 +4822,7 @@ describe('docs parity', () => {
     ]);
     for (const row of toolTable.rows) {
       expect(row[0], 'tool row name').toMatch(/^`omnara_[a-z_]+`$/u);
-      expect(row[3]?.length ?? 0, `tool purpose cell for ${row[0]}`).toBeLessThanOrEqual(140);
+      expect(row[3]?.length ?? 0, `tool purpose cell for ${row[0]}`).toBeLessThanOrEqual(B8_GUARDS.toolPurposeMaxChars);
       expect(row[3]?.length ?? 0, `tool purpose cell for ${row[0]}`).toBeGreaterThan(10);
     }
 
@@ -4753,7 +4837,7 @@ describe('docs parity', () => {
       expect(
         line.length,
         `README line exceeds 450 chars (${line.length}): ${line.slice(0, 90)}`,
-      ).toBeLessThanOrEqual(450);
+      ).toBeLessThanOrEqual(B8_GUARDS.readmeLineMaxChars);
     }
   });
 
@@ -4782,16 +4866,11 @@ describe('docs parity', () => {
       expect(row[1], `${version} tag cell`).toContain(version);
       expect((row[2]?.length ?? 0), `${version} highlight cell`).toBeGreaterThan(10);
     }
-    expect(readme).toContain('bc06ef53e58c8c4528a0e961629936db20652e4b');
-    expect(readme).toContain('cbd3c6485711ab2f7ca0af6ef0219b58e2379f15');
-    expect(readme).toContain('d10ae15c768e0bab1c14022a972e7b845452547c');
-    expect(readme).toContain('dc586fff3ff410853fedd5f9b7fdf265eedd7b6e');
+    assertTagObjectPairings('README.md', readme, Object.keys(KNOWN_TAG_OBJECTS));
     expect(readme).toContain('**v0.9.0** is the current release');
     expect(readme).toContain('`package.json` is at `0.9.0`, the current minor release');
     expect(readme).toMatch(/v0\.9\.0[^\n]*released\/tagged on `main` at `628f271`/);
-    expect(readme).toContain('v0.9.0` tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`');
     expect(readme).toContain('**v0.8.0** was released/tagged on `main` at squash merge `5e4b330`');
-    expect(readme).toContain('tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`');
     expect(readme).toContain('**v0.7.0** was released/tagged on `main` at squash merge `fccf2a7`');
     expect(readme).toContain(
       '**v0.7.0** at `fccf2a7`, **v0.6.0** at `37a7394`, **v0.5.1** at `26e8b90`, **v0.5.0** at `e9ef0d4`, **v0.4.0** at `1a97fdb`, **v0.3.0** at `1c8ba53`, **v0.2.2** at `efe0d9f`, **v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags',
@@ -5034,13 +5113,18 @@ describe('docs parity', () => {
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
+    expect(tokenSection).toContain('not a provider-exact tokenizer, so actual token counts vary slightly by tokenizer vocabulary');
+    expect(tokenSection).toContain(
+      'system prompt guidance, tool-result content, and provider-specific tokenizer overhead are not included',
+    );
     expect(readme).toContain('lowering totals from 36,578/9,154 to 32,077/8,027');
     expect(tokenSection).not.toContain('| `omnara_watch_agent` | 672 |');
 
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     for (const requiredCaveat of [
       'First release (v0.1.0)',
-      'not yet published to npm',
+      'Only `dsh-omnara@0.9.0` has been published to npm',
+      'published manually by the maintainer',
       'live `dsh` host verification',
       'Plugin Manager UI/icon/detail',
       'translated Plugin Manager UI',
@@ -5053,7 +5137,9 @@ describe('docs parity', () => {
       'B4 remains blocked on `@omnara/sdk@0.1.67`',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       '`tests/sdk-drift.test.ts`',
-      'No npm publish has been executed',
+      'No npm publish has been executed by automation or the bot in B8',
+      'No automation, agent, or external caller triggers a publish',
+      '51967483701',
       'manual maintainer',
       'explicit maintainer sign-off',
       'Permanently out of scope by maintainer decision',
@@ -5095,6 +5181,12 @@ describe('docs parity', () => {
     expect(readmeSection('## Install (use in dsh)', '## Development install')).not.toContain(
       'npm run typecheck     # tsc --noEmit plus tsconfig.scripts.json',
     );
+    const toolRowMax = Math.max(...toolTable.rowLines.map((line) => line.length));
+    expect(toolRowMax, 'longest shipped-tool table row').toBe(180);
+    const allTableRowLines = readme
+      .split(/\r?\n/u)
+      .filter((line) => line.startsWith('|'));
+    expect(Math.max(...allTableRowLines.map((line) => line.length)), 'longest table row').toBe(273);
   });
 
   it('syncs VERSIONING, README, and docs/ci with the hardened manual-dispatch publish policy', () => {
@@ -5117,10 +5209,20 @@ describe('docs parity', () => {
         'manual',
         'release.yml',
         'pack-only',
-        'DSH_OMNARA_NPMJS',
+        'No automation, agent, or external caller triggers a publish',
+        'the bot has not published',
+        'published manually by the maintainer',
+        'No npm publish has been executed by automation or the bot in B8',
+        `run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``,
       ]) {
-        expect(text, `${label} must mention ${required}`).toContain(required);
+        expect(normalized, `${label} must mention ${required}`).toContain(required);
       }
+      expect(normalized, `${label} must state future publishes remain manual`).toMatch(
+        /future publishes remain manual maintainer dispatch plus explicit maintainer sign-off/i,
+      );
+      expect(normalized, `${label} must not keep the false unqualified no-publish claim`).not.toMatch(
+        /No npm publish has been executed by maintainers or bot/i,
+      );
       expect(normalized, `${label} must state no auto publish on tag push`).toMatch(
         /(?:no|not|never)\s+auto[- ]?publish|does not auto[- ]?publish|push-tag auto-publish (?:is )?disabled|push of .* tags?[^.]*packag(?:e|ing) only|triggers the release packaging workflow only/i,
       );
@@ -5135,8 +5237,11 @@ describe('docs parity', () => {
       );
     }
 
-    expect(readme).toContain('No npm publish has been executed');
-    expect(versioning).toContain('No npm publish has been executed');
+    expect(readme).toContain('No npm publish has been executed by automation or the bot in B8');
+    expect(versioning).toContain('No npm publish has been executed by automation or the bot in B8');
+    expect(readme).toContain('51967483701');
+    expect(readme).not.toContain('none of these releases is published to npm yet');
+    expect(readme).not.toContain('not yet published to npm');
     expect(readme).toMatch(/workflow_dispatch/);
     expect(readme).toContain('push-tag auto-publish is disabled');
     expect(readme).toMatch(/release\.yml`? stays pack-only/);
@@ -5151,6 +5256,13 @@ describe('docs parity', () => {
     expect(versioning).toContain('push-tag auto-publish is disabled');
     expect(versioning).toMatch(/release\.yml`? stays pack-only/);
     expect(versioning).toContain('No automation, agent, or external caller triggers a publish');
+    expect(versioning).toContain('51967483701');
+    expect(versioning).toContain('npm view dsh-omnara version');
+    expect(versioning).toContain('Both installed and staged CI/release workflow pairs carry the v0.5.0 upgrades');
+    expect(versioningNormalized).toContain(
+      '`publish.yml` is pinned separately (hardened manual workflow, byte-identical to `docs/ci/proposed-publish.yml`) and does not share those CI/release upgrades.',
+    );
+    expect(versioningNormalized).not.toContain('Both installed and staged workflows carry the v0.5.0 upgrades');
 
     expect(ciDocs).toContain('docs/ci/proposed-publish.yml');
     expect(ciDocs).toContain('cp docs/ci/proposed-publish.yml .github/workflows/publish.yml');
@@ -5160,7 +5272,10 @@ describe('docs parity', () => {
     expect(ciDocs).toContain('release.yml');
     expect(ciDocsNormalized).toMatch(/pack-only|packaging only|does not publish/i);
     expect(ciDocsNormalized).toMatch(/push-tag auto-publish is disabled|no active push|workflow_dispatch only/i);
-    expect(ciDocs).toContain('No npm publish has been executed');
+    expect(ciDocs).toContain('51967483701');
+    expect(ciDocsNormalized).toContain('No npm publish has been executed by automation or the bot in B8');
+    expect(ciDocsNormalized).toContain('No automation, agent, or external caller triggers a publish');
+    expect(ciDocsNormalized).toContain('the bot has not published');
     expect(ciDocs).toContain('a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1');
   });
 
@@ -5175,10 +5290,10 @@ describe('docs parity', () => {
       installedPublish,
     );
     expect(createHash('sha256').update(installedPublish).digest('hex')).toBe(
-      'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
+      B8_GUARDS.proposedPublishSha256,
     );
     expect(createHash('sha256').update(proposedPublish).digest('hex')).toBe(
-      'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
+      B8_GUARDS.proposedPublishSha256,
     );
 
     const installedCi = readFileSync(join(repoRoot, '.github/workflows/ci.yml'), 'utf8');
@@ -5273,8 +5388,12 @@ describe('docs parity', () => {
         typeof step.run === 'string' &&
         step.run.includes('npm publish --access public --provenance'),
     );
-    expect(publishStep?.env?.NODE_AUTH_TOKEN).toBe('${{ secrets.DSH_OMNARA_NPMJS }}');
-    expect(installedPublish.match(/secrets\.DSH_OMNARA_NPMJS/g) ?? []).toHaveLength(1);
+    expect(publishStep?.env?.NODE_AUTH_TOKEN).toBe(
+      `\${{ secrets.${B8_GUARDS.publishSecretName} }}`,
+    );
+    expect(
+      installedPublish.match(new RegExp(`secrets\\.${B8_GUARDS.publishSecretName}`, 'gu')) ?? [],
+    ).toHaveLength(1);
     expect(installedPublish).not.toMatch(/secrets\.(?!DSH_OMNARA_NPMJS\b)[A-Z0-9_]+/u);
     expect(installedPublish).not.toMatch(
       /npm_[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|omnara_(?:pat|org)_v1_[A-Za-z0-9_]+|AKIA[A-Z0-9]{16}/u,
@@ -5313,11 +5432,14 @@ describe('docs parity', () => {
       'README.md',
       'publish.yml',
       '99857af',
-      '11eee042b91c21989810729f190dcb8a9b0bb2a0',
+      B8_GUARDS.publishWorkflowBlobHash,
       'docs/ci/proposed-publish.yml',
       'byte-identical',
       'sha256',
-      'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
+      B8_GUARDS.proposedPublishSha256,
+      LIVE_MANUAL_PUBLISH_RUN_ID,
+      'published manually by the maintainer',
+      'max tool row 180 (max purpose 78); longest table row 273 (token family)',
       'environment: npm',
       'DSH_OMNARA_NPMJS',
       'workflow_dispatch',
@@ -5353,17 +5475,13 @@ describe('docs parity', () => {
     expect(lock.version).toBe('0.9.0');
     expect(lock.packages?.['']?.version).toBe('0.9.0');
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    assertTagObjectPairings('VERSIONING.md', versioning);
     expect(versioning).toContain('`v0.9.0` stays at `628f271`');
-    expect(versioning).toContain('bc06ef53e58c8c4528a0e961629936db20652e4b');
     expect(versioning).toContain('Tags are never moved');
     expect(versioning).toContain('v0.8.0` stays at `5e4b330`');
-    expect(versioning).toContain('cbd3c6485711ab2f7ca0af6ef0219b58e2379f15');
     expect(versioning).toContain('v0.7.0` stays at `fccf2a7`');
-    expect(versioning).toContain('d10ae15c768e0bab1c14022a972e7b845452547c');
     expect(versioning).toContain('v0.6.0` stays at `37a7394`');
-    expect(versioning).toContain('dc586fff3ff410853fedd5f9b7fdf265eedd7b6e');
     expect(versioning).not.toContain('applied on the release commit on `main` by the controller after the release PR merges');
-    expect(readme).toContain('v0.9.0` tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`');
     expect(readme).not.toContain('applied on `main` by the controller post-merge');
     expect(readme).not.toContain('not on this branch');
     expect(readme).toContain('151 files');
@@ -5379,91 +5497,284 @@ describe('docs parity', () => {
 
 
   it('keeps the B8 structural and publish-policy test pins present (guard against weakened pins)', () => {
+    type ParsedMeta = {
+      variables: Map<string, ts.Expression>;
+      calls: ts.CallExpression[];
+      functionNames: Set<string>;
+      stringLiterals: Set<string>;
+      templateTexts: string[];
+      regexLiterals: string[];
+    };
+    const parseMeta = (fileName: string, source: string): ParsedMeta => {
+      const sourceFile = ts.createSourceFile(
+        fileName,
+        source,
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TS,
+      );
+      const parsed: ParsedMeta = {
+        variables: new Map(),
+        calls: [],
+        functionNames: new Set(),
+        stringLiterals: new Set(),
+        templateTexts: [],
+        regexLiterals: [],
+      };
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isVariableDeclaration(node) &&
+          ts.isIdentifier(node.name) &&
+          node.initializer
+        ) {
+          parsed.variables.set(node.name.text, node.initializer);
+        }
+        if (ts.isFunctionDeclaration(node) && node.name) {
+          parsed.functionNames.add(node.name.text);
+        }
+        if (ts.isCallExpression(node)) parsed.calls.push(node);
+        if (ts.isStringLiteralLike(node)) parsed.stringLiterals.add(node.text);
+        if (ts.isTemplateExpression(node)) {
+          parsed.templateTexts.push(node.head.text);
+          for (const span of node.templateSpans) {
+            parsed.templateTexts.push(span.literal.text);
+          }
+        }
+        if (ts.isNoSubstitutionTemplateLiteral(node)) {
+          parsed.templateTexts.push(node.text);
+        }
+        if (ts.isRegularExpressionLiteral(node)) parsed.regexLiterals.push(node.text);
+        ts.forEachChild(node, visit);
+      };
+      visit(sourceFile);
+      return parsed;
+    };
+    const literalValue = (expr: ts.Expression | undefined): string | number | undefined => {
+      if (!expr) return undefined;
+      if (ts.isStringLiteralLike(expr)) return expr.text;
+      if (ts.isNumericLiteral(expr)) return Number(expr.text.replace(/_/gu, ''));
+      return undefined;
+    };
+    const objectValues = (
+      parsed: ParsedMeta,
+      name: string,
+      sourceFile: ts.SourceFile,
+    ): Record<string, string | number | undefined> => {
+      let init = parsed.variables.get(name);
+      while (
+        init &&
+        (ts.isAsExpression(init) ||
+          ts.isSatisfiesExpression(init) ||
+          ts.isParenthesizedExpression(init))
+      ) {
+        init = init.expression;
+      }
+      const out: Record<string, string | number | undefined> = {};
+      if (!init || !ts.isObjectLiteralExpression(init)) return out;
+      for (const prop of init.properties) {
+        if (!ts.isPropertyAssignment(prop)) continue;
+        const key = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)
+          ? prop.name.text
+          : prop.name.getText(sourceFile);
+        out[key] = literalValue(prop.initializer);
+      }
+      return out;
+    };
+    const methodName = (call: ts.CallExpression): string | undefined => {
+      if (ts.isPropertyAccessExpression(call.expression)) return call.expression.name.text;
+      if (ts.isIdentifier(call.expression)) return call.expression.text;
+      return undefined;
+    };
+    const normalizeNodeText = (node: ts.Node, sourceFile: ts.SourceFile): string =>
+      node.getText(sourceFile).replace(/\s+/gu, '');
+
     const docsParitySource = readFileSync(join(repoRoot, 'tests/docs-parity.test.ts'), 'utf8');
-    const docsParityPins: Array<[string, RegExp]> = [
-      [
-        'tool table header finder',
-        /findReadmeTable\(\[\s*'Tool',\s*'Read-only',\s*'ask-destructive \/ ask-mutating',\s*'Purpose',?\s*\]\)/u,
-      ],
-      [
-        'tool purpose cell length guard',
-        /expect\(row\[3\]\?\.length \?\? 0, `tool purpose cell for \$\{row\[0\]\}`\)\.toBeLessThanOrEqual\(140\);/u,
-      ],
-      [
-        'table cell length guard',
-        /expect\(cell\.length, `oversized table cell: \$\{cell\.slice\(0, 100\)\}`\)\.toBeLessThanOrEqual\(280\);/u,
-      ],
-      [
-        'README line length guard',
-        /expect\(\s*line\.length,\s*`README line exceeds 450 chars[^`]*`,\s*\)\.toBeLessThanOrEqual\(450\);/u,
-      ],
-      [
-        'proposed-publish byte equality message',
-        /expect\(proposedPublish, 'proposed-publish\.yml must be byte-identical to installed publish\.yml'\)\.toBe\(/u,
-      ],
-      [
-        'installed publish sha256 pin',
-        /expect\(createHash\('sha256'\)\.update\(installedPublish\)\.digest\('hex'\)\)\.toBe\(\s*'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1'/u,
-      ],
-      [
-        'environment npm approval gate',
-        /expect\(typeof publishJob\?\.environment === 'string' \? publishJob\.environment : publishJob\?\.environment\?\.name\)\.toBe\('npm'\);/u,
-      ],
-      [
-        'secret name-by-name env check',
-        /expect\(publishStep\?\.env\?\.NODE_AUTH_TOKEN\)\.toBe\('\$\{\{ secrets\.DSH_OMNARA_NPMJS \}\}'\);/u,
-      ],
-      [
-        'exact tag checkout ref pin',
-        /expect\(checkoutStep\?\.with\?\.ref\)\.toBe\('refs\/tags\/\$\{\{ steps\.meta\.outputs\.tag \}\}'\);/u,
-      ],
-      [
-        'checkout fetch-depth 0 pin',
-        /expect\(String\(checkoutStep\?\.with\?\.\['fetch-depth'\]\)\)\.toBe\('0'\);/u,
-      ],
-      [
-        'git describe exact tag pin',
-        /expect\(allRuns\)\.toContain\('git describe --tags --exact-match HEAD'\);/u,
-      ],
-      [
-        'clean tree git status pin',
-        /expect\(allRuns\)\.toContain\('git status --porcelain'\);/u,
-      ],
-      [
-        'fail-fast npm view pin',
-        /expect\(allRuns\)\.toContain\('npm view "dsh-omnara@\$\{VERSION\}" version'\);/u,
-      ],
-      [
-        'publish job timeout pin',
-        /expect\(publishJob\?\.\['timeout-minutes'\]\)\.toBe\(20\);/u,
-      ],
-      [
-        'compact token total pin',
-        /expect\(tokenSection\)\.toContain\('\*\*Total: 32,077 serialized chars → 8,027 estimated tokens\*\*'\);/u,
-      ],
-      [
-        'B4 gate quote pin',
-        /B4 media_ref gate: blocked on @omnara\/sdk@0\.1\.67/u,
-      ],
-      [
-        'no npm publish executed pin',
-        /expect\(readme\)\.toContain\('No npm publish has been executed'\);/u,
-      ],
-    ];
-    for (const [label, pattern] of docsParityPins) {
-      expect(docsParitySource, `docs-parity must keep pin: ${label}`).toMatch(pattern);
+    const metaGuardMarker =
+      "it('keeps the B8 structural and publish-policy test pins present (guard against weakened pins)'";
+    const metaStart = docsParitySource.indexOf(metaGuardMarker);
+    expect(metaStart, 'meta-guard marker').toBeGreaterThan(0);
+    const metaEnd = docsParitySource.indexOf('\n  });\n', metaStart);
+    expect(metaEnd, 'meta-guard end').toBeGreaterThan(metaStart);
+    const metaClosing = '\n  });\n';
+    const behavioralSource =
+      docsParitySource.slice(0, metaStart) + docsParitySource.slice(metaEnd + metaClosing.length);
+    const docsFile = ts.createSourceFile(
+      'tests/docs-parity.test.ts',
+      behavioralSource,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+    const docsMeta = parseMeta('tests/docs-parity.test.ts', behavioralSource);
+    expect(objectValues(docsMeta, 'B8_GUARDS', docsFile)).toEqual({
+      toolPurposeMaxChars: 140,
+      tableCellMaxChars: 280,
+      readmeLineMaxChars: 450,
+      proposedPublishSha256: 'a08e0c46c09558881985b8b3e9b337319850558cadd7fce7bcac212d494d0cd1',
+      publishWorkflowBlobHash: '11eee042b91c21989810729f190dcb8a9b0bb2a0',
+      publishSecretName: 'DSH_OMNARA_NPMJS',
+    });
+    expect(literalValue(docsMeta.variables.get('LIVE_MANUAL_PUBLISH_RUN_ID'))).toBe('51967483701');
+    expect(docsMeta.functionNames.has('assertTagObjectPairings')).toBe(true);
+
+    const docsCalls = (method: string): ts.CallExpression[] =>
+      docsMeta.calls.filter((call) => methodName(call) === method);
+    const lessEqualArgs = docsCalls('toBeLessThanOrEqual')
+      .map((call) => call.arguments[0])
+      .filter((arg): arg is ts.Expression => arg !== undefined)
+      .map((arg) => normalizeNodeText(arg, docsFile));
+    expect(lessEqualArgs).toContain('B8_GUARDS.toolPurposeMaxChars');
+    expect(lessEqualArgs).toContain('B8_GUARDS.tableCellMaxChars');
+    expect(lessEqualArgs).toContain('B8_GUARDS.readmeLineMaxChars');
+
+    const expectCalls = docsCalls('expect');
+    const expectWithMessage = (message: string): boolean =>
+      expectCalls.some((call) => {
+        const second = call.arguments[1];
+        if (!second || literalValue(second) !== message) return false;
+        const property = call.parent;
+        if (!property || !ts.isPropertyAccessExpression(property)) return false;
+        const outer = property.parent;
+        return (
+          !!outer &&
+          ts.isCallExpression(outer) &&
+          property.name.text === 'toBe' &&
+          outer.arguments[0] !== undefined &&
+          normalizeNodeText(outer.arguments[0], docsFile) === 'installedPublish'
+        );
+      });
+    expect(
+      expectWithMessage('proposed-publish.yml must be byte-identical to installed publish.yml'),
+    ).toBe(true);
+    expect(
+      docsCalls('toBe').some(
+        (call) =>
+          call.arguments[0] !== undefined &&
+          normalizeNodeText(call.arguments[0], docsFile) ===
+            'B8_GUARDS.proposedPublishSha256' &&
+          normalizeNodeText(call.expression, docsFile).includes('installedPublish') &&
+          normalizeNodeText(call.expression, docsFile).includes("digest('hex')"),
+      ),
+    ).toBe(true);
+    expect(
+      docsCalls('toBe').some(
+        (call) =>
+          normalizeNodeText(call.expression, docsFile).includes('environment') &&
+          literalValue(call.arguments[0]) === 'npm',
+      ),
+    ).toBe(true);
+    expect(
+      docsCalls('toBe').some(
+        (call) =>
+          normalizeNodeText(call.expression, docsFile).includes('NODE_AUTH_TOKEN') &&
+          call.arguments[0] !== undefined &&
+          normalizeNodeText(call.arguments[0], docsFile).includes(
+            'B8_GUARDS.publishSecretName',
+          ),
+      ),
+    ).toBe(true);
+    expect(
+      docsCalls('toBe').some(
+        (call) =>
+          normalizeNodeText(call.expression, docsFile).includes('checkoutStep?.with?.ref') &&
+          literalValue(call.arguments[0]) === 'refs/tags/${{ steps.meta.outputs.tag }}',
+      ),
+    ).toBe(true);
+    expect(
+      docsCalls('toBe').some(
+        (call) =>
+          normalizeNodeText(call.expression, docsFile).includes("['fetch-depth']") &&
+          literalValue(call.arguments[0]) === '0',
+      ),
+    ).toBe(true);
+    expect(
+      docsCalls('toBe').some(
+        (call) =>
+          normalizeNodeText(call.expression, docsFile).includes("['timeout-minutes']") &&
+          literalValue(call.arguments[0]) === 20,
+      ),
+    ).toBe(true);
+    for (const requiredContain of [
+      'git describe --tags --exact-match HEAD',
+      'git status --porcelain',
+      'npm view "dsh-omnara@${VERSION}" version',
+      '**Total: 32,077 serialized chars → 8,027 estimated tokens**',
+    ]) {
+      expect(
+        docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
+        `meta-guard missing toContain pin: ${requiredContain}`,
+      ).toBe(true);
     }
+    for (const requiredLiteral of [
+      'system prompt guidance, tool-result content, and provider-specific tokenizer overhead are not included',
+      'No npm publish has been executed by automation or the bot in B8',
+      'published manually by the maintainer',
+      'No automation, agent, or external caller triggers a publish',
+    ]) {
+      expect(
+        docsMeta.stringLiterals.has(requiredLiteral),
+        `meta-guard missing string literal pin: ${requiredLiteral}`,
+      ).toBe(true);
+    }
+    expect(
+      docsMeta.templateTexts.some((text) => text.includes('duplicate long README bullet')),
+    ).toBe(true);
+    expect(
+      docsMeta.templateTexts.some((text) =>
+        text.includes('README paragraph starts lowercase after blank line'),
+      ),
+    ).toBe(true);
+    expect(
+      docsCalls('assertTagObjectPairings').some(
+        (call) => literalValue(call.arguments[0]) === 'README.md',
+      ),
+    ).toBe(true);
+    expect(
+      docsCalls('assertTagObjectPairings').some(
+        (call) => literalValue(call.arguments[0]) === 'VERSIONING.md',
+      ),
+    ).toBe(true);
+    expect(
+      docsMeta.regexLiterals.some((text) => text.includes('B4 media_ref gate: blocked on @omnara')),
+    ).toBe(true);
+
     const tokenSource = readFileSync(join(repoRoot, 'tests/tool-prompt-budget.test.ts'), 'utf8');
-    const tokenPins: Array<[string, RegExp]> = [
-      ['EXPECTED_TOOLS map', /const EXPECTED_TOOLS: Record<string, \{ tokens: number; chars: number \}> = \{/u],
-      ['EXPECTED_TOTAL_TOKENS', /const EXPECTED_TOTAL_TOKENS = 8_027;/u],
-      ['EXPECTED_CHARS', /const EXPECTED_CHARS = 32_077;/u],
-      ['projectToolSchema call', /const projected = projectToolSchema\(tool as ToolDefinition, true\);/u],
-      ['EXPECTED_TOTAL_SENTENCE', /const EXPECTED_TOTAL_SENTENCE = `\*\*Total: \$\{EXPECTED_CHARS_LABEL\} serialized chars → \$\{EXPECTED_TOKENS_LABEL\} estimated tokens\*\*`;/u],
-    ];
-    for (const [label, pattern] of tokenPins) {
-      expect(tokenSource, `tool-prompt-budget must keep pin: ${label}`).toMatch(pattern);
-    }
+    const tokenFile = ts.createSourceFile(
+      'tests/tool-prompt-budget.test.ts',
+      tokenSource,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+    const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(32_077);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(8_027);
+    const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
+    expect(
+      expectedTools &&
+        ts.isObjectLiteralExpression(expectedTools) &&
+        expectedTools.properties.length,
+    ).toBe(23);
+    const expectedFamilies = tokenMeta.variables.get('EXPECTED_FAMILY_TOTALS');
+    expect(
+      expectedFamilies &&
+        ts.isObjectLiteralExpression(expectedFamilies) &&
+        expectedFamilies.properties.length,
+    ).toBe(7);
+    const totalSentenceExpr = tokenMeta.variables.get('EXPECTED_TOTAL_SENTENCE');
+    expect(totalSentenceExpr).toBeDefined();
+    expect(normalizeNodeText(totalSentenceExpr as ts.Expression, tokenFile)).toContain(
+      'serializedchars→',
+    );
+    expect(normalizeNodeText(totalSentenceExpr as ts.Expression, tokenFile)).toContain(
+      'estimatedtokens',
+    );
+    expect(
+      tokenMeta.calls.some((call) => methodName(call) === 'projectToolSchema'),
+    ).toBe(true);
+    expect(tokenMeta.variables.has('tokenSection') || tokenSource.includes('const tokenSection')).toBe(
+      true,
+    );
   });
 
 });

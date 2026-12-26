@@ -106,9 +106,11 @@ only needed if a template is deliberately changed.
   (including untracked dist files) with `git status --porcelain`.
 - **Publish command and secret:** runs `npm publish --access public --provenance` with
   `NODE_AUTH_TOKEN` sourced only by secret **name** `DSH_OMNARA_NPMJS` (never a secret value; no secrets
-  are recorded here or in tests). No npm publish has been executed by maintainers or bot in this batch;
-  manual maintainer dispatch plus explicit maintainer sign-off remains required. Never claim a publish
-  occurred without verified maintainer evidence.
+  are recorded here or in tests). No automation, agent, or external caller triggers a publish; the bot has
+  not published. v0.9.0 was published manually by the maintainer via `Publish to npm` run `51967483701`
+  (`workflow_dispatch`, `environment: npm` gate, secret name `DSH_OMNARA_NPMJS` only). No npm publish has
+  been executed by automation or the bot in B8; future publishes remain manual maintainer dispatch plus
+  explicit maintainer sign-off. Never claim a publish occurred without verified maintainer evidence.
 
 ## Why staged instead of committed
 

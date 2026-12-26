@@ -137,7 +137,7 @@ keeps listing what is unverified.
 
 ## npm publish policy
 
-- **Never publish to npm without explicit maintainer sign-off.** No automation, agent, or external caller triggers a publish; No npm publish has been executed by maintainers or bot in this batch. Manual maintainer dispatch plus explicit maintainer sign-off remains required.
+- **Never publish to npm without explicit maintainer sign-off.** No automation, agent, or external caller triggers a publish; the bot has not published. **v0.9.0 was published manually by the maintainer via `Publish to npm` run `51967483701`** (`workflow_dispatch`, `environment: npm` gate, secret name `DSH_OMNARA_NPMJS` only); future publishes remain manual maintainer dispatch plus explicit maintainer sign-off. No npm publish has been executed by automation or the bot in B8.
 - **Manual publish workflow (`.github/workflows/publish.yml`, hardened in PR #35 `99857af`, blob
   `11eee042b91c21989810729f190dcb8a9b0bb2a0`):** triggered only by `workflow_dispatch` with a required
   `tag` input; push-tag auto-publish is disabled (no active `push` trigger), and `.github/workflows/release.yml`
@@ -151,6 +151,7 @@ keeps listing what is unverified.
   `npm publish --access public --provenance`. The secret is referenced only by name
   `DSH_OMNARA_NPMJS` (never a secret value) as `NODE_AUTH_TOKEN`. Never claim a publish occurred without
   verified maintainer evidence.
+- **Manual publish record:** `npm view dsh-omnara version` reports `0.9.0`; the maintainer manually dispatched `Publish to npm` run `51967483701` from the hardened `publish.yml` with `workflow_dispatch`, `environment: npm`, and secret name `DSH_OMNARA_NPMJS` only. No automation, agent, or external caller triggered it, and the bot has not published.
 - Before publishing, run `npm run verify` (typecheck + build + tests + `npm pack --dry-run`) and inspect the
   pack list. The `files` whitelist in `package.json` must pack only runtime/metadata files: no tests, no
   helpers, no `docs/superpowers/`, no `docs/ci/`, no secrets, and no repo-only policy docs such as
@@ -170,11 +171,12 @@ keeps listing what is unverified.
   `docs/ci/proposed-release.yml` (`git diff --exit-code`; see `docs/ci/README.md` for the reference/copy
   templates); installed `publish.yml` is byte-identical to `docs/ci/proposed-publish.yml` (`git diff
   --exit-code`).
-  Both installed and staged workflows carry the v0.5.0 upgrades (`git diff --exit-code` freshness,
+  Both installed and staged CI/release workflow pairs carry the v0.5.0 upgrades (`git diff --exit-code` freshness,
   pnpm-without-npm rc5/rc4 peer smoke, release tag-match guard, duplicate `Pack dry-run` removed) plus
   the v0.5.1 Node-24 action majors (`actions/checkout@v7`, `actions/setup-node@v7`,
-  `actions/upload-artifact@v7`, `pnpm/action-setup@v6`); the earlier GitHub Actions Node 20 deprecation
-  warnings are resolved/gone. An operator with `workflows` permission only needs to refresh the
+  `actions/upload-artifact@v7`, `pnpm/action-setup@v6`); `publish.yml` is pinned separately (hardened manual
+  workflow, byte-identical to `docs/ci/proposed-publish.yml`) and does not share those CI/release upgrades.
+  The earlier GitHub Actions Node 20 deprecation warnings are resolved/gone. An operator with `workflows` permission only needs to refresh the
   installed copies with `cp docs/ci/proposed-ci.yml .github/workflows/ci.yml`,
   `cp docs/ci/proposed-release.yml .github/workflows/release.yml`, and
   `cp docs/ci/proposed-publish.yml .github/workflows/publish.yml` if a template is deliberately changed;
@@ -186,8 +188,9 @@ keeps listing what is unverified.
   (`99857af`) hardening it as a manual `workflow_dispatch`-only publish workflow; B8 mirrors the hardened
   installed workflow byte-for-byte at `docs/ci/proposed-publish.yml`. Automation still never edits
   `.github/**`, push-tag auto-publish is disabled, `release.yml` stays pack-only, and npm publish remains
-  manual with explicit maintainer sign-off (no publish has been executed by maintainers or bot in B8).
+  manual with explicit maintainer sign-off (the bot has not published; the maintainer manually published
+  `dsh-omnara@0.9.0` via `Publish to npm` run `51967483701`).
 - The local `npm run verify` gate remains the branch evidence source; the live GitHub Actions CI run on
   Node 22 + 24 passed 672/673 tests with the sole failure the obsolete `.github/workflows` absent
-  assertion fixed in v0.5.0. Both the installed and staged workflows use Node-24 action majors; the
-  earlier GitHub Actions Node 20 deprecation warnings are resolved/gone.
+  assertion fixed in v0.5.0. Both the installed and staged CI/release workflows use Node-24 action majors
+  (`publish.yml` is pinned separately); the earlier GitHub Actions Node 20 deprecation warnings are resolved/gone.
