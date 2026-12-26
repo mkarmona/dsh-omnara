@@ -13,10 +13,13 @@ export const OMNARA_COMMAND_USAGE = [
     '  projects - list visible organizations and projects and mark the active default scope',
     '  use <projectId> [orgId] - validate live and save an in-memory session scope default',
     '  use clear - clear the in-memory session scope default',
-    '  agents - list top-level, non-archived agents in the active scope',
+    '  agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] - list agents in the active scope (defaults: top-level, non-archived, limit 50)',
     '  archive <agentId> - archive one agent (agt_...) in the active scope',
     '  logout - remove the host credential, clear pending logins, and clear session scope',
     '  watches - list host-side Omnara watch states',
+    '',
+    'Agents flags: --subagents (include_subagents: true), --archived (include_archived: true), --state <running|idle|waiting_on_interaction|archived> (activity_state; --state archived includes archived rows even without --archived and sends include_archived: true with activity_state=archived; --archived with other states keeps include_archived: true and includes archived rows whose activity matches the requested state; without --archived archived rows are filtered out for non-archived states), --name <glob> (single-token case-insensitive glob, unquoted: * matches zero or more, ? matches one, \\ escapes), --cursor <c> (opaque unquoted next_cursor, no spaces/quotes/control chars and not -- prefixed).',
+    'Agents defaults (no flags): top-level, non-archived, limit 50. Flags may be combined in any order; values are separate tokens (--state idle, not --state=idle); duplicates, unknown flags, and trailing arguments are rejected without a network call. Continue pages with /omnara agents --cursor <nextCursor>; active flags are carried in order (/omnara agents [--subagents] [--archived] [--state <state>] [--name <glob>] --cursor <nextCursor>). If next_cursor was redacted or is invalid/unusable, a non-copyable note points to omnara_list_agents instead of printing an unusable command.',
     '',
     'Scope precedence: explicit tool arg > /omnara use session default > cordis.patch.yml defaults > sole visible org/project.',
     'The sole persistent config file remains $DSH_HOME/profiles/<name>/cordis.patch.yml (no separate config file).',
@@ -29,6 +32,174 @@ const COMMAND_DESCRIPTION = 'Inspect Omnara sign-in status and active scope, sta
 const COMMAND_INPUT_HINT = 'status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | logout | watches';
 const COMMAND_AGENT_ID_PATTERN = /^agt_[a-z2-7]{26}$/u;
 const COMMAND_AGENTS_LIMIT = 50;
+export const OMNARA_AGENTS_STATE_VALUES = [
+    'running',
+    'idle',
+    'waiting_on_interaction',
+    'archived',
+];
+export const OMNARA_AGENTS_USAGE = 'agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>]';
+export const OMNARA_AGENTS_FLAGS_USAGE = '--subagents --archived --state <enum> --name <glob> --cursor <c>';
+export const OMNARA_AGENTS_PARAMS = [
+    {
+        flag: '--subagents',
+        takesValue: false,
+        valueKind: 'none',
+        description: 'include subagents alongside top-level agents',
+    },
+    {
+        flag: '--archived',
+        takesValue: false,
+        valueKind: 'none',
+        description: 'include archived agents',
+    },
+    {
+        flag: '--state',
+        takesValue: true,
+        valueKind: 'enum',
+        values: OMNARA_AGENTS_STATE_VALUES,
+        description: 'filter by activity state (archived includes archived rows even without --archived)',
+    },
+    {
+        flag: '--name',
+        takesValue: true,
+        valueKind: 'glob',
+        description: 'single-token case-insensitive name glob (*, ?, \\ escapes; unquoted)',
+    },
+    {
+        flag: '--cursor',
+        takesValue: true,
+        valueKind: 'cursor',
+        description: 'opaque next_cursor from a previous result',
+    },
+];
+export const OMNARA_AGENTS_COMMAND = {
+    subcommand: 'agents',
+    usage: OMNARA_AGENTS_USAGE,
+    flagsUsage: OMNARA_AGENTS_FLAGS_USAGE,
+    params: OMNARA_AGENTS_PARAMS,
+};
+const AGENTS_NAME_MAX_CHARS = 256;
+const AGENTS_CURSOR_MAX_CHARS = 512;
+const COMMAND_CONTROL_CHARS_PATTERN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+const COMMAND_WHITESPACE_PATTERN = /\s/u;
+const AGENTS_TOKEN_QUOTE_PATTERN = /["']/u;
+const AGENTS_USAGE_LINE = `Usage: /omnara ${OMNARA_AGENTS_USAGE}.`;
+const AGENTS_VALUE_TOKENS_HINT = 'Values must be separate tokens (--state idle, not --state=idle).';
+function agentsUsageError(reason) {
+    return `${reason} ${AGENTS_USAGE_LINE} ${AGENTS_VALUE_TOKENS_HINT}`;
+}
+function agentsFlagPlaceholder(flag) {
+    if (flag === '--state')
+        return '<running|idle|waiting_on_interaction|archived>';
+    if (flag === '--name')
+        return '<glob>';
+    if (flag === '--cursor')
+        return '<c>';
+    return '<value>';
+}
+function isValidAgentsName(value) {
+    return (value.length > 0 &&
+        value.length <= AGENTS_NAME_MAX_CHARS &&
+        !COMMAND_CONTROL_CHARS_PATTERN.test(value) &&
+        !COMMAND_WHITESPACE_PATTERN.test(value) &&
+        !AGENTS_TOKEN_QUOTE_PATTERN.test(value));
+}
+export function isValidAgentsCursor(value) {
+    return (value.length > 0 &&
+        value.length <= AGENTS_CURSOR_MAX_CHARS &&
+        !value.startsWith('--') &&
+        !COMMAND_CONTROL_CHARS_PATTERN.test(value) &&
+        !COMMAND_WHITESPACE_PATTERN.test(value) &&
+        !AGENTS_TOKEN_QUOTE_PATTERN.test(value));
+}
+export function parseAgentsArgs(args) {
+    const parsed = { subagents: false, archived: false };
+    const seen = new Set();
+    for (let index = 0; index < args.length; index += 1) {
+        const token = args[index] ?? '';
+        const param = OMNARA_AGENTS_PARAMS.find((candidate) => candidate.flag === token);
+        if (param === undefined) {
+            if (token.startsWith('-')) {
+                return { ok: false, message: agentsUsageError('Unknown /omnara agents flag.') };
+            }
+            return { ok: false, message: agentsUsageError('Unexpected argument.') };
+        }
+        if (seen.has(param.flag)) {
+            return {
+                ok: false,
+                message: `Duplicate /omnara agents flag ${param.flag}; pass each flag at most once. ${AGENTS_USAGE_LINE}`,
+            };
+        }
+        seen.add(param.flag);
+        if (!param.takesValue) {
+            if (param.flag === '--subagents')
+                parsed.subagents = true;
+            else if (param.flag === '--archived')
+                parsed.archived = true;
+            continue;
+        }
+        const value = args[index + 1];
+        if (value === undefined || value.startsWith('--')) {
+            return {
+                ok: false,
+                message: `Missing value for ${param.flag}. Pass ${param.flag} ${agentsFlagPlaceholder(param.flag)} after /omnara agents; ${AGENTS_VALUE_TOKENS_HINT} ${AGENTS_USAGE_LINE}`,
+            };
+        }
+        index += 1;
+        if (param.flag === '--state') {
+            if (!OMNARA_AGENTS_STATE_VALUES.includes(value)) {
+                return {
+                    ok: false,
+                    message: `Invalid --state value. Allowed values: ${OMNARA_AGENTS_STATE_VALUES.join(', ')}. ${AGENTS_USAGE_LINE}`,
+                };
+            }
+            parsed.state = value;
+        }
+        else if (param.flag === '--name') {
+            if (!isValidAgentsName(value)) {
+                return {
+                    ok: false,
+                    message: `Invalid --name glob. Pass one single-token case-insensitive unquoted glob (up to ${AGENTS_NAME_MAX_CHARS} chars; * matches zero or more, ? matches one, \\ escapes; no spaces, quotes, or control characters); malformed values are not echoed. ${AGENTS_USAGE_LINE}`,
+                };
+            }
+            parsed.name = value;
+        }
+        else if (param.flag === '--cursor') {
+            if (!isValidAgentsCursor(value)) {
+                return {
+                    ok: false,
+                    message: `Invalid --cursor value. Pass the opaque next_cursor printed by /omnara agents as one single unquoted token (up to ${AGENTS_CURSOR_MAX_CHARS} chars, no spaces, quotes, or control characters); malformed values are not echoed. ${AGENTS_USAGE_LINE}`,
+                };
+            }
+            parsed.cursor = value;
+        }
+    }
+    return { ok: true, args: parsed };
+}
+export function buildAgentsListQuery(args) {
+    return {
+        limit: COMMAND_AGENTS_LIMIT,
+        include_subagents: args.subagents,
+        include_archived: args.archived || args.state === 'archived',
+        ...(args.state !== undefined ? { activity_state: args.state } : {}),
+        ...(args.name !== undefined ? { name: args.name } : {}),
+        ...(args.cursor !== undefined ? { cursor: args.cursor } : {}),
+    };
+}
+export function formatAgentsNextPageHint(args, nextCursor) {
+    const parts = ['/omnara', 'agents'];
+    if (args.subagents)
+        parts.push('--subagents');
+    if (args.archived)
+        parts.push('--archived');
+    if (args.state !== undefined)
+        parts.push('--state', args.state);
+    if (args.name !== undefined)
+        parts.push('--name', args.name);
+    parts.push('--cursor', nextCursor);
+    return parts.join(' ');
+}
 const LOGIN_SESSION_ID_PATTERN = /^login_[A-Za-z0-9_-]{1,128}$/u;
 function boundCommandText(text, maxChars) {
     return renderTextBlock(text, maxChars)[0]?.text ?? '';
@@ -430,12 +601,18 @@ function parseArchiveArgs(args) {
     return { ok: true, agentId: candidate };
 }
 async function handleAgentsCommand(authCtx, config, service, invocation, args) {
-    if (args.length > 0) {
-        return failure('The /omnara agents command takes no arguments.', config);
-    }
+    const parsed = parseAgentsArgs(args);
+    if (!parsed.ok)
+        return failure(parsed.message, config);
     if (invocation.signal.aborted) {
         return failure('The /omnara command was aborted.', config);
     }
+    const options = parsed.args;
+    const hasFilterFlags = options.subagents ||
+        options.archived ||
+        options.state !== undefined ||
+        options.name !== undefined ||
+        options.cursor !== undefined;
     try {
         const client = await service.resolveClient(authCtx);
         const scope = await resolveScope(client, config, {}, invocation.signal, service.getSessionScope());
@@ -445,35 +622,59 @@ async function handleAgentsCommand(authCtx, config, service, invocation, args) {
         const response = await omnaraSdk.listAgents({
             client,
             path: { orgID: scope.orgId, projectID: scope.projectId },
-            query: {
-                limit: COMMAND_AGENTS_LIMIT,
-                include_subagents: false,
-                include_archived: false,
-            },
+            query: buildAgentsListQuery(options),
             signal: invocation.signal,
         });
         const rawItems = Array.isArray(response.data.data) ? response.data.data : [];
-        const topLevel = rawItems.filter((item) => {
+        const requestedState = options.state;
+        const includeArchivedRows = options.archived || options.state === 'archived';
+        const matchingRows = rawItems.filter((item) => {
             if (item === null || typeof item !== 'object')
                 return false;
             const agent = item;
-            return agent.parent_agent_id === undefined && agent.state !== 'archived';
+            if (!options.subagents && agent.parent_agent_id !== undefined)
+                return false;
+            if (!includeArchivedRows && agent.state === 'archived')
+                return false;
+            if (requestedState !== undefined) {
+                const rowActivityState = typeof agent.activity?.state === 'string' ? agent.activity.state : undefined;
+                if (rowActivityState !== undefined && rowActivityState !== requestedState)
+                    return false;
+                if (requestedState !== 'archived' && !options.archived && agent.state === 'archived')
+                    return false;
+            }
+            return true;
         });
-        const shown = topLevel.slice(0, COMMAND_AGENTS_LIMIT);
-        const nextCursor = typeof response.data.next_cursor === 'string' && response.data.next_cursor.length > 0
-            ? redactSecrets(response.data.next_cursor)
+        const shown = matchingRows.slice(0, COMMAND_AGENTS_LIMIT);
+        const rawNextCursor = typeof response.data.next_cursor === 'string' && response.data.next_cursor.length > 0
+            ? response.data.next_cursor
             : null;
-        const hasMore = nextCursor !== null || topLevel.length > shown.length;
+        const nextCursor = rawNextCursor !== null ? redactSecrets(rawNextCursor) : null;
+        const nextCursorRedacted = rawNextCursor !== null && nextCursor !== rawNextCursor;
+        const nextCursorUsable = rawNextCursor !== null && !nextCursorRedacted && isValidAgentsCursor(rawNextCursor);
+        const hasMore = nextCursor !== null || matchingRows.length > shown.length;
         const lines = [
             `Omnara agents in project ${redactSecrets(scope.projectId)} (${shown.length}):`,
         ];
         if (hasMore) {
-            lines.push(nextCursor !== null
-                ? `More agents available (showing ${shown.length} max ${COMMAND_AGENTS_LIMIT}); use omnara_list_agents with cursor ${nextCursor} for more.`
-                : `More agents available (truncated to ${shown.length}); use omnara_list_agents with a cursor for more.`);
+            if (nextCursor !== null && nextCursorRedacted) {
+                lines.push(`More agents available (showing ${shown.length} max ${COMMAND_AGENTS_LIMIT}); the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.`);
+            }
+            else if (nextCursor !== null && !nextCursorUsable) {
+                lines.push(`More agents available (showing ${shown.length} max ${COMMAND_AGENTS_LIMIT}); the next_cursor is invalid or unusable and cannot be reused; use omnara_list_agents for the next page.`);
+            }
+            else if (nextCursor !== null) {
+                lines.push(`More agents available (showing ${shown.length} max ${COMMAND_AGENTS_LIMIT}); next page: ${formatAgentsNextPageHint(options, nextCursor)}`);
+            }
+            else {
+                lines.push(`More agents available (truncated to ${shown.length}); pass --cursor <cursor> or use omnara_list_agents with a cursor for more.`);
+            }
         }
-        if (shown.length === 0)
-            lines.push('No top-level non-archived agents found.');
+        if (shown.length === 0) {
+            lines.push(hasFilterFlags
+                ? 'No matching agents found.'
+                : 'No top-level non-archived agents found.');
+        }
         for (const item of shown) {
             const agent = item;
             const id = redactSecrets(typeof agent.id === 'string' ? agent.id : '');

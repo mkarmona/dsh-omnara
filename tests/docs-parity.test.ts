@@ -3600,4 +3600,173 @@ describe('docs parity', () => {
     expect(b3Log).toContain('full suite **848 tests across 31 files**');
   });
 
+  it('documents v0.9.0 Batch B2a /omnara agents flags, parser metadata, README copy, and plan log', () => {
+    const readmeSection = readme.slice(
+      readme.indexOf('## `/omnara` command (optional, UI-only)'),
+      readme.indexOf('## Opt-in reactive wake bridge'),
+    );
+    for (const required of [
+      '/omnara agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>]',
+      '`--subagents` → `include_subagents: true`',
+      '`--archived` → `include_archived: true`',
+      '`--state <running|idle|waiting_on_interaction|archived>` → `activity_state`',
+      '`--state archived` includes archived rows even without `--archived`',
+      'single-token case-insensitive glob',
+      'no quote parsing',
+      '`*` matches zero or more',
+      '`?` matches one',
+      '`\\` escapes',
+      'bounded ≤ 256 chars',
+      'opaque `cursor`',
+      '≤ 512 chars',
+      'separate tokens',
+      '`--state idle`, not `--state=idle`',
+      'without any network or credential call',
+      'never echoed',
+      '`limit: 50`',
+      '`include_subagents: false`',
+      '`include_archived: false`',
+      '`include_archived: true` with `activity_state: archived`',
+      'no reliance on the SDK',
+      '`--archived` with other states keeps `include_archived: true`',
+      'defensive client-side filter also drops rows whose defined `activity.state` differs',
+      'drops archived rows for non-archived states unless `--archived` was passed',
+      'keeping rows with unknown activity',
+      'next page: /omnara agents [--subagents] [--archived] [--state <state>] [--name <glob>] --cursor <nextCursor>',
+      'deterministic order (`--subagents`, `--archived`, `--state`, `--name`)',
+      'the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
+      'the next_cursor is invalid or unusable and cannot be reused; use omnara_list_agents for the next page.',
+      'whitespace, quotes, control characters, a leading `--`, or >512 chars',
+      'never a copyable `--cursor` command',
+      'zero fs I/O, zero timers, zero ask-gate calls, and zero model tokens',
+      'rendered command cards remain UNVERIFIED',
+      '/omnara agents --state idle --name builder*',
+      '/omnara agents --cursor <nextCursor>',
+    ]) {
+      expect(readmeSection, `README /omnara section must contain ${required}`).toContain(required);
+    }
+    expect(readme).toContain('v0.9.0 Batch B2a upgrades the UI-only `/omnara agents` command');
+    const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
+    expect(knownLimits).toContain('v0.9.0 B2a `/omnara agents` flags (UNVERIFIED live)');
+    expect(knownLimits).toContain('include_archived: true');
+    expect(knownLimits).toContain('defensive `--state`/archived client filtering (unknown activity kept; archived rows kept with `--archived` and a matching state)');
+    expect(knownLimits).toContain('redacted/invalid-cursor non-copyable notes');
+    expect(knownLimits).toContain('archived rows kept with `--archived` and a matching state');
+    expect(knownLimits).toContain('zero fs/timers/ask-gate/model-token usage');
+    expect(knownLimits).toContain('rendered `/omnara agents` cards remain UNVERIFIED');
+
+    const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
+    for (const required of [
+      'export const OMNARA_AGENTS_STATE_VALUES = [',
+      "'running'",
+      "'idle'",
+      "'waiting_on_interaction'",
+      "'archived'",
+      'export const OMNARA_AGENTS_PARAMS = [',
+      'export const OMNARA_AGENTS_COMMAND = {',
+      'export function parseAgentsArgs(',
+      'export function buildAgentsListQuery(',
+      'export function formatAgentsNextPageHint(',
+      'export function isValidAgentsCursor(',
+      "!value.startsWith('--') &&",
+      'not -- prefixed',
+      'include_subagents: args.subagents',
+      "include_archived: args.archived || args.state === 'archived'",
+      'activity_state: args.state',
+      'name: args.name',
+      'cursor: args.cursor',
+      'rowActivityState !== undefined && rowActivityState !== requestedState',
+      "requestedState !== 'archived' && !options.archived && agent.state === 'archived'",
+      'const nextCursorRedacted = rawNextCursor !== null && nextCursor !== rawNextCursor',
+      'rawNextCursor !== null && !nextCursorRedacted && isValidAgentsCursor(rawNextCursor)',
+      'More agents available (showing ${shown.length} max ${COMMAND_AGENTS_LIMIT}); the next_cursor was redacted',
+      'the next_cursor is invalid or unusable and cannot be reused; use omnara_list_agents for the next page.',
+      'redacted or is invalid/unusable',
+      'Duplicate /omnara agents flag',
+      'malformed values are not echoed',
+      'next page: ${formatAgentsNextPageHint(options, nextCursor)}',
+      'the next_cursor was redacted and cannot be reused; use omnara_list_agents for the next page.',
+      'include_archived: true with activity_state=archived',
+      '--state archived includes archived rows even without --archived',
+      'single-token case-insensitive glob',
+      '--state idle, not --state=idle',
+      'rejected without a network call',
+    ]) {
+      expect(commandsSrc, `commands.ts must contain ${required}`).toContain(required);
+    }
+
+    const b2aLogStart = plan.indexOf('### v0.9.0 Batch B2a — ');
+    expect(b2aLogStart, 'v0.9.0 B2a plan log heading').toBeGreaterThan(
+      plan.indexOf('### v0.9.0 Batch B3 — '),
+    );
+    const b2aLog = plan.slice(b2aLogStart);
+    for (const required of [
+      'feat/v0.9.0-b2a-agents-flags',
+      '550c50eeccfbc7816eb25735884da52a2e56dce6',
+      'B2a only, no version bump',
+      '0.8.0',
+      'OMNARA_AGENTS_PARAMS',
+      'parseAgentsArgs',
+      'buildAgentsListQuery',
+      '--subagents',
+      '--archived',
+      '--state',
+      '--name',
+      '--cursor',
+      'include_subagents: true',
+      'include_archived: true',
+      'activity_state',
+      'single-token case-insensitive glob',
+      '`--state archived` includes archived rows even without `--archived`',
+      '/omnara agents --cursor <nextCursor>',
+      'without network',
+      'duplicate',
+      'no quote parsing',
+      'zero model tokens',
+      'zero ask',
+      '32,077',
+      '8,027',
+      '272/272',
+      '140 tracked LF files',
+      '149 files',
+      'dsh-omnara-0.8.0.tgz',
+      'full suite **867 tests across 31 files**',
+      'B1 done → B3 → B2a → B2b → B7 → B6 → B5',
+      'B4 blocked',
+      'npm view @omnara/sdk version',
+      '0.1.67',
+      'UNVERIFIED',
+      'killed, 0 survivors',
+      'protected diff vs `550c50e`',
+      'Round-1 review fixes',
+      'db9ce74ba1e8bedf8e931cbbb441d858177086dd',
+      'carries active flags',
+      'redacted and cannot be reused',
+      'defensive',
+      'unknown activity',
+      '10/10 killed, 0 survivors',
+      '865 tests',
+      'Round-2 review fixes',
+      'e38f5b3485867cebb7a02448cfe084bd2fce2e01',
+      'isValidAgentsCursor',
+      'invalid or unusable',
+      'showing N max 50',
+      'unless `--archived` was passed',
+      '6/6 killed, 0 survivors',
+      '866 tests',
+      'Round-3 review fixes',
+      'b2227fa2c6908572bf5f7f49f9904fe995279cb7',
+      '--cur-weird',
+      '-cur-ok',
+      'a leading `--`',
+      '2/2 killed, 0 survivors',
+      '867 tests',
+    ]) {
+      expect(b2aLog, `v0.9.0 B2a plan log must mention ${required}`).toContain(required);
+    }
+    expect(b2aLog).not.toMatch(/__[A-Z_]+__/);
+    expect(b2aLog).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
+    expect(b2aLog).not.toMatch(/older @v4/i);
+  });
+
 });
