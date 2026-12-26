@@ -1,6 +1,6 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { redactSecrets } from './redact.js';
-import { sliceCharsSafe } from './event-projection.js';
+import { sliceCharsSafe, trimSnippetToBoundary } from './event-projection.js';
 export const NOTIFY_MODES = ['off', 'inject', 'followup', 'steer'];
 export const NOTIFY_EVENTS = [
     'model_output',
@@ -67,9 +67,7 @@ function boundSnippet(text) {
     const safe = redactSecrets(text);
     if (safe.length === 0)
         return undefined;
-    if (safe.length <= MAX_WAKE_SNIPPET_CHARS)
-        return safe;
-    return `${sliceCharsSafe(safe, MAX_WAKE_SNIPPET_CHARS - 1)}…`;
+    return trimSnippetToBoundary(safe, MAX_WAKE_SNIPPET_CHARS);
 }
 function safeInteger(value) {
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -94,7 +92,13 @@ function signalLine(signal) {
     }
     const snippet = boundSnippet(signal.summary);
     const summary = snippet !== undefined ? ` Summary: ${snippet}` : '';
-    return `- stream_error: stream error (afterSequence ${after}); read with omnara_read_timeline afterSequence ${after}.${summary}`;
+    const scope = signal.recoverable === true ? 'stream reconnecting' : 'terminal stream failure';
+    const bufferedCount = signal.bufferedEvents !== undefined && signal.bufferedEvents > 0
+        ? Math.floor(signal.bufferedEvents)
+        : 0;
+    const buffered = bufferedCount > 0 ? `; ${bufferedCount} buffered event(s) retained` : '';
+    const catchUp = bufferedCount > 0 ? ' to retrieve the buffered tail' : '';
+    return `- stream_error: stream error (${scope}${buffered}) (afterSequence ${after}); read with omnara_read_timeline afterSequence ${after}${catchUp}.${summary}`;
 }
 function isDurableSignalKind(kind) {
     return kind === 'model_output' || kind === 'tool_result_failed';
@@ -196,6 +200,17 @@ function dedupeKeyOf(signal) {
             return undefined;
         }
         return `interaction:${signal.interactionId}:${signal.interactionState}`;
+    }
+    if (signal.kind === 'stream_error') {
+        const epoch = typeof signal.reconnectEpoch === 'number' &&
+            Number.isSafeInteger(signal.reconnectEpoch) &&
+            signal.reconnectEpoch >= 0
+            ? signal.reconnectEpoch
+            : 0;
+        const scope = signal.recoverable === true
+            ? `reconnecting:${epoch}:${Math.max(0, Math.floor(signal.bufferedEvents ?? 0))}`
+            : 'error';
+        return `stream:${signal.agentId}:${signal.afterSequence}:${scope}`;
     }
     return `stream:${signal.agentId}:${signal.afterSequence}`;
 }
@@ -385,10 +400,15 @@ export class WakeBridge {
         const arm = this.arms.get(signal.agentId);
         if (arm === undefined)
             return;
-        if (signal.kind === 'stream_error' && (arm.paused || !arm.events.has(signal.kind))) {
-            // A terminal stream failure emits no further signals, so drop the arm now.
-            this.disarm(signal.agentId);
-            return;
+        if (signal.kind === 'stream_error') {
+            const terminal = signal.recoverable !== true;
+            if (arm.paused || !arm.events.has(signal.kind)) {
+                // A terminal stream failure emits no further signals, so drop the arm
+                // now; a recoverable stall keeps the arm alive for the reconnect.
+                if (terminal)
+                    this.disarm(signal.agentId);
+                return;
+            }
         }
         if (arm.paused)
             return;
@@ -413,8 +433,9 @@ export class WakeBridge {
             return;
         this.recordSeen(arm, key);
         if (!this.ensureRateBudget(arm)) {
-            if (normalized.kind === 'stream_error')
+            if (normalized.kind === 'stream_error' && normalized.recoverable !== true) {
                 this.disarm(signal.agentId);
+            }
             return;
         }
         arm.pending.push(normalized);
@@ -438,7 +459,9 @@ export class WakeBridge {
                 arm.droppedEphemeralPending += 1;
             }
         }
-        if (this.config.notifyDebounceMs <= 0) {
+        if (this.config.notifyDebounceMs <= 0 || normalized.kind === 'stream_error') {
+            // Stream errors never wait in the debounce window: a stop, idle
+            // eviction, or disarm right after the failure cannot drop the wake.
             this.flushArm(arm);
             return;
         }
@@ -554,12 +577,12 @@ export class WakeBridge {
         if (signals.length === 0)
             return;
         if (!this.ensureRateBudget(arm)) {
-            if (signals.some((signal) => signal.kind === 'stream_error')) {
+            if (signals.some((signal) => signal.kind === 'stream_error' && signal.recoverable !== true)) {
                 this.disarm(arm.agentId);
             }
             return;
         }
-        const terminal = signals.some((signal) => signal.kind === 'stream_error');
+        const terminal = signals.some((signal) => signal.kind === 'stream_error' && signal.recoverable !== true);
         try {
             const text = buildWakeMessageText(arm.agentId, signals, this.config.maxRenderTextChars, dropped > 0 || oldestDropped !== undefined
                 ? {

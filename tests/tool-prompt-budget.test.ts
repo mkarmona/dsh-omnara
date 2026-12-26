@@ -130,7 +130,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     );
     expect(statusLine, 'README status line').toBeDefined();
     expect(statusLine, 'README status line token total').toContain(
-      `and trims first-turn tool prompt tokens (${EXPECTED_CHARS_LABEL} chars / ${EXPECTED_TOKENS_LABEL} estimated tokens).`,
+      `and first-turn tool prompt tokens stay at ${EXPECTED_CHARS_LABEL} chars / ${EXPECTED_TOKENS_LABEL} estimated tokens.`,
     );
     const commandSection = readme.slice(
       readme.indexOf('When the host composes `@deepseek-ai/dsh-commands`'),

@@ -21,8 +21,16 @@ import {
   validateOutput,
 } from './helpers/omnara-tools.js';
 import type { HarnessOptions } from './helpers/omnara-tools.js';
+import {
+  createFakeClock,
+  createFakeOpenStream,
+  flush,
+  modelOutputEvent,
+  toolCallUpdate,
+} from './helpers/stream.js';
 
 const AGT_A = 'agt_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const AGT_B = 'agt_bbbbbbbbbbbbbbbbbbbbbbbbbb';
 const INT_A = 'int_aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const INT_B = 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb';
 const TC_A = 'tcl_aaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -1546,5 +1554,403 @@ describe('v0.8.0 interactions includeSubagents option', () => {
     }
     expect(spy).not.toHaveBeenCalled();
     expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+});
+
+
+function createReconcileHarness(
+  handler: (request: Request) => Response | Promise<Response>,
+  options: { startWatch?: boolean } = {},
+) {
+  const fakeStream = createFakeOpenStream();
+  const clock = createFakeClock();
+  const recorder = createRecordingFetch(handler);
+  const harness = createInteractionHarness({
+    stored: { value: PAT, source: 'file' },
+    deps: {
+      fetch: recorder.fetchImpl,
+      openAgentEventStream: fakeStream.open as never,
+      now: clock.now,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+    },
+  });
+  if (options.startWatch !== false) {
+    harness.service.streamHub.startWatch({
+      client: {} as never,
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      afterSequence: 0,
+      explicitAfterSequence: true,
+    });
+  }
+  return { harness, fakeStream, clock, recorder };
+}
+
+function startDirectWatch(harness: ReturnType<typeof createInteractionHarness>) {
+  harness.service.streamHub.startWatch({
+    client: {} as never,
+    orgId: ORG_A,
+    projectId: PROJ_A,
+    agentId: AGT_A,
+    afterSequence: 0,
+    explicitAfterSequence: true,
+  });
+}
+
+describe('v0.9.1 dogfooding regression: authoritative interaction reconciliation', () => {
+
+  it('clears a stale pending flag when a complete agent-scope list reports zero open interactions', async () => {
+    const { harness, fakeStream } = createReconcileHarness(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    fakeStream.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    const tool = harness.byName.get('omnara_interactions')!;
+    const result = (await tool.execute(
+      { action: 'list', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result.interactions).toEqual([]);
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(false);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('keeps the warning when the authoritative list still reports an open interaction for the agent', async () => {
+    const { harness } = createReconcileHarness(() =>
+      jsonResponse({ data: [interactionFixture()], next_cursor: null }),
+    );
+    const tool = harness.byName.get('omnara_interactions')!;
+    const result = (await tool.execute(
+      { action: 'list', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    expect((result.interactions as unknown[]).length).toBe(1);
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('only reconciles complete agent-scope open lists, never paginated, cursor, filtered, or project-wide listings', async () => {
+    const { harness, fakeStream } = createReconcileHarness((request) => {
+      const url = new URL(request.url);
+      if (url.pathname.endsWith('/interactions') && !url.pathname.includes(`/agents/${AGT_A}/`)) {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      if (url.searchParams.get('state') === 'resolved') {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      if (url.searchParams.get('cursor') === 'next_in') {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      if (url.searchParams.get('include_subagents') === 'false') {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      return jsonResponse({ data: [], next_cursor: 'next_in' });
+    });
+    fakeStream.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    await tool.execute({ action: 'list', agentId: AGT_A }, execFor()); // next_cursor page
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    await tool.execute({ action: 'list', agentId: AGT_A, cursor: 'next_in' }, execFor());
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    await tool.execute(
+      { action: 'list', agentId: AGT_A, state: 'resolved' },
+      execFor(),
+    );
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    await tool.execute(
+      { action: 'list', agentId: AGT_A, includeSubagents: false },
+      execFor(),
+    );
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    await tool.execute({ action: 'list' }, execFor());
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('keeps the warning for open subagent interactions and never trusts a root-only list', async () => {
+    const openSubagent = interactionFixture({
+      id: INT_B,
+      agent_id: AGT_B,
+      parent_agent_id: AGT_A,
+      tool_call_id: 'tcl_bbbbbbbbbbbbbbbbbbbbbbbbbb',
+    });
+    const { harness } = createReconcileHarness((request) => {
+      const url = new URL(request.url);
+      if (url.searchParams.get('include_subagents') === 'false') {
+        return jsonResponse({ data: [], next_cursor: null });
+      }
+      return jsonResponse({ data: [openSubagent], next_cursor: null });
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+
+    // A subagent-inclusive complete list with one open subagent interaction sets/keeps the warning.
+    await tool.execute({ action: 'list', agentId: AGT_A }, execFor());
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    // A root-only listing cannot prove subagents have no open interactions.
+    await tool.execute(
+      { action: 'list', agentId: AGT_A, includeSubagents: false },
+      execFor(),
+    );
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('clears pendingInteraction after a successful resolve of the tracked open interaction', async () => {
+    const { harness, fakeStream } = createReconcileHarness(() =>
+      jsonResponse(interactionFixture({ state: 'resolved', resolved_at: UPDATED })),
+    );
+    fakeStream.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    const tool = harness.byName.get('omnara_interactions')!;
+    const resolved = (await tool.execute(
+      {
+        action: 'resolve',
+        agentId: AGT_A,
+        interactionId: INT_A,
+        answers: [{ optionIndices: [0] }],
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    expect(resolved).toMatchObject({ action: 'resolve', interactionId: INT_A });
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(false);
+    harness.service.dispose();
+    harness.dispose();
+  });
+});
+
+describe('v0.9.1 fix round 1: authoritative reconciliation race, ownership, and awaiting latches', () => {
+  it('carries tool_call_id ownership from authoritative open entries so the owning tool_result clears them', async () => {
+    const open = interactionFixture();
+    const { harness, fakeStream } = createReconcileHarness(() =>
+      jsonResponse({ data: [open], next_cursor: null }),
+    );
+    const tool = harness.byName.get('omnara_interactions')!;
+    await tool.execute({ action: 'list', agentId: AGT_A }, execFor());
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    fakeStream.stream().push({
+      ...modelOutputEvent(1, [{ type: 'text', text: 'tool output' }]),
+      event_kind: 'tool_result',
+      tool_call_id: TC_A,
+      outcome: 'succeeded',
+    } as never);
+    await flush();
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(false);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('authoritative empty list clears explicit open ids without wiping an id-less awaiting latch', async () => {
+    const { harness, fakeStream } = createReconcileHarness(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    fakeStream.stream().push(toolCallUpdate('awaiting_permission'));
+    await flush();
+    const tool = harness.byName.get('omnara_interactions')!;
+    await tool.execute({ action: 'list', agentId: AGT_A }, execFor());
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+
+    fakeStream.stream().push(toolCallUpdate('running'));
+    await flush();
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(false);
+
+    fakeStream.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    await tool.execute({ action: 'list', agentId: AGT_A }, execFor());
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(false);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('skips a stale authoritative list snapshot when a newer open interaction arrives in flight', async () => {
+    let release: ((response: Response) => void) | undefined;
+    let calls = 0;
+    const { harness, fakeStream } = createReconcileHarness(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      }
+      return jsonResponse({ data: [], next_cursor: null });
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    fakeStream.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    const listing = tool.execute({ action: 'list', agentId: AGT_A }, execFor());
+    for (let attempt = 0; attempt < 20 && release === undefined; attempt += 1) await flush();
+
+    // A newer open interaction arrives while the list request is in flight.
+    fakeStream.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_B,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    release?.(jsonResponse({ data: [], next_cursor: null }));
+    await listing;
+    // The stale empty snapshot must not clear the newer in-flight open interaction.
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+
+    // A fresh complete listing (current revision) clears explicit open ids.
+    await tool.execute({ action: 'list', agentId: AGT_A }, execFor());
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(false);
+    harness.service.dispose();
+    harness.dispose();
+  });
+});
+
+describe('v0.9.1 fix round 2: no-watch capture guard and revision bump precision', () => {
+  it('skips a no-watch authoritative snapshot once a watch and pending frame start in flight', async () => {
+    let release: ((response: Response) => void) | undefined;
+    const { harness, fakeStream } = createReconcileHarness(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+      { startWatch: false },
+    );
+    const tool = harness.byName.get('omnara_interactions')!;
+    expect(harness.service.streamHub.pendingRevision(AGT_A)).toBeUndefined();
+    const listing = tool.execute({ action: 'list', agentId: AGT_A }, execFor());
+    for (let attempt = 0; attempt < 20 && release === undefined; attempt += 1) await flush();
+    // A watch starts and a pending open frame lands while the request is in flight.
+    startDirectWatch(harness);
+    fakeStream.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    release?.(jsonResponse({ data: [], next_cursor: null }));
+    await listing;
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('applies a no-watch authoritative snapshot to a clean watch started in flight', async () => {
+    const open = interactionFixture();
+    let release: ((response: Response) => void) | undefined;
+    let calls = 0;
+    const { harness } = createReconcileHarness(
+      () => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        }
+        if (calls === 2) {
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        }
+        return jsonResponse({ data: [], next_cursor: null });
+      },
+      { startWatch: false },
+    );
+    const tool = harness.byName.get('omnara_interactions')!;
+    const listing = tool.execute({ action: 'list', agentId: AGT_A }, execFor());
+    for (let attempt = 0; attempt < 20 && release === undefined; attempt += 1) await flush();
+    // Watch starts clean while the no-watch-captured request is in flight.
+    startDirectWatch(harness);
+    release?.(jsonResponse({ data: [open], next_cursor: null }));
+    await listing;
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+
+    // A fresh (post-capture) authoritative empty list clears it.
+    const clearing = tool.execute({ action: 'list', agentId: AGT_A }, execFor());
+    for (let attempt = 0; attempt < 20; attempt += 1) await flush();
+    release?.(jsonResponse({ data: [], next_cursor: null }));
+    await clearing;
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(false);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('ignores unrelated tool_call_update progress during an in-flight authoritative list', async () => {
+    let release: ((response: Response) => void) | undefined;
+    let calls = 0;
+    const { harness, fakeStream } = createReconcileHarness(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      }
+      return jsonResponse({ data: [], next_cursor: null });
+    });
+    const tool = harness.byName.get('omnara_interactions')!;
+    fakeStream.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(true);
+    const listing = tool.execute({ action: 'list', agentId: AGT_A }, execFor());
+    for (let attempt = 0; attempt < 20 && release === undefined; attempt += 1) await flush();
+
+    // Unrelated tool-call progress with no tracked pending change keeps the snapshot valid.
+    fakeStream.stream().push({
+      ...toolCallUpdate('running'),
+      tool_call_id: 'tcl_cccccccccccccccccccccccccc',
+    } as never);
+    fakeStream.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'no own latch' }]));
+    await flush();
+    release?.(jsonResponse({ data: [], next_cursor: null }));
+    await listing;
+    expect(harness.service.streamHub.status(AGT_A).pendingInteraction).toBe(false);
+    harness.service.dispose();
+    harness.dispose();
   });
 });

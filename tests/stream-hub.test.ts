@@ -19,6 +19,7 @@ import {
 import {
   ART_A,
   INT_A,
+  TCL_A,
   createFakeClock,
   createFakeOpenStream,
   deltaFrame,
@@ -1500,6 +1501,709 @@ describe('v0.7.0 streamDeltas default false', () => {
     fake.stream().push(deltaFrame(1, 'buffered preview'));
     await flush();
     expect(hub.status(AGT_A).deltaPreviewCount).toBe(1);
+    hub.dispose();
+  });
+});
+
+
+describe('v0.9.1 dogfooding regression: pendingInteraction lifecycle', () => {
+  function createSignalingHub(overrides: Record<string, unknown> = {}) {
+    const config = hubConfig({ streamDeltas: true, ...overrides });
+    const fake = createFakeOpenStream();
+    const clock = createFakeClock();
+    const signals: WakeSignal[] = [];
+    const hub = new StreamHub(config, {
+      openAgentEventStream: fake.open,
+      now: clock.now,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+      onWakeSignal: (signal) => {
+        signals.push(signal);
+      },
+    });
+    return { config, fake, clock, hub, signals };
+  }
+
+  it('clears the awaiting latch on model_output while keeping an explicitly open interaction until resolved', async () => {
+    const awaiting = createHub();
+    startAgent(awaiting.hub);
+    awaiting.fake.stream().push(toolCallUpdate('awaiting_permission'));
+    await flush();
+    expect(awaiting.hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    awaiting.fake.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'turn advanced' }]));
+    await flush();
+    expect(awaiting.hub.status(AGT_A).pendingInteraction).toBe(false);
+    const waited = await awaiting.hub.waitForUpdate({
+      agentId: AGT_A,
+      afterSequence: 0,
+      timeoutMs: 1_000,
+    });
+    expect(waited.pendingInteraction).toBe(false);
+    awaiting.hub.dispose();
+
+    // An explicitly open interaction can belong to a concurrent subagent while
+    // the parent produces model output, so only an explicit resolution,
+    // owning tool_result, authoritative list, or stop clears it.
+    const open = createHub();
+    startAgent(open.hub);
+    open.fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    expect(open.hub.status(AGT_A).pendingInteraction).toBe(true);
+    open.fake.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'turn advanced' }]));
+    await flush();
+    expect(open.hub.status(AGT_A).pendingInteraction).toBe(true);
+    open.fake.stream().push(
+      toolCallUpdate('running', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'resolved',
+      }),
+    );
+    await flush();
+    expect(open.hub.status(AGT_A).pendingInteraction).toBe(false);
+    open.hub.dispose();
+  });
+
+  it('clears an open interaction id on its own tool_result without hiding a parallel open interaction', async () => {
+    const { hub, fake } = createHub();
+    const tclB = 'tcl_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const intB = 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    startAgent(hub);
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    fake.stream().push({
+      ...toolCallUpdate('awaiting_permission', {
+        id: intB,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+      tool_call_id: tclB,
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    fake.stream().push({
+      ...modelOutputEvent(1, [{ type: 'text', text: 'tool output' }]),
+      event_kind: 'tool_result',
+      tool_call_id: TCL_A,
+      outcome: 'succeeded',
+    } as never);
+    await flush();
+    // Only TCL_A's interaction cleared; the parallel TCL_B interaction stays flagged.
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    fake.stream().push({
+      ...modelOutputEvent(2, [{ type: 'text', text: 'tool output' }]),
+      event_kind: 'tool_result',
+      tool_call_id: tclB,
+      outcome: 'succeeded',
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+
+  it('clears the awaiting latch when the same tool call leaves awaiting state without interaction_update', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(toolCallUpdate('awaiting_permission'));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    fake.stream().push(toolCallUpdate('running'));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    expect(hub.status(AGT_A).needsAuthoritativeRefresh).toBe(true);
+    hub.dispose();
+  });
+
+  it('clears the awaiting latch when a tool_result saved event proves the awaiting tool call ran', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(toolCallUpdate('awaiting_authorization'));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    fake.stream().push({
+      ...modelOutputEvent(1, [{ type: 'text', text: 'tool output' }]),
+      event_kind: 'tool_result',
+      tool_call_id: TCL_A,
+      outcome: 'succeeded',
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+
+  it('keeps a genuinely open interaction_update pending across plain tool_call_update frames until resolved', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    fake.stream().push(toolCallUpdate('running'));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    fake.stream().push(
+      toolCallUpdate('running', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'resolved',
+      }),
+    );
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+
+  it('keeps a genuinely open interaction pending across reconnect and errored watches', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    fake.stream().emitConnection({
+      state: 'reconnecting',
+      attempt: 1,
+      delayMs: 100,
+      error: new AgentEventStreamError({ kind: 'transport', message: 'stalled' }),
+    });
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    fake.stream().emitConnection({ state: 'connected', reconnected: true });
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    fake.stream().fail(new AgentEventStreamError({ kind: 'api', message: 'terminal failure' }));
+    await flush();
+    expect(hub.status(AGT_A)).toMatchObject({
+      connectionState: 'error',
+      pendingInteraction: true,
+    });
+    hub.dispose();
+  });
+
+  it('clears pendingInteraction on stop and reports false in the stop result', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(toolCallUpdate('awaiting_permission'));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    const stopped = hub.stopWatch(AGT_A);
+    expect(stopped.stopped).toBe(true);
+    expect(stopped.status.pendingInteraction).toBe(false);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+
+  it('reconciles explicit open interactions against an authoritative list without wiping awaiting latches', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    // Authoritative zero-open clears explicit open ids.
+    hub.noteAuthoritativeInteractions(AGT_A, []);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+
+    // Authoritative open entry keeps the warning and tracks ownership.
+    hub.noteAuthoritativeInteractions(AGT_A, [{ id: INT_A, toolCallId: TCL_A }]);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    hub.noteInteractionResolved(AGT_A, INT_A);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+
+    // The open list does not speak to an id-less awaiting latch.
+    fake.stream().push(toolCallUpdate('awaiting_permission'));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    hub.noteAuthoritativeInteractions(AGT_A, []);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    // Other agents and unknown watches are a no-op.
+    hub.noteAuthoritativeInteractions(AGT_X, [{ id: INT_A }]);
+    expect(hub.status(AGT_X).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+
+  it('clears an authoritative-list-discovered open interaction through its owning tool_result', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    hub.noteAuthoritativeInteractions(AGT_A, [{ id: INT_A, toolCallId: TCL_A }]);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    fake.stream().push({
+      ...modelOutputEvent(1, [{ type: 'text', text: 'tool output' }]),
+      event_kind: 'tool_result',
+      tool_call_id: TCL_A,
+      outcome: 'succeeded',
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+
+  it('scopes model_output awaiting-latch clearing to the owning agent so subagent latches stay pending', async () => {
+    const subagentId = 'agt_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push({
+      ...toolCallUpdate('awaiting_authorization'),
+      agent_id: subagentId,
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    // Parent (streamed agent) model_output does not clear the subagent's latch.
+    fake.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'parent output' }]));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+
+    // A model_output owned by the subagent clears its own latch.
+    fake.stream().push({
+      ...modelOutputEvent(2, [{ type: 'text', text: 'subagent output' }]),
+      agent_id: subagentId,
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+
+    // A frame without an owner is attributed to the streamed agent, whose own
+    // model_output then clears it.
+    fake.stream().push({
+      ...toolCallUpdate('awaiting_permission'),
+      agent_id: undefined,
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    fake.stream().push(modelOutputEvent(3, [{ type: 'text', text: 'own output' }]));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+
+  it('ignores a stale authoritative snapshot observed before a newer pending mutation', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(toolCallUpdate('awaiting_permission'));
+    await flush();
+    const observed = hub.pendingRevision(AGT_A);
+    expect(observed).toBeGreaterThan(0);
+
+    fake.stream().push(toolCallUpdate('running'));
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+
+    // The stale snapshot has an older revision and must be skipped.
+    hub.noteAuthoritativeInteractions(AGT_A, [{ id: INT_A }], observed);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+
+    const fresh = hub.pendingRevision(AGT_A);
+    hub.noteAuthoritativeInteractions(AGT_A, [{ id: INT_A }], fresh);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    hub.dispose();
+  });
+
+  it('guards authoritative snapshots captured before a watch existed', async () => {
+    const { hub, fake } = createHub();
+    expect(hub.pendingRevision(AGT_A)).toBeUndefined();
+    startAgent(hub);
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    // No watch existed at capture (null): a pending frame landed in flight, so skip.
+    hub.noteAuthoritativeInteractions(AGT_A, [], null);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    hub.dispose();
+
+    // A fresh watch with no in-flight pending mutation accepts the snapshot.
+    const clean = createHub();
+    startAgent(clean.hub);
+    clean.hub.noteAuthoritativeInteractions(AGT_A, [{ id: INT_A, toolCallId: TCL_A }], null);
+    expect(clean.hub.status(AGT_A).pendingInteraction).toBe(true);
+    clean.hub.dispose();
+  });
+
+  it('bumps pendingRevision only for real pending mutations and still bumps same-size swaps', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    const observed = hub.pendingRevision(AGT_A);
+    expect(observed).toBeGreaterThan(0);
+
+    // Unrelated progress with no tracked pending change keeps the revision.
+    fake.stream().push({
+      ...toolCallUpdate('running'),
+      tool_call_id: 'tcl_cccccccccccccccccccccccccc',
+    } as never);
+    fake.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'no own latch to clear' }]));
+    await flush();
+    expect(hub.pendingRevision(AGT_A)).toBe(observed);
+    hub.noteAuthoritativeInteractions(AGT_A, [], observed);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+
+    // A same-size open id swap (INT_A -> INT_B) still bumps the revision.
+    fake.stream().push(
+      toolCallUpdate('awaiting_permission', {
+        id: INT_A,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+    );
+    await flush();
+    const beforeSwap = hub.pendingRevision(AGT_A) ?? 0;
+    hub.noteAuthoritativeInteractions(AGT_A, [{ id: 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb', toolCallId: TCL_A }], beforeSwap);
+    const afterSwap = hub.pendingRevision(AGT_A) ?? 0;
+    expect(afterSwap).toBeGreaterThan(beforeSwap);
+    // The pre-swap snapshot is now stale.
+    hub.noteAuthoritativeInteractions(AGT_A, [], beforeSwap);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    hub.dispose();
+  });
+
+  it('clears a resolved subagent interaction across every live watch state', async () => {
+    const subagentId = 'agt_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const intB = 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const tclB = 'tcl_bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const { hub, fake } = createHub();
+    startAgent(hub);
+    fake.stream().push({
+      ...toolCallUpdate('awaiting_permission', {
+        id: intB,
+        interaction_kind: 'permission',
+        state: 'open',
+      }),
+      tool_call_id: tclB,
+      agent_id: subagentId,
+    } as never);
+    await flush();
+    expect(hub.status(AGT_A).pendingInteraction).toBe(true);
+    hub.noteInteractionResolved(subagentId, intB, tclB);
+    expect(hub.status(AGT_A).pendingInteraction).toBe(false);
+    hub.dispose();
+  });
+});
+
+describe('v0.9.1 dogfooding regression: stalled stream wake and catch-up hint', () => {
+  function createSignalingHub(overrides: Record<string, unknown> = {}) {
+    const config = hubConfig({ streamDeltas: true, ...overrides });
+    const fake = createFakeOpenStream();
+    const clock = createFakeClock();
+    const signals: WakeSignal[] = [];
+    const hub = new StreamHub(config, {
+      openAgentEventStream: fake.open,
+      now: clock.now,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+      onWakeSignal: (signal) => {
+        signals.push(signal);
+      },
+    });
+    return { config, fake, clock, hub, signals };
+  }
+
+  it('wakes on an SDK stall/reconnect with the buffered-tail catch-up cursor and stays armed for recovery', async () => {
+    const { hub, fake, signals } = createSignalingHub();
+    startAgent(hub);
+    for (let sequence = 1; sequence <= 16; sequence += 1) {
+      fake.stream().push(inputEvent(sequence, `buffered message ${sequence}`));
+    }
+    await flush();
+    expect(hub.status(AGT_A)).toMatchObject({
+      bufferedEvents: 16,
+      lastSavedSequence: 16,
+      connectionState: 'connecting',
+    });
+    expect(signals).toHaveLength(0);
+
+    const stall = new AgentEventStreamError({
+      kind: 'transport',
+      message: 'Agent event stream stalled',
+    });
+    fake.stream().emitConnection({ state: 'reconnecting', attempt: 1, delayMs: 500, error: stall });
+    const wakes = signals.filter((signal) => signal.kind === 'stream_error');
+    expect(wakes).toHaveLength(1);
+    expect(wakes[0]).toMatchObject({
+      agentId: AGT_A,
+      kind: 'stream_error',
+      recoverable: true,
+      reconnectEpoch: 1,
+      bufferedEvents: 16,
+      afterSequence: 0,
+    });
+    expect(wakes[0]?.summary ?? '').toContain('Agent event stream stalled');
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: true,
+      connectionState: 'reconnecting',
+      needsAuthoritativeRefresh: true,
+    });
+    expect(hub.status(AGT_A).lastError).toContain('Agent event stream stalled');
+
+    // A repeated reconnecting notification in the same outage does not re-wake.
+    fake.stream().emitConnection({
+      state: 'reconnecting',
+      attempt: 2,
+      delayMs: 1_000,
+      error: stall,
+    });
+    expect(signals.filter((signal) => signal.kind === 'stream_error')).toHaveLength(1);
+
+    // Reconnect recovers the same watch, clears the stale error, and keeps the buffered tail.
+    fake.stream().emitConnection({ state: 'connected', reconnected: true });
+    const recovered = hub.status(AGT_A);
+    expect(recovered).toMatchObject({
+      active: true,
+      connectionState: 'connected',
+      needsAuthoritativeRefresh: true,
+      bufferedEvents: 16,
+    });
+    expect(recovered.lastError).toBeUndefined();
+    const waited = await hub.waitForUpdate({ agentId: AGT_A, afterSequence: 0, timeoutMs: 1_000 });
+    expect(waited.events.map((event) => event.sequence)).toEqual(
+      Array.from({ length: 16 }, (_, index) => index + 1),
+    );
+    hub.dispose();
+  });
+
+  it('wakes once per independent stall outage across a healthy reconnect with the same cursor and buffered count', async () => {
+    const { hub, fake, signals } = createSignalingHub();
+    startAgent(hub);
+    for (let sequence = 1; sequence <= 16; sequence += 1) fake.stream().push(inputEvent(sequence));
+    await flush();
+    const stall = () =>
+      new AgentEventStreamError({ kind: 'transport', message: 'Agent event stream stalled' });
+    fake.stream().emitConnection({ state: 'reconnecting', attempt: 1, delayMs: 100, error: stall() });
+    expect(signals.filter((signal) => signal.kind === 'stream_error')).toHaveLength(1);
+
+    fake.stream().emitConnection({ state: 'connected', reconnected: true });
+    fake.stream().emitConnection({ state: 'reconnecting', attempt: 1, delayMs: 100, error: stall() });
+    const wakes = signals.filter((signal) => signal.kind === 'stream_error');
+    expect(wakes).toHaveLength(2);
+    expect(wakes[0]).toMatchObject({
+      recoverable: true,
+      reconnectEpoch: 1,
+      afterSequence: 0,
+      bufferedEvents: 16,
+    });
+    expect(wakes[1]).toMatchObject({
+      recoverable: true,
+      reconnectEpoch: 2,
+      afterSequence: 0,
+      bufferedEvents: 16,
+    });
+
+    // Retries within the second outage keep the same epoch and do not re-wake.
+    fake.stream().emitConnection({ state: 'reconnecting', attempt: 2, delayMs: 500, error: stall() });
+    expect(signals.filter((signal) => signal.kind === 'stream_error')).toHaveLength(2);
+    hub.dispose();
+  });
+
+  it('uses the earliest buffered sequence minus one when intact and the watch baseline when ring overflow dropped undelivered events', async () => {
+    // No overflow after an explicit baseline 2: ring keeps 6..7, so after 5 retrieves the tail.
+    const intact = createSignalingHub({ maxEventsPerRead: 10 });
+    startAgent(intact.hub, AGT_A, 2);
+    for (const sequence of [6, 7]) intact.fake.stream().push(inputEvent(sequence));
+    await flush();
+    intact.fake.stream().emitConnection({
+      state: 'reconnecting',
+      attempt: 1,
+      delayMs: 100,
+      error: new AgentEventStreamError({ kind: 'transport', message: 'Agent event stream stalled' }),
+    });
+    const intactWake = intact.signals.find((signal) => signal.kind === 'stream_error');
+    expect(intactWake).toMatchObject({ recoverable: true, afterSequence: 5, bufferedEvents: 2 });
+    intact.hub.dispose();
+
+    // Ring cap 2 drops event 6 after baseline 2: fall back to baseline 2 so the
+    // catch-up cue still covers the dropped-but-undelivered post-baseline event.
+    const overflow = createSignalingHub({ maxEventsPerRead: 2 });
+    startAgent(overflow.hub, AGT_A, 2);
+    for (const sequence of [6, 7, 8]) overflow.fake.stream().push(inputEvent(sequence));
+    await flush();
+    expect(overflow.hub.status(AGT_A)).toMatchObject({ bufferedEvents: 2, lastSavedSequence: 8 });
+    overflow.fake.stream().emitConnection({
+      state: 'reconnecting',
+      attempt: 1,
+      delayMs: 100,
+      error: new AgentEventStreamError({ kind: 'transport', message: 'Agent event stream stalled' }),
+    });
+    const overflowWake = overflow.signals.find((signal) => signal.kind === 'stream_error');
+    expect(overflowWake).toMatchObject({ recoverable: true, afterSequence: 2, bufferedEvents: 2 });
+    overflow.hub.dispose();
+  });
+
+  it('emits a terminal stream_error wake with the buffered tail hint and never clears buffered events', async () => {
+    const { hub, fake, signals } = createSignalingHub();
+    startAgent(hub);
+    for (let sequence = 1; sequence <= 16; sequence += 1) {
+      fake.stream().push(inputEvent(sequence));
+    }
+    await flush();
+    fake
+      .stream()
+      .fail(new AgentEventStreamError({ kind: 'api', message: 'terminal stream failure' }));
+    await flush();
+    const wakes = signals.filter((signal) => signal.kind === 'stream_error');
+    expect(wakes).toHaveLength(1);
+    expect(wakes[0]).toMatchObject({
+      agentId: AGT_A,
+      kind: 'stream_error',
+      afterSequence: 0,
+      bufferedEvents: 16,
+    });
+    expect(wakes[0]?.recoverable).not.toBe(true);
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'error',
+      bufferedEvents: 16,
+    });
+    hub.dispose();
+  });
+
+  it('emits no stream_error wake on a clean stop and clears pendingInteraction without abandoning buffers in the retained snapshot', async () => {
+    const { hub, fake, signals } = createSignalingHub();
+    startAgent(hub);
+    for (let sequence = 1; sequence <= 3; sequence += 1) {
+      fake.stream().push(inputEvent(sequence));
+    }
+    await flush();
+    const stopped = hub.stopWatch(AGT_A);
+    await flush();
+    expect(stopped.stopped).toBe(true);
+    expect(signals.filter((signal) => signal.kind === 'stream_error')).toHaveLength(0);
+    expect(hub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'not_started',
+      bufferedEvents: 3,
+      pendingInteraction: false,
+    });
+    hub.dispose();
+  });
+});
+
+describe('v0.9.1 dogfooding regression: wake preview boundary trimming at the producer', () => {
+  function createSignalingHub(overrides: Record<string, unknown> = {}) {
+    const config = hubConfig({ streamDeltas: true, ...overrides });
+    const fake = createFakeOpenStream();
+    const clock = createFakeClock();
+    const signals: WakeSignal[] = [];
+    const hub = new StreamHub(config, {
+      openAgentEventStream: fake.open,
+      now: clock.now,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+      onWakeSignal: (signal) => {
+        signals.push(signal);
+      },
+    });
+    return { config, fake, clock, hub, signals };
+  }
+
+  it('trims a long model_output preview on a word boundary with an explicit ellipsis within the cap', async () => {
+    const { hub, fake, signals } = createSignalingHub();
+    startAgent(hub);
+    const text = `${'word '.repeat(120)}tail`;
+    fake.stream().push(modelOutputEvent(1, [{ type: 'text', text }]));
+    await flush();
+    const wake = signals.find((signal) => signal.kind === 'model_output');
+    const summary = wake?.summary ?? '';
+    expect(summary.length).toBeLessThanOrEqual(200);
+    expect(summary.endsWith('…')).toBe(true);
+    const kept = summary.slice(0, -1);
+    expect(text.startsWith(kept)).toBe(true);
+    expect(text[kept.length]).toBe(' ');
+    expect(kept.endsWith('word')).toBe(true);
+    hub.dispose();
+  });
+
+  it('hard-cuts boundary-free text to cap-1 plus ellipsis without splitting code points', async () => {
+    const { hub, fake, signals } = createSignalingHub();
+    startAgent(hub);
+    fake.stream().push(modelOutputEvent(1, [{ type: 'text', text: 'z'.repeat(10_000) }]));
+    fake.stream().push(modelOutputEvent(2, [{ type: 'text', text: '😀'.repeat(300) }]));
+    await flush();
+    const summaries = signals
+      .filter((signal) => signal.kind === 'model_output')
+      .map((signal) => signal.summary ?? '');
+    expect(summaries[0]).toBe(`${'z'.repeat(199)}…`);
+    expect(summaries[1]?.length ?? 0).toBeLessThanOrEqual(200);
+    expect(summaries[1]?.endsWith('…')).toBe(true);
+    expect(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(
+        summaries[1] ?? '',
+      ),
+    ).toBe(false);
+    hub.dispose();
+  });
+
+  it('bounds a long CJK preview on a sentence punctuation boundary', async () => {
+    const { hub, fake, signals } = createSignalingHub();
+    startAgent(hub);
+    const text = '这是一个很长的中文回答句子，需要在唤醒预览里安全裁剪。'.repeat(20);
+    fake.stream().push(modelOutputEvent(1, [{ type: 'text', text }]));
+    await flush();
+    const summary = signals.find((signal) => signal.kind === 'model_output')?.summary ?? '';
+    expect(summary.length).toBeLessThanOrEqual(200);
+    expect(summary.endsWith('…')).toBe(true);
+    expect(summary).toMatch(/[。！？，]/u);
+    expect(text.startsWith(summary.slice(0, -1))).toBe(true);
+    hub.dispose();
+  });
+
+  it('keeps redaction and bounded error summaries for terminal and reconnecting errors', async () => {
+    const { hub, fake, signals } = createSignalingHub();
+    startAgent(hub);
+    const longSecret = `Bearer ${PAT} ${'word '.repeat(80)}`;
+    fake.stream().emitConnection({
+      state: 'reconnecting',
+      attempt: 1,
+      delayMs: 100,
+      error: new AgentEventStreamError({ kind: 'transport', message: longSecret }),
+    });
+    await flush();
+    const wake = signals.find((signal) => signal.kind === 'stream_error');
+    expect(wake?.summary?.length ?? 0).toBeLessThanOrEqual(200);
+    expect(wake?.summary ?? '').toContain('[REDACTED]');
+    expect(wake?.summary ?? '').not.toContain(PAT);
     hub.dispose();
   });
 });

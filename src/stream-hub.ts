@@ -12,7 +12,7 @@ import {
   jsonByteLength,
   projectAgentEvent,
   projectBlocks,
-  sliceCharsSafe,
+  trimSnippetToBoundary,
   truncateToBytes,
   utf8ByteLength,
 } from './event-projection.js';
@@ -47,6 +47,8 @@ export type StatusConnectionState = ConnectionState | 'not_started';
 export const MAX_WAIT_TIMEOUT_MS = 120_000;
 /** Retained durable-event/delta ring cap independent of the maxEventsPerRead page size (up to 500). */
 export const RETAINED_EVENT_CAP = 200;
+/** Bounded per-watch pending-interaction id tracking (oldest ids evicted first). */
+export const MAX_TRACKED_PENDING_INTERACTIONS = 256;
 
 /** Result of a bounded StreamHub wait. */
 export interface WaitResult {
@@ -176,8 +178,16 @@ interface StreamState {
   events: TimelineEvent[];
   droppedBeforeSequence: number;
   needsAuthoritativeRefresh: boolean;
-  pendingInteractionFlag: boolean;
-  openInteractionIds: Set<string>;
+  /** Explicit interaction ids observed open (id -> owning tool_call_id when known). */
+  openInteractions: Map<string, string | undefined>;
+  /** Tool calls awaiting permission/authorization (tool_call_id -> owning agent_id). */
+  awaitingToolCalls: Map<string, string | undefined>;
+  /** Exclusive baseline cursor this watch started from (lower bound for catch-up hints). */
+  startAfterSequence: number;
+  /** Monotonic counter incremented on every pending-interaction mutation (staleness guard). */
+  pendingRevision: number;
+  /** Monotonic outage counter incremented only on entry into reconnecting. */
+  reconnectEpoch: number;
   lastActivityAt: number;
   lastError?: string;
   abortController?: AbortController;
@@ -196,6 +206,53 @@ function asString(value: unknown): string | undefined {
 
 function asNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** Derived pending-interaction state: explicit open interactions or an awaiting tool call. */
+function pendingInteractionOf(state: StreamState): boolean {
+  return state.openInteractions.size > 0 || state.awaitingToolCalls.size > 0;
+}
+
+/**
+ * Strict tracked-pending fingerprint (sorted interaction/awaiting entries with
+ * owners). Revision bumps only when this changes, so no-op progress does not
+ * invalidate an in-flight authoritative snapshot while real adds/removes or a
+ * same-size id/owner swap still do.
+ */
+function pendingFingerprint(state: StreamState): string {
+  const open = [...state.openInteractions.entries()]
+    .map(([id, owner]) => `${id}:${owner ?? ''}`)
+    .sort()
+    .join('\u0000');
+  const awaiting = [...state.awaitingToolCalls.entries()]
+    .map(([id, owner]) => `${id}:${owner ?? ''}`)
+    .sort()
+    .join('\u0000');
+  return `${open}\u0001${awaiting}`;
+}
+
+/**
+ * Track one pending id in bounded insertion order. Evicting the oldest entry
+ * keeps per-watch memory bounded; a later authoritative interactions list or
+ * resolve re-establishes the true open set.
+ */
+function trackPendingId<T>(map: Map<string, T>, id: string, value: T): void {
+  map.delete(id);
+  map.set(id, value);
+  while (map.size > MAX_TRACKED_PENDING_INTERACTIONS) {
+    const oldest = map.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+/** Awaiting tool calls are tracked by owning agent so model_output clears only its own scope. */
+function trackAwaitingToolCall(
+  map: Map<string, string | undefined>,
+  toolCallId: string,
+  owner: string,
+): void {
+  trackPendingId(map, toolCallId, owner);
 }
 
 /**
@@ -376,8 +433,11 @@ export class StreamHub {
       events: carriedEvents,
       droppedBeforeSequence: prior?.droppedBeforeSequence ?? 0,
       needsAuthoritativeRefresh: carryRefresh,
-      pendingInteractionFlag: false,
-      openInteractionIds: new Set(),
+      openInteractions: new Map(),
+      awaitingToolCalls: new Map(),
+      startAfterSequence: Math.max(0, resumeFrom ?? 0),
+      pendingRevision: 0,
+      reconnectEpoch: 0,
       lastActivityAt: this.now(),
       subscribers: new Set(),
     };
@@ -421,10 +481,81 @@ export class StreamHub {
     }
     this.stopState(state);
     const snapshot = this.statusFromState(state);
+    // A stopped watch no longer observes interactions: drop any last-known
+    // pending flag, matching status() after stop (connectionState not_started).
     return {
       stopped: true,
-      status: { ...snapshot, activeStreams: this.activeCount() },
+      status: { ...snapshot, pendingInteraction: false, activeStreams: this.activeCount() },
     };
+  }
+
+  /** Current pending-interaction mutation revision for an agent's live watch (undefined when absent). */
+  pendingRevision(agentId: string): number | undefined {
+    return this.states.get(agentId)?.pendingRevision;
+  }
+
+  /**
+   * Reconcile explicit open interactions with an authoritative complete
+   * `omnara_interactions` agent-scope open list (cursor-free, no next page):
+   * entries carry `{ id, toolCallId? }` so an owning `tool_result` can clear
+   * them later. Id-less awaiting latches are NOT touched (the open list does
+   * not speak to them). When `expectedRevision` is a number the snapshot is
+   * skipped if any newer pending mutation landed while the request was in
+   * flight; `null` means no watch existed at request start, so reconciliation
+   * applies only to a watch that has had no pending mutation yet. In-process
+   * only: no wake, waiter notification, network, or schema change; unknown or
+   * inactive agents no-op.
+   */
+  noteAuthoritativeInteractions(
+    agentId: string,
+    openInteractions: readonly { id: string; toolCallId?: string }[],
+    expectedRevision?: number | null,
+  ): void {
+    const state = this.states.get(agentId);
+    if (state === undefined) return;
+    if (expectedRevision === null) {
+      // No live watch existed when the list request started. A watch may have
+      // been created while the request was in flight; only apply to a watch
+      // that has had no pending mutation yet.
+      if (state.pendingRevision !== 0) return;
+    } else if (expectedRevision !== undefined && state.pendingRevision !== expectedRevision) {
+      return;
+    }
+    const before = pendingFingerprint(state);
+    state.openInteractions.clear();
+    for (const entry of openInteractions) {
+      if (typeof entry.id === 'string' && entry.id.length > 0) {
+        const owner =
+          typeof entry.toolCallId === 'string' && entry.toolCallId.length > 0
+            ? entry.toolCallId
+            : undefined;
+        trackPendingId(state.openInteractions, entry.id, owner);
+      }
+    }
+    if (pendingFingerprint(state) !== before) state.pendingRevision += 1;
+  }
+
+  /**
+   * Record a successful authoritative resolve for one interaction id (and its
+   * tool call when known). Interaction and tool-call ids are globally unique,
+   * so the resolved ids are cleared across every live watch state (for example
+   * resolving a subagent interaction clears the parent watch tracking it),
+   * without hiding any other open interaction.
+   */
+  noteInteractionResolved(agentId: string, interactionId: string, toolCallId?: string): void {
+    void agentId;
+    for (const state of this.states.values()) {
+      let changed = false;
+      if (interactionId.length > 0 && state.openInteractions.delete(interactionId)) changed = true;
+      if (
+        toolCallId !== undefined &&
+        toolCallId.length > 0 &&
+        state.awaitingToolCalls.delete(toolCallId)
+      ) {
+        changed = true;
+      }
+      if (changed) state.pendingRevision += 1;
+    }
   }
 
   waitForUpdate(params: {
@@ -592,7 +723,7 @@ export class StreamHub {
       bufferedEvents: state.events.length,
       deltaPreviewCount: state.deltaPreviews?.size ?? 0,
       needsAuthoritativeRefresh: state.needsAuthoritativeRefresh,
-      pendingInteraction: state.pendingInteractionFlag,
+      pendingInteraction: pendingInteractionOf(state),
       ...(state.lastActivityAt > 0
         ? { lastActivityAt: new Date(state.lastActivityAt).toISOString() }
         : {}),
@@ -639,6 +770,20 @@ export class StreamHub {
     }
   }
 
+  /** Exclusive cursor that retrieves the retained buffered tail via omnara_read_timeline. */
+  private catchUpCursor(state: StreamState): number {
+    const first = state.events[0];
+    const earliestRetained =
+      first !== undefined ? Math.max(0, first.sequence - 1) : state.lastSavedSequence;
+    // Ring eviction can drop events saved after this watch started (still on
+    // the server timeline). The earliest retained event no longer bounds the
+    // undelivered tail, so fall back to the watch baseline and never skip them.
+    if (state.droppedBeforeSequence > state.startAfterSequence) {
+      return Math.max(0, state.startAfterSequence);
+    }
+    return earliestRetained;
+  }
+
   private failState(state: StreamState, error: unknown): void {
     if (this.states.get(state.agentId) !== state) return;
     const rawMessage = error instanceof Error ? error.message : String(error);
@@ -652,9 +797,10 @@ export class StreamHub {
     this.emitWake({
       agentId: state.agentId,
       kind: 'stream_error',
-      afterSequence: state.lastSavedSequence,
+      afterSequence: this.catchUpCursor(state),
+      bufferedEvents: state.events.length,
       ...(state.lastError !== undefined
-        ? { summary: sliceCharsSafe(state.lastError, MAX_WAKE_SNIPPET_CHARS) }
+        ? { summary: trimSnippetToBoundary(state.lastError, MAX_WAKE_SNIPPET_CHARS) }
         : {}),
     });
   }
@@ -667,6 +813,9 @@ export class StreamHub {
     if (state.abortController?.signal.aborted === true) return;
     if (next.state === 'connected') {
       state.connectionState = 'connected';
+      // A healthy connection clears the stale last-error banner; the
+      // authoritative-refresh flag stays set until the caller re-reads.
+      delete state.lastError;
       if (next.reconnected) {
         state.deltaPreviews?.clear();
         state.needsAuthoritativeRefresh = true;
@@ -677,9 +826,30 @@ export class StreamHub {
       this.touch(state);
       return;
     }
+    const wasReconnecting = state.connectionState === 'reconnecting';
     state.connectionState = 'reconnecting';
     state.lastError = boundErrorText(next.error.message);
+    state.needsAuthoritativeRefresh = true;
     this.touch(state);
+    if (!wasReconnecting) {
+      state.reconnectEpoch += 1;
+      // SDK retryable failures (including the 35 s stall timeout) are retried
+      // inside the SDK and never reach failState; surface one recoverable
+      // stream_error wake per outage with the buffered-tail catch-up cursor.
+      // `reconnectEpoch` distinguishes independent outages across a healthy
+      // reconnect while retries inside one outage keep the same epoch.
+      this.emitWake({
+        agentId: state.agentId,
+        kind: 'stream_error',
+        recoverable: true,
+        reconnectEpoch: state.reconnectEpoch,
+        afterSequence: this.catchUpCursor(state),
+        bufferedEvents: state.events.length,
+        ...(state.lastError !== undefined
+          ? { summary: trimSnippetToBoundary(state.lastError, MAX_WAKE_SNIPPET_CHARS) }
+          : {}),
+      });
+    }
   }
 
   private applyFrame(state: StreamState, frame: AgentEventStreamFrame): void {
@@ -723,9 +893,47 @@ export class StreamHub {
     ) {
       state.deltaPreviews?.delete(`${turnId}:${modelCallContextId}`);
     }
+    this.clearStalePendingOnProgress(state, record);
     this.touch(state);
     this.notifyWaiters(state, 'saved_event', sequence);
     this.emitSavedEventWake(state, record, event, sequence);
+  }
+
+  /**
+   * A durable model_output proves its owning agent is producing output again,
+   * so awaiting tool-call latches owned by that agent are stale (the
+   * permission was resolved out-of-band without an interaction_update frame).
+   * Latches owned by other agents (for example a concurrent subagent beneath
+   * this stream) and explicitly id-tracked open interactions are NOT cleared
+   * here, so genuinely open interactions stay flagged. A durable tool_result
+   * clears the awaiting latch of its own tool call plus any open interaction
+   * owned by that same tool call (never a parallel tool call). Queued
+   * agent_input/context_checkpoint events never clear a pending latch.
+   */
+  private clearStalePendingOnProgress(
+    state: StreamState,
+    record: Record<string, unknown>,
+  ): void {
+    const eventKind = asString(record.event_kind);
+    if (eventKind === 'model_output') {
+      const before = pendingFingerprint(state);
+      const ownerScope = asString(record.agent_id) ?? state.agentId;
+      for (const [toolCallId, owner] of [...state.awaitingToolCalls]) {
+        if (owner === ownerScope) state.awaitingToolCalls.delete(toolCallId);
+      }
+      if (pendingFingerprint(state) !== before) state.pendingRevision += 1;
+      return;
+    }
+    if (eventKind === 'tool_result') {
+      const toolCallId = asString(record.tool_call_id);
+      if (toolCallId === undefined) return;
+      const before = pendingFingerprint(state);
+      state.awaitingToolCalls.delete(toolCallId);
+      for (const [interactionId, owner] of [...state.openInteractions]) {
+        if (owner === toolCallId) state.openInteractions.delete(interactionId);
+      }
+      if (pendingFingerprint(state) !== before) state.pendingRevision += 1;
+    }
   }
 
   private emitSavedEventWake(
@@ -743,7 +951,7 @@ export class StreamHub {
         kind: 'model_output',
         sequence,
         afterSequence,
-        summary: sliceCharsSafe(event.text, MAX_WAKE_SNIPPET_CHARS),
+        summary: trimSnippetToBoundary(event.text, MAX_WAKE_SNIPPET_CHARS),
         ...(stopReason !== undefined ? { stopReason } : {}),
       });
       return;
@@ -765,15 +973,27 @@ export class StreamHub {
 
   private applyToolCallUpdate(state: StreamState, record: Record<string, unknown>): void {
     state.needsAuthoritativeRefresh = true;
+    const before = pendingFingerprint(state);
     let reason: WaitResult['reason'] = 'tool_call_update';
+    const toolCallId = asString(record.tool_call_id);
     const interaction = asRecord(record.interaction_update);
     if (interaction !== undefined) {
       reason = 'interaction_update';
       const id = asString(interaction.id);
       const interactionState = asString(interaction.state);
       if (id !== undefined && id.length > 0) {
-        if (interactionState === 'open') state.openInteractionIds.add(id);
-        else state.openInteractionIds.delete(id);
+        if (interactionState === 'open') {
+          trackPendingId(state.openInteractions, id, toolCallId);
+          if (toolCallId !== undefined) state.awaitingToolCalls.delete(toolCallId);
+        } else {
+          state.openInteractions.delete(id);
+          if (
+            (interactionState === 'resolved' || interactionState === 'canceled') &&
+            toolCallId !== undefined
+          ) {
+            state.awaitingToolCalls.delete(toolCallId);
+          }
+        }
         if (
           interactionState === 'open' ||
           interactionState === 'resolved' ||
@@ -788,13 +1008,23 @@ export class StreamHub {
           });
         }
       }
-      state.pendingInteractionFlag = state.openInteractionIds.size > 0;
     } else if (
       record.state === 'awaiting_authorization' ||
       record.state === 'awaiting_permission'
     ) {
-      state.pendingInteractionFlag = true;
+      if (toolCallId !== undefined) {
+        trackAwaitingToolCall(
+          state.awaitingToolCalls,
+          toolCallId,
+          asString(record.agent_id) ?? state.agentId,
+        );
+      }
+    } else if (toolCallId !== undefined) {
+      // The tool call left an awaiting state without an interaction_update
+      // frame (for example an out-of-band approval), so its latch is stale.
+      state.awaitingToolCalls.delete(toolCallId);
     }
+    if (pendingFingerprint(state) !== before) state.pendingRevision += 1;
     this.touch(state);
     this.notifyWaiters(state, reason);
   }
@@ -935,7 +1165,7 @@ export class StreamHub {
       connectionState: state?.connectionState ?? 'not_started',
       needsAuthoritativeRefresh:
         state?.needsAuthoritativeRefresh ?? retained?.needsAuthoritativeRefresh ?? false,
-      pendingInteraction: state?.pendingInteractionFlag ?? false,
+      pendingInteraction: state === undefined ? false : pendingInteractionOf(state),
       waitedMs,
     };
     const capped = this.capWaitResult(base, cursor);

@@ -8,7 +8,120 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.9.0` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.9.1` is the current release.
+
+## [0.9.1] - 2026-12-26
+
+Patch release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules: three live-dogfooding correctness bug
+fixes that restore documented/expected watch, wake, and preview behavior — a stale `pendingInteraction`
+flag that kept printing `Open interaction pending: check interactions or agent state before assuming
+idle.` while `omnara_interactions` reported zero open interactions, a silent `Agent event stream stalled`
+reconnect whose `stream_error` wake never fired (and could be dropped by a stop inside the debounce
+window) while buffered saved events went undelivered, and wake preview snippets cut mid-word without an
+ellipsis. It adds no new tools, actions, inputs, options, permission classification changes, config keys, or
+wire-protocol changes; the only rendered-text changes are the bug-fix restorations of that existing
+watch/wake copy plus the buffered-tail catch-up hint, so it is **`0.9.1`** (not a `0.9.0` re-release or
+`0.10.0`). `1.0.0` still waits on the full live checks in `VERSIONING.md`; B4 remains blocked on `@omnara/sdk@0.1.67` (`B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`). Package and lockfile versions move in a single version bump
+`0.9.0` → `0.9.1` (`package.json` and `package-lock.json` root/package version only) with no
+engines/peers/dev/dependency drift; earlier tags `v0.9.0` (`628f271`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` (`5e4b330`), and all earlier release tags remain
+immutable; there is no `v0.9.1` tag on this release branch (the controller applies the annotated tag
+on the release commit on `main` post-merge), and no npm publish or GitHub Release has been created for
+`0.9.1`. Live npm truth: only `dsh-omnara@0.9.0` was published manually by the maintainer via
+`Publish to npm` run `51967483701` using the then-current pre-#38 workflow, plus the `0.0.0-stage`
+placeholder stub; earlier releases remain unpublished; GitHub Release `v0.9.0` exists (immutable). The
+current `.github/workflows/publish.yml` from PR #38 (`bd8d0bd`) is manual `workflow_dispatch`-only
+OIDC trusted publishing with no repository secret (see the `VERSIONING.md` publish policy). Permanently
+out of scope by maintainer decision: `omnara_tool_calls` / `createCustomToolWorker` (custom tool
+worker), inline media attachments, and admin surfaces.
+
+### Fixed
+
+- **Stale `pendingInteraction` flag (`src/stream-hub.ts`, `src/tools/interactions.ts`):** the flag is now
+  derived from bounded `openInteractions` (explicit `interaction_update` ids mapped to their owning
+  tool_call_id) plus `awaitingToolCalls` (tool calls in `awaiting_permission`/`awaiting_authorization`
+  mapped to their owning agent_id) instead of a one-way latch that only an `interaction_update`
+  resolved/canceled frame could clear. An `interaction_update` resolved/canceled frame, the owning tool
+  call's durable `tool_result` (never a parallel tool call), a non-awaiting `tool_call_update` or durable
+  `model_output` progress scoped to its owning agent (never clearing another agent's awaiting latch or
+  an explicit open interaction), a clean stop, and a complete subagent-inclusive agent-scope
+  `omnara_interactions` open list (cursor-free, no next page, `includeSubagents: true`) or successful
+  resolve now clear stale latches; authoritative lists reconcile explicit open ids only (never wiping
+  id-less awaiting latches), carry each entry's `tool_call_id` ownership, are guarded by a per-watch
+  `pendingRevision` that bumps only when tracked pending entries actually change (no-op progress does
+  not invalidate an in-flight snapshot; same-size id/owner swaps still bump), and a list captured
+  before any watch existed passes `expectedRevision: null` so it applies only to a watch whose
+  `pendingRevision` is still 0 (a watch started in flight is never wiped by a stale empty snapshot);
+  a resolve clears the id and tool call across every live watch (so resolving a subagent interaction
+  clears the parent watch); genuinely open interactions stay flagged across plain tool-call updates,
+  reconnect, and errored watches (pending-id tracking is bounded to 256 ids, oldest evicted). Watch
+  status/wait render the `Open interaction pending: …` note only while genuinely pending.
+- **Silent stream stalls and suppressed terminal `stream_error` wakes (`src/stream-hub.ts`, `src/wake-bridge.ts`):**
+  SDK retryable failures (including the 35 s `Agent event stream stalled` transport timeout) are retried
+  inside `@omnara/sdk@0.1.67` and never reached `failState`, so no `stream_error` wake ever fired for a
+  stall. Entering `reconnecting` from a non-reconnecting state now emits one recoverable `stream_error`
+  wake per outage with the buffered-tail `afterSequence` cursor (earliest retained buffered sequence
+  minus one, falling back to the watch baseline when ring eviction dropped post-baseline events) and the
+  retained buffered event count; reconnecting also marks
+  `needsAuthoritativeRefresh`, and a healthy reconnect clears the stale `lastError` banner without
+  disarming the wake arm. Terminal `stream_error` wakes flush immediately (never parked in
+  `notifyDebounceMs`) so a stop, idle eviction, or disarm inside the debounce window cannot drop them;
+  terminal failures keep disarming the arm and recoverable stalls keep it armed. A per-watch
+  `reconnectEpoch` incremented only on entry into `reconnecting` is carried on recoverable signals and
+  included in the dedupe scope, so retries within one outage still dedupe while independent outages
+  separated by a healthy reconnect wake again at the same cursor/buffered count. Wake lines carry the
+  scope (`stream reconnecting` / `terminal stream failure`), buffered-tail count, and a
+  `read with omnara_read_timeline afterSequence <N>` catch-up hint; dedupe keys are scoped per
+  reconnect epoch/buffered count or terminal state so a terminal failure after a stall at the same
+  cursor still wakes.
+- **Mid-word wake preview truncation (`src/event-projection.ts`, `src/stream-hub.ts`, `src/wake-bridge.ts`):**
+  preview summaries (producer `model_output`/`stream_error` summaries and wake-bridge `boundSnippet`)
+  now use `trimSnippetToBoundary` to trim on the latest word or sentence/clause boundary inside `MAX_WAKE_SNIPPET_CHARS` (200) and
+  append an explicit `…`; short text is verbatim, boundary-free text hard-cuts on a safe code-point
+  boundary, and decimals/versions are not split as sentence boundaries. Redaction runs before bounding,
+  `UNTRUSTED` tagging and strict caps are preserved (never over 200 code units, never splits surrogate
+  pairs, CJK punctuation safe).
+
+### Changed
+
+- **Regression coverage:** added `tests/event-projection.test.ts` boundary-trimming cases,
+  `tests/tools-interactions.test.ts` authoritative reconciliation cases, and
+  `tests/stream-hub.test.ts` / `tests/tools-events.test.ts` / `tests/wake-bridge.test.ts` /
+  `tests/wake-bridge-tool.test.ts` pending/stall/catch-up/preview regressions; existing wake tests were
+  updated to the immediate `stream_error` and recoverable-reconnect behavior. `README.md`,
+  `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and the plan log are updated for `v0.9.1` with the B8
+  README metric recomputed; `dist/**` is rebuilt LF (140 tracked files); suite **963 tests across 31 files**.
+
+### Verification
+
+- **B4 mandatory gate check:** `npm view @omnara/sdk version` → `0.1.67`; `npx vitest run tests/sdk-drift.test.ts`
+  → 6 passed plus the verbatim status line `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing
+  media_ref, list/upload/delete artifact endpoints)`. B4 stays blocked; no SDK bump.
+- **Tests & verification:** full suite **963 tests across 31 files**; `rm -rf dist && npm run verify`
+  green (typecheck main + scripts clean, build clean, vitest 963/963, `npm pack --dry-run` **151 files**,
+  `dsh-omnara-0.9.1.tgz`, no checklist/scripts); committed `dist/**` **140 tracked LF files**
+  (dist-freshness green); tokens unchanged **32,077/8,027**; descriptions **272/272**;
+  `node scripts/live-smoke.mjs --dry-run` clean with the deliberate B4 skip; protected diff vs
+  `fbe6cb73fd54a74c2d04cb8b2ee5f063a025dff5` empty for `.github/**`,
+  `docs/ci/proposed-{ci,release,publish}.yml`, `docs/superpowers/specs/**`, `locale/**`; installed
+  `.github/workflows/{ci,release}.yml` byte-identical to `docs/ci/proposed-{ci,release}.yml` and
+  installed `publish.yml` byte-identical to `docs/ci/proposed-publish.yml` (blob
+  `f91aa2c73975f804a138adb78c046688f684e0ab`, sha256
+  `b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5`); tags `v0.1.0`–`v0.9.0` intact
+  and no `v0.9.1` tag on this branch; no npm publish or GitHub Release for `0.9.1`.
+- **pnpm-without-npm proofs (manual):** `/tmp/nonpm-bin` symlinks `node` (v24.24.0) and `pnpm` (12.30.1)
+  only; `PATH=/tmp/nonpm-bin:/usr/bin:/bin` proves `npm` **NOT FOUND** and `tsc` **NOT FOUND** before
+  and after installs. Packed `dsh-omnara-0.9.1.tgz` (151 files) `pnpm add` exit 0 (`+ dsh-omnara 0.9.1`, pnpm
+  v12.30.1), lifecycle `[]`, exports `["Config","apply","inject","name"]`,
+  `import.meta.resolve('dsh-omnara')` → installed `dist/index.js`, `pnpm peers check` → `No peer
+  dependency issues found` (exit 0). Consumers `rc25` (`0.2.2-rc.5`, cordis 4.1.0, schemastery 3.19.0),
+  `rc30` (`0.3.0-rc.5`, cordis 4.2.1, schemastery 3.20.1), and `rc4` (`0.3.0-rc.4`, cordis 4.2.1,
+  schemastery 3.20.1) all install exit 0, lifecycle `[]`, exports/resolve green, `pnpm peers check` →
+  `No peer dependency issues found`.
+- **Probes (manual, in-place mutate → targeted/full tests → exact restore, hash-checked):** **94/94 killed, 0 survivors** (ledger in the plan v0.9.1 log) covering the pending/stall/preview fixes plus fix-round-1 outage epoch, awaiting-latch ownership, authoritative-list revision/ownership/cross-watch resolve, fix-round-2 no-watch revision guard and revision-bump precision, version/lock/docs/pack/dist drift, protected files, B4 gate/live-smoke skip/checklist pointer, OIDC workflow/proposed equality, README structural/metrics pins, and test-pin weakening; temp tarballs/probe dirs removed.
+- **UNVERIFIED / deferred:** live Omnara API/OAuth/SSE behavior, live `dsh` host install, Plugin Manager
+  UI, translated es/zh Plugin Manager UI, rendered command cards, and real provider tokenizer counts
+  remain UNVERIFIED (`docs/LIVE-CHECKLIST.md`, every gate still unchecked); B4 remains blocked on
+  `@omnara/sdk@0.1.67`.
 
 ## [0.9.0] - 2026-12-26
 

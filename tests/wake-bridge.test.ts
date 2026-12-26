@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
-import { clearEphemeralSecrets } from '../src/redact.js';
+import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import {
   MAX_WAKE_SNIPPET_CHARS,
   WAKE_DEDUPE_LIMIT,
@@ -827,6 +827,170 @@ describe('v0.7.0 wake event rename and opt-in tool_result_failed', () => {
       expect(text).toContain(`tool_result_failed: tool_result ${outcome}`);
       expect(text).not.toContain('turn_error');
     }
+    bridge.dispose();
+  });
+});
+
+
+describe('v0.9.1 dogfooding regression: stall wake hints and clean preview truncation', () => {
+  it('renders recoverable and terminal stream_error wakes with catch-up cursor, buffered tail count, and untrusted tag', () => {
+    const { bridge } = directBridge({ debounceMs: 500, maxRenderTextChars: 4_096 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.handleSignal(
+      signalOf({
+        kind: 'stream_error',
+        sequence: undefined,
+        afterSequence: 2,
+        stopReason: undefined,
+        recoverable: true,
+        bufferedEvents: 16,
+        summary: 'Agent event stream stalled',
+      }),
+    );
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+    const text = deliveredText(agent.followup);
+    expect(text.split('\n')[0]).toBe('[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]');
+    expect(text).toContain(
+      'stream_error: stream error (stream reconnecting; 16 buffered event(s) retained) (afterSequence 2); read with omnara_read_timeline afterSequence 2 to retrieve the buffered tail.',
+    );
+    expect(text).toContain('Summary: Agent event stream stalled');
+    expect(bridge.status(AGT_A)).toMatchObject({ mode: 'followup', paused: false });
+    expect(deliveredText(agent.followup)).not.toMatch(/pending/i);
+
+    bridge.handleSignal(
+      signalOf({
+        kind: 'stream_error',
+        sequence: undefined,
+        afterSequence: 2,
+        stopReason: undefined,
+        summary: 'stream ended',
+      }),
+    );
+    expect(agent.followup).toHaveBeenCalledTimes(2);
+    const terminal = deliveredText(agent.followup, 1);
+    expect(terminal).toContain('terminal stream failure');
+    expect(terminal).toContain('read with omnara_read_timeline afterSequence 2.');
+    expect(bridge.status(AGT_A)).toEqual({
+      mode: 'off',
+      paused: false,
+      pending: false,
+      wakesSent: 0,
+    });
+    bridge.dispose();
+  });
+
+  it('dedupes retries within one reconnect epoch and wakes again for a new outage epoch or buffered tail', () => {
+    const { bridge } = directBridge({ debounceMs: 500 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ['stream_error'], agent });
+    const stall = signalOf({
+      kind: 'stream_error',
+      sequence: undefined,
+      afterSequence: 2,
+      stopReason: undefined,
+      recoverable: true,
+      reconnectEpoch: 1,
+      bufferedEvents: 16,
+      summary: 'Agent event stream stalled',
+    });
+    bridge.handleSignal(stall);
+    bridge.handleSignal({ ...stall });
+    expect(agent.followup).toHaveBeenCalledTimes(1);
+
+    // A new independent outage (new epoch) with the same cursor and buffered
+    // count still wakes.
+    bridge.handleSignal({ ...stall, reconnectEpoch: 2 });
+    bridge.handleSignal({ ...stall, reconnectEpoch: 2 });
+    expect(agent.followup).toHaveBeenCalledTimes(2);
+
+    // A new buffered tail within an epoch also wakes.
+    bridge.handleSignal({ ...stall, reconnectEpoch: 2, afterSequence: 10, bufferedEvents: 24 });
+    expect(agent.followup).toHaveBeenCalledTimes(3);
+    expect(deliveredText(agent.followup, 2)).toContain('24 buffered event(s) retained');
+    expect(bridge.status(AGT_A)).toMatchObject({ mode: 'followup', wakesSent: 3 });
+    bridge.dispose();
+  });
+
+  it('keeps the arm armed when a recoverable stall arrives without stream_error selected, and disarms on terminal errors', () => {
+    const { bridge } = directBridge({ debounceMs: 0 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ['model_output'], agent });
+    bridge.handleSignal(
+      signalOf({
+        kind: 'stream_error',
+        sequence: undefined,
+        afterSequence: 2,
+        stopReason: undefined,
+        recoverable: true,
+        bufferedEvents: 1,
+      }),
+    );
+    expect(agent.followup).not.toHaveBeenCalled();
+    expect(bridge.status(AGT_A)).toMatchObject({
+      mode: 'followup',
+      paused: false,
+      events: ['model_output'],
+    });
+    bridge.handleSignal(
+      signalOf({
+        kind: 'stream_error',
+        sequence: undefined,
+        afterSequence: 2,
+        stopReason: undefined,
+        summary: 'terminal',
+      }),
+    );
+    expect(bridge.status(AGT_A)).toEqual({
+      mode: 'off',
+      paused: false,
+      pending: false,
+      wakesSent: 0,
+    });
+    bridge.dispose();
+  });
+
+  it('redacts registered secrets before bounding so a truncated preview never leaks a partial secret', () => {
+    const { bridge } = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
+    const agent = fakeAgent();
+    const secret = `devcode_${'k'.repeat(40)}`;
+    const unregister = registerEphemeralSecret(secret);
+    try {
+      bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+      bridge.handleSignal(
+        signalOf({ sequence: 3, afterSequence: 2, summary: `${'x'.repeat(180)}${secret} tail` }),
+      );
+      const text = deliveredText(agent.followup);
+      expect(text).toContain('[REDACTED]');
+      expect(text).not.toContain('devcode_');
+      expect(text).not.toContain(secret.slice(0, 16));
+      const line = text.split('\n').find((entry) => entry.includes('Summary: ')) ?? '';
+      const snippet = line.split('Summary: ')[1] ?? '';
+      expect(snippet.length).toBeLessThanOrEqual(MAX_WAKE_SNIPPET_CHARS);
+      expect(snippet).toContain('[REDACTED]');
+    } finally {
+      unregister();
+    }
+    bridge.dispose();
+  });
+
+  it('bounds a long redacted preview summary on a word boundary with an explicit ellipsis and the UNTRUSTED tag', () => {
+    const { bridge } = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+    const long = `Bearer ${PAT} ${'word '.repeat(120)}tail`;
+    bridge.handleSignal(signalOf({ sequence: 3, afterSequence: 2, summary: long }));
+    const text = deliveredText(agent.followup);
+    expect(text.split('\n')[0]).toBe('[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]');
+    expect(text).not.toContain(PAT);
+    expect(text).toContain('[REDACTED]');
+    const line = text.split('\n').find((entry) => entry.includes('Summary: ')) ?? '';
+    const snippet = line.split('Summary: ')[1] ?? '';
+    expect(snippet.length).toBeLessThanOrEqual(MAX_WAKE_SNIPPET_CHARS);
+    expect(snippet.endsWith('…')).toBe(true);
+    const kept = snippet.slice(0, -1);
+    expect(kept.endsWith('word')).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(4_096);
     bridge.dispose();
   });
 });

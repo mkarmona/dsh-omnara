@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { appendDeltaPreview, projectAgentEvent, projectBlocks } from '../src/event-projection.js';
+import {
+  appendDeltaPreview,
+  projectAgentEvent,
+  projectBlocks,
+  trimSnippetToBoundary,
+} from '../src/event-projection.js';
 import { AGT_A, CREATED } from './helpers/omnara-tools.js';
 
 describe('projectAgentEvent', () => {
@@ -134,5 +139,78 @@ describe('projectBlocks reasoning separation and ordering', () => {
     expect(withReasoning.text).toBe('');
     expect(withReasoning.reasoning).toBe('r'.repeat(32));
     expect(withReasoning.truncated).toBe(true);
+  });
+});
+
+describe('v0.9.1 trimSnippetToBoundary', () => {
+  it('keeps short text verbatim and never adds an ellipsis within the cap', () => {
+    expect(trimSnippetToBoundary('short text', 20)).toBe('short text');
+    expect(trimSnippetToBoundary('exact cap', 9)).toBe('exact cap');
+    expect(trimSnippetToBoundary('', 20)).toBe('');
+    expect(trimSnippetToBoundary('anything', 0)).toBe('');
+    expect(trimSnippetToBoundary('anything', -5)).toBe('');
+    expect(trimSnippetToBoundary('ab', 1)).toBe('…');
+  });
+
+  it('trims on a word boundary with an explicit ellipsis and never exceeds the cap', () => {
+    const text = 'The quick brown fox jumps over the lazy dog and keeps running far away';
+    const bounded = trimSnippetToBoundary(text, 20);
+    expect(bounded.length).toBeLessThanOrEqual(20);
+    expect(bounded.endsWith('…')).toBe(true);
+    const kept = bounded.slice(0, -1);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(text.startsWith(kept)).toBe(true);
+    expect(/\s/u.test(text[kept.length] ?? '')).toBe(true);
+    expect(bounded).toBe('The quick brown fox…');
+  });
+
+  it('prefers a sentence boundary when one is available inside the prefix', () => {
+    const text = 'First sentence is here. Second sentence continues much longer than the cap allows';
+    const bounded = trimSnippetToBoundary(text, 41);
+    expect(bounded.length).toBeLessThanOrEqual(41);
+    expect(bounded).toBe('First sentence is here. Second sentence…');
+  });
+
+  it('does not split decimals, versions, or abbreviations as sentence boundaries', () => {
+    const text = 'Release v0.9.1 keeps the 1,000 item limit unchanged for every caller in this sentence';
+    const bounded = trimSnippetToBoundary(text, 30);
+    expect(bounded.length).toBeLessThanOrEqual(30);
+    expect(bounded).toBe('Release v0.9.1 keeps the…');
+    expect(bounded).not.toBe('Release v0.');
+    expect(bounded).not.toContain('1,');
+  });
+
+  it('cuts on a CJK sentence punctuation boundary when no whitespace exists', () => {
+    const text = '这是一个很长的中文句子，用来测试边界裁剪。第二句话继续补充更多内容。第三句也一样。';
+    const bounded = trimSnippetToBoundary(text, 30);
+    expect(bounded.length).toBeLessThanOrEqual(30);
+    expect(bounded.endsWith('…')).toBe(true);
+    expect(bounded).toContain('。');
+    expect(text.startsWith(bounded.slice(0, -1))).toBe(true);
+  });
+
+  it('hard-cuts without a boundary and never splits a surrogate pair or exceeds the cap', () => {
+    const ascii = 'z'.repeat(10_000);
+    const boundedAscii = trimSnippetToBoundary(ascii, 200);
+    expect(boundedAscii).toBe(`${'z'.repeat(199)}…`);
+    expect(boundedAscii.length).toBe(200);
+
+    const emoji = '😀'.repeat(300);
+    const boundedEmoji = trimSnippetToBoundary(emoji, 200);
+    expect(boundedEmoji.length).toBeLessThanOrEqual(200);
+    expect(boundedEmoji.endsWith('…')).toBe(true);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(boundedEmoji)).toBe(false);
+
+    const tiny = trimSnippetToBoundary('😀😀😀', 2);
+    expect(tiny.length).toBeLessThanOrEqual(2);
+  });
+
+  it('collapses trailing whitespace before the ellipsis and handles newlines as boundaries', () => {
+    const text = 'line one content\nline two is much longer than the cap';
+    const bounded = trimSnippetToBoundary(text, 18);
+    expect(bounded.length).toBeLessThanOrEqual(18);
+    expect(bounded.endsWith('…')).toBe(true);
+    expect(bounded).toBe('line one content…');
+    expect(bounded).not.toContain(' …');
   });
 });

@@ -47,6 +47,21 @@ export interface WakeSignal {
     sequence?: number;
     /** Exclusive timeline cursor that reads the event detail via omnara_read_timeline. */
     afterSequence: number;
+    /**
+     * For `stream_error`: true when the SDK is retrying/reconnecting (stall or
+     * transient transport failure) and the watch stays armed; absent/false for a
+     * terminal stream failure that ends the watch.
+     */
+    recoverable?: boolean;
+    /**
+     * For recoverable `stream_error`: monotonic outage counter for the watch,
+     * incremented only when entering `reconnecting` (never on retries within the
+     * same outage), so independent outages separated by a healthy reconnect wake
+     * separately while retries in one outage still dedupe.
+     */
+    reconnectEpoch?: number;
+    /** For `stream_error`: retained buffered events awaiting delivery at signal time. */
+    bufferedEvents?: number;
     /** Bounded untrusted summary snippet (redacted again before delivery). */
     summary?: string;
     stopReason?: string;
