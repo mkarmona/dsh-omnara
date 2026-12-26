@@ -10,7 +10,7 @@ All gates remain UNVERIFIED until signed off.
 
 **Procedure / commands:**
 
-1. `rm -rf dist && npm run verify` (typecheck, build, tests, `npm pack --dry-run`: 149 files, `dsh-omnara-0.8.0.tgz`, no checklist/scripts).
+1. `rm -rf dist && npm run verify` (typecheck, build, tests, `npm pack --dry-run`: 151 files, `dsh-omnara-0.8.0.tgz`, no checklist/scripts).
 2. Build the tarball with `npm pack` and install it into a real `dsh` profile: `dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.8.0.tgz` (or the checkout path per README), then run `dsh --profile web --dump-config` and confirm the `dsh-omnara` row/config defaults.
 3. Start `dsh` and open the Plugin Manager: verify name, description, icon/detail, links, and permission defaults.
 4. Exercise rendered tool cards for the 23 tools and rendered command cards for `/omnara` commands: `/omnara status`, `/omnara projects`, `/omnara use`, `/omnara poll`, `/omnara agents`, and `/omnara archive <agentId>`.
@@ -100,7 +100,7 @@ All gates remain UNVERIFIED until signed off.
 **Procedure / commands:**
 
 1. Wait until Gates 1–5 are checked and the maintainer gives explicit manual sign-off; never automate publishing.
-2. Run `npm run verify` and inspect `npm pack --dry-run` (149 files, `dsh-omnara-0.8.0.tgz`; tests, scripts, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; `CHANGELOG.md`, `README.md`, `LICENSE`, `docs/DETAIL.md`, and `docs/preview.svg` intentionally packed).
+2. Run `npm run verify` and inspect `npm pack --dry-run` (151 files, `dsh-omnara-0.8.0.tgz`; tests, scripts, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; `CHANGELOG.md`, `README.md`, `LICENSE`, `docs/DETAIL.md`, `docs/preview.svg`, and the `en`/`es`/`zh` locale metadata intentionally packed).
 3. Confirm the release tag matches the `package.json` version and `CHANGELOG.md` heading; publish manually only after explicit sign-off and record the approver, time, version, tarball sha256, and registry result.
 
 **Evidence to capture:** explicit maintainer sign-off record (approver/time), version/tag pair, tarball sha256, `npm pack --dry-run` list, and npm publish output.

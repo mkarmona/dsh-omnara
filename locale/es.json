@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agentes de Omnara",
+    "description": "Conecta DeepSeek Harness (dsh) a los agentes de Omnara mediante OAuth de dispositivo, monitoreo SSE duradero y herramientas con permisos para agentes, interacciones, artefactos y memoria. Usa ask-destructive por defecto: la colaboración fluye y archivar o borrar permanentemente siguen protegidos."
+  }
+}

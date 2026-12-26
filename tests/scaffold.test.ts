@@ -46,6 +46,49 @@ function sentenceCount(text: string): number {
   return (text.match(/[.!?](?:\s|$)/gu) ?? []).length;
 }
 
+type LocaleCode = 'en' | 'es' | 'zh';
+interface LocaleFile {
+  meta?: { title?: unknown; description?: unknown; detail?: unknown };
+}
+const EXPECTED_LOCALE_CODES: readonly LocaleCode[] = ['en', 'es', 'zh'];
+const EXPECTED_LOCALE_FILES = EXPECTED_LOCALE_CODES.map((code) => `${code}.json`);
+
+function loadRawLocale(code: string): LocaleFile {
+  return JSON.parse(readFileSync(join(repoRoot, 'locale', `${code}.json`), 'utf8')) as LocaleFile;
+}
+
+// Strict sentence counting for localized metadata. ASCII `.`/`!`/`?` count only
+// at a sentence boundary (whitespace or end), so decimals like `3.14` do not
+// count, while CJK terminators `。`/`！`/`？` count directly. Common dotted
+// abbreviations are ignored.
+function localeSentenceCount(text: string): number {
+  const normalized = text
+    .replace(/(\d)\.(\d)/gu, '$1\u0000$2')
+    .replace(/\b(?:e\.g|i\.e|etc|vs|Mr|Mrs|Ms|Dr)\.(?=\s)/giu, (match) =>
+      match.replace(/\./gu, '\u0000'),
+    );
+  return (normalized.match(/[。！？]|[.!?]+(?=\s|$)/gu) ?? []).length;
+}
+
+// Pure test helper mirroring the documented dsh locale fallback chain: read
+// the requested locale first, then resolve each missing/empty metadata key
+// through the language chain to the base English locale (`en`). This models
+// the documented loader fallback only; the live dsh host loader is UNVERIFIED.
+function resolveLocaleMeta(
+  requested: string,
+  locales: Record<string, LocaleFile>,
+): { title?: string; description?: string; detail?: string } {
+  const chain = [requested, 'en'].filter((code, index, all) => all.indexOf(code) === index);
+  const pick = (key: 'title' | 'description' | 'detail'): string | undefined => {
+    for (const code of chain) {
+      const value = locales[code]?.meta?.[key];
+      if (typeof value === 'string' && value.trim().length > 0) return value;
+    }
+    return undefined;
+  };
+  return { title: pick('title'), description: pick('description'), detail: pick('detail') };
+}
+
 function attributeOf(tagAttributes: string, name: string): string | undefined {
   const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*["']([^"']+)["']`, 'i').exec(tagAttributes);
   return match?.[1];
@@ -217,7 +260,11 @@ describe('batch 0 bundle manifest', () => {
       expect(existsSync(join(repoRoot, target)), `${label} -> ${target}`).toBe(true);
     }
     expect(pkg.exports['./locale/*.json']).toBe('./locale/*.json');
-    expect(existsSync(join(repoRoot, 'locale/en.json')), 'locale/en.json exists').toBe(true);
+    for (const localeFile of ['en.json', 'es.json', 'zh.json']) {
+      expect(existsSync(join(repoRoot, 'locale', localeFile)), `locale/${localeFile} exists`).toBe(
+        true,
+      );
+    }
 
     for (const [key, target] of Object.entries(pkg.exports)) {
       if (key === '.') {
@@ -271,11 +318,13 @@ describe('batch 0 bundle manifest', () => {
     });
     const parsed = JSON.parse(output) as Array<{ files?: Array<{ path: string }> }>;
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBe(149);
+    expect(packedPaths.length).toBe(151);
 
     for (const required of [
       'cordis.patch.yml',
       'locale/en.json',
+      'locale/es.json',
+      'locale/zh.json',
       'docs/DETAIL.md',
       'docs/preview.svg',
       'CHANGELOG.md',
@@ -296,6 +345,11 @@ describe('batch 0 bundle manifest', () => {
     ]) {
       expect(packedPaths, `packed file list must include ${required}`).toContain(required);
     }
+
+    expect(
+      packedPaths.filter((packedPath) => packedPath.startsWith('locale/')).sort(),
+      'packed locale file set must be exactly en/es/zh',
+    ).toEqual(['locale/en.json', 'locale/es.json', 'locale/zh.json']);
 
     for (const packedPath of packedPaths) {
       expect(packedPath, `tests must not be packed: ${packedPath}`).not.toMatch(/^(tests?|coverage)\//);
@@ -879,5 +933,221 @@ describe('batch 0 iOS R1 constraints', () => {
     expect(fake.disposeLog.indexOf('omnara_memory_stores')).toBeLessThan(artifactIndex);
     expect(fake.disposeLog.indexOf('omnara_memory_files')).toBeLessThan(artifactIndex);
     expect(serviceDispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('v0.9.0 B6 localized Plugin Manager metadata (es/zh) and English fallback', () => {
+  it('ships exactly the en/es/zh locale files with valid UTF-8 JSON formatting and allowed keys', () => {
+    const localeDir = join(repoRoot, 'locale');
+    expect(
+      readdirSync(localeDir)
+        .filter((name) => name.endsWith('.json'))
+        .sort(),
+    ).toEqual([...EXPECTED_LOCALE_FILES].sort());
+    expect(existsSync(join(localeDir, 'zh-CN.json')), 'zh-CN.json must not exist').toBe(false);
+
+    for (const code of EXPECTED_LOCALE_CODES) {
+      const path = join(localeDir, `${code}.json`);
+      const bytes = readFileSync(path);
+      let raw = '';
+      expect(
+        () => {
+          raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        },
+        `${code}.json must be valid UTF-8`,
+      ).not.toThrow();
+      expect(raw.endsWith('\n'), `${code}.json must end with a trailing newline`).toBe(true);
+      expect(raw, `${code}.json must use LF line endings`).not.toMatch(/\r/u);
+      const locale = JSON.parse(raw) as LocaleFile;
+      expect(raw, `${code}.json uses 2-space JSON indent and trailing newline`).toBe(
+        `${JSON.stringify(locale, null, 2)}\n`,
+      );
+      expect(Object.keys(locale), `${code}.json top-level keys`).toEqual(['meta']);
+      expect(locale.meta !== null && typeof locale.meta === 'object').toBe(true);
+      const metaKeys = Object.keys(locale.meta ?? {}).sort();
+      if (code === 'en') {
+        expect(metaKeys, 'en meta keys').toEqual(['description', 'detail', 'title']);
+        expect(locale.meta?.detail).toBe('docs/DETAIL.md');
+      } else {
+        expect(metaKeys, `${code} meta keys allow only title/description`).toEqual([
+          'description',
+          'title',
+        ]);
+        expect(locale.meta?.detail, `${code} must omit meta.detail for fallback`).toBeUndefined();
+      }
+      for (const key of ['title', 'description'] as const) {
+        const value = locale.meta?.[key];
+        expect(typeof value, `${code}.json meta.${key} type`).toBe('string');
+        expect((value as string).trim().length, `${code}.json meta.${key} non-empty`).toBeGreaterThan(
+          0,
+        );
+      }
+    }
+  });
+
+  it('keeps all locale titles natural and descriptions <=300 chars / <=2 sentences with faithful safety copy', () => {
+    const locales = Object.fromEntries(
+      EXPECTED_LOCALE_CODES.map((code) => [code, loadRawLocale(code)]),
+    ) as Record<LocaleCode, LocaleFile>;
+    const titles = EXPECTED_LOCALE_CODES.map((code) => locales[code].meta?.title as string);
+    const descriptions = EXPECTED_LOCALE_CODES.map(
+      (code) => locales[code].meta?.description as string,
+    );
+    expect(new Set(titles).size, 'titles must be distinct per locale').toBe(3);
+    expect(new Set(descriptions).size, 'descriptions must be distinct per locale').toBe(3);
+
+    // locale/en.json is untouched: 272 chars / 2 sentences.
+    expect(locales.en.meta?.title).toBe('Omnara agents');
+    expect(descriptions[0]).toHaveLength(272);
+    expect(localeSentenceCount(descriptions[0] as string)).toBe(2);
+    expect(localeSentenceCount(descriptions[0] as string)).toBe(sentenceCount(descriptions[0] as string));
+
+    const requirements: Record<
+      LocaleCode,
+      { titlePattern: RegExp; archive: RegExp; delete: RegExp; permission: RegExp }
+    > = {
+      en: {
+        titlePattern: /^Omnara agents$/u,
+        archive: /archive/iu,
+        delete: /delete/iu,
+        permission: /permission-gated/iu,
+      },
+      es: {
+        titlePattern: /^Agentes de Omnara$/u,
+        archive: /archivar/iu,
+        delete: /borrar|eliminar/iu,
+        permission: /permisos/iu,
+      },
+      zh: {
+        titlePattern: /^Omnara 智能体$/u,
+        archive: /归档/u,
+        delete: /删除/u,
+        permission: /权限/u,
+      },
+    };
+
+    for (const code of EXPECTED_LOCALE_CODES) {
+      const title = locales[code].meta?.title as string;
+      const description = locales[code].meta?.description as string;
+      expect(title.length, `${code} title non-empty`).toBeGreaterThan(0);
+      expect(title.length, `${code} title concise`).toBeLessThanOrEqual(80);
+      expect(title, `${code} title keeps Omnara brand`).toContain('Omnara');
+      expect(title, `${code} title matches natural localized title`).toMatch(
+        requirements[code].titlePattern,
+      );
+      if (code !== 'zh') {
+        expect(title[0], `${code} title starts uppercase`).toBe(title[0]?.toUpperCase());
+      }
+      if (code === 'es') {
+        expect(title, 'es title is sentence case, not all caps').not.toMatch(/\b(?:AGENTES|DE)\b/u);
+      }
+
+      expect(description.length, `${code} description sane minimum`).toBeGreaterThan(60);
+      expect(description.length, `${code} description <=300 chars`).toBeLessThanOrEqual(300);
+      const sentences = localeSentenceCount(description);
+      expect(sentences, `${code} description >=1 sentence`).toBeGreaterThanOrEqual(1);
+      expect(sentences, `${code} description <=2 sentences`).toBeLessThanOrEqual(2);
+      expect(description, `${code} description keeps Omnara brand`).toContain('Omnara');
+      expect(description, `${code} description keeps DeepSeek Harness/dsh`).toMatch(
+        /DeepSeek Harness|dsh/u,
+      );
+      expect(description, `${code} description keeps OAuth`).toMatch(/OAuth/u);
+      expect(description, `${code} description keeps SSE watches`).toMatch(/SSE/u);
+      expect(description, `${code} description keeps ask-destructive default`).toContain(
+        'ask-destructive',
+      );
+      expect(description, `${code} description keeps permission-gated tools`).toMatch(
+        requirements[code].permission,
+      );
+      expect(description, `${code} description keeps archive protected`).toMatch(
+        requirements[code].archive,
+      );
+      expect(description, `${code} description keeps permanent delete protected`).toMatch(
+        requirements[code].delete,
+      );
+      for (const [label, text] of [
+        ['title', title],
+        ['description', description],
+      ] as const) {
+        expect(text, `${code} ${label} no HTML`).not.toMatch(/<\/?[a-z][^>]*>/iu);
+        expect(text, `${code} ${label} no ANSI`).not.toMatch(/\u001b\[/u);
+        expect(text, `${code} ${label} no emoji`).not.toMatch(/\p{Extended_Pictographic}/u);
+        expect(text, `${code} ${label} no ellipsis`).not.toMatch(/\.\.\.|…/u);
+      }
+    }
+
+    // Localized titles/descriptions are translations, not copies of English or each other.
+    expect(titles[1]).not.toBe(titles[0]);
+    expect(titles[2]).not.toBe(titles[0]);
+    expect(titles[1]).not.toBe(titles[2]);
+    expect(descriptions[1]).not.toBe(descriptions[0]);
+    expect(descriptions[2]).not.toBe(descriptions[0]);
+    expect(descriptions[1]).not.toBe(descriptions[2]);
+  });
+
+  it('counts ASCII and CJK sentence terminators strictly without decimal or abbreviation false positives', () => {
+    expect(localeSentenceCount('One sentence.')).toBe(1);
+    expect(localeSentenceCount('One. Two!')).toBe(2);
+    expect(localeSentenceCount('Is this one? Yes.')).toBe(2);
+    expect(localeSentenceCount('Version 3.14 is out.')).toBe(1);
+    expect(localeSentenceCount('Use e.g. this form.')).toBe(1);
+    expect(localeSentenceCount('第一句。第二句。')).toBe(2);
+    expect(localeSentenceCount('第一句！第二句？')).toBe(2);
+    expect(localeSentenceCount('No terminator here')).toBe(0);
+    expect(localeSentenceCount('Wait...')).toBe(1);
+  });
+
+  it('resolves es/zh meta.detail and missing keys through the documented English fallback chain', () => {
+    const en = loadRawLocale('en');
+    const es = loadRawLocale('es');
+    const zh = loadRawLocale('zh');
+    const localized: Record<string, LocaleFile> = { en, es, zh };
+    const enDetail = en.meta?.detail;
+    expect(enDetail).toBe('docs/DETAIL.md');
+    expect(existsSync(join(repoRoot, enDetail as string)), 'docs/DETAIL.md exists').toBe(true);
+    expect(existsSync(join(repoRoot, 'docs/preview.svg')), 'docs/preview.svg exists').toBe(true);
+    assertTextFreeSelfContainedSvg(
+      readFileSync(join(repoRoot, 'docs/preview.svg'), 'utf8'),
+      'docs/preview.svg',
+    );
+
+    // `en` is the base/default locale.
+    expect(resolveLocaleMeta('en', localized)).toEqual({
+      title: 'Omnara agents',
+      description: en.meta?.description,
+      detail: 'docs/DETAIL.md',
+    });
+
+    // es/zh omit meta.detail locally so the fallback supplies English's detail path.
+    for (const [code, raw] of [
+      ['es', es],
+      ['zh', zh],
+    ] as const) {
+      expect(raw.meta?.detail, `${code}.json must omit meta.detail`).toBeUndefined();
+      const resolved = resolveLocaleMeta(code, localized);
+      expect(resolved.detail, `${code} detail falls back to en docs/DETAIL.md`).toBe(
+        'docs/DETAIL.md',
+      );
+      expect(resolved.title, `${code} keeps localized title`).toBe(raw.meta?.title);
+      expect(resolved.description, `${code} keeps localized description`).toBe(
+        raw.meta?.description,
+      );
+      expect(resolved.title).not.toBe(en.meta?.title);
+      expect(resolved.description).not.toBe(en.meta?.description);
+    }
+
+    // Missing localized keys fall back key-by-key to English.
+    const partialEs: LocaleFile = { meta: { title: es.meta?.title } };
+    const fallback = resolveLocaleMeta('es', { ...localized, es: partialEs });
+    expect(fallback.title).toBe(es.meta?.title);
+    expect(fallback.description).toBe(en.meta?.description);
+    expect(fallback.detail).toBe('docs/DETAIL.md');
+    const emptyZh: LocaleFile = { meta: {} };
+    expect(resolveLocaleMeta('zh', { ...localized, zh: emptyZh })).toEqual(
+      resolveLocaleMeta('en', localized),
+    );
+
+    // Unknown/unsupported locales fall back to the English base.
+    expect(resolveLocaleMeta('fr', localized)).toEqual(resolveLocaleMeta('en', localized));
   });
 });
