@@ -126,10 +126,13 @@ export class OmnaraService {
      * never cancels agent execution on the server.
      */
     stopWatch(agentId) {
+        const wakeWasArmed = this.wakeBridge.status(agentId).mode !== 'off';
         const stopped = this.streamHub.stopWatch(agentId);
         let wakeDisarmed = false;
-        if (this.wakeBridge.status(agentId).mode !== 'off') {
-            this.wakeBridge.disarm(agentId);
+        if (wakeWasArmed) {
+            if (this.wakeBridge.status(agentId).mode !== 'off') {
+                this.wakeBridge.disarm(agentId);
+            }
             wakeDisarmed = true;
         }
         return {

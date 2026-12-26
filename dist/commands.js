@@ -15,15 +15,15 @@ export const OMNARA_COMMAND_USAGE = [
     '  use clear - clear the in-memory session scope default',
     '  agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] - list agents in the active scope (defaults: top-level, non-archived, limit 50)',
     '  archive <agentId> - archive one agent (agt_...) in the active scope',
-    '  interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] - list interactions (default state open; agentId includes subagents)',
-    '  unwatch <agentId> - stop the host-side SSE watch / auto-wake (agent execution on Omnara continues unaffected; never cancels the agent)',
+    '  interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] - list interactions (default open; resolved/canceled need agentId)',
+    '  unwatch <agentId> - stop host-side SSE watch / auto-wake only (agent execution on Omnara continues unaffected; never cancels the agent)',
     '  logout - remove the host credential, clear pending logins, and clear session scope',
     '  watches - list host-side Omnara watch states',
     '',
     'Agents flags: --subagents (include_subagents: true), --archived (include_archived: true), --state <running|idle|waiting_on_interaction|archived> (activity_state; --state archived includes archived rows even without --archived and sends include_archived: true with activity_state=archived; --archived with other states keeps include_archived: true and includes archived rows whose activity matches the requested state; without --archived archived rows are filtered out for non-archived states), --name <glob> (single-token case-insensitive glob, unquoted: * matches zero or more, ? matches one, \\ escapes), --cursor <c> (opaque unquoted next_cursor, no spaces/quotes/control chars and not -- prefixed).',
     'Agents defaults (no flags): top-level, non-archived, limit 50. Flags may be combined in any order; values are separate tokens (--state idle, not --state=idle); duplicates, unknown flags, and trailing arguments are rejected without a network call. Continue pages with /omnara agents --cursor <nextCursor>; active flags are carried in order (/omnara agents [--subagents] [--archived] [--state <state>] [--name <glob>] --cursor <nextCursor>). If next_cursor was redacted or is invalid/unusable, a non-copyable note points to omnara_list_agents instead of printing an unusable command.',
-    'Interactions: --state defaults to open (sent for agent scope; filtered client-side for project scope). Values are separate tokens (--state open, not --state=open); duplicates, unknown flags, missing values, and trailing arguments are rejected without a network call. Agent scope sends include_subagents: true; limit 50; usable next_cursor prints a copyable hint carrying agentId/--state, while redacted/invalid cursors print a non-copyable note; malformed IDs are not echoed. Read-only, no resolve, zero model tokens.',
-    'Host-side watches: start with omnara_watch_agent(action: "start"); /omnara watches lists local state; /omnara unwatch <agentId> stops only the host-side SSE watch / auto-wake (no network, no server-side unsubscribe, never cancels the agent; agent execution on Omnara continues unaffected). No active watch/wake prints "No active host-side watch for <agentId>."; malformed IDs are not echoed.',
+    'Interactions: --state defaults to open; the project interactions endpoint has no state filter and returns open interactions only, so resolved/canceled are agent-scope only (rejected pre-network; client-side open filter). --state open, not --state=open; duplicates/unknown/missing/trailing rejected without a network call. Agent scope sends include_subagents: true; limit 50; usable next_cursor → copyable hint carrying agentId/--state, redacted/invalid cursor → non-copyable note. Read-only, zero model tokens.',
+    'Host-side watches: start with omnara_watch_agent(action: "start"); /omnara unwatch <agentId> stops only the host-side SSE watch / auto-wake (no server-side unsubscribe, never cancels the agent; agent execution on Omnara continues unaffected). Both armed prints "Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>."; no active watch/wake prints "No active host-side watch for <agentId>.".',
     '',
     'Scope precedence: explicit tool arg > /omnara use session default > cordis.patch.yml defaults > sole visible org/project.',
     'The sole persistent config file remains $DSH_HOME/profiles/<name>/cordis.patch.yml (no separate config file).',
@@ -310,6 +310,12 @@ export function parseInteractionsArgs(args) {
             return { ok: false, message: interactionsUsageError('Unknown /omnara interactions flag.') };
         }
         return { ok: false, message: interactionsUsageError('Unexpected argument.') };
+    }
+    if (agentId === undefined && state !== OMNARA_INTERACTIONS_DEFAULT_STATE) {
+        return {
+            ok: false,
+            message: `--state ${state} needs an agentId: the project interactions endpoint has no state filter and returns open interactions only. Pass an agent ID like /omnara interactions agt_... --state ${state}. ${INTERACTIONS_USAGE_LINE}`,
+        };
     }
     return {
         ok: true,
@@ -1022,22 +1028,38 @@ async function handleInteractionsCommand(authCtx, config, service, invocation, a
             ? `Omnara interactions in project ${redactSecrets(scope.projectId)} for agent ${redactSecrets(options.agentId)} (include_subagents: true) [state: ${options.state}] (${shown.length}):`
             : `Omnara interactions in project ${redactSecrets(scope.projectId)} [state: ${options.state}] (${shown.length}):`;
         const lines = [scopeLine];
+        const zeroShown = shown.length === 0;
         if (hasMore) {
             if (nextCursor !== null && nextCursorRedacted) {
-                lines.push(`More interactions available (showing ${shown.length} max ${COMMAND_INTERACTIONS_LIMIT}); the next_cursor was redacted and cannot be reused; use omnara_interactions with a cursor for the next page.`);
+                lines.push(zeroShown
+                    ? 'More interactions may be available on later pages; the next_cursor was redacted and cannot be reused; use omnara_interactions with a cursor for the next page.'
+                    : `More interactions available (showing ${shown.length} max ${COMMAND_INTERACTIONS_LIMIT}); the next_cursor was redacted and cannot be reused; use omnara_interactions with a cursor for the next page.`);
             }
             else if (nextCursor !== null && !nextCursorUsable) {
-                lines.push(`More interactions available (showing ${shown.length} max ${COMMAND_INTERACTIONS_LIMIT}); the next_cursor is invalid or unusable and cannot be reused; use omnara_interactions with a cursor for the next page.`);
+                lines.push(zeroShown
+                    ? 'More interactions may be available on later pages; the next_cursor is invalid or unusable and cannot be reused; use omnara_interactions with a cursor for the next page.'
+                    : `More interactions available (showing ${shown.length} max ${COMMAND_INTERACTIONS_LIMIT}); the next_cursor is invalid or unusable and cannot be reused; use omnara_interactions with a cursor for the next page.`);
             }
             else if (nextCursor !== null) {
-                lines.push(`More interactions available (showing ${shown.length} max ${COMMAND_INTERACTIONS_LIMIT}); next page: ${formatInteractionsNextPageHint(options, nextCursor)}`);
+                lines.push(zeroShown
+                    ? `More interactions available on later pages; next page: ${formatInteractionsNextPageHint(options, nextCursor)}`
+                    : `More interactions available (showing ${shown.length} max ${COMMAND_INTERACTIONS_LIMIT}); next page: ${formatInteractionsNextPageHint(options, nextCursor)}`);
             }
             else {
-                lines.push(`More interactions available (truncated to ${shown.length}); pass --cursor <cursor> or use omnara_interactions with a cursor for more.`);
+                lines.push(zeroShown
+                    ? 'More interactions may be available on later pages; pass --cursor <cursor> or use omnara_interactions with a cursor for more.'
+                    : `More interactions available (truncated to ${shown.length}); pass --cursor <cursor> or use omnara_interactions with a cursor for more.`);
             }
         }
         if (shown.length === 0) {
-            lines.push(`No ${options.state} interactions found.`);
+            if (hasMore) {
+                lines.push(nextCursorUsable
+                    ? `No ${options.state} interactions on this page; more pages remain — continue with the next page hint above.`
+                    : `No ${options.state} interactions on this page; more pages may remain — see the cursor note above.`);
+            }
+            else {
+                lines.push(`No ${options.state} interactions found.`);
+            }
         }
         for (const item of shown) {
             if (!isObjectRecord(item))

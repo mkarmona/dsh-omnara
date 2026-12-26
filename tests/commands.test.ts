@@ -3942,21 +3942,69 @@ describe('/omnara unwatch command (v0.9.0 B2b)', () => {
     const agent = fakeAgent('dsh_agent_1');
     harness.service.wakeBridge.arm({ agentId: AGT_A, mode: 'inject', agent });
     expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('inject');
+    const stopSpy = vi.spyOn(harness.service, 'stopWatch');
 
     const result = await harness.invoke(`unwatch ${AGT_A}`);
     expect(result.kind).toBe('success');
     const text = result.text ?? '';
-    expect(text).toContain(`Stopped the host-side SSE watch for ${AGT_A}`);
+    expect(text).toContain(`Stopped the host-side SSE watch and disarmed the auto-wake for ${AGT_A}.`);
+    expect(text).not.toContain('auto-wake disarmed if armed');
     expect(text).toContain('host-side SSE watch / auto-wake');
     expect(text).toContain('agent execution on Omnara continues unaffected.');
     expect(text).toContain('No server-side watch unsubscribe or agent cancel is sent.');
     expect(text).not.toContain(PAT);
+    expect(stopSpy).toHaveReturnedWith(
+      expect.objectContaining({ watchStopped: true, wakeDisarmed: true }),
+    );
     expect(fakeStream.stream(0).aborted).toBe(true);
     expect(hub.status(AGT_A).active).toBe(false);
     expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
     expect(harness.service.listWatches().find((entry) => entry.agentId === AGT_A)?.active).toBe(false);
+
+    const again = await harness.invoke(`unwatch ${AGT_A}`);
+    expect(again.kind).toBe('success');
+    expect(again.text).toContain(`No active host-side watch for ${AGT_A}.`);
+    expect(again.text).not.toContain('Stopped the host-side');
+    expect(again.text).not.toContain('Disarmed the orphan');
+    harness.service.dispose();
+  });
+
+  it('stops an active watch without a wake arm and reports watch-only confirmation', async () => {
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const fetchSpy = vi.fn();
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+        fetch: fetchSpy as never,
+      },
+    });
+    harness.service.streamHub.startWatch({
+      client: {} as never,
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+    });
+    await flush();
+    const stopSpy = vi.spyOn(harness.service, 'stopWatch');
+    const result = await harness.invoke(`unwatch ${AGT_A}`);
+    expect(result.kind).toBe('success');
+    expect(result.text).toContain(
+      `Stopped the host-side SSE watch for ${AGT_A} (auto-wake disarmed if armed).`,
+    );
+    expect(result.text).not.toContain('and disarmed the auto-wake');
+    expect(stopSpy).toHaveReturnedWith(
+      expect.objectContaining({ watchStopped: true, wakeDisarmed: false }),
+    );
+    expect(fakeStream.stream(0).aborted).toBe(true);
+    expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
+    expect(fetchSpy).not.toHaveBeenCalled();
     harness.service.dispose();
   });
 
@@ -3971,13 +4019,18 @@ describe('/omnara unwatch command (v0.9.0 B2b)', () => {
     const agent = fakeAgent('dsh_agent_1');
     harness.service.wakeBridge.arm({ agentId: AGT_A, mode: 'followup', agent });
     expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('followup');
+    const stopSpy = vi.spyOn(harness.service, 'stopWatch');
 
     const result = await harness.invoke(`unwatch ${AGT_A}`);
     expect(result.kind).toBe('success');
     const text = result.text ?? '';
     expect(text).toContain(`Disarmed the orphan host-side auto-wake for ${AGT_A}`);
+    expect(text).not.toContain('Stopped the host-side SSE watch');
     expect(text).toContain('no active watch');
     expect(text).toContain('agent execution on Omnara continues unaffected.');
+    expect(stopSpy).toHaveReturnedWith(
+      expect.objectContaining({ watchStopped: false, wakeDisarmed: true }),
+    );
     expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
@@ -4122,8 +4175,13 @@ describe('/omnara unwatch command (v0.9.0 B2b)', () => {
     expect(serviceSrc).not.toContain('cancelAgent');
     expect(commandsSrc).toContain('service.stopWatch');
     expect(serviceSrc).toContain('this.streamHub.stopWatch(agentId)');
+    expect(serviceSrc).toContain("const wakeWasArmed = this.wakeBridge.status(agentId).mode !== 'off';");
     expect(serviceSrc).toContain("if (this.wakeBridge.status(agentId).mode !== 'off')");
     expect(serviceSrc).toContain('this.wakeBridge.disarm(agentId)');
+    expect(serviceSrc.indexOf('const wakeWasArmed')).toBeGreaterThan(0);
+    expect(serviceSrc.indexOf('const wakeWasArmed')).toBeLessThan(
+      serviceSrc.indexOf('this.streamHub.stopWatch(agentId)'),
+    );
   });
 });
 
@@ -4189,6 +4247,25 @@ describe('/omnara interactions parser (v0.9.0 B2b)', () => {
     expect(projectHint).toBe('/omnara interactions --state open --cursor next_cur');
   });
 
+  it('rejects project-scope resolved/canceled --state pre-network with actionable agentId guidance', () => {
+    for (const state of ['resolved', 'canceled'] as const) {
+      const parsed = parseInteractionsArgs(['--state', state]);
+      expect(parsed.ok, state).toBe(false);
+      if (parsed.ok) continue;
+      expect(parsed.message).toContain(`--state ${state} needs an agentId`);
+      expect(parsed.message).toContain(
+        'the project interactions endpoint has no state filter and returns open interactions only',
+      );
+      expect(parsed.message).toContain(
+        `Pass an agent ID like /omnara interactions agt_... --state ${state}`,
+      );
+      expect(parsed.message).toContain('Usage: /omnara interactions');
+      expect(parsed.message).not.toContain(PAT);
+    }
+    expect(parseInteractionsArgs(['--state', 'open']).ok).toBe(true);
+    expect(parseInteractionsArgs(['--state', 'open', '--cursor', 'cur_ok']).ok).toBe(true);
+  });
+
   it('rejects malformed states, agent IDs, duplicate/unknown/equals/trailing arguments with usage and no echo', () => {
     const longCursor = 'c'.repeat(513);
     const malformed = [
@@ -4231,7 +4308,7 @@ describe('/omnara interactions parser (v0.9.0 B2b)', () => {
 });
 
 describe('/omnara interactions command (v0.9.0 B2b)', () => {
-  it('lists project interactions with default state open, limit 50, and client-side state filtering', async () => {
+  it('lists project interactions with default state open and limit 50 against the open-only endpoint contract', async () => {
     const { fetchImpl, requests } = createRecordingFetch((request) => {
       const { pathname, query } = pathAndQueryFor(request);
       expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/interactions`);
@@ -4240,16 +4317,7 @@ describe('/omnara interactions command (v0.9.0 B2b)', () => {
       expect(query.get('include_subagents')).toBeNull();
       expect(query.get('cursor')).toBeNull();
       return jsonResponse({
-        data: [
-          interactionRecord({ id: INT_A, agent_id: AGT_A, state: 'open' }),
-          interactionRecord({
-            id: 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb',
-            agent_id: AGT_B,
-            state: 'resolved',
-            interaction_kind: 'question',
-            request: { title: 'Choose', questions: [{ prompt: 'Pick one', options: [{ label: 'A' }] }] },
-          }),
-        ],
+        data: [interactionRecord({ id: INT_A, agent_id: AGT_A, state: 'open' })],
         next_cursor: null,
       });
     });
@@ -4266,41 +4334,136 @@ describe('/omnara interactions command (v0.9.0 B2b)', () => {
     expect(text).toContain(`${INT_A} agent ${AGT_A} [open] permission`);
     expect(text).toContain('Allow command?');
     expect(text).toContain('tool: bash');
-    expect(text).not.toContain('int_bbbbbbbbbbbbbbbbbbbbbbbbbb');
     expect(text).not.toContain(PAT);
   });
 
-  it('supports each --state for project scope without sending an unsupported state query', async () => {
-    for (const state of ['open', 'resolved', 'canceled'] as const) {
-      const { fetchImpl, requests } = createRecordingFetch((request) => {
-        const { pathname, query } = pathAndQueryFor(request);
-        expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/interactions`);
-        expect(query.get('state')).toBeNull();
-        return jsonResponse({
-          data: [
-            interactionRecord({ id: INT_A, state }),
-            interactionRecord({
-              id: 'int_bbbbbbbbbbbbbbbbbbbbbbbbbb',
-              state: state === 'open' ? 'resolved' : 'open',
-            }),
-          ],
-          next_cursor: null,
-        });
-      });
+  it('accepts explicit project --state open and rejects resolved/canceled with zero network or credential calls', async () => {
+    const openFetch = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQueryFor(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/interactions`);
+      expect(query.get('state')).toBeNull();
+      return jsonResponse({ data: [interactionRecord({ state: 'open' })], next_cursor: null });
+    });
+    const openHarness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: openFetch.fetchImpl },
+    });
+    const openResult = await openHarness.invoke('interactions --state open');
+    expect(openResult.kind).toBe('success');
+    expect(openFetch.requests).toHaveLength(1);
+    expect(openResult.text).toContain('[state: open] (1):');
+    expect(openResult.text).toContain(`${INT_A} agent ${AGT_A} [open]`);
+
+    for (const state of ['resolved', 'canceled'] as const) {
+      const { fetchImpl, spy } = createRecordingFetch(() =>
+        jsonResponse({ data: [], next_cursor: null }),
+      );
       const harness = createCommandHarness({
         config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
         stored: { value: PAT, source: 'env' },
         deps: { fetch: fetchImpl },
       });
       const result = await harness.invoke(`interactions --state ${state}`);
-      expect(result.kind, state).toBe('success');
-      expect(requests, state).toHaveLength(1);
-      const text = result.text ?? '';
-      expect(text, state).toContain(`[state: ${state}] (1):`);
-      expect(text, state).toContain(`${INT_A} agent ${AGT_A} [${state}]`);
-      expect(text, state).not.toContain('int_bbbbbbbbbbbbbbbbbbbbbbbbbb');
-      expect(text, state).not.toContain(PAT);
+      expect(result.kind, state).toBe('error');
+      expect(result.text, state).toContain(`--state ${state} needs an agentId`);
+      expect(result.text, state).toContain(
+        'the project interactions endpoint has no state filter and returns open interactions only',
+      );
+      expect(result.text, state).toContain(
+        `Pass an agent ID like /omnara interactions agt_... --state ${state}`,
+      );
+      expect(result.text, state).toContain('Usage: /omnara interactions');
+      expect(result.text, state).not.toContain(PAT);
+      expect(spy, state).not.toHaveBeenCalled();
+      expect(harness.fake.spies.resolve, state).not.toHaveBeenCalled();
     }
+  });
+
+  it('distinguishes an empty project page from page-scoped zero-row pages and truncated matching pages', async () => {
+    const emptyHarness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        fetch: createRecordingFetch(() => jsonResponse({ data: [], next_cursor: null })).fetchImpl,
+      },
+    });
+    const empty = await emptyHarness.invoke('interactions');
+    expect(empty.kind).toBe('success');
+    expect(empty.text).toContain('No open interactions found.');
+    expect(empty.text).not.toContain('on this page');
+    expect(empty.text).not.toContain('More interactions available');
+
+    const filteredFetch = createRecordingFetch((request) => {
+      const { query } = pathAndQueryFor(request);
+      expect(query.get('cursor')).toBeNull();
+      return jsonResponse({
+        data: [interactionRecord({ id: INT_A, state: 'resolved' })],
+        next_cursor: 'cur_next',
+      });
+    });
+    const filteredHarness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: filteredFetch.fetchImpl },
+    });
+    const filtered = await filteredHarness.invoke('interactions');
+    expect(filtered.kind).toBe('success');
+    expect(filtered.text).toContain(
+      'No open interactions on this page; more pages remain — continue with the next page hint above.',
+    );
+    expect(filtered.text).toContain(
+      'More interactions available on later pages; next page: /omnara interactions --state open --cursor cur_next',
+    );
+    expect(filtered.text).not.toContain('No open interactions found.');
+    expect(filtered.text).not.toContain('showing 0 max 50');
+    expect(filtered.text).not.toContain(INT_A);
+    expect(filteredFetch.requests).toHaveLength(1);
+
+    const redactedHarness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        fetch: createRecordingFetch(() =>
+          jsonResponse({ data: [], next_cursor: `cur_${PAT}` }),
+        ).fetchImpl,
+      },
+    });
+    const redacted = await redactedHarness.invoke('interactions');
+    expect(redacted.kind).toBe('success');
+    expect(redacted.text).toContain(
+      'No open interactions on this page; more pages may remain — see the cursor note above.',
+    );
+    expect(redacted.text).toContain('the next_cursor was redacted and cannot be reused');
+    expect(redacted.text).not.toContain('No open interactions found.');
+    expect(redacted.text).not.toContain('showing 0 max 50');
+    expect(redacted.text).not.toContain(PAT);
+
+    const truncatedFetch = createRecordingFetch(() =>
+      jsonResponse({
+        data: Array.from({ length: 51 }, (_, index) => {
+          const letters = 'abcdefghijklmnopqrstuvwxyz';
+          const firstChar = letters[index % 26] ?? 'a';
+          const secondChar = letters[Math.floor(index / 26)] ?? 'a';
+          const thirdChar = letters[Math.floor(index / 676)] ?? 'a';
+          return interactionRecord({
+            id: `int_${'a'.repeat(23)}${firstChar}${secondChar}${thirdChar}`,
+            state: 'open',
+          });
+        }),
+        next_cursor: null,
+      }),
+    );
+    const truncatedHarness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: truncatedFetch.fetchImpl },
+    });
+    const truncated = await truncatedHarness.invoke('interactions');
+    expect(truncated.kind).toBe('success');
+    expect(truncated.text).toContain('[state: open] (50):');
+    expect(truncated.text).toContain('More interactions available (truncated to 50)');
+    expect(truncated.text).not.toContain('No open interactions found.');
   });
 
   it('lists agent interactions with state open by default, include_subagents true, and the owning agent IDs', async () => {
@@ -4621,10 +4784,14 @@ describe('/omnara interactions command (v0.9.0 B2b)', () => {
       'defaults to open',
       'include_subagents: true',
       'client-side',
+      'project interactions endpoint has no state filter and returns open interactions only',
+      'resolved/canceled are agent-scope only',
+      'rejected pre-network',
       'rejected without a network call',
       'No active host-side watch for <agentId>.',
       'never cancels the agent',
       'no server-side unsubscribe',
+      'Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>.',
     ]) {
       expect(text, `help must contain ${required}`).toContain(required);
     }
