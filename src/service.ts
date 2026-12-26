@@ -24,12 +24,20 @@ import type {
   LogoutResult,
   PendingLoginSummary,
 } from './auth.js';
-import type { AgentStreamStatus } from './stream-hub.js';
+import type { AgentStreamStatus, StopWatchResult } from './stream-hub.js';
 import type { NotifyMode } from './wake-bridge.js';
 
 export interface OmnaraServiceDeps extends AuthFlowDeps, StreamHubDeps, WakeBridgeDeps {
   /** Override generated per-call idempotency keys in tests. */
   generateIdempotencyKey?: () => string;
+}
+
+/** Host-only unwatch result: watch teardown plus any lingering wake arm disarm. */
+export interface HostWatchStopResult {
+  agentId: string;
+  watchStopped: boolean;
+  wakeDisarmed: boolean;
+  status: AgentStreamStatus;
 }
 
 /** Bounded, redacted view of one live or retained host-side watch. */
@@ -175,6 +183,30 @@ export class OmnaraService {
         };
       })
       .sort((left, right) => left.agentId.localeCompare(right.agentId));
+  }
+
+  /**
+   * Stop the host-side SSE watch for an agent (aborting the stream, clearing
+   * timers, retaining a stopped snapshot, waking waiters) and disarm any
+   * lingering host-side wake arm. Host-only: never calls the Omnara API and
+   * never cancels agent execution on the server.
+   */
+  stopWatch(agentId: string): HostWatchStopResult {
+    const wakeWasArmed = this.wakeBridge.status(agentId).mode !== 'off';
+    const stopped: StopWatchResult = this.streamHub.stopWatch(agentId);
+    let wakeDisarmed = false;
+    if (wakeWasArmed) {
+      if (this.wakeBridge.status(agentId).mode !== 'off') {
+        this.wakeBridge.disarm(agentId);
+      }
+      wakeDisarmed = true;
+    }
+    return {
+      agentId: stopped.status.agentId,
+      watchStopped: stopped.stopped,
+      wakeDisarmed,
+      status: stopped.status,
+    };
   }
 
   /** Generate a per-call idempotency key (never configured on the client). */

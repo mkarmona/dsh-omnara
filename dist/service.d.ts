@@ -13,6 +13,13 @@ export interface OmnaraServiceDeps extends AuthFlowDeps, StreamHubDeps, WakeBrid
     /** Override generated per-call idempotency keys in tests. */
     generateIdempotencyKey?: () => string;
 }
+/** Host-only unwatch result: watch teardown plus any lingering wake arm disarm. */
+export interface HostWatchStopResult {
+    agentId: string;
+    watchStopped: boolean;
+    wakeDisarmed: boolean;
+    status: AgentStreamStatus;
+}
 /** Bounded, redacted view of one live or retained host-side watch. */
 export interface WatchSummary {
     agentId: string;
@@ -54,6 +61,13 @@ export declare class OmnaraService {
     resolveClient(ctx: AuthContext): Promise<OmnaraClient>;
     /** List live and retained host-side watches without network access. */
     listWatches(): WatchSummary[];
+    /**
+     * Stop the host-side SSE watch for an agent (aborting the stream, clearing
+     * timers, retaining a stopped snapshot, waking waiters) and disarm any
+     * lingering host-side wake arm. Host-only: never calls the Omnara API and
+     * never cancels agent execution on the server.
+     */
+    stopWatch(agentId: string): HostWatchStopResult;
     /** Generate a per-call idempotency key (never configured on the client). */
     nextIdempotencyKey(): string;
     dispose(): void;

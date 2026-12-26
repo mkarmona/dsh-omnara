@@ -2685,7 +2685,7 @@ describe('docs parity', () => {
     expect(readme).toMatch(/\/omnara poll \[loginSessionId\]/);
     expect(readme).toMatch(/standalone `omnara` CLI login is not read by `dsh-omnara`/i);
     const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
-    expect(commandsSrc).toContain("COMMAND_INPUT_HINT =\n  'status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | logout | watches'");
+    expect(commandsSrc).toContain("COMMAND_INPUT_HINT =\n  'status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | unwatch <agentId> | logout | watches'");
     expect(commandsSrc).toContain("subcommand === 'poll'");
     expect(commandsSrc).toContain('service.pollLogin');
     expect(commandsSrc).toContain('service.listPendingLogins()');
@@ -3767,6 +3767,201 @@ describe('docs parity', () => {
     expect(b2aLog).not.toMatch(/__[A-Z_]+__/);
     expect(b2aLog).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
     expect(b2aLog).not.toMatch(/older @v4/i);
+  });
+
+  it('documents v0.9.0 Batch B2b /omnara interactions and unwatch, host-side honesty, README copy, and plan log', () => {
+    const readmeSection = readme.slice(
+      readme.indexOf('## `/omnara` command (optional, UI-only)'),
+      readme.indexOf('## Opt-in reactive wake bridge'),
+    );
+    for (const required of [
+      'interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>]',
+      'unwatch <agentId>',
+      'host-side SSE watch / auto-wake',
+      'agent execution on Omnara continues unaffected.',
+      'No active host-side watch for <agentId>.',
+      'omnara_watch_agent(action: "start")',
+      'never calls `cancelAgent`',
+      'no server-side watch/unwatch endpoint',
+      'default `open`',
+      'defensive client-side open filter',
+      'project interactions endpoint has no state filter and returns open interactions only',
+      'resolved/canceled are agent-scope only',
+      'rejected pre-network',
+      'No open interactions on this page; more pages remain — continue with the next page hint above.',
+      'No open interactions on this page; more pages may remain — see the cursor note above.',
+      'More interactions available on later pages; next page: /omnara interactions --state open --cursor <nextCursor>',
+      'No open interactions found.',
+      'include_subagents: true',
+      'limit: 50',
+      '`state` always sent',
+      '`--state open`, not `--state=open`',
+      'without any network or credential call',
+      'the next_cursor was redacted and cannot be reused; use omnara_interactions with a cursor for the next page.',
+      'the next_cursor is invalid or unusable and cannot be reused; use omnara_interactions with a cursor for the next page.',
+      '`- <interactionId> agent <agentId> [<state>] <kind>: <summary>`',
+      '/omnara interactions <agentId> --state resolved',
+      '/omnara interactions <agentId> --state canceled --cursor <nextCursor>',
+      '/omnara unwatch <agentId>',
+      'Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>.',
+      'wakeWasArmed',
+      'zero fs I/O, zero timers, zero ask-gate calls, and zero model tokens',
+    ]) {
+      expect(readmeSection, `README /omnara section must contain ${required}`).toContain(required);
+    }
+    expect(readmeSection).not.toContain('/omnara interactions --state resolved');
+    expect(readme).toContain('v0.9.0 Batch B2b adds the UI-only `/omnara unwatch <agentId>` command');
+    const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
+    expect(knownLimits).toContain(
+      'v0.9.0 B2b `/omnara interactions` and `/omnara unwatch` commands (UNVERIFIED live)',
+    );
+    expect(knownLimits).toContain("agent scope always sends `state: 'open'`/`resolved`/`canceled`");
+    expect(knownLimits).toContain('`include_subagents: true`');
+    expect(knownLimits).toContain('project scope lists open interactions only');
+    expect(knownLimits).toContain('project-scope `--state resolved|canceled` rejection pre-network');
+    expect(knownLimits).toContain('resolved/canceled are agent-scope only');
+    expect(knownLimits).toContain('No open interactions on this page; more pages remain — continue with the next page hint above.');
+    expect(knownLimits).toContain('More interactions available on later pages; next page:');
+    expect(knownLimits).toContain('never contradictory `showing 0 max 50`');
+    expect(knownLimits).toContain('wakeWasArmed');
+    expect(knownLimits).toContain('Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>.');
+    expect(knownLimits).toContain('repeated unwatch idempotency');
+    expect(knownLimits).toContain('zero `cancelAgent`/server-side watch endpoint calls');
+    expect(knownLimits).toContain('`agent execution on Omnara continues unaffected.`');
+    expect(knownLimits).toContain('rendered `/omnara interactions`/`unwatch` cards');
+
+    const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
+    for (const required of [
+      'export const OMNARA_INTERACTIONS_STATE_VALUES = [',
+      "'open'",
+      "'resolved'",
+      "'canceled'",
+      'export const OMNARA_INTERACTIONS_DEFAULT_STATE',
+      'export const OMNARA_INTERACTIONS_PARAMS = [',
+      'export const OMNARA_INTERACTIONS_COMMAND = {',
+      'export function parseInteractionsArgs(',
+      'export function buildAgentInteractionsQuery(',
+      'export function buildProjectInteractionsQuery(',
+      'export function formatInteractionsNextPageHint(',
+      'state: args.state',
+      'include_subagents: true',
+      'limit: COMMAND_INTERACTIONS_LIMIT',
+      'OMNARA_INTERACTIONS_DEFAULT_STATE',
+      "if (subcommand === 'interactions')",
+      "if (subcommand === 'unwatch')",
+      'service.stopWatch',
+      'host-side SSE watch / auto-wake',
+      'agent execution on Omnara continues unaffected.',
+      'No active host-side watch for',
+      'malformed values are not echoed',
+      'the next_cursor was redacted and cannot be reused',
+      'the next_cursor is invalid or unusable and cannot be reused',
+      'separate tokens (--state open, not --state=open)',
+      'rejected without a network call',
+      'needs an agentId: the project interactions endpoint has no state filter and returns open interactions only',
+      'Pass an agent ID like /omnara interactions agt_... --state',
+      'More interactions available on later pages; next page:',
+      'No ${options.state} interactions on this page; more pages remain — continue with the next page hint above.',
+      'No ${options.state} interactions on this page; more pages may remain — see the cursor note above.',
+      'More interactions may be available on later pages; the next_cursor was redacted and cannot be reused;',
+      'Stopped the host-side SSE watch and disarmed the auto-wake for',
+      'interactions | unwatch <agentId>',
+    ]) {
+      expect(commandsSrc, `commands.ts must contain ${required}`).toContain(required);
+    }
+    expect(commandsSrc).not.toContain('cancelAgent');
+    const serviceSrc = readFileSync(join(repoRoot, 'src/service.ts'), 'utf8');
+    for (const required of [
+      'export interface HostWatchStopResult',
+      'watchStopped: boolean',
+      'wakeDisarmed: boolean',
+      'this.streamHub.stopWatch(agentId)',
+      "const wakeWasArmed = this.wakeBridge.status(agentId).mode !== 'off';",
+      'if (wakeWasArmed) {',
+      "if (this.wakeBridge.status(agentId).mode !== 'off')",
+      'this.wakeBridge.disarm(agentId)',
+    ]) {
+      expect(serviceSrc, `service.ts must contain ${required}`).toContain(required);
+    }
+    expect(serviceSrc.indexOf('const wakeWasArmed')).toBeGreaterThan(0);
+    expect(serviceSrc.indexOf('const wakeWasArmed')).toBeLessThan(
+      serviceSrc.indexOf('this.streamHub.stopWatch(agentId)'),
+    );
+    expect(serviceSrc).not.toContain('cancelAgent');
+
+    const b2bLogStart = plan.indexOf('### v0.9.0 Batch B2b — ');
+    expect(b2bLogStart, 'v0.9.0 B2b plan log heading').toBeGreaterThan(
+      plan.indexOf('### v0.9.0 Batch B2a — '),
+    );
+    const b2bLog = plan.slice(b2bLogStart);
+    for (const required of [
+      'feat/v0.9.0-b2b-commands',
+      'b621c589c34c3f7366aa1b67907558ccf61ab41a',
+      'B2b only, no version bump',
+      '0.8.0',
+      'B1 done → B3 done → B2a done → B2b → B7 → B6 → B5',
+      'B4 blocked',
+      'HostWatchStopResult',
+      'watchStopped',
+      'wakeDisarmed',
+      'this.streamHub.stopWatch(agentId)',
+      "if (this.wakeBridge.status(agentId).mode !== 'off')",
+      'this.wakeBridge.disarm(agentId)',
+      'agent execution on Omnara continues unaffected.',
+      'No active host-side watch for <agentId>.',
+      'never calls `cancelAgent`',
+      'no server-side watch/unwatch endpoint',
+      'default **`open`**',
+      "state: 'open'",
+      'include_subagents: true',
+      'limit: 50',
+      'client-side',
+      'next page: /omnara interactions [agentId] --state <state> --cursor <nextCursor>',
+      'the next_cursor was redacted and cannot be reused;',
+      'the next_cursor is invalid or unusable and cannot be reused;',
+      'zero fs/timers/ask-gate/model tokens',
+      'zero model tokens',
+      'zero ask',
+      '147 tests',
+      '+24',
+      '35 tests',
+      '+1',
+      '892 tests across 31 files',
+      '140 tracked LF files',
+      '149 files',
+      'dsh-omnara-0.8.0.tgz',
+      '32,077',
+      '8,027',
+      '272/272',
+      'protected diff vs `b621c58`',
+      'npm view @omnara/sdk version',
+      '0.1.67',
+      '25/25 killed, 0 survivors',
+      'Round-1 review fixes',
+      'd4c5a808c5caeabf1175c0a0cd3afa1b49865eda',
+      'project-scope non-open',
+      'the project interactions endpoint has no state filter and returns open interactions only',
+      'resolved/canceled are agent-scope only',
+      'rejected pre-network',
+      'No open interactions on this page; more pages remain — continue with the next page hint above.',
+      'No open interactions on this page; more pages may remain — see the cursor note above.',
+      'More interactions available on later pages; next page:',
+      'showing 0 max 50',
+      'wakeWasArmed',
+      'const wakeWasArmed',
+      'Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>.',
+      'watchStopped: true, wakeDisarmed: true',
+      'watchStopped: false, wakeDisarmed: true',
+      'repeated unwatch idempotent',
+      'No active host-side watch for <agentId>.',
+      '11/11 killed, 0 survivors',
+      'project-scope `--state resolved`/`--state canceled` pre-network',
+      'UNVERIFIED',
+    ]) {
+      expect(b2bLog, `v0.9.0 B2b plan log must mention ${required}`).toContain(required);
+    }
+    expect(b2bLog).not.toMatch(/__[A-Z_]+__/);
+    expect(b2bLog).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
   });
 
 });

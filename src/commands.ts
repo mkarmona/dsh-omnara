@@ -40,11 +40,15 @@ export const OMNARA_COMMAND_USAGE = [
   '  use clear - clear the in-memory session scope default',
   '  agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] - list agents in the active scope (defaults: top-level, non-archived, limit 50)',
   '  archive <agentId> - archive one agent (agt_...) in the active scope',
+  '  interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] - list interactions (default open; resolved/canceled need agentId)',
+  '  unwatch <agentId> - stop host-side SSE watch / auto-wake only (agent execution on Omnara continues unaffected; never cancels the agent)',
   '  logout - remove the host credential, clear pending logins, and clear session scope',
   '  watches - list host-side Omnara watch states',
   '',
   'Agents flags: --subagents (include_subagents: true), --archived (include_archived: true), --state <running|idle|waiting_on_interaction|archived> (activity_state; --state archived includes archived rows even without --archived and sends include_archived: true with activity_state=archived; --archived with other states keeps include_archived: true and includes archived rows whose activity matches the requested state; without --archived archived rows are filtered out for non-archived states), --name <glob> (single-token case-insensitive glob, unquoted: * matches zero or more, ? matches one, \\ escapes), --cursor <c> (opaque unquoted next_cursor, no spaces/quotes/control chars and not -- prefixed).',
   'Agents defaults (no flags): top-level, non-archived, limit 50. Flags may be combined in any order; values are separate tokens (--state idle, not --state=idle); duplicates, unknown flags, and trailing arguments are rejected without a network call. Continue pages with /omnara agents --cursor <nextCursor>; active flags are carried in order (/omnara agents [--subagents] [--archived] [--state <state>] [--name <glob>] --cursor <nextCursor>). If next_cursor was redacted or is invalid/unusable, a non-copyable note points to omnara_list_agents instead of printing an unusable command.',
+  'Interactions: --state defaults to open; the project interactions endpoint has no state filter and returns open interactions only, so resolved/canceled are agent-scope only (rejected pre-network; client-side open filter). --state open, not --state=open; duplicates/unknown/missing/trailing rejected without a network call. Agent scope sends include_subagents: true; limit 50; usable next_cursor → copyable hint carrying agentId/--state, redacted/invalid cursor → non-copyable note. Read-only, zero model tokens.',
+  'Host-side watches: start with omnara_watch_agent(action: "start"); /omnara unwatch <agentId> stops only the host-side SSE watch / auto-wake (no server-side unsubscribe, never cancels the agent; agent execution on Omnara continues unaffected). Both armed prints "Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>."; no active watch/wake prints "No active host-side watch for <agentId>.".',
   '',
   'Scope precedence: explicit tool arg > /omnara use session default > cordis.patch.yml defaults > sole visible org/project.',
   'The sole persistent config file remains $DSH_HOME/profiles/<name>/cordis.patch.yml (no separate config file).',
@@ -55,10 +59,10 @@ export const OMNARA_COMMAND_USAGE = [
 ].join('\n');
 
 const COMMAND_DESCRIPTION =
-  'Inspect Omnara sign-in status and active scope, start login, poll a pending login, list projects, save an in-memory session scope, list agents, archive an agent, logout, or list host-side watches.';
+  'Inspect Omnara sign-in status and active scope, start login, poll a pending login, list projects, save an in-memory session scope, list agents, archive an agent, list interactions, stop host-side SSE watches/auto-wake (never cancels agents), logout, or list host-side watches.';
 
 const COMMAND_INPUT_HINT =
-  'status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | logout | watches';
+  'status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | unwatch <agentId> | logout | watches';
 
 const COMMAND_AGENT_ID_PATTERN = /^agt_[a-z2-7]{26}$/u;
 const COMMAND_AGENTS_LIMIT = 50;
@@ -258,6 +262,218 @@ export function formatAgentsNextPageHint(args: AgentsCommandArgs, nextCursor: st
   if (args.name !== undefined) parts.push('--name', args.name);
   parts.push('--cursor', nextCursor);
   return parts.join(' ');
+}
+
+const COMMAND_INTERACTIONS_LIMIT = 50;
+const INTERACTIONS_SUMMARY_MAX_CHARS = 200;
+
+export const OMNARA_INTERACTIONS_STATE_VALUES = ['open', 'resolved', 'canceled'] as const;
+export type OmnaraInteractionsState = (typeof OMNARA_INTERACTIONS_STATE_VALUES)[number];
+export const OMNARA_INTERACTIONS_DEFAULT_STATE: OmnaraInteractionsState = 'open';
+
+export const OMNARA_INTERACTIONS_USAGE =
+  'interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>]';
+export const OMNARA_INTERACTIONS_FLAGS_USAGE = '--state <open|resolved|canceled> --cursor <c>';
+
+export const OMNARA_INTERACTIONS_PARAMS = [
+  {
+    flag: '--state',
+    takesValue: true,
+    valueKind: 'enum',
+    values: OMNARA_INTERACTIONS_STATE_VALUES,
+    description: 'filter interactions by state (default: open)',
+  },
+  {
+    flag: '--cursor',
+    takesValue: true,
+    valueKind: 'cursor',
+    description: 'opaque next_cursor from a previous result',
+  },
+] as const;
+
+export const OMNARA_INTERACTIONS_COMMAND = {
+  subcommand: 'interactions',
+  usage: OMNARA_INTERACTIONS_USAGE,
+  flagsUsage: OMNARA_INTERACTIONS_FLAGS_USAGE,
+  params: OMNARA_INTERACTIONS_PARAMS,
+} as const;
+
+const INTERACTIONS_USAGE_LINE = `Usage: /omnara ${OMNARA_INTERACTIONS_USAGE}.`;
+const INTERACTIONS_VALUE_TOKENS_HINT =
+  'Values must be separate tokens (--state open, not --state=open).';
+
+export interface InteractionsCommandArgs {
+  agentId?: string;
+  state: OmnaraInteractionsState;
+  cursor?: string;
+}
+
+export type ParseInteractionsArgsResult =
+  | { ok: true; args: InteractionsCommandArgs }
+  | { ok: false; message: string };
+
+function interactionsUsageError(reason: string): string {
+  return `${reason} ${INTERACTIONS_USAGE_LINE} ${INTERACTIONS_VALUE_TOKENS_HINT}`;
+}
+
+export function parseInteractionsArgs(
+  args: readonly string[],
+): ParseInteractionsArgsResult {
+  let agentId: string | undefined;
+  let state: OmnaraInteractionsState = OMNARA_INTERACTIONS_DEFAULT_STATE;
+  let seenState = false;
+  let seenCursor = false;
+  let cursor: string | undefined;
+  let index = 0;
+  const first = args[0];
+  if (first !== undefined && !first.startsWith('-')) {
+    if (!COMMAND_AGENT_ID_PATTERN.test(first)) {
+      return {
+        ok: false,
+        message: `Invalid agentId format. Pass an agent ID like agt_... shown by /omnara agents or omnara_list_agents; malformed values are not echoed. ${INTERACTIONS_USAGE_LINE}`,
+      };
+    }
+    agentId = first;
+    index = 1;
+  }
+  for (; index < args.length; index += 1) {
+    const token = args[index] ?? '';
+    if (token === '--state') {
+      if (seenState) {
+        return {
+          ok: false,
+          message: `Duplicate /omnara interactions flag --state; pass each flag at most once. ${INTERACTIONS_USAGE_LINE}`,
+        };
+      }
+      seenState = true;
+      const value = args[index + 1];
+      if (value === undefined || value.startsWith('--')) {
+        return {
+          ok: false,
+          message: `Missing value for --state. Pass --state <open|resolved|canceled> after /omnara interactions; ${INTERACTIONS_VALUE_TOKENS_HINT} ${INTERACTIONS_USAGE_LINE}`,
+        };
+      }
+      index += 1;
+      if (!(OMNARA_INTERACTIONS_STATE_VALUES as readonly string[]).includes(value)) {
+        return {
+          ok: false,
+          message: `Invalid --state value. Allowed values: ${OMNARA_INTERACTIONS_STATE_VALUES.join(', ')}. ${INTERACTIONS_USAGE_LINE}`,
+        };
+      }
+      state = value as OmnaraInteractionsState;
+      continue;
+    }
+    if (token === '--cursor') {
+      if (seenCursor) {
+        return {
+          ok: false,
+          message: `Duplicate /omnara interactions flag --cursor; pass each flag at most once. ${INTERACTIONS_USAGE_LINE}`,
+        };
+      }
+      seenCursor = true;
+      const value = args[index + 1];
+      if (value === undefined || value.startsWith('--')) {
+        return {
+          ok: false,
+          message: `Missing value for --cursor. Pass --cursor <c> after /omnara interactions; ${INTERACTIONS_VALUE_TOKENS_HINT} ${INTERACTIONS_USAGE_LINE}`,
+        };
+      }
+      index += 1;
+      if (!isValidAgentsCursor(value) || redactSecrets(value) !== value) {
+        return {
+          ok: false,
+          message: `Invalid --cursor value. Pass the opaque next_cursor printed by /omnara interactions as one single unquoted token (up to ${AGENTS_CURSOR_MAX_CHARS} chars, no spaces, quotes, or control characters, and not -- prefixed); malformed values are not echoed. ${INTERACTIONS_USAGE_LINE}`,
+        };
+      }
+      cursor = value;
+      continue;
+    }
+    if (token.startsWith('-')) {
+      return { ok: false, message: interactionsUsageError('Unknown /omnara interactions flag.') };
+    }
+    return { ok: false, message: interactionsUsageError('Unexpected argument.') };
+  }
+  if (agentId === undefined && state !== OMNARA_INTERACTIONS_DEFAULT_STATE) {
+    return {
+      ok: false,
+      message: `--state ${state} needs an agentId: the project interactions endpoint has no state filter and returns open interactions only. Pass an agent ID like /omnara interactions agt_... --state ${state}. ${INTERACTIONS_USAGE_LINE}`,
+    };
+  }
+  return {
+    ok: true,
+    args: {
+      ...(agentId !== undefined ? { agentId } : {}),
+      state,
+      ...(cursor !== undefined ? { cursor } : {}),
+    },
+  };
+}
+
+export function buildAgentInteractionsQuery(args: InteractionsCommandArgs): {
+  state: OmnaraInteractionsState;
+  include_subagents: true;
+  limit: number;
+  cursor?: string;
+} {
+  return {
+    state: args.state,
+    include_subagents: true,
+    limit: COMMAND_INTERACTIONS_LIMIT,
+    ...(args.cursor !== undefined ? { cursor: args.cursor } : {}),
+  };
+}
+
+export function buildProjectInteractionsQuery(args: InteractionsCommandArgs): {
+  limit: number;
+  cursor?: string;
+} {
+  return {
+    limit: COMMAND_INTERACTIONS_LIMIT,
+    ...(args.cursor !== undefined ? { cursor: args.cursor } : {}),
+  };
+}
+
+export function formatInteractionsNextPageHint(
+  args: InteractionsCommandArgs,
+  nextCursor: string,
+): string {
+  const parts = ['/omnara', 'interactions'];
+  if (args.agentId !== undefined) parts.push(args.agentId);
+  parts.push('--state', args.state, '--cursor', nextCursor);
+  return parts.join(' ');
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function summarizeInteraction(raw: unknown): string {
+  const item = isObjectRecord(raw) ? raw : {};
+  const request = isObjectRecord(item.request) ? item.request : {};
+  const title = typeof request.title === 'string' ? request.title : '';
+  const questions = Array.isArray(request.questions) ? request.questions : [];
+  const firstQuestion = questions.find(isObjectRecord);
+  const prompt =
+    firstQuestion !== undefined && typeof firstQuestion.prompt === 'string'
+      ? firstQuestion.prompt
+      : '';
+  const toolName = typeof item.tool_name === 'string' ? item.tool_name : '';
+  const kind = typeof item.interaction_kind === 'string' ? item.interaction_kind : '';
+  let rawSummary = '';
+  if (kind === 'question') {
+    rawSummary = prompt.length > 0 ? prompt : title;
+  } else if (toolName.length > 0) {
+    rawSummary = title.length > 0 ? `${title} (tool: ${toolName})` : `tool: ${toolName}`;
+  } else {
+    rawSummary = title.length > 0 ? title : prompt;
+  }
+  if (rawSummary.trim().length === 0) return '';
+  const single = redactSecrets(rawSummary)
+    .replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, ' ')
+    .trim();
+  if (single.length === 0) return '';
+  if (single.length <= INTERACTIONS_SUMMARY_MAX_CHARS) return single;
+  return `${single.slice(0, INTERACTIONS_SUMMARY_MAX_CHARS - 3)}...`;
 }
 
 const LOGIN_SESSION_ID_PATTERN = /^login_[A-Za-z0-9_-]{1,128}$/u;
@@ -992,6 +1208,189 @@ function formatWatches(watches: readonly WatchSummary[]): string {
   return lines.join('\n');
 }
 
+function parseUnwatchArgs(
+  args: readonly string[],
+): { ok: true; agentId: string } | { ok: false; message: string } {
+  if (args.length !== 1) {
+    return {
+      ok: false,
+      message:
+        'Pass exactly one agentId. Usage: /omnara unwatch <agentId>. Unwatch stops only the host-side SSE watch / auto-wake; agent execution on Omnara continues unaffected.',
+    };
+  }
+  const candidate = args[0] ?? '';
+  if (!COMMAND_AGENT_ID_PATTERN.test(candidate)) {
+    return {
+      ok: false,
+      message:
+        'Invalid agentId format. Pass an agent ID like agt_... shown by /omnara agents or omnara_list_agents; malformed values are not echoed. Usage: /omnara unwatch <agentId>.',
+    };
+  }
+  return { ok: true, agentId: candidate };
+}
+
+function handleUnwatchCommand(
+  config: Config,
+  service: OmnaraService,
+  invocation: CommandInvocation,
+  args: readonly string[],
+): CommandResult {
+  const parsed = parseUnwatchArgs(args);
+  if (!parsed.ok) return failure(parsed.message, config);
+  if (invocation.signal.aborted) {
+    return failure('The /omnara command was aborted; no watch state was changed.', config);
+  }
+  const result = service.stopWatch(parsed.agentId);
+  const agentId = redactSecrets(parsed.agentId);
+  if (result.watchStopped || result.wakeDisarmed) {
+    const lead = result.watchStopped
+      ? result.wakeDisarmed
+        ? `Stopped the host-side SSE watch and disarmed the auto-wake for ${agentId}.`
+        : `Stopped the host-side SSE watch for ${agentId} (auto-wake disarmed if armed).`
+      : `Disarmed the orphan host-side auto-wake for ${agentId} (no active watch).`;
+    return success(
+      `${lead}\nThis stops only the host-side SSE watch / auto-wake; agent execution on Omnara continues unaffected. No server-side watch unsubscribe or agent cancel is sent.`,
+      config,
+    );
+  }
+  return success(
+    `No active host-side watch for ${agentId}.\nNothing was stopped; no active host-side SSE watch or auto-wake exists (retained stopped snapshots are local only). No server-side watch unsubscribe or agent cancel is sent; agent execution on Omnara continues unaffected.`,
+    config,
+  );
+}
+
+async function handleInteractionsCommand(
+  authCtx: Pick<Context, 'credentials'>,
+  config: Config,
+  service: OmnaraService,
+  invocation: CommandInvocation,
+  args: readonly string[],
+): Promise<CommandResult> {
+  const parsed = parseInteractionsArgs(args);
+  if (!parsed.ok) return failure(parsed.message, config);
+  if (invocation.signal.aborted) {
+    return failure('The /omnara command was aborted.', config);
+  }
+  const options = parsed.args;
+  try {
+    const client = await service.resolveClient(authCtx);
+    const scope = await resolveScope(
+      client,
+      config,
+      {},
+      invocation.signal,
+      service.getSessionScope(),
+    );
+    if (invocation.signal.aborted) {
+      return failure('The /omnara command was aborted.', config);
+    }
+    const response =
+      options.agentId !== undefined
+        ? await omnaraSdk.listAgentInteractions({
+            client,
+            path: { orgID: scope.orgId, projectID: scope.projectId, agentID: options.agentId },
+            query: buildAgentInteractionsQuery(options),
+            signal: invocation.signal,
+          })
+        : await omnaraSdk.listProjectInteractions({
+            client,
+            path: { orgID: scope.orgId, projectID: scope.projectId },
+            query: buildProjectInteractionsQuery(options),
+            signal: invocation.signal,
+          });
+    if (invocation.signal.aborted) {
+      return failure('The /omnara command was aborted.', config);
+    }
+    const rawItems = Array.isArray(response.data.data) ? response.data.data : [];
+    const matchingRows = rawItems.filter((item) => {
+      if (!isObjectRecord(item)) return false;
+      return item.state === options.state;
+    });
+    const shown = matchingRows.slice(0, COMMAND_INTERACTIONS_LIMIT);
+    const rawNextCursor =
+      typeof response.data.next_cursor === 'string' && response.data.next_cursor.length > 0
+        ? response.data.next_cursor
+        : null;
+    const nextCursor = rawNextCursor !== null ? redactSecrets(rawNextCursor) : null;
+    const nextCursorRedacted = rawNextCursor !== null && nextCursor !== rawNextCursor;
+    const nextCursorUsable =
+      rawNextCursor !== null && !nextCursorRedacted && isValidAgentsCursor(rawNextCursor);
+    const hasMore = nextCursor !== null || matchingRows.length > shown.length;
+    const scopeLine =
+      options.agentId !== undefined
+        ? `Omnara interactions in project ${redactSecrets(scope.projectId)} for agent ${redactSecrets(options.agentId)} (include_subagents: true) [state: ${options.state}] (${shown.length}):`
+        : `Omnara interactions in project ${redactSecrets(scope.projectId)} [state: ${options.state}] (${shown.length}):`;
+    const lines = [scopeLine];
+    const zeroShown = shown.length === 0;
+    if (hasMore) {
+      if (nextCursor !== null && nextCursorRedacted) {
+        lines.push(
+          zeroShown
+            ? 'More interactions may be available on later pages; the next_cursor was redacted and cannot be reused; use omnara_interactions with a cursor for the next page.'
+            : `More interactions available (showing ${shown.length} max ${COMMAND_INTERACTIONS_LIMIT}); the next_cursor was redacted and cannot be reused; use omnara_interactions with a cursor for the next page.`,
+        );
+      } else if (nextCursor !== null && !nextCursorUsable) {
+        lines.push(
+          zeroShown
+            ? 'More interactions may be available on later pages; the next_cursor is invalid or unusable and cannot be reused; use omnara_interactions with a cursor for the next page.'
+            : `More interactions available (showing ${shown.length} max ${COMMAND_INTERACTIONS_LIMIT}); the next_cursor is invalid or unusable and cannot be reused; use omnara_interactions with a cursor for the next page.`,
+        );
+      } else if (nextCursor !== null) {
+        lines.push(
+          zeroShown
+            ? `More interactions available on later pages; next page: ${formatInteractionsNextPageHint(options, nextCursor)}`
+            : `More interactions available (showing ${shown.length} max ${COMMAND_INTERACTIONS_LIMIT}); next page: ${formatInteractionsNextPageHint(options, nextCursor)}`,
+        );
+      } else {
+        lines.push(
+          zeroShown
+            ? 'More interactions may be available on later pages; pass --cursor <cursor> or use omnara_interactions with a cursor for more.'
+            : `More interactions available (truncated to ${shown.length}); pass --cursor <cursor> or use omnara_interactions with a cursor for more.`,
+        );
+      }
+    }
+    if (shown.length === 0) {
+      if (hasMore) {
+        lines.push(
+          nextCursorUsable
+            ? `No ${options.state} interactions on this page; more pages remain — continue with the next page hint above.`
+            : `No ${options.state} interactions on this page; more pages may remain — see the cursor note above.`,
+        );
+      } else {
+        lines.push(`No ${options.state} interactions found.`);
+      }
+    }
+    for (const item of shown) {
+      if (!isObjectRecord(item)) continue;
+      const id = redactSecrets(typeof item.id === 'string' && item.id.length > 0 ? item.id : '(unknown)');
+      const agentId = redactSecrets(
+        typeof item.agent_id === 'string' && item.agent_id.length > 0 ? item.agent_id : '(unknown)',
+      );
+      const state = redactSecrets(
+        typeof item.state === 'string' && item.state.length > 0 ? item.state : options.state,
+      );
+      const kind = redactSecrets(
+        typeof item.interaction_kind === 'string' && item.interaction_kind.length > 0
+          ? item.interaction_kind
+          : 'unknown',
+      );
+      const summary = summarizeInteraction(item);
+      lines.push(
+        `- ${id} agent ${agentId} [${state}] ${kind}${summary.length > 0 ? `: ${summary}` : ''}`,
+      );
+    }
+    return success(lines.join('\n'), config);
+  } catch (error) {
+    if (
+      invocation.signal.aborted ||
+      (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))
+    ) {
+      return failure('The /omnara command was aborted.', config);
+    }
+    throw error;
+  }
+}
+
 async function handleOmnaraCommand(
   authCtx: Pick<Context, 'credentials'>,
   config: Config,
@@ -1031,6 +1430,12 @@ async function handleOmnaraCommand(
     }
     if (subcommand === 'archive') {
       return await handleArchiveCommand(authCtx, config, service, invocation, args);
+    }
+    if (subcommand === 'interactions') {
+      return await handleInteractionsCommand(authCtx, config, service, invocation, args);
+    }
+    if (subcommand === 'unwatch') {
+      return handleUnwatchCommand(config, service, invocation, args);
     }
     if (subcommand === 'logout') {
       const loggedOut = await service.logout(authCtx, invocation.signal);

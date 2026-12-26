@@ -119,6 +119,29 @@ export class OmnaraService {
         })
             .sort((left, right) => left.agentId.localeCompare(right.agentId));
     }
+    /**
+     * Stop the host-side SSE watch for an agent (aborting the stream, clearing
+     * timers, retaining a stopped snapshot, waking waiters) and disarm any
+     * lingering host-side wake arm. Host-only: never calls the Omnara API and
+     * never cancels agent execution on the server.
+     */
+    stopWatch(agentId) {
+        const wakeWasArmed = this.wakeBridge.status(agentId).mode !== 'off';
+        const stopped = this.streamHub.stopWatch(agentId);
+        let wakeDisarmed = false;
+        if (wakeWasArmed) {
+            if (this.wakeBridge.status(agentId).mode !== 'off') {
+                this.wakeBridge.disarm(agentId);
+            }
+            wakeDisarmed = true;
+        }
+        return {
+            agentId: stopped.status.agentId,
+            watchStopped: stopped.stopped,
+            wakeDisarmed,
+            status: stopped.status,
+        };
+    }
     /** Generate a per-call idempotency key (never configured on the client). */
     nextIdempotencyKey() {
         if (this.deps.generateIdempotencyKey !== undefined)
