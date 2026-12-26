@@ -341,23 +341,90 @@ describe('omnara_usage tool', () => {
     expect((tsResult as { omittedSeries?: number }).omittedSeries).toBe(2);
     expect((tsResult as { truncated: boolean }).truncated).toBe(true);
 
+    const manyBuckets = Array.from({ length: 30 }, (_, index) =>
+      new Date(Date.UTC(2026, 0, 1, index)).toISOString().replace('.000Z', 'Z'),
+    );
+    const trimSeries = Array.from({ length: 2 }, (_, index) => ({
+      kind: 'model',
+      id: `mdl_${String(index).padStart(26, 'b')}`,
+      name: `trim-series-${index}`,
+      total: 1_000 + index,
+      values: manyBuckets.map((_, bucket) => 100_000 + index * 1_000 + bucket),
+    }));
+    const trimFetch = createRecordingFetch(() =>
+      jsonResponse(
+        usageTimeseries({
+          interval: 'hour',
+          bucket_starts: manyBuckets,
+          until: manyBuckets[manyBuckets.length - 1],
+          series: trimSeries,
+        }),
+      ),
+    );
     const tight = createUsageHarness({
       config: Config({ defaultOrgId: ORG_A, maxResponseBytes: 1_200 }),
       stored: { value: PAT, source: 'env' },
-      deps: { fetch: tsFetch.fetchImpl },
+      deps: { fetch: trimFetch.fetchImpl },
     });
     const tightTool = tight.byName.get('omnara_usage')!;
-    const tightResult = await tightTool.execute(
+    const tightResult = (await tightTool.execute(
       { target: 'org', view: 'timeseries' },
       execFor(),
-    );
+    )) as {
+      truncated: boolean;
+      omittedSeries?: number;
+      omittedBuckets?: number;
+      bucketStarts: string[];
+      series: Array<{ values: number[] }>;
+    };
     validateOutput(tightTool, tightResult);
     expect(JSON.stringify(tightResult).length).toBeLessThanOrEqual(1_200);
-    expect((tightResult as { truncated: boolean }).truncated).toBe(true);
-    expect(
-      (tightResult as { omittedSeries?: number; omittedBuckets?: number }).omittedSeries !== undefined ||
-        (tightResult as { omittedBuckets?: number }).omittedBuckets !== undefined,
-    ).toBe(true);
+    expect(tightResult.truncated).toBe(true);
+    expect(tightResult.omittedSeries).toBe(1);
+    expect(tightResult.omittedBuckets).toBeGreaterThan(0);
+    expect(tightResult.bucketStarts.length).toBeLessThan(manyBuckets.length);
+    expect(tightResult.bucketStarts).toEqual(manyBuckets.slice(0, tightResult.bucketStarts.length));
+    expect(tightResult.omittedBuckets).toBe(manyBuckets.length - tightResult.bucketStarts.length);
+    expect(tightResult.series).toHaveLength(1);
+    expect(tightResult.series[0]!.values).toHaveLength(tightResult.bucketStarts.length);
+
+    const singleSeriesFetch = createRecordingFetch(() =>
+      jsonResponse(
+        usageTimeseries({
+          interval: 'hour',
+          bucket_starts: manyBuckets,
+          until: manyBuckets[manyBuckets.length - 1],
+          series: [trimSeries[0]!],
+        }),
+      ),
+    );
+    const bucketTrim = createUsageHarness({
+      config: Config({ defaultOrgId: ORG_A, maxResponseBytes: 1_200 }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: singleSeriesFetch.fetchImpl },
+    });
+    const bucketTrimTool = bucketTrim.byName.get('omnara_usage')!;
+    const bucketTrimResult = (await bucketTrimTool.execute(
+      { target: 'org', view: 'timeseries' },
+      execFor(),
+    )) as {
+      truncated: boolean;
+      omittedSeries?: number;
+      omittedBuckets?: number;
+      bucketStarts: string[];
+      series: Array<{ values: number[] }>;
+    };
+    validateOutput(bucketTrimTool, bucketTrimResult);
+    expect(JSON.stringify(bucketTrimResult).length).toBeLessThanOrEqual(1_200);
+    expect(bucketTrimResult.truncated).toBe(true);
+    expect(bucketTrimResult.omittedSeries).toBeUndefined();
+    expect(bucketTrimResult.omittedBuckets).toBeGreaterThan(0);
+    expect(bucketTrimResult.bucketStarts.length).toBeGreaterThan(0);
+    expect(bucketTrimResult.bucketStarts.length).toBeLessThan(manyBuckets.length);
+    expect(bucketTrimResult.omittedBuckets).toBe(
+      manyBuckets.length - bucketTrimResult.bucketStarts.length,
+    );
+    expect(bucketTrimResult.series[0]!.values).toHaveLength(bucketTrimResult.bucketStarts.length);
   });
 
   it('redacts secrets in usage names and totals before exposure and render', async () => {
@@ -417,11 +484,13 @@ describe('omnara_usage tool', () => {
       { target: 'agent_profile', agentProfileId: PROFILE_ID, view: 'timeseries' },
       { target: 'project', metric: 'sum_tokens' },
       { target: 'project', groupLimit: 5 },
-      { target: 'org', groupBy: 'model', groupLimit: 0 },
-      { target: 'org', groupBy: 'model', groupLimit: 101 },
+      { target: 'org', view: 'timeseries', groupBy: 'model', groupLimit: 0 },
+      { target: 'org', view: 'timeseries', groupBy: 'model', groupLimit: 101 },
       { target: 'org', view: 'timeseries', groupLimit: 5 },
       { target: 'org', view: 'timeseries', includeSubagents: true },
+      { target: 'org', view: 'timeseries', includeSubagents: false },
       { target: 'project', includeSubagents: true },
+      { target: 'project', projectIds: [PROJ_A] },
       { target: 'project', agentProfileId: PROFILE_ID },
       { target: 'agent_profile' },
       { target: 'agent' },

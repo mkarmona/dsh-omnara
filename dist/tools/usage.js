@@ -154,8 +154,8 @@ function capTimeseriesResult(result, maxBytes) {
                 ...entry,
                 values: entry.values.slice(0, bucketCount),
             })),
-            omittedSeries: omittedSeries > 0 ? omittedSeries : undefined,
-            omittedBuckets: bucketCount < totalBuckets ? totalBuckets - bucketCount : undefined,
+            ...(omittedSeries > 0 ? { omittedSeries } : {}),
+            ...(bucketCount < totalBuckets ? { omittedBuckets: totalBuckets - bucketCount } : {}),
             truncated: true,
         });
         let lo = 0;
@@ -496,7 +496,7 @@ export function registerUsageTool(ctx, config, service) {
                     if (agentId !== undefined) {
                         throw invalid('agentId is only supported with target "agent".');
                     }
-                    if (includeSubagents === true && agentProfileIds === undefined) {
+                    if (includeSubagents !== undefined && agentProfileIds === undefined) {
                         throw invalid('includeSubagents with view "timeseries" requires agentProfileIds.');
                     }
                 }
@@ -508,6 +508,8 @@ export function registerUsageTool(ctx, config, service) {
                     if (includeSubagents !== undefined) {
                         throw invalid('includeSubagents is only supported for target "agent_profile" or "agent".');
                     }
+                    if (projectIds !== undefined)
+                        throw invalid('projectIds is only supported for target "org".');
                     if (agentProfileIds !== undefined) {
                         throw invalid('agentProfileIds is only supported with view "timeseries".');
                     }

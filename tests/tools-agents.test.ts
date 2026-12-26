@@ -4,7 +4,7 @@ import { Config } from '../src/config.js';
 import { clearEphemeralSecrets } from '../src/redact.js';
 import { OmnaraService } from '../src/service.js';
 import { registerAgentTools } from '../src/tools/agents.js';
-import { parseLaunchInitialInput } from '../src/tools/config-mappers.js';
+import { parseLaunchInitialInput, parseLaunchTools } from '../src/tools/config-mappers.js';
 import {
   ACFG_A,
   AGT_A,
@@ -2180,5 +2180,131 @@ describe('v0.8.0 launch config, tools, budgets, initial input, and read addition
       );
     }
     expect(requests).toHaveLength(2);
+  });
+
+  it('caps get_agent ancestors at 100 and reports ancestorsOmitted', async () => {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+    const ancestorId = (index: number): string => {
+      let value = index;
+      let encoded = '';
+      for (let position = 0; position < 26; position += 1) {
+        encoded = alphabet[value % 32]! + encoded;
+        value = Math.floor(value / 32);
+      }
+      return `agt_${encoded}`;
+    };
+    const ancestors = Array.from({ length: 101 }, (_, index) => ({
+      id: ancestorId(index),
+      project_id: PROJ_A,
+      agent_profile_id: APRF_A,
+      name: `Ancestor ${index}`,
+      state: 'active',
+      activity: {
+        state: 'idle',
+        last_activity_at: UPDATED,
+        open_interactions: { question_count: 0, permission_request_count: 0 },
+        running_processes: { count: 0, process_ids: [] },
+        working_subagents: { count: 0, agent_ids: [] },
+      },
+      has_subagents: index % 2 === 0,
+      created_at: CREATED,
+      updated_at: UPDATED,
+    }));
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}`);
+      expect(query.get('include_ancestors')).toBe('true');
+      return jsonResponse({
+        agent: AGENT,
+        managed: false,
+        machine_ids: [],
+        mcp_connections: [],
+        ancestors,
+      });
+    });
+    const harness = createAgentHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxRenderTextChars: 20_000 }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_get_agent')!;
+    const result = await tool.execute({ agentId: AGT_A, includeAncestors: true }, execFor());
+    validateOutput(tool, result);
+    const typed = result as {
+      ancestors: Array<Record<string, unknown>>;
+      ancestorsOmitted?: number;
+    };
+    expect(typed.ancestors).toHaveLength(100);
+    expect(typed.ancestorsOmitted).toBe(1);
+    expect(typed.ancestors[0]).toEqual({
+      id: ancestorId(0),
+      name: 'Ancestor 0',
+      state: 'active',
+      activityState: 'idle',
+      agentProfileId: APRF_A,
+      hasSubagents: true,
+      createdAt: CREATED,
+      updatedAt: UPDATED,
+    });
+    expect(typed.ancestors[99]).toMatchObject({
+      id: ancestorId(99),
+      name: 'Ancestor 99',
+      hasSubagents: false,
+    });
+    expect(JSON.stringify(typed.ancestors)).not.toContain('Ancestor 100');
+    const rendered = renderText(tool, {}, result, 20_000);
+    expect(rendered).toContain('Ancestors: Ancestor 0');
+    expect(rendered).toContain('(+1 more omitted)');
+    expect(requests).toHaveLength(1);
+  });
+
+  it('rejects unknown launch tools definition keys and initialInput fields at parser and tool boundaries', async () => {
+    expect(() =>
+      parseLaunchTools({ 'int__slack__post': { artifact_ids: ['art_1'] } }),
+    ).toThrow('tools["int__slack__post"] does not accept unknown field "artifact_ids".');
+    expect(() =>
+      parseLaunchInitialInput({ text: 'hi', attachments: [{ artifact_id: 'art_1' }] }),
+    ).toThrow('initialInput does not accept unknown field "attachments".');
+
+    const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse({}, 500));
+    const harness = createAgentHarness({ deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_launch_agent')!;
+
+    let toolError: unknown;
+    try {
+      await tool.execute(
+        {
+          profile: APRF_A,
+          tools: { 'int__slack__post': { artifact_ids: ['art_1'] } },
+        },
+        execFor(),
+      );
+    } catch (error) {
+      toolError = error;
+    }
+    expect(toolError).toMatchObject({ name: 'OmnaraInvalidArgumentError' });
+    expect((toolError as Error).message).toBe(
+      'tools["int__slack__post"] does not accept unknown field "artifact_ids".',
+    );
+
+    let initialInputError: unknown;
+    try {
+      await tool.execute(
+        {
+          profile: APRF_A,
+          initialInput: { text: 'hi', attachments: [{ artifact_id: 'art_1' }] },
+        },
+        execFor(),
+      );
+    } catch (error) {
+      initialInputError = error;
+    }
+    expect(initialInputError).toBeInstanceOf(Error);
+    expect((initialInputError as Error).name).toMatch(
+      /OmnaraInvalidArgumentError|ToolArgsError/,
+    );
+    expect((initialInputError as Error).message).toMatch(/attachments/);
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
   });
 });

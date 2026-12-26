@@ -3205,6 +3205,11 @@ describe('docs parity', () => {
     expect(knownLimits).toContain('v0.8.0 config, usage, trace, and slash-command tests (UNVERIFIED live)');
 
     const v080 = changelog.slice(changelog.indexOf('## [0.8.0]'), changelog.indexOf('## [0.7.0]'));
+    expect(v080).toContain('full suite **836 tests across 31 files**');
+    expect(v080).toContain('`tests/tools-agent-config.test.ts` 11');
+    expect(v080).toContain('`tests/tools-usage.test.ts` 10');
+    expect(v080).not.toContain('832 tests');
+    expect(v080).not.toContain('833 tests');
     expect(v080).toContain('verified `@omnara/sdk@0.1.67` limitation');
     expect(v080).toContain('does not add `artifactIds`/`media_ref` forwarding');
     expect(v080).toContain('does not substitute inline base64 media');
@@ -3218,6 +3223,8 @@ describe('docs parity', () => {
     expect(versioning).toContain('/omnara archive <agentId>');
 
     const v080Log = plan.slice(plan.indexOf('### v0.8.0 Minor Release — '));
+    expect(v080Log).toContain('full suite **836 tests across 31 files**');
+    expect(v080Log).not.toContain('832 tests');
     for (const required of [
       'feat/v0.8.0-config-usage',
       'fccf2a7da94173267ce37f5b1dfff238f26f45ae',

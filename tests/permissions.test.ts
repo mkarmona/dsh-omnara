@@ -31,7 +31,7 @@ function setupGate(mode: PermissionMode, toolsConfig = Config({ permissionMode: 
 const READ_ONLY_NAMES: Array<[string, Record<string, unknown>]> = [
   ['omnara_auth_status', {}],
   ['omnara_list_projects', {}],
-  ['omnara_list_resources', {}],
+  ['omnara_list_resources', { resource: 'machine_pools', action: 'list' }],
   ['omnara_list_agents', {}],
   ['omnara_get_agent', { agentId: 'agt_123' }],
   ['omnara_read_timeline', { agentId: 'agt_123' }],
@@ -456,7 +456,10 @@ const EXHAUSTIVE_MATRIX: MatrixCase[] = [
   { tool: 'omnara_login_poll', args: { loginSessionId: 'login_123' }, askDestructive: 'allow', askMutating: 'ask' },
   { tool: 'omnara_logout', args: {}, askDestructive: 'allow', askMutating: 'ask' },
   { tool: 'omnara_list_projects', args: {}, askDestructive: 'allow', askMutating: 'allow' },
-  { tool: 'omnara_list_resources', args: { resource: 'machine_pools' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_list_resources', args: { resource: 'machine_pools', action: 'list' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_list_resources', args: { resource: 'machine_pools', action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_list_resources', args: { resource: 'machine_pools' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_list_resources', args: { resource: 'machine_pools', action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_list_resources', args: { resource: 'machines', action: 'get', machineId: 'mch_123' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_list_resources', args: { resource: 'machine_pools', action: 'get', machinePoolId: 'mpo_123' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_list_resources', args: { resource: 'machine_pools', action: 'check_connection', provider: 'modal', providerAuthSecretId: 'sec_123' }, askDestructive: 'allow', askMutating: 'allow' },
@@ -659,6 +662,31 @@ describe('v0.8.0 permission classifications', () => {
     }
     expect(classifyPermission('omnara_usage', {}, 'ask-all')).toBe('ask');
     expect(classifyPermission('omnara_usage', {}, 'allow-all')).toBe('allow');
+  });
+
+  it('fails closed for omnara_list_resources unknown, missing, and non-string actions in both approval modes', () => {
+    for (const mode of ['ask-destructive', 'ask-mutating'] as const) {
+      expect(
+        classifyPermission('omnara_list_resources', { resource: 'machine_pools', action: 'bogus' }, mode),
+      ).toBe('ask');
+      expect(classifyPermission('omnara_list_resources', { resource: 'machine_pools' }, mode)).toBe(
+        'ask',
+      );
+      expect(
+        classifyPermission('omnara_list_resources', { resource: 'machine_pools', action: 42 }, mode),
+      ).toBe('ask');
+      for (const action of ['list', 'get', 'check_connection'] as const) {
+        expect(
+          classifyPermission('omnara_list_resources', { resource: 'machine_pools', action }, mode),
+        ).toBe('allow');
+      }
+      expect(
+        classifyPermission('omnara_list_resources', { resource: 'machine_pools', action: 'bogus' }, 'ask-all'),
+      ).toBe('ask');
+      expect(
+        classifyPermission('omnara_list_resources', { resource: 'machine_pools', action: 'bogus' }, 'allow-all'),
+      ).toBe('allow');
+    }
   });
 
   it('keeps the LLM omnara_archive_agent tool strictly ask under ask-destructive', () => {
