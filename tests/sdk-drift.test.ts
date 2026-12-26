@@ -1,10 +1,152 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as omSdk from '@omnara/sdk';
 
 const repoRoot = join(import.meta.dirname, '..');
 
+const ARTIFACT_METHOD_PATTERN = /^(?:list|upload|delete|get|create).*Artifact/u;
+const KNOWN_ARTIFACT_METHODS = new Set<string>(['getArtifact', 'getArtifactContent']);
+const BANNED_CREATE_MEMBER_PATTERN = /media_ref|artifact_id|artifact|ref/iu;
+
+/** Split a TypeScript union body on top-level `|`, ignoring strings and nested brackets. */
+export function splitCreateInputUnionMembers(unionBody: string): string[] {
+  const members: string[] = [];
+  let depth = 0;
+  let quote: string | undefined;
+  let escaped = false;
+  let start = 0;
+  for (let i = 0; i < unionBody.length; i += 1) {
+    const ch = unionBody[i];
+    if (quote !== undefined) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = undefined;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(' || ch === '{' || ch === '[') {
+      depth += 1;
+      continue;
+    }
+    if (ch === ')' || ch === '}' || ch === ']') {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (ch === '|' && depth === 0) {
+      members.push(unionBody.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  members.push(unionBody.slice(start).trim());
+  return members
+    .map((member) => member.replace(/;+\s*$/u, '').trim())
+    .filter((member) => member.length > 0);
+}
+
+/**
+ * Single source of truth for the v1.0.0 B4 media_ref gate.
+ * B4 stays blocked while @omnara/sdk@0.1.67 lacks media_ref/artifact_id in
+ * CreateAgentInputContentBlock and has no list/upload/delete artifact endpoints.
+ * Any SDK version bump or new endpoint fails the B4 gate so every PR/CI
+ * re-surfaces B4 readiness.
+ */
+export const B4_MEDIA_REF_GATE = {
+  sdkVersion: '0.1.67',
+  status: 'blocked',
+  missingInputCapabilities: ['media_ref', 'artifact_id'],
+  missingSdkMethods: ['listArtifacts', 'uploadArtifact', 'deleteArtifact'],
+  statusLine:
+    'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+} as const;
+
+export interface B4MediaRefGateInput {
+  installedVersion: string;
+  sdk: Record<string, unknown>;
+  createInputContentBlockSource: string;
+}
+
+/** Extract the CreateAgentInputContentBlock union source from the installed SDK .d.ts files. */
+export function readCreateInputContentBlockSource(sdkDist: string): string {
+  let entries: string[];
+  try {
+    entries = readdirSync(sdkDist)
+      .filter((name) => /^sdk\.gen[.-].*\.d\.ts$/u.test(name))
+      .sort();
+  } catch (error) {
+    throw new Error(
+      `B4 media_ref gate: could not locate SDK sdk.gen[.-]*.d.ts in ${sdkDist}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  if (entries.length === 0) {
+    throw new Error(`B4 media_ref gate: could not locate SDK sdk.gen[.-]*.d.ts in ${sdkDist}`);
+  }
+  for (const entry of entries) {
+    const source = readFileSync(join(sdkDist, entry), 'utf8');
+    const start = source.search(/^(?:export\s+)?type CreateAgentInputContentBlock\s*=/mu);
+    if (start === -1) continue;
+    const rest = source.slice(start);
+    const nextType = /\n(?:export\s+)?type\s+/u.exec(rest.slice(1));
+    return nextType === null ? rest : rest.slice(0, nextType.index + 1);
+  }
+  throw new Error(
+    `B4 media_ref gate: could not locate CreateAgentInputContentBlock in ${sdkDist} (${entries.join(', ')})`,
+  );
+}
+
+/** Fail loudly if the B4 blocker is stale: version moved, endpoint appeared, or create union changed. */
+export function assertB4MediaRefGate(input: B4MediaRefGateInput): void {
+  if (input.installedVersion !== B4_MEDIA_REF_GATE.sdkVersion) {
+    throw new Error(
+      `@omnara/sdk version moved to ${input.installedVersion} (B4 gate pinned ${B4_MEDIA_REF_GATE.sdkVersion}); re-evaluate B4 media_ref gate and artifact endpoints`,
+    );
+  }
+  for (const method of B4_MEDIA_REF_GATE.missingSdkMethods) {
+    if (Object.prototype.hasOwnProperty.call(input.sdk, method)) {
+      throw new Error(
+        `B4 media_ref gate: @omnara/sdk@${input.installedVersion} now exposes sdk.${method}; re-evaluate B4 artifact/media_ref support`,
+      );
+    }
+  }
+  for (const key of Object.keys(input.sdk)) {
+    if (!ARTIFACT_METHOD_PATTERN.test(key) || KNOWN_ARTIFACT_METHODS.has(key)) continue;
+    throw new Error(
+      `B4 media_ref gate: @omnara/sdk@${input.installedVersion} now exposes sdk.${key}; re-evaluate B4 artifact/media_ref support`,
+    );
+  }
+  const source = input.createInputContentBlockSource;
+  const equalsIndex = source.indexOf('=');
+  if (equalsIndex === -1) {
+    throw new Error(
+      'B4 media_ref gate: could not verify CreateAgentInputContentBlock is text|media only (missing "=" declaration)',
+    );
+  }
+  const members = splitCreateInputUnionMembers(source.slice(equalsIndex + 1));
+  const memberSummary = members.join(' | ');
+  const failUnion = (): never => {
+    throw new Error(
+      `B4 media_ref gate: CreateAgentInputContentBlock is no longer text|media only (members=${members.length}): ${memberSummary}; re-evaluate B4 media_ref support`,
+    );
+  };
+  if (members.length !== 2) failUnion();
+  const tags = new Set<string>();
+  for (const member of members) {
+    if (BANNED_CREATE_MEMBER_PATTERN.test(member)) failUnion();
+    const memberTags = [
+      ...member.matchAll(/type:\s*['"]([^'"]+)['"]/gu),
+    ].map((match) => match[1] ?? '');
+    if (memberTags.length !== 1) failUnion();
+    const tag = memberTags[0] ?? '';
+    if (tag !== 'text' && tag !== 'media') failUnion();
+    tags.add(tag);
+  }
+  if (tags.size !== 2 || !tags.has('text') || !tags.has('media')) failUnion();
+}
 const REQUIRED_EXPORTS = [
   'ApiError',
   'AgentEventStreamError',
@@ -204,5 +346,144 @@ describe('v0.8.0 SDK drift guard', () => {
       expect(source, relative).not.toContain('createCustomToolWorker');
       expect(source, relative).not.toContain('omnara_tool_calls');
     }
+  });
+});
+
+describe('v0.9.0 B4 media_ref self-surfacing gate', () => {
+  it('keeps the B4 blocker pinned and logs the machine-readable status line', () => {
+    const sdkPkgPath = join(repoRoot, 'node_modules', '@omnara', 'sdk', 'package.json');
+    const installed = JSON.parse(readFileSync(sdkPkgPath, 'utf8')) as { version?: string };
+    const sdkDist = join(dirname(sdkPkgPath), 'dist');
+    const createInputBlock = readCreateInputContentBlockSource(sdkDist);
+    console.info(B4_MEDIA_REF_GATE.statusLine);
+
+    expect(B4_MEDIA_REF_GATE).toEqual({
+      sdkVersion: '0.1.67',
+      status: 'blocked',
+      missingInputCapabilities: ['media_ref', 'artifact_id'],
+      missingSdkMethods: ['listArtifacts', 'uploadArtifact', 'deleteArtifact'],
+      statusLine:
+        'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+    });
+    expect(
+      installed.version,
+      `B4 media_ref gate: @omnara/sdk version moved to ${installed.version ?? 'unknown'}; re-evaluate B4 media_ref gate (pinned ${B4_MEDIA_REF_GATE.sdkVersion})`,
+    ).toBe(B4_MEDIA_REF_GATE.sdkVersion);
+    expect(installed.version).toBe('0.1.67');
+    for (const method of B4_MEDIA_REF_GATE.missingSdkMethods) {
+      expect(
+        (omSdk.sdk as unknown as Record<string, unknown>)[method],
+        `B4 media_ref gate: sdk.${method} must stay absent while B4 is blocked`,
+      ).toBeUndefined();
+      expect(
+        Object.prototype.hasOwnProperty.call(omSdk, method),
+        `B4 media_ref gate: export ${method} must stay absent while B4 is blocked`,
+      ).toBe(false);
+    }
+    expect(createInputBlock, 'create-input union still accepts text').toContain("type: 'text'");
+    expect(createInputBlock, 'create-input union still accepts media').toContain("type: 'media'");
+    expect(createInputBlock, 'create-input union has no media_ref').not.toContain('media_ref');
+    expect(createInputBlock, 'create-input union has no artifact_id').not.toContain('artifact_id');
+    expect(() =>
+      assertB4MediaRefGate({
+        installedVersion: installed.version ?? '',
+        sdk: omSdk.sdk as unknown as Record<string, unknown>,
+        createInputContentBlockSource: createInputBlock,
+      }),
+    ).not.toThrow();
+  });
+
+  it('fails loudly on SDK version bumps, new artifact endpoints, media_ref in the create union, or unverifiable types', () => {
+    const sdkPkgPath = join(repoRoot, 'node_modules', '@omnara', 'sdk', 'package.json');
+    const installed = JSON.parse(readFileSync(sdkPkgPath, 'utf8')) as { version?: string };
+    const sdkDist = join(dirname(sdkPkgPath), 'dist');
+    const createInputBlock = readCreateInputContentBlockSource(sdkDist);
+    const baseSdk = omSdk.sdk as unknown as Record<string, unknown>;
+    const base = {
+      installedVersion: installed.version ?? '',
+      sdk: baseSdk,
+      createInputContentBlockSource: createInputBlock,
+    };
+    expect(() => assertB4MediaRefGate({ ...base, installedVersion: '0.1.68' })).toThrow(
+      /version moved to 0\.1\.68.*re-evaluate B4 media_ref gate/i,
+    );
+    for (const method of B4_MEDIA_REF_GATE.missingSdkMethods) {
+      expect(() =>
+        assertB4MediaRefGate({ ...base, sdk: { ...baseSdk, [method]: () => undefined } }),
+      ).toThrow(new RegExp(`exposes sdk\\.${method}`));
+    }
+    expect(() =>
+      assertB4MediaRefGate({
+        ...base,
+        createInputContentBlockSource: `${createInputBlock}\ntype Extra = { type: 'media_ref'; artifact_id: string };`,
+      }),
+    ).toThrow(/media_ref|no longer text\|media only/i);
+    expect(() =>
+      assertB4MediaRefGate({
+        ...base,
+        createInputContentBlockSource: "type CreateAgentInputContentBlock = { type: 'text' };",
+      }),
+    ).toThrow(/no longer text\|media only \(members=1\)/i);
+    expect(() =>
+      assertB4MediaRefGate({
+        ...base,
+        createInputContentBlockSource:
+          "type CreateAgentInputContentBlock = ({ type: 'text'; } & TextContentBlock) | ({ type: 'media'; } & InlineMediaContentBlock) | MediaRefContentBlock;",
+      }),
+    ).toThrow(/no longer text\|media only \(members=3\)/i);
+    expect(() =>
+      assertB4MediaRefGate({
+        ...base,
+        createInputContentBlockSource:
+          "type CreateAgentInputContentBlock = ({ type: 'text'; } & TextContentBlock) | MediaRefContentBlock;",
+      }),
+    ).toThrow(/no longer text\|media only \(members=2\)/i);
+    expect(() =>
+      assertB4MediaRefGate({
+        ...base,
+        createInputContentBlockSource:
+          "type CreateAgentInputContentBlock = ({ type: 'text'; } & MediaRefContentBlock) | ({ type: 'media'; } & InlineMediaContentBlock);",
+      }),
+    ).toThrow(/no longer text\|media only \(members=2\)/i);
+    expect(() =>
+      assertB4MediaRefGate({
+        ...base,
+        createInputContentBlockSource:
+          "type CreateAgentInputContentBlock = ({ type: 'text'; } & TextContentBlock) | ({ type: 'artifact'; } & ArtifactContentBlock);",
+      }),
+    ).toThrow(/no longer text\|media only \(members=2\)/i);
+    for (const method of ['listAgentArtifacts', 'getArtifactDownloadUrl']) {
+      expect(() =>
+        assertB4MediaRefGate({ ...base, sdk: { ...baseSdk, [method]: () => undefined } }),
+      ).toThrow(new RegExp(`exposes sdk\\.${method}; re-evaluate B4 artifact/media_ref support`));
+    }
+    // export type formatting and sdk.gen[.-]*.d.ts lookup.
+    const tempDist = mkdtempSync(join(tmpdir(), 'sdk-b4-'));
+    try {
+      writeFileSync(
+        join(tempDist, 'sdk.gen.probe.d.ts'),
+        "export type CreateAgentInputContentBlock = ({ type: 'text'; } & TextContentBlock) | ({ type: 'media'; } & InlineMediaContentBlock);\n",
+      );
+      const exportedBlock = readCreateInputContentBlockSource(tempDist);
+      expect(exportedBlock).toContain('export type CreateAgentInputContentBlock');
+      expect(exportedBlock).toContain("type: 'text'");
+      expect(exportedBlock).toContain("type: 'media'");
+      expect(() =>
+        assertB4MediaRefGate({ ...base, createInputContentBlockSource: exportedBlock }),
+      ).not.toThrow();
+      writeFileSync(
+        join(tempDist, 'sdk.gen.probe.d.ts'),
+        "export type CreateAgentInputContentBlock = ({ type: 'text'; } & TextContentBlock) | MediaRefContentBlock;\n",
+      );
+      const exportedMediaRef = readCreateInputContentBlockSource(tempDist);
+      expect(() =>
+        assertB4MediaRefGate({ ...base, createInputContentBlockSource: exportedMediaRef }),
+      ).toThrow(/no longer text\|media only \(members=2\)/i);
+    } finally {
+      rmSync(tempDist, { recursive: true, force: true });
+    }
+    expect(() => readCreateInputContentBlockSource(join(repoRoot, 'missing-sdk-dist-dir'))).toThrow(
+      /could not locate SDK sdk\.gen\[\.-\]\*\.d\.ts/i,
+    );
   });
 });

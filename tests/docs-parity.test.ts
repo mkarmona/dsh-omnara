@@ -2276,16 +2276,160 @@ describe('docs parity', () => {
     expect(section).toMatch(/Ctrl-C\/interrupt may still bypass cleanup/i);
     expect(section).toMatch(/UNVERIFIED/i);
     expect(section).toContain('tests/live-smoke.test.ts');
+    expect(section).toContain('docs/LIVE-CHECKLIST.md');
+    expect(section).toContain('!docs/LIVE-CHECKLIST.md');
+    expect(section).toContain('v0.5.0–v0.8.0');
+    for (const token of [
+      'listPersonalAccessTokens',
+      'getAgentConfig',
+      'getOrgUsage',
+      'getProjectUsage',
+      'getOrgUsageTimeseries',
+      'getMachine',
+      'getMachinePool',
+      'checkMachinePoolConnection',
+      'listAgentInteractions',
+      'listProjectInteractions',
+      'stream_deltas: false',
+      'OMNARA_TURN_ID',
+    ]) {
+      expect(section, `README live-smoke section must mention ${token}`).toContain(token);
+    }
+    expect(section).toMatch(/still UNVERIFIED against the live API|UNVERIFIED against the live/i);
+    expect(section).toMatch(/the script has \*\*not\*\* been verified against the live Omnara API/i);
+    expect(section).toContain('`getMachine` via `OMNARA_MACHINE_ID`');
+    expect(section).toContain('`getMachinePool` via `OMNARA_MACHINE_POOL_ID`');
+    expect(section).toContain(
+      '`checkMachinePoolConnection` (read-only POST; requires org context via `OMNARA_ORG_ID` or sole-org inference, `OMNARA_MACHINE_PROVIDER`, and `OMNARA_MACHINE_PROVIDER_SECRET_ID`)',
+    );
+    expect(section).not.toContain('`checkMachinePoolConnection` (requires `OMNARA_MACHINE_ID`');
     expect(section).toContain('tsconfig.scripts.json');
     expect(section).toMatch(/checkJs/i);
     expect(existsSync(join(repoRoot, 'scripts/live-smoke.mjs'))).toBe(true);
+    expect(existsSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'))).toBe(true);
     expect(existsSync(join(repoRoot, 'tsconfig.scripts.json'))).toBe(true);
     expect(existsSync(join(repoRoot, 'tests/live-smoke.test.ts'))).toBe(true);
     expect(readme).toMatch(/Manual live-smoke script is UNVERIFIED against the live API/i);
+    const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
+    expect(knownLimits).toContain('docs/LIVE-CHECKLIST.md');
+    expect(knownLimits).toMatch(/149 files[^\n]*docs\/LIVE-CHECKLIST\.md/);
+    expect(knownLimits).toMatch(/docs\/LIVE-CHECKLIST\.md[^\n]*excluded/i);
     const ciYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-ci.yml'), 'utf8');
     const releaseYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-release.yml'), 'utf8');
     expect(ciYaml).not.toMatch(/live-smoke|scripts\//i);
     expect(releaseYaml).not.toMatch(/live-smoke|scripts\//i);
+  });
+
+  it('documents the repo-only v1.0.0 live checklist with one SDK gate pointer and no duplicated blocker pins', () => {
+    const checklistPath = join(repoRoot, 'docs/LIVE-CHECKLIST.md');
+    expect(existsSync(checklistPath)).toBe(true);
+    const checklist = readFileSync(checklistPath, 'utf8');
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      files?: string[];
+    };
+    expect(pkg.files, 'files excludes the maintainer checklist').toContain(
+      '!docs/LIVE-CHECKLIST.md',
+    );
+
+    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const packed = spawnSync(npm, ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
+    expect(packed.status, packed.stderr).toBe(0);
+    const parsed = JSON.parse(packed.stdout) as Array<{ files?: Array<{ path: string }> }>;
+    const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
+    expect(packedPaths.length).toBe(149);
+    expect(packedPaths).not.toContain('docs/LIVE-CHECKLIST.md');
+    expect(packedPaths.some((packedPath) => packedPath.startsWith('scripts/'))).toBe(false);
+    expect(packedPaths).toContain('docs/DETAIL.md');
+    expect(packedPaths).toContain('docs/preview.svg');
+    expect(packedPaths).toContain('CHANGELOG.md');
+
+    expect(checklist).toContain('# Live Verification Checklist (v1.0.0 sign-off)');
+    expect(checklist).toContain('Status: **UNVERIFIED**');
+    expect(checklist).toContain('All gates remain UNVERIFIED until signed off.');
+    expect(checklist, 'checklist must keep the per-step machine env split').toContain(
+      '`getMachine` uses `OMNARA_MACHINE_ID`, `getMachinePool` uses `OMNARA_MACHINE_POOL_ID`, and `machine_pool_check` uses org context plus `OMNARA_MACHINE_PROVIDER` + `OMNARA_MACHINE_PROVIDER_SECRET_ID`',
+    );
+    expect(
+      checklist,
+      'checklist must not require machine/pool IDs for machine_pool_check',
+    ).not.toMatch(/machine_pool_check`? (?:requires|uses) `OMNARA_MACHINE_ID`/i);
+    for (const required of [
+      'live `dsh` host install',
+      '`dsh --profile web --dump-config`',
+      'Plugin Manager UI/icon/detail',
+      'rendered tool/command cards',
+      '`/omnara` commands',
+      'live Omnara API',
+      'OAuth device login',
+      'SSE timeline/watch/wake',
+      'v0.3–v0.8 endpoints: poll/pending, scopes/use/projects, event/reasoning, config/trace/usage/machine-pool/interactions/archive/backlog/tokens/scheduling',
+      'real iPhone',
+      'Fish Pocket',
+      'layout',
+      'linkify',
+      'wake',
+      'no fs/child_process',
+      'suspended/resumed',
+      'tokenizer',
+      '32,077',
+      '8,027',
+      'CI/pnpm peer',
+      'pnpm peers check',
+      'No peer dependency issues found',
+      'npm publish',
+      'manual sign-off',
+      'scripts/live-smoke.mjs --dry-run',
+      'scripts/live-smoke.mjs --live',
+      'scripts/live-smoke.mjs --live --allow-mutations',
+      'Evidence to capture',
+      'Procedure / commands',
+    ]) {
+      expect(checklist, `LIVE-CHECKLIST must mention ${required}`).toContain(required);
+    }
+    const unchecked = checklist.match(/^\s*- \[ \]/gm) ?? [];
+    expect(unchecked.length, 'checklist gates must be unchecked until signed off').toBeGreaterThanOrEqual(20);
+    expect(checklist, 'no checklist item may be pre-checked').not.toMatch(/^\s*- \[[xX]\]/m);
+    expect(checklist).not.toMatch(/live checks? (?:are|have been) (?:now )?(?:complete|done|verified)/i);
+
+    const pointerLines = checklist
+      .split(/\r?\n/u)
+      .filter((line) => line.includes('tests/sdk-drift.test.ts') && line.includes('B4_MEDIA_REF_GATE'));
+    expect(pointerLines, 'exactly one SDK gate pointer line').toHaveLength(1);
+    expect(pointerLines[0]).toMatch(/single source of truth/i);
+    expect(checklist.match(/B4_MEDIA_REF_GATE/g)?.length ?? 0).toBe(1);
+    expect(checklist.match(/tests\/sdk-drift\.test\.ts/g)?.length ?? 0).toBe(1);
+    expect(checklist, 'do not duplicate the SDK version in LIVE-CHECKLIST').not.toContain('0.1.67');
+    expect(checklist).not.toMatch(/@omnara\/sdk@/i);
+    const checklistWithoutGateName = checklist.replaceAll('B4_MEDIA_REF_GATE', '');
+    expect(
+      checklistWithoutGateName,
+      'do not duplicate SDK blocker capability details in LIVE-CHECKLIST',
+    ).not.toMatch(/media_ref|artifact_id|listArtifacts|uploadArtifact|deleteArtifact|blocked on @omnara/);
+  });
+
+  it('pins the single-source B4_MEDIA_REF_GATE constant and status line in tests/sdk-drift.test.ts', () => {
+    const sdkDrift = readFileSync(join(repoRoot, 'tests/sdk-drift.test.ts'), 'utf8');
+    expect(sdkDrift).toContain('export const B4_MEDIA_REF_GATE');
+    expect(sdkDrift).toMatch(
+      /B4 media_ref gate: blocked on @omnara\/sdk@0\.1\.67 \(missing media_ref, list\/upload\/delete artifact endpoints\)/,
+    );
+    expect(sdkDrift).toContain('console.info(B4_MEDIA_REF_GATE.statusLine)');
+    expect(sdkDrift).toContain('export function assertB4MediaRefGate');
+    expect(sdkDrift).toContain('export function readCreateInputContentBlockSource');
+    for (const token of [
+      'CreateAgentInputContentBlock',
+      'listArtifacts',
+      'uploadArtifact',
+      'deleteArtifact',
+      'missingInputCapabilities',
+      'version moved to',
+      'could not verify',
+    ]) {
+      expect(sdkDrift, `sdk-drift test must pin ${token}`).toContain(token);
+    }
   });
 
   it('records the completed v0.1.0 and v0.2.0 batches and reserves [Unreleased] for future work', () => {
@@ -3394,7 +3538,9 @@ describe('docs parity', () => {
     expect(plan).toContain('**v0.8.0** is the current release');
     expect(plan).toContain('**v0.7.0** was released/tagged on `main` at squash merge `fccf2a7da94173267ce37f5b1dfff238f26f45ae`');
     expect(plan).not.toContain('v0.7.0 tag pending controller post-merge');
-    const b1Log = plan.slice(b1LogStart);
+    const b3LogStart = plan.indexOf('### v0.9.0 Batch B3 — ');
+    expect(b3LogStart, 'v0.9.0 B3 plan log heading').toBeGreaterThan(b1LogStart);
+    const b1Log = plan.slice(b1LogStart, b3LogStart);
     for (const required of [
       'feat/v0.9.0-b1-housekeeping',
       '5e4b3302377a6b8a066c0deea0cd3d5f5e6e4fe1',
@@ -3421,6 +3567,37 @@ describe('docs parity', () => {
     expect(b1Log).not.toMatch(/older @v4/i);
     expect(v080Log).not.toMatch(/older @v4/i);
     expect(plan).not.toMatch(/v0\.9\.0.*tag created/i);
+    const b3Log = plan.slice(b3LogStart);
+    for (const required of [
+      'feat/v0.9.0-b3-live-checklist',
+      '5217ce116efeda67c059d7ccb2e40519ab48ad37',
+      'B4_MEDIA_REF_GATE',
+      'docs/LIVE-CHECKLIST.md',
+      '!docs/LIVE-CHECKLIST.md',
+      'scripts/live-smoke.mjs',
+      'timeline_event',
+      'timeline_trace',
+      'sse_probe',
+      'tokens_list',
+      '149 files',
+      'dsh-omnara-0.8.0.tgz',
+      '140 tracked LF files',
+      '32,077',
+      '8,027',
+      '272/272',
+      'B1 done → B3 → B2a → B2b → B7 → B6 → B5',
+      'B4 blocked',
+      'no version bump',
+      'npm view @omnara/sdk version',
+      'UNVERIFIED',
+      'killed, 0 survivors',
+    ]) {
+      expect(b3Log, `v0.9.0 B3 plan log must mention ${required}`).toContain(required);
+    }
+    expect(b3Log).not.toMatch(/__[A-Z_]+__/);
+    expect(b3Log).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
+    expect(b3Log).not.toMatch(/older @v4/i);
+    expect(b3Log).toContain('full suite **848 tests across 31 files**');
   });
 
 });

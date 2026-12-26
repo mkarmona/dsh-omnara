@@ -5,16 +5,30 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  ACFG as MOCK_CONFIG,
   AGT as MOCK_AGT,
+  AIN as MOCK_AIN,
   APRF as MOCK_PROFILE,
+  ART as MOCK_ARTIFACT,
+  CREATED,
+  INT as MOCK_INTERACTION,
+  MCH as MOCK_MACHINE,
   MST as MOCK_MST,
   ORG as MOCK_ORG,
+  POOL as MOCK_POOL,
   PROJ as MOCK_PROJ,
+  TRN as MOCK_TURN,
+  UPDATED,
+  agentConfigFixture,
   agentFixture,
   agentInputFixture,
+  getAgentResponse,
+  interactionFixture,
   launchAgentResponse,
   memoryStoreFixture,
+  modelOutputEvent,
   projectsPage,
+  usageFixture,
 } from './helpers/fuzz.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -25,6 +39,7 @@ const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as 
 };
 
 const SENTINEL_KEY = 'omnara_pat_v1_DryRunSentinel123456';
+const PAT_SENTINEL = 'omnara_pat_v1_TokenValueMustNotPrint123';
 const FILE_DIGEST = `sha256:${'a'.repeat(64)}`;
 const NETWORK_BLOCK_PRELOAD = `import net from 'node:net';
 const mark = (kind) => { process.stderr.write('NETWORK_ATTEMPT:' + kind + '\\n'); throw new Error('network blocked: ' + kind); };
@@ -110,6 +125,7 @@ interface MockRequest {
   path: string;
   query: URLSearchParams;
   url: string;
+  bodyText: string;
 }
 
 interface MockReply {
@@ -117,6 +133,7 @@ interface MockReply {
   body?: unknown;
   text?: string;
   headers?: Record<string, string>;
+  stream?: { frames: string[] };
 }
 
 async function withMockApi<T>(
@@ -137,10 +154,20 @@ async function withMockApi<T>(
         path: parsed.pathname,
         query: parsed.searchParams,
         url: `${parsed.pathname}${parsed.search}`,
+        bodyText: raw,
       };
       requests.push(record);
-      void raw;
       const reply = handler(record);
+      if (reply.stream !== undefined) {
+        response.writeHead(reply.status ?? 200, {
+          'content-type': 'text/event-stream',
+          'cache-control': 'no-cache',
+          ...(reply.headers ?? {}),
+        });
+        for (const frame of reply.stream.frames) response.write(frame);
+        response.end();
+        return;
+      }
       response.writeHead(reply.status ?? 200, {
         'content-type': 'application/json',
         ...(reply.headers ?? {}),
@@ -199,6 +226,225 @@ function readOnlyRoutes(request: MockRequest): MockReply | undefined {
     request.method === 'GET'
   ) {
     return { status: 200, body: { data: [], next_cursor: null } };
+  }
+  if (request.path === '/v1/personal-access-tokens' && request.method === 'GET') {
+    return {
+      status: 200,
+      body: {
+        data: [
+          {
+            id: 'pat_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+            user_id: 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+            name: `smoke token ${PAT_SENTINEL}`,
+            token_id: 'pat_display_identifier',
+            created_at: CREATED,
+            last_used_at: null,
+            revoked_at: null,
+            // Extra unknown field simulating a server echo; must never be printed.
+            token: SENTINEL_KEY,
+          },
+        ],
+        next_cursor: null,
+      },
+    };
+  }
+  if (request.path === `/v1/orgs/${MOCK_ORG}/usage` && request.method === 'GET') {
+    return { status: 200, body: usageFixture() };
+  }
+  if (request.path === `/v1/orgs/${MOCK_ORG}/usage/timeseries` && request.method === 'GET') {
+    return {
+      status: 200,
+      body: {
+        metric: 'sum_tokens',
+        interval: 'day',
+        timezone: 'UTC',
+        bucket_starts: [CREATED],
+        until: UPDATED,
+        totals: usageFixture().totals,
+        active_agents: 0,
+        series: [],
+      },
+    };
+  }
+  if (
+    request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/usage` &&
+    request.method === 'GET'
+  ) {
+    return { status: 200, body: usageFixture() };
+  }
+  if (
+    request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/interactions` &&
+    request.method === 'GET'
+  ) {
+    return { status: 200, body: { data: [], next_cursor: null } };
+  }
+  if (
+    request.path === `/v1/orgs/${MOCK_ORG}/machines/${MOCK_MACHINE}` &&
+    request.method === 'GET'
+  ) {
+    return {
+      status: 200,
+      body: {
+        id: MOCK_MACHINE,
+        org_id: MOCK_ORG,
+        source_kind: 'byo',
+        display_name: 'smoke machine',
+        description: '',
+        provider: 'byo',
+        lifecycle_state: 'active',
+        connection_state: 'online',
+        last_observed_at: UPDATED,
+        cwd: '/workspace',
+        env: {},
+        secret_env: {},
+        lifecycle_reason_code: 'none',
+        lifecycle_reason_message: '',
+        next_reconcile_after: null,
+        provision_attempts: 0,
+        delete_attempts: 0,
+        metadata: {},
+        deleted_at: null,
+        created_at: CREATED,
+        updated_at: UPDATED,
+      },
+    };
+  }
+  if (
+    request.path === `/v1/orgs/${MOCK_ORG}/machine-pools/${MOCK_POOL}` &&
+    request.method === 'GET'
+  ) {
+    return {
+      status: 200,
+      body: {
+        id: MOCK_POOL,
+        org_id: MOCK_ORG,
+        name: 'smoke pool',
+        management_kind: 'tenant',
+        description: '',
+        provider: 'docker',
+        default_machine_cpu: null,
+        default_machine_memory_mb: null,
+        default_machine_env: {},
+        default_machine_secret_env: {},
+        default_machine_provider_options: {},
+        default_cwd: '/workspace',
+        provider_config: {},
+        runtime_protection_enabled: false,
+        max_total_machines: 10,
+        max_total_cpu: null,
+        max_total_memory_mb: null,
+        min_machine_cpu: null,
+        min_machine_memory_mb: null,
+        max_machine_cpu: null,
+        max_machine_memory_mb: null,
+        delete_after_idle_minutes: null,
+        metadata: {},
+        created_at: CREATED,
+        updated_at: UPDATED,
+      },
+    };
+  }
+  if (
+    request.path === `/v1/orgs/${MOCK_ORG}/machine-pools/check-connection` &&
+    request.method === 'POST'
+  ) {
+    return { status: 204, text: '' };
+  }
+  if (
+    request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agent-configs/${MOCK_CONFIG}` &&
+    request.method === 'GET'
+  ) {
+    return { status: 200, body: agentConfigFixture() };
+  }
+  if (
+    request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}` &&
+    request.method === 'GET'
+  ) {
+    return {
+      status: 200,
+      body: { ...getAgentResponse(), agent: { ...agentFixture(), current_config_id: MOCK_CONFIG } },
+    };
+  }
+  if (
+    request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/events` &&
+    request.method === 'GET'
+  ) {
+    return {
+      status: 200,
+      body: {
+        data: [modelOutputEvent(2, 'smoke event')],
+        has_more: false,
+        next_after_sequence: 2,
+        next_before_sequence: null,
+      },
+    };
+  }
+  if (
+    request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/turns` &&
+    request.method === 'GET'
+  ) {
+    return {
+      status: 200,
+      body: {
+        data: [
+          {
+            id: MOCK_TURN,
+            agent_id: MOCK_AGT,
+            turn_sequence: 1,
+            event_count: 1,
+            opening_events: [],
+            latest_event: modelOutputEvent(2, 'smoke event'),
+            started_at: CREATED,
+            updated_at: UPDATED,
+          },
+        ],
+        next_before_turn_sequence: null,
+      },
+    };
+  }
+  if (
+    request.path ===
+      `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/turns/${MOCK_TURN}/trace` &&
+    request.method === 'GET'
+  ) {
+    return {
+      status: 200,
+      body: { resourceSpans: [{ scopeSpans: [{ spans: [{}, {}] }] }] },
+    };
+  }
+  if (
+    request.path ===
+      `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/inputs/backlog` &&
+    request.method === 'GET'
+  ) {
+    return { status: 200, body: { data: [agentInputFixture()], next_cursor: null } };
+  }
+  if (
+    request.path ===
+      `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/interactions` &&
+    request.method === 'GET'
+  ) {
+    return { status: 200, body: { data: [], next_cursor: null } };
+  }
+  if (
+    request.path ===
+      `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/artifacts/${MOCK_ARTIFACT}` &&
+    request.method === 'GET'
+  ) {
+    return {
+      status: 200,
+      body: {
+        id: MOCK_ARTIFACT,
+        org_id: MOCK_ORG,
+        project_id: MOCK_PROJ,
+        agent_id: MOCK_AGT,
+        content_type: 'text/plain',
+        filename: 'smoke.txt',
+        digest: FILE_DIGEST,
+        size_bytes: 5,
+        created_at: CREATED,
+      },
+    };
   }
   return undefined;
 }
@@ -331,14 +577,40 @@ describe('manual live-smoke script', () => {
           'OMNARA_ARTIFACT_ID',
           'OMNARA_PROFILE_ID',
           'OMNARA_SMOKE_MESSAGE',
+          'OMNARA_TURN_ID',
+          'OMNARA_AGENT_CONFIG_ID',
+          'OMNARA_MACHINE_ID',
+          'OMNARA_MACHINE_POOL_ID',
+          'OMNARA_MACHINE_PROVIDER',
+          'OMNARA_MACHINE_PROVIDER_SECRET_ID',
+          'OMNARA_INTERACTION_ID',
+          'OMNARA_INTERACTION_OPTION_INDEX',
           'auth_status',
           'list_projects',
           'list_resources',
           'list_agents',
           'timeline',
           'artifact',
+          'timeline_event',
+          'timeline_trace',
+          'backlog_list',
+          'tokens_list',
+          'agent_config_get',
+          'usage_org',
+          'usage_project',
+          'usage_timeseries',
+          'machine_get',
+          'machine_pool_get',
+          'machine_pool_check',
+          'interactions_project',
+          'interactions_agent',
+          'sse_probe',
+          'stream_deltas: false',
           'launch',
           'send',
+          'schedule',
+          'schedule_cancel',
+          'resolve_interaction',
           'watch',
           'wait',
           'archive',
@@ -347,6 +619,10 @@ describe('manual live-smoke script', () => {
           'memory_read',
           'memory_delete',
           'logout',
+          'bounded',
+          'time-limited',
+          'org context via OMNARA_ORG_ID or sole-org inference',
+          'cannot be undone',
           'manual-only',
           'no hardcoded tokens',
           'zero network calls',
@@ -434,7 +710,7 @@ describe('manual live-smoke script', () => {
           const output = `${result.stdout}\n${result.stderr}`;
           expect(output).toContain('Read-only smoke checks (--live):');
           expect(output).toContain('FAIL auth_status');
-          expect(output).toMatch(/Live smoke summary: 0 passed, 1 failed/);
+          expect(output).toMatch(/Live smoke summary: 0 passed, 2 failed/);
           expect(output).not.toContain(SENTINEL_KEY);
           expect(requests.length).toBeGreaterThan(0);
           expect(requests.every((request) => request.method === 'GET')).toBe(true);
@@ -460,7 +736,20 @@ describe('manual live-smoke script', () => {
         expect(output).toContain('PASS list_projects');
         expect(output).toContain('PASS list_resources');
         expect(output).toContain('PASS list_agents');
-        expect(output).toMatch(/Live smoke summary: 4 passed, 0 failed/);
+        expect(output).toContain('PASS tokens_list — 1 personal access token(s) listed');
+        expect(output).toContain('token values never printed');
+        expect(output).toContain('PASS usage_org — model_calls=3');
+        expect(output).toContain('PASS usage_project — model_calls=3');
+        expect(output).toContain('PASS usage_timeseries — buckets=1 series=0');
+        expect(output).toContain('PASS interactions_project — 0 interaction(s)');
+        expect(output).toContain('SKIP timeline_event — set OMNARA_AGENT_ID');
+        expect(output).toContain('SKIP timeline_trace — set OMNARA_AGENT_ID');
+        expect(output).toContain('SKIP backlog_list — set OMNARA_AGENT_ID');
+        expect(output).toContain('SKIP agent_config_get — set OMNARA_AGENT_ID');
+        expect(output).toContain('SKIP machine_get');
+        expect(output).toContain('SKIP sse_probe — set OMNARA_AGENT_ID');
+        expect(output).not.toContain(PAT_SENTINEL);
+        expect(output).toMatch(/Live smoke summary: 9 passed, 0 failed/);
         expect(output).not.toContain(SENTINEL_KEY);
         expect(requests.length).toBeGreaterThan(0);
         expect(requests.every((request) => request.method === 'GET')).toBe(true);
@@ -919,6 +1208,422 @@ describe('manual live-smoke script', () => {
         ).toBe(true);
       },
     );
+  });
+
+  it('runs extended v0.5.0–v0.8.0 read-only checks with token redaction and a bounded SSE probe', async () => {
+    const streamPath = `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/events/stream`;
+    await withMockApi(
+      (request) => {
+        if (request.path === streamPath && request.method === 'GET') {
+          return {
+            status: 200,
+            stream: { frames: [`data: ${JSON.stringify(modelOutputEvent(2, 'stream smoke'))}\n\n`] },
+          };
+        }
+        return readOnlyRoutes(request) ?? { status: 404, body: { error: 'unexpected' } };
+      },
+      async (apiUrl, requests) => {
+        const result = await runScript(['--live'], {
+          OMNARA_API_KEY: SENTINEL_KEY,
+          OMNARA_API_URL: apiUrl,
+          OMNARA_ORG_ID: MOCK_ORG,
+          OMNARA_PROJECT_ID: MOCK_PROJ,
+          OMNARA_AGENT_ID: MOCK_AGT,
+          OMNARA_ARTIFACT_ID: MOCK_ARTIFACT,
+          OMNARA_TURN_ID: MOCK_TURN,
+          OMNARA_AGENT_CONFIG_ID: MOCK_CONFIG,
+          OMNARA_MACHINE_ID: MOCK_MACHINE,
+          OMNARA_MACHINE_POOL_ID: MOCK_POOL,
+          OMNARA_MACHINE_PROVIDER: 'docker',
+          OMNARA_MACHINE_PROVIDER_SECRET_ID: 'sec_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        });
+        const output = `${result.stdout}\n${result.stderr}`;
+        expect(result.status, output).toBe(0);
+        for (const expected of [
+          'PASS timeline — 1 event(s)',
+          `PASS artifact — artifactId=${MOCK_ARTIFACT}`,
+          'PASS timeline_event — event sequence=2 (view: "event")',
+          `PASS timeline_trace — turnId=${MOCK_TURN} spans=2 (view: "trace")`,
+          'PASS backlog_list — 1 queued input(s)',
+          'PASS tokens_list — 1 personal access token(s) listed (metadata/count only; token values never printed)',
+          `PASS agent_config_get — agentConfigId=${MOCK_CONFIG}`,
+          'PASS usage_org — model_calls=3',
+          'PASS usage_project — model_calls=3',
+          'PASS usage_timeseries — buckets=1 series=0',
+          `PASS machine_get — machineId=${MOCK_MACHINE} lifecycle=active`,
+          `PASS machine_pool_get — poolId=${MOCK_POOL} provider=docker`,
+          'PASS machine_pool_check — provider=docker connected=true',
+          'PASS interactions_project — 0 interaction(s)',
+          'PASS interactions_agent — 0 interaction(s)',
+          'PASS sse_probe — stream_deltas=false connected=true frames=1',
+        ]) {
+          expect(output, `missing ${expected}`).toContain(expected);
+        }
+        expect(output).toMatch(/Live smoke summary: 20 passed, 0 failed/);
+        expect(output).not.toContain(SENTINEL_KEY);
+        expect(output).not.toContain(PAT_SENTINEL);
+        expect(output).not.toContain('pat_display_identifier');
+        const postRequests = requests.filter((request) => request.method === 'POST');
+        expect(postRequests.map((request) => request.path)).toEqual([
+          `/v1/orgs/${MOCK_ORG}/machine-pools/check-connection`,
+        ]);
+        expect(JSON.parse(postRequests[0]?.bodyText ?? '{}')).toEqual({
+          provider: 'docker',
+          provider_auth_secret_id: 'sec_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        });
+        const streamRequest = requests.find((request) => request.path === streamPath);
+        expect(streamRequest?.query.get('stream_deltas')).toBe('false');
+        expect(requests.some((request) => request.path.endsWith('/archive'))).toBe(false);
+        expect(requests.some((request) => request.path.endsWith('/inputs'))).toBe(false);
+      },
+    );
+  });
+
+  it('guided-skips missing event/turn/config/machine IDs with actionable env hints', async () => {
+    const streamPath = `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/events/stream`;
+    await withMockApi(
+      (request) => {
+        if (request.path === streamPath && request.method === 'GET') {
+          return {
+            status: 200,
+            stream: { frames: [`data: ${JSON.stringify(modelOutputEvent(2, 'stream smoke'))}\n\n`] },
+          };
+        }
+        if (
+          request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/events` &&
+          request.method === 'GET'
+        ) {
+          return {
+            status: 200,
+            body: { data: [], has_more: false, next_after_sequence: 0, next_before_sequence: null },
+          };
+        }
+        if (
+          request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/turns` &&
+          request.method === 'GET'
+        ) {
+          return { status: 200, body: { data: [], next_before_turn_sequence: null } };
+        }
+        if (
+          request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}` &&
+          request.method === 'GET'
+        ) {
+          return { status: 200, body: getAgentResponse() };
+        }
+        return readOnlyRoutes(request) ?? { status: 404, body: { error: 'unexpected' } };
+      },
+      async (apiUrl) => {
+        const result = await runScript(['--live'], {
+          OMNARA_API_KEY: SENTINEL_KEY,
+          OMNARA_API_URL: apiUrl,
+          OMNARA_ORG_ID: MOCK_ORG,
+          OMNARA_PROJECT_ID: MOCK_PROJ,
+          OMNARA_AGENT_ID: MOCK_AGT,
+        });
+        const output = `${result.stdout}\n${result.stderr}`;
+        expect(result.status, output).toBe(0);
+        for (const expected of [
+          'SKIP timeline_event — no saved events available for this agent',
+          'SKIP timeline_trace — no turns available for this agent; set OMNARA_TURN_ID to read a turn trace',
+          'SKIP agent_config_get — agent has no current_config_id; set OMNARA_AGENT_CONFIG_ID to read a config',
+          'SKIP machine_get — set OMNARA_MACHINE_ID to read machine metadata',
+          'SKIP machine_pool_get — set OMNARA_MACHINE_POOL_ID to read machine pool metadata',
+          'SKIP machine_pool_check — set OMNARA_MACHINE_PROVIDER and OMNARA_MACHINE_PROVIDER_SECRET_ID to run the read-only machine pool connection check',
+          'PASS timeline — 0 event(s)',
+          'PASS backlog_list',
+          'PASS interactions_agent',
+          'PASS sse_probe',
+        ]) {
+          expect(output, `missing ${expected}`).toContain(expected);
+        }
+        expect(output).not.toContain(SENTINEL_KEY);
+      },
+    );
+  });
+
+  it('does not run schedule/backlog/resolve mutations without --allow-mutations', async () => {
+    const streamPath = `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/events/stream`;
+    await withMockApi(
+      (request) => {
+        if (request.path === streamPath && request.method === 'GET') {
+          return {
+            status: 200,
+            stream: { frames: [`data: ${JSON.stringify(modelOutputEvent(2, 'stream smoke'))}\n\n`] },
+          };
+        }
+        return readOnlyRoutes(request) ?? { status: 404, body: { error: 'unexpected' } };
+      },
+      async (apiUrl, requests) => {
+        const result = await runScript(['--live'], {
+          OMNARA_API_KEY: SENTINEL_KEY,
+          OMNARA_API_URL: apiUrl,
+          OMNARA_ORG_ID: MOCK_ORG,
+          OMNARA_PROJECT_ID: MOCK_PROJ,
+          OMNARA_AGENT_ID: MOCK_AGT,
+          OMNARA_INTERACTION_ID: MOCK_INTERACTION,
+          OMNARA_INTERACTION_OPTION_INDEX: '0',
+        });
+        const output = `${result.stdout}\n${result.stderr}`;
+        expect(result.status, output).toBe(0);
+        expect(output).not.toContain('PASS schedule');
+        expect(output).not.toContain('PASS schedule_cancel');
+        expect(output).not.toContain('PASS resolve_interaction');
+        expect(output).not.toContain('WARNING: --allow-mutations is enabled.');
+        expect(requests.every((request) => request.method === 'GET')).toBe(true);
+        expect(requests.some((request) => request.path.endsWith('/inputs'))).toBe(false);
+        expect(requests.some((request) => request.path.endsWith('/resolve'))).toBe(false);
+        expect(output).not.toContain(SENTINEL_KEY);
+      },
+    );
+  });
+
+  it('runs schedule/cancel backlog and resolve_interaction mutations only under --allow-mutations with try/finally cleanup', async () => {
+    const streamPath = `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/events/stream`;
+    await withMockApi(
+      (request) => {
+        if (request.path === streamPath && request.method === 'GET') {
+          return {
+            status: 200,
+            stream: { frames: [`data: ${JSON.stringify(modelOutputEvent(2, 'stream smoke'))}\n\n`] },
+          };
+        }
+        if (
+          request.method === 'POST' &&
+          request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/inputs`
+        ) {
+          return {
+            status: 201,
+            body: {
+              agent_input: {
+                ...agentInputFixture(),
+                id: MOCK_AIN,
+                state: 'scheduled',
+                scheduled_for: '2026-01-01T01:00:00.000Z',
+              },
+            },
+          };
+        }
+        if (
+          request.method === 'POST' &&
+          request.path ===
+            `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/inputs/${MOCK_AIN}/cancel`
+        ) {
+          return { status: 200, body: { ok: true } };
+        }
+        if (
+          request.method === 'POST' &&
+          request.path ===
+            `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/interactions/${MOCK_INTERACTION}/resolve`
+        ) {
+          return {
+            status: 200,
+            body: interactionFixture({
+              id: MOCK_INTERACTION,
+              state: 'resolved',
+              resolution: { answers: [{ option_indices: [2] }] },
+              resolved_at: UPDATED,
+            }),
+          };
+        }
+        return mutationRoutes(request) ?? { status: 404, body: { error: 'unexpected' } };
+      },
+      async (apiUrl, requests) => {
+        const result = await runScript(['--live', '--allow-mutations'], {
+          OMNARA_API_KEY: SENTINEL_KEY,
+          OMNARA_API_URL: apiUrl,
+          OMNARA_ORG_ID: MOCK_ORG,
+          OMNARA_PROJECT_ID: MOCK_PROJ,
+          OMNARA_AGENT_ID: MOCK_AGT,
+          OMNARA_INTERACTION_ID: MOCK_INTERACTION,
+          OMNARA_INTERACTION_OPTION_INDEX: '2',
+          OMNARA_SMOKE_MESSAGE: 'scheduled smoke message',
+        });
+        const output = `${result.stdout}\n${result.stderr}`;
+        expect(result.status, output).toBe(0);
+        for (const expected of [
+          'WARNING: --allow-mutations is enabled.',
+          'creates a scheduled input',
+          'OMNARA_INTERACTION_ID',
+          'cannot be undone',
+          `PASS schedule — inputId=${MOCK_AIN} scheduledFor=`,
+          `PASS schedule_cancel — canceled scheduled input ${MOCK_AIN}`,
+          `PASS resolve_interaction — interactionId=${MOCK_INTERACTION} state=resolved`,
+          'PASS memory_delete_store',
+        ]) {
+          expect(output, `missing ${expected}`).toContain(expected);
+        }
+        expect(output).not.toContain(SENTINEL_KEY);
+        const inputPost = requests.find(
+          (request) =>
+            request.method === 'POST' &&
+            request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/inputs`,
+        );
+        expect(inputPost).toBeDefined();
+        const inputBody = JSON.parse(inputPost?.bodyText ?? '{}') as {
+          content_blocks?: Array<{ type?: string; text?: string }>;
+          scheduled_for?: string;
+        };
+        expect(inputBody.content_blocks).toEqual([
+          { type: 'text', text: 'scheduled smoke message' },
+        ]);
+        expect(Number.isNaN(Date.parse(inputBody.scheduled_for ?? ''))).toBe(false);
+        expect(Date.parse(inputBody.scheduled_for ?? '')).toBeGreaterThan(Date.now());
+        const cancelPost = requests.find(
+          (request) =>
+            request.method === 'POST' &&
+            request.path ===
+              `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/inputs/${MOCK_AIN}/cancel`,
+        );
+        expect(cancelPost).toBeDefined();
+        const resolvePost = requests.find(
+          (request) =>
+            request.method === 'POST' &&
+            request.path ===
+              `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/interactions/${MOCK_INTERACTION}/resolve`,
+        );
+        expect(resolvePost).toBeDefined();
+        expect(JSON.parse(resolvePost?.bodyText ?? '{}')).toEqual({
+          answers: [{ option_indices: [2] }],
+        });
+        const inputIndex = requests.indexOf(inputPost as MockRequest);
+        const cancelIndex = requests.indexOf(cancelPost as MockRequest);
+        const resolveIndex = requests.indexOf(resolvePost as MockRequest);
+        expect(cancelIndex).toBeGreaterThan(inputIndex);
+        expect(resolveIndex).toBeGreaterThan(cancelIndex);
+      },
+    );
+  });
+
+  it('reports schedule cleanup failures non-fatally with manual cleanup hints', async () => {
+    const streamPath = `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/events/stream`;
+    await withMockApi(
+      (request) => {
+        if (request.path === streamPath && request.method === 'GET') {
+          return {
+            status: 200,
+            stream: { frames: [`data: ${JSON.stringify(modelOutputEvent(2, 'stream smoke'))}\n\n`] },
+          };
+        }
+        if (
+          request.method === 'POST' &&
+          request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/inputs`
+        ) {
+          return {
+            status: 201,
+            body: {
+              agent_input: { ...agentInputFixture(), id: MOCK_AIN, state: 'scheduled' },
+            },
+          };
+        }
+        if (
+          request.method === 'POST' &&
+          request.path ===
+            `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/inputs/${MOCK_AIN}/cancel`
+        ) {
+          return {
+            status: 500,
+            body: { error: 'cancel failed' },
+            headers: { 'retry-after': '120' },
+          };
+        }
+        return mutationRoutes(request) ?? { status: 404, body: { error: 'unexpected' } };
+      },
+      async (apiUrl, requests) => {
+        const result = await runScript(['--live', '--allow-mutations'], {
+          OMNARA_API_KEY: SENTINEL_KEY,
+          OMNARA_API_URL: apiUrl,
+          OMNARA_ORG_ID: MOCK_ORG,
+          OMNARA_PROJECT_ID: MOCK_PROJ,
+          OMNARA_AGENT_ID: MOCK_AGT,
+        });
+        const output = `${result.stdout}\n${result.stderr}`;
+        expect(result.status).not.toBe(0);
+        expect(output).toContain(`PASS schedule — inputId=${MOCK_AIN}`);
+        expect(output).toContain('FAIL schedule_cancel —');
+        expect(output).toContain('cleanup will retry in finally');
+        expect(output).toContain(`FAIL schedule_cleanup —`);
+        expect(output).toContain(
+          `cleanup: cancel scheduled input ${MOCK_AIN} manually via omnara_agent_backlog action "cancel"`,
+        );
+        expect(output).toContain('Live smoke summary:');
+        expect(output).toContain('PASS memory_delete_store');
+        expect(output).not.toContain(SENTINEL_KEY);
+        expect(
+          requests.filter(
+            (request) =>
+              request.method === 'POST' &&
+              request.path ===
+                `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/inputs/${MOCK_AIN}/cancel`,
+          ),
+        ).toHaveLength(2);
+      },
+    );
+  });
+
+  it('runs schedule cleanup in try/finally even when reporting PASS schedule throws', async () => {
+    const streamPath = `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/events/stream`;
+    await withMockApi(
+      (request) => {
+        if (request.path === streamPath && request.method === 'GET') {
+          return {
+            status: 200,
+            stream: { frames: [`data: ${JSON.stringify(modelOutputEvent(2, 'stream smoke'))}\n\n`] },
+          };
+        }
+        if (
+          request.method === 'POST' &&
+          request.path === `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/inputs`
+        ) {
+          return {
+            status: 201,
+            body: {
+              agent_input: { ...agentInputFixture(), id: MOCK_AIN, state: 'scheduled' },
+            },
+          };
+        }
+        if (
+          request.method === 'POST' &&
+          request.path ===
+            `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/inputs/${MOCK_AIN}/cancel`
+        ) {
+          return { status: 200, body: { ok: true } };
+        }
+        return mutationRoutes(request) ?? { status: 404, body: { error: 'unexpected' } };
+      },
+      async (apiUrl, requests) => {
+        const result = await runScript(['--live', '--allow-mutations'], {
+          OMNARA_API_KEY: SENTINEL_KEY,
+          OMNARA_API_URL: apiUrl,
+          OMNARA_ORG_ID: MOCK_ORG,
+          OMNARA_PROJECT_ID: MOCK_PROJ,
+          OMNARA_AGENT_ID: MOCK_AGT,
+          NODE_OPTIONS: outputThrowImport('PASS schedule —'),
+        });
+        const output = `${result.stdout}\n${result.stderr}`;
+        expect(result.status).not.toBe(0);
+        expect(output).toContain(`PASS schedule_cleanup — cleanup canceled scheduled input ${MOCK_AIN}`);
+        expect(output).toContain('Live smoke failed unexpectedly');
+        expect(output).not.toContain(SENTINEL_KEY);
+        expect(
+          requests.some(
+            (request) =>
+              request.method === 'POST' &&
+              request.path ===
+                `/v1/orgs/${MOCK_ORG}/projects/${MOCK_PROJ}/agents/${MOCK_AGT}/inputs/${MOCK_AIN}/cancel`,
+          ),
+        ).toBe(true);
+      },
+    );
+  });
+
+  it('deliberately skips the B4 SDK gate and duplicates no SDK version or artifact endpoints', () => {
+    expect(scriptSource).not.toContain('0.1.67');
+    expect(scriptSource).not.toContain('B4_MEDIA_REF_GATE');
+    expect(scriptSource).not.toContain('listArtifacts');
+    expect(scriptSource).not.toContain('uploadArtifact');
+    expect(scriptSource).not.toContain('deleteArtifact');
+    expect(scriptSource).not.toMatch(/media_ref/);
+    expect(scriptSource).toContain('tests/sdk-drift.test.ts');
   });
 
   it('pins the default API URL and the UNVERIFIED live-API marker', () => {

@@ -251,6 +251,10 @@ describe('batch 0 bundle manifest', () => {
     }
     expect(pkg.files, 'files excludes internal docs/superpowers').toContain('!docs/superpowers');
     expect(pkg.files, 'files excludes repo-only staged CI templates').toContain('!docs/ci');
+    expect(pkg.files, 'files excludes repo-only maintainer checklist').toContain(
+      '!docs/LIVE-CHECKLIST.md',
+    );
+    expect(existsSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'))).toBe(true);
     expect(pkg.files, 'VERSIONING.md is repo-only policy').not.toContain('VERSIONING.md');
     expect(pkg.files, 'scripts/ is repo-only (manual live smoke)').not.toContain('scripts');
     expect(pkg.files, 'scripts/live-smoke.mjs is repo-only').not.toContain('scripts/live-smoke.mjs');
@@ -304,6 +308,10 @@ describe('batch 0 bundle manifest', () => {
       expect(packedPath, `repo-only policy docs must not be packed: ${packedPath}`).not.toBe(
         'VERSIONING.md',
       );
+      expect(
+        packedPath,
+        `maintainer live checklist must not be packed: ${packedPath}`,
+      ).not.toBe('docs/LIVE-CHECKLIST.md');
       expect(packedPath, `manual live-smoke script must not be packed: ${packedPath}`).not.toMatch(
         /^scripts\//,
       );

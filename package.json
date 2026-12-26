@@ -23,6 +23,7 @@
     "docs",
     "!docs/superpowers",
     "!docs/ci",
+    "!docs/LIVE-CHECKLIST.md",
     "icon.svg",
     "README.md",
     "CHANGELOG.md",

@@ -9,6 +9,17 @@
  * key is read from OMNARA_API_KEY at runtime and every output/error is
  * redacted. The script never writes local files or credentials.
  *
+ * Covers the v0.1.0–v0.8.0 tool paths: read-only auth/discovery/timeline/artifact,
+ * timeline event/trace views, backlog list, token metadata list (never prints
+ * token values), agent config get, org/project usage reports + org timeseries,
+ * machine/pool get + connection check, project/agent interactions list, and a
+ * bounded read-only SSE probe (`stream_deltas: false`). Mutating schedule/cancel
+ * and interaction-resolution steps run only under --allow-mutations with
+ * warnings and try/finally cleanup/manual hints.
+ *
+ * The SDK capability gate for B4 is intentionally not duplicated here;
+ * tests/sdk-drift.test.ts is its single source of truth (avoid pin drift).
+ *
  * Status: UNVERIFIED against the live Omnara API from this repository; only
  * the offline modes are covered by tests.
  */
@@ -17,6 +28,8 @@ const DEFAULT_API_URL = 'https://api.omnara.com/v1';
 const REDACTION_MASK = '[REDACTED]';
 const OMNARA_TOKEN_PATTERN = /omnara_(?:pat|org)_v1_[A-Za-z0-9._~+=\/%-]+/gi;
 const BEARER_PATTERN = /\bBearer\s+(?:"[^"]*"|'[^']*'|["']?[^\s"',;)\[\]\\}<>]+)/gi;
+const SSE_PROBE_TIMEOUT_MS = 1_000;
+const SCHEDULE_DELAY_MS = 60 * 60 * 1_000;
 const ephemeralSecrets = new Set();
 
 /** @typedef {{ help: boolean, dryRun: boolean, live: boolean, allowMutations: boolean }} Flags */
@@ -92,7 +105,10 @@ function printChecklist() {
   out('      Also run the opt-in mutating smoke checks. WARNING: these calls spend model tokens');
   out('      and change account state; cleanup runs in try/finally blocks: the script archives any agent it launches');
   out('      and deletes the memory store it creates plus the test file');
-  out('      when the API returns a digest. Cleanup failures are reported; Ctrl-C/interrupt may bypass cleanup.');
+  out('      when the API returns a digest. It also creates a scheduled input one hour ahead and');
+  out('      cancels it through the backlog cancel endpoint (try/finally retry), and resolves an');
+  out('      interaction only when OMNARA_INTERACTION_ID is set; interaction resolution cannot be undone');
+  out('      and may resume the agent and spend tokens. Cleanup failures are reported; Ctrl-C/interrupt may bypass cleanup.');
   out('');
   out('Environment:');
   out('  OMNARA_API_KEY        Required for --live. Auth token or org API key; read from the');
@@ -102,12 +118,23 @@ function printChecklist() {
   out('  OMNARA_ORG_ID         Optional org_... ID; otherwise inferred from /me when exactly one');
   out('                        organization is visible.');
   out('  OMNARA_PROJECT_ID     Optional proj_... ID; otherwise the first visible project is used.');
-  out('  OMNARA_AGENT_ID       Optional agt_... ID; enables the read-only timeline smoke.');
+  out('  OMNARA_AGENT_ID       Optional agt_... ID; enables timeline/event/trace/backlog/config/');
+  out('                        interaction/SSE read-only checks and schedule/resolve mutations.');
   out('  OMNARA_ARTIFACT_ID    Optional art_... ID; enables the read-only artifact metadata smoke');
   out('                        (also requires OMNARA_AGENT_ID).');
+  out('  OMNARA_TURN_ID        Optional trn_... ID for timeline_trace; otherwise the newest turn');
+  out('                        from listTurns is used when available.');
+  out('  OMNARA_AGENT_CONFIG_ID Optional acfg_... ID for agent_config_get; otherwise the agent');
+  out('                        current_config_id is used when present.');
+  out('  OMNARA_MACHINE_ID     Optional mch_... ID for the read-only machine get check.');
+  out('  OMNARA_MACHINE_POOL_ID Optional mpo_... ID for the read-only machine pool get check.');
+  out('  OMNARA_MACHINE_PROVIDER Optional provider name for the read-only machine_pool_check.');
+  out('  OMNARA_MACHINE_PROVIDER_SECRET_ID Optional provider auth secret ID for machine_pool_check.');
+  out('  OMNARA_INTERACTION_ID Optional int_... ID; under --allow-mutations resolves one interaction.');
+  out('  OMNARA_INTERACTION_OPTION_INDEX Optional zero-based option index for resolve (default 0).');
   out('  OMNARA_PROFILE_ID     Optional aprf_... ID; enables the opt-in launch/send/archive smoke');
   out('                        under --allow-mutations.');
-  out('  OMNARA_SMOKE_MESSAGE  Optional text message for the opt-in send smoke.');
+  out('  OMNARA_SMOKE_MESSAGE  Optional text message for the opt-in send/schedule smoke.');
   out('');
   out('Guided steps:');
   out('  Read-only (--live):');
@@ -117,17 +144,45 @@ function printChecklist() {
   out('    4. list_agents: list project agents (bounded page).');
   out('    5. timeline (optional, OMNARA_AGENT_ID): read a bounded agent event page.');
   out('    6. artifact (optional, OMNARA_ARTIFACT_ID + OMNARA_AGENT_ID): read metadata/digest.');
+  out('    7. timeline_event (optional, OMNARA_AGENT_ID): choose one existing saved event and');
+  out('       read it with the view: "event" single-sequence window; guided skip when none exist.');
+  out('    8. timeline_trace (optional, OMNARA_AGENT_ID + OMNARA_TURN_ID or newest turn): read the');
+  out('       read-only turn trace (view: "trace") with bounded span counts; guided skip when no turns.');
+  out('    9. backlog_list (optional, OMNARA_AGENT_ID): list queued backlog inputs (bounded page).');
+  out('   10. tokens_list: list personal access token metadata/count only (never prints token values;');
+  out('       redacted; list only, no revoke).');
+  out('   11. agent_config_get (optional, OMNARA_AGENT_ID): read the current agent config via');
+  out('       OMNARA_AGENT_CONFIG_ID or the agent current_config_id; guided skip when absent.');
+  out('   12. usage_org / usage_project / usage_timeseries (org/project IDs): read-only usage');
+  out('       reports (getOrgUsage / getProjectUsage) and org usage timeseries.');
+  out('   13. machine_get / machine_pool_get (OMNARA_MACHINE_ID / OMNARA_MACHINE_POOL_ID):');
+  out('       read-only machine/pool metadata.');
+  out('   14. machine_pool_check (org context via OMNARA_ORG_ID or sole-org inference +');
+  out('       OMNARA_MACHINE_PROVIDER + OMNARA_MACHINE_PROVIDER_SECRET_ID):');
+  out('       read-only checkMachinePoolConnection probe; guided skip when IDs are absent.');
+  out('   15. interactions_project / interactions_agent: read-only project/agent interactions lists.');
+  out('   16. sse_probe (optional, OMNARA_AGENT_ID): bounded (time-limited) read-only SSE probe with');
+  out('       stream_deltas: false; aborts after one frame or the ~1s bound; never prints payloads.');
+  out('       Dry-run covers this probe offline without network calls.');
   out('  Opt-in mutating (--live --allow-mutations; warnings printed first):');
-  out('    7. launch: createAgent from OMNARA_PROFILE_ID (spends model tokens when it runs).');
-  out('    8. send: createAgentInput message to the launched agent (spends model tokens).');
-  out('    9. archive: archiveAgent cleanup for the launched agent (also runs in try/finally).');
-  out('   10. memory_create/memory_update: create a uniquely named test store, then update it.');
-  out('   11. memory_write/memory_read/memory_delete: write, read, and delete a test file, then');
+  out('   17. launch: createAgent from OMNARA_PROFILE_ID (spends model tokens when it runs).');
+  out('   18. send: createAgentInput message to the launched agent (spends model tokens).');
+  out('   19. archive: archiveAgent cleanup for the launched agent (also runs in try/finally).');
+  out('   20. memory_create/memory_update: create a uniquely named test store, then update it.');
+  out('   21. memory_write/memory_read/memory_delete: write, read, and delete a test file, then');
   out('       delete the test store (cleanup runs in try/finally blocks; Ctrl-C may bypass cleanup).');
+  out('   22. schedule/schedule_cancel (OMNARA_AGENT_ID): create an input scheduled one hour');
+  out('       ahead, then cancel it through the backlog cancel endpoint; try/finally retries');
+  out('       cleanup and prints manual cancel hints on failure.');
+  out('   23. resolve_interaction (OMNARA_AGENT_ID + OMNARA_INTERACTION_ID): resolve one');
+  out('       interaction with OMNARA_INTERACTION_OPTION_INDEX (default 0); cannot be undone and');
+  out('       may resume the agent and spend tokens.');
   out('  Host/dsh manual steps (guided only; the script never runs these or edits credentials):');
   out('    - watch/wait: use omnara_watch_agent and omnara_wait_for_update in a dsh session to');
   out('      verify live SSE watch/wait behavior.');
   out('    - artifact inspect: use omnara_artifact action "get"/"read"/"list_from_timeline" in dsh.');
+  out('    - backlog/resolution manual variants: use omnara_agent_backlog and omnara_interactions');
+  out('      in dsh for move/promote/demote/resolve flows beyond this script.');
   out('    - logout: run omnara_logout in dsh manually; this script never removes credentials.');
   out('');
   out('Safety:');
@@ -137,18 +192,21 @@ function printChecklist() {
   out('    output and errors redact auth tokens, Omnara PAT/org keys, and the API key itself.');
   out('  - Never writes local files or credentials; API calls happen only when --live is passed.');
   out('  - Default/dry-run modes make zero network calls; --live without OMNARA_API_KEY exits nonzero.');
+  out('  - tokens_list reads token metadata/count only and never prints token values.');
+  out('  - sse_probe is bounded/time-limited and read-only (`stream_deltas: false`), and never prints frames.');
   out('  - cleanup failures are reported as non-fatal FAIL lines with manual cleanup hints.');
+  out('  - SDK capability gate for B4: tests/sdk-drift.test.ts is the single source of truth; this script does not duplicate it.');
   out('');
   out('Cleanup guidance:');
   out('  - Under --allow-mutations cleanup runs in try/finally blocks: the script archives any agent it');
-  out('    launches and deletes the memory store it creates plus the test file when the API returns a');
-  out('    digest; cleanup failures are reported with manual cleanup hints.');
+  out('    launches, deletes the memory store it creates plus the test file when the API returns a');
+  out('    digest, and cancels any scheduled input it creates (manual cancel hints on failure).');
+  out('  - Interaction resolution cannot be undone; resolving one may resume the agent and spend tokens.');
   out('  - Ctrl-C/interrupt may bypass finally cleanup; verify nothing remains with omnara_list_agents');
-  out('    and omnara_memory_stores, and delete any leftover agent/store/file manually.');
+  out('    and omnara_memory_stores, and delete any leftover agent/store/file/input manually.');
   out('  - Use a test organization/project and a least-privilege token; revoke tokens in the Omnara');
   out('    dashboard when finished.');
 }
-
 /**
  * @param {unknown} raw
  * @returns {{ ok: true, url: string } | { ok: false, error: string }}
@@ -214,13 +272,107 @@ function envString(env, name) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {number | undefined}
+ */
+function asFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * @param {unknown} event
+ * @returns {number | undefined}
+ */
+function eventSequence(event) {
+  if (event === null || typeof event !== 'object') return undefined;
+  return asFiniteNumber(/** @type {{ sequence?: unknown }} */ (event).sequence);
+}
+
+/**
+ * @param {unknown} report
+ * @returns {string}
+ */
+function usageSummary(report) {
+  if (report === null || typeof report !== 'object') return 'usage report read';
+  const totals = /** @type {{ totals?: unknown }} */ (report).totals;
+  if (totals === null || typeof totals !== 'object') return 'usage report read';
+  const calls = asFiniteNumber(/** @type {{ model_calls?: unknown }} */ (totals).model_calls);
+  return calls === undefined ? 'usage report read' : `model_calls=${calls}`;
+}
+
+/**
+ * @param {unknown} trace
+ * @returns {number}
+ */
+function countTraceSpans(trace) {
+  if (trace === null || typeof trace !== 'object') return 0;
+  const resourceSpans = /** @type {{ resourceSpans?: unknown }} */ (trace).resourceSpans;
+  if (!Array.isArray(resourceSpans)) return 0;
+  let spanCount = 0;
+  for (const resourceSpan of resourceSpans) {
+    if (resourceSpan === null || typeof resourceSpan !== 'object') continue;
+    const scopeSpans = /** @type {{ scopeSpans?: unknown }} */ (resourceSpan).scopeSpans;
+    if (!Array.isArray(scopeSpans)) continue;
+    for (const scopeSpan of scopeSpans) {
+      if (scopeSpan === null || typeof scopeSpan !== 'object') continue;
+      const spans = /** @type {{ spans?: unknown }} */ (scopeSpan).spans;
+      if (Array.isArray(spans)) spanCount += spans.length;
+    }
+  }
+  return spanCount;
+}
+
+/**
+ * Read a bounded number of SSE frames with stream_deltas: false and abort on a timer.
+ * @param {import('@omnara/sdk').OmnaraClient} client
+ * @param {typeof import('@omnara/sdk').openAgentEventStream} openAgentEventStream
+ * @param {{ orgID: string, projectID: string, agentID: string }} path
+ * @returns {Promise<{ connected: boolean, frames: number }>}
+ */
+async function runBoundedSseProbe(client, openAgentEventStream, path) {
+  const controller = new AbortController();
+  let connected = false;
+  let frames = 0;
+  let reconnectError;
+  const timer = setTimeout(() => controller.abort(), SSE_PROBE_TIMEOUT_MS);
+  try {
+    const stream = openAgentEventStream({
+      client,
+      path,
+      query: { stream_deltas: false },
+      signal: controller.signal,
+      onConnectionStateChange: (state) => {
+        if (state.state === 'connected') connected = true;
+        else reconnectError = state.error;
+      },
+    });
+    for await (const frame of stream) {
+      void frame;
+      frames += 1;
+      break;
+    }
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+  if (!connected && frames === 0) {
+    throw (
+      reconnectError ??
+      new Error(`SSE probe did not connect or receive a frame within ${SSE_PROBE_TIMEOUT_MS}ms`)
+    );
+  }
+  return { connected, frames };
+}
+
+/**
  * @param {import('@omnara/sdk').OmnaraClient} client
  * @param {typeof import('@omnara/sdk').sdk} sdk
+ * @param {typeof import('@omnara/sdk').openAgentEventStream} openAgentEventStream
  * @param {Record<string, string | undefined>} env
  * @param {boolean} allowMutations
  * @returns {Promise<number>}
  */
-async function runLive(client, sdk, env, allowMutations) {
+async function runLive(client, sdk, openAgentEventStream, env, allowMutations) {
   const stats = { passed: 0, failed: 0, skipped: 0 };
   /** @param {string} step @param {string} [detail] */
   const pass = (step, detail) => {
@@ -241,6 +393,14 @@ async function runLive(client, sdk, env, allowMutations) {
   const agentId = envString(env, 'OMNARA_AGENT_ID');
   const artifactId = envString(env, 'OMNARA_ARTIFACT_ID');
   const profileId = envString(env, 'OMNARA_PROFILE_ID');
+  const turnId = envString(env, 'OMNARA_TURN_ID');
+  const agentConfigIdEnv = envString(env, 'OMNARA_AGENT_CONFIG_ID');
+  const machineId = envString(env, 'OMNARA_MACHINE_ID');
+  const machinePoolId = envString(env, 'OMNARA_MACHINE_POOL_ID');
+  const machineProvider = envString(env, 'OMNARA_MACHINE_PROVIDER');
+  const machineProviderSecretId = envString(env, 'OMNARA_MACHINE_PROVIDER_SECRET_ID');
+  const interactionId = envString(env, 'OMNARA_INTERACTION_ID');
+  const interactionOptionIndexRaw = envString(env, 'OMNARA_INTERACTION_OPTION_INDEX');
   let orgId = envString(env, 'OMNARA_ORG_ID');
   let projectId = envString(env, 'OMNARA_PROJECT_ID');
 
@@ -363,11 +523,314 @@ async function runLive(client, sdk, env, allowMutations) {
     }
   }
 
+  if (agentId === undefined) {
+    skip('timeline_event', 'set OMNARA_AGENT_ID to read one saved event (view: "event")');
+  } else if (orgId === undefined || projectId === undefined) {
+    skip('timeline_event', 'set OMNARA_ORG_ID and OMNARA_PROJECT_ID to read one saved event');
+  } else {
+    try {
+      const page = await sdk.listEvents({
+        client,
+        path: { orgID: orgId, projectID: projectId, agentID: agentId },
+        query: { limit: 1 },
+      });
+      const events = Array.isArray(page.data?.data) ? page.data.data : [];
+      const sequence = eventSequence(events[0]);
+      if (sequence === undefined) {
+        skip('timeline_event', 'no saved events available for this agent');
+      } else {
+        const response = await sdk.listEvents({
+          client,
+          path: { orgID: orgId, projectID: projectId, agentID: agentId },
+          query:
+            sequence === 0
+              ? { before_sequence: 1, limit: 1 }
+              : { after_sequence: sequence - 1, limit: 1 },
+        });
+        const matches = Array.isArray(response.data?.data) ? response.data.data : [];
+        const match = matches.find((event) => eventSequence(event) === sequence);
+        if (match === undefined) {
+          throw new Error(`event #${sequence} was not returned by the event view window`);
+        }
+        pass('timeline_event', `event sequence=${sequence} (view: "event")`);
+      }
+    } catch (error) {
+      fail('timeline_event', formatError(error));
+    }
+  }
+
+  if (agentId === undefined) {
+    skip('timeline_trace', 'set OMNARA_AGENT_ID (and optionally OMNARA_TURN_ID) to read a turn trace');
+  } else if (orgId === undefined || projectId === undefined) {
+    skip('timeline_trace', 'set OMNARA_ORG_ID and OMNARA_PROJECT_ID to read a turn trace');
+  } else {
+    try {
+      let resolvedTurnId = turnId;
+      if (resolvedTurnId === undefined) {
+        const turnsResponse = await sdk.listTurns({
+          client,
+          path: { orgID: orgId, projectID: projectId, agentID: agentId },
+          query: { limit: 1 },
+        });
+        const turns = Array.isArray(turnsResponse.data?.data) ? turnsResponse.data.data : [];
+        const firstTurn = turns[0];
+        if (firstTurn !== null && typeof firstTurn === 'object') {
+          const candidate = /** @type {{ id?: unknown }} */ (firstTurn).id;
+          if (typeof candidate === 'string' && candidate.length > 0) resolvedTurnId = candidate;
+        }
+      }
+      if (resolvedTurnId === undefined) {
+        skip(
+          'timeline_trace',
+          'no turns available for this agent; set OMNARA_TURN_ID to read a turn trace',
+        );
+      } else {
+        const response = await sdk.getTurnTrace({
+          client,
+          path: { orgID: orgId, projectID: projectId, agentID: agentId, turnID: resolvedTurnId },
+        });
+        pass(
+          'timeline_trace',
+          `turnId=${resolvedTurnId} spans=${countTraceSpans(response.data)} (view: "trace")`,
+        );
+      }
+    } catch (error) {
+      fail('timeline_trace', formatError(error));
+    }
+  }
+
+  if (agentId === undefined) {
+    skip('backlog_list', 'set OMNARA_AGENT_ID to list queued backlog inputs');
+  } else if (orgId === undefined || projectId === undefined) {
+    skip('backlog_list', 'set OMNARA_ORG_ID and OMNARA_PROJECT_ID to list queued backlog inputs');
+  } else {
+    try {
+      const response = await sdk.listQueuedBacklogInputs({
+        client,
+        path: { orgID: orgId, projectID: projectId, agentID: agentId },
+        query: { limit: 5 },
+      });
+      const inputs = Array.isArray(response.data?.data) ? response.data.data : [];
+      pass('backlog_list', `${inputs.length} queued input(s) for ${agentId}`);
+    } catch (error) {
+      fail('backlog_list', formatError(error));
+    }
+  }
+
+  try {
+    const response = await sdk.listPersonalAccessTokens({ client, query: { limit: 5 } });
+    const tokens = Array.isArray(response.data?.data) ? response.data.data : [];
+    pass(
+      'tokens_list',
+      `${tokens.length} personal access token(s) listed (metadata/count only; token values never printed)`,
+    );
+  } catch (error) {
+    fail('tokens_list', formatError(error));
+  }
+
+  if (agentId === undefined) {
+    skip('agent_config_get', 'set OMNARA_AGENT_ID (and optionally OMNARA_AGENT_CONFIG_ID) to read an agent config');
+  } else if (orgId === undefined || projectId === undefined) {
+    skip('agent_config_get', 'set OMNARA_ORG_ID and OMNARA_PROJECT_ID to read an agent config');
+  } else {
+    try {
+      let configId = agentConfigIdEnv;
+      if (configId === undefined) {
+        const agentResponse = await sdk.getAgent({
+          client,
+          path: { orgID: orgId, projectID: projectId, agentID: agentId },
+        });
+        const agent = agentResponse.data?.agent;
+        if (agent !== null && typeof agent === 'object') {
+          const currentConfigId = /** @type {{ current_config_id?: unknown }} */ (agent).current_config_id;
+          if (typeof currentConfigId === 'string' && currentConfigId.length > 0) {
+            configId = currentConfigId;
+          }
+        }
+      }
+      if (configId === undefined) {
+        skip(
+          'agent_config_get',
+          'agent has no current_config_id; set OMNARA_AGENT_CONFIG_ID to read a config',
+        );
+      } else {
+        const response = await sdk.getAgentConfig({
+          client,
+          path: { orgID: orgId, projectID: projectId, agentConfigID: configId },
+        });
+        const config = response.data;
+        pass(
+          'agent_config_get',
+          `agentConfigId=${config?.id ?? configId} hash=${config?.effective_definition_hash ?? 'unavailable'}`,
+        );
+      }
+    } catch (error) {
+      fail('agent_config_get', formatError(error));
+    }
+  }
+
+  if (orgId === undefined) {
+    skip('usage_org', 'set OMNARA_ORG_ID to read org usage');
+  } else {
+    try {
+      const response = await sdk.getOrgUsage({ client, path: { orgID: orgId } });
+      pass('usage_org', usageSummary(response.data));
+    } catch (error) {
+      fail('usage_org', formatError(error));
+    }
+  }
+
+  if (orgId === undefined || projectId === undefined) {
+    skip('usage_project', 'set OMNARA_ORG_ID and OMNARA_PROJECT_ID to read project usage');
+  } else {
+    try {
+      const response = await sdk.getProjectUsage({
+        client,
+        path: { orgID: orgId, projectID: projectId },
+      });
+      pass('usage_project', usageSummary(response.data));
+    } catch (error) {
+      fail('usage_project', formatError(error));
+    }
+  }
+
+  if (orgId === undefined) {
+    skip('usage_timeseries', 'set OMNARA_ORG_ID to read org usage timeseries');
+  } else {
+    try {
+      const response = await sdk.getOrgUsageTimeseries({ client, path: { orgID: orgId } });
+      const data = response.data;
+      const buckets = Array.isArray(data?.bucket_starts) ? data.bucket_starts.length : 0;
+      const series = Array.isArray(data?.series) ? data.series.length : 0;
+      pass('usage_timeseries', `buckets=${buckets} series=${series}`);
+    } catch (error) {
+      fail('usage_timeseries', formatError(error));
+    }
+  }
+
+  if (orgId === undefined) {
+    skip('machine_get', 'set OMNARA_ORG_ID and OMNARA_MACHINE_ID to read machine metadata');
+  } else if (machineId === undefined) {
+    skip('machine_get', 'set OMNARA_MACHINE_ID to read machine metadata');
+  } else {
+    try {
+      const response = await sdk.getMachine({
+        client,
+        path: { orgID: orgId, machineID: machineId },
+      });
+      const machine = response.data;
+      pass(
+        'machine_get',
+        `machineId=${machine?.id ?? machineId} lifecycle=${machine?.lifecycle_state ?? 'unknown'}`,
+      );
+    } catch (error) {
+      fail('machine_get', formatError(error));
+    }
+  }
+
+  if (orgId === undefined) {
+    skip('machine_pool_get', 'set OMNARA_ORG_ID and OMNARA_MACHINE_POOL_ID to read machine pool metadata');
+  } else if (machinePoolId === undefined) {
+    skip('machine_pool_get', 'set OMNARA_MACHINE_POOL_ID to read machine pool metadata');
+  } else {
+    try {
+      const response = await sdk.getMachinePool({
+        client,
+        path: { orgID: orgId, poolID: machinePoolId },
+      });
+      const pool = response.data;
+      pass(
+        'machine_pool_get',
+        `poolId=${pool?.id ?? machinePoolId} provider=${pool?.provider ?? 'unknown'}`,
+      );
+    } catch (error) {
+      fail('machine_pool_get', formatError(error));
+    }
+  }
+
+  if (orgId === undefined) {
+    skip(
+      'machine_pool_check',
+      'set OMNARA_ORG_ID, OMNARA_MACHINE_PROVIDER, and OMNARA_MACHINE_PROVIDER_SECRET_ID to run the read-only machine pool connection check',
+    );
+  } else if (machineProvider === undefined || machineProviderSecretId === undefined) {
+    skip(
+      'machine_pool_check',
+      'set OMNARA_MACHINE_PROVIDER and OMNARA_MACHINE_PROVIDER_SECRET_ID to run the read-only machine pool connection check',
+    );
+  } else {
+    try {
+      await sdk.checkMachinePoolConnection({
+        client,
+        path: { orgID: orgId },
+        body: { provider: machineProvider, provider_auth_secret_id: machineProviderSecretId },
+      });
+      pass('machine_pool_check', `provider=${machineProvider} connected=true`);
+    } catch (error) {
+      fail('machine_pool_check', formatError(error));
+    }
+  }
+
+  if (orgId === undefined || projectId === undefined) {
+    skip('interactions_project', 'set OMNARA_ORG_ID and OMNARA_PROJECT_ID to list project interactions');
+  } else {
+    try {
+      const response = await sdk.listProjectInteractions({
+        client,
+        path: { orgID: orgId, projectID: projectId },
+        query: { limit: 5 },
+      });
+      const items = Array.isArray(response.data?.data) ? response.data.data : [];
+      pass('interactions_project', `${items.length} interaction(s) in ${projectId}`);
+    } catch (error) {
+      fail('interactions_project', formatError(error));
+    }
+  }
+
+  if (agentId === undefined) {
+    skip('interactions_agent', 'set OMNARA_AGENT_ID to list agent interactions');
+  } else if (orgId === undefined || projectId === undefined) {
+    skip('interactions_agent', 'set OMNARA_ORG_ID and OMNARA_PROJECT_ID to list agent interactions');
+  } else {
+    try {
+      const response = await sdk.listAgentInteractions({
+        client,
+        path: { orgID: orgId, projectID: projectId, agentID: agentId },
+        query: { limit: 5 },
+      });
+      const items = Array.isArray(response.data?.data) ? response.data.data : [];
+      pass('interactions_agent', `${items.length} interaction(s) for ${agentId}`);
+    } catch (error) {
+      fail('interactions_agent', formatError(error));
+    }
+  }
+
+  if (agentId === undefined) {
+    skip('sse_probe', 'set OMNARA_AGENT_ID to run a bounded read-only SSE probe (stream_deltas: false)');
+  } else if (orgId === undefined || projectId === undefined) {
+    skip('sse_probe', 'set OMNARA_ORG_ID and OMNARA_PROJECT_ID to run the bounded read-only SSE probe');
+  } else {
+    try {
+      const probe = await runBoundedSseProbe(client, openAgentEventStream, {
+        orgID: orgId,
+        projectID: projectId,
+        agentID: agentId,
+      });
+      pass(
+        'sse_probe',
+        `stream_deltas=false connected=${String(probe.connected)} frames=${probe.frames}`,
+      );
+    } catch (error) {
+      fail('sse_probe', formatError(error));
+    }
+  }
+
   if (allowMutations === true) {
     out('');
     out('WARNING: --allow-mutations is enabled.');
     out('WARNING: Mutating steps spend model tokens and change account state; use a test organization/project.');
     out('WARNING: Cleanup archives any agent this script launches and deletes any memory store/file it creates, even on failure.');
+    out('WARNING: It also creates a scheduled input one hour ahead and cancels it via the backlog cancel endpoint in try/finally, and resolves an interaction only when OMNARA_INTERACTION_ID is set; interaction resolution cannot be undone and may resume the agent and spend tokens.');
     out('');
 
     if (stats.failed > 0 || !authOk) {
@@ -538,6 +1001,112 @@ async function runLive(client, sdk, env, allowMutations) {
           }
         }
       }
+
+      if (agentId === undefined) {
+        skip('schedule', 'set OMNARA_AGENT_ID to create and cancel a scheduled smoke input');
+        skip('schedule_cancel', 'requires a scheduled smoke input (set OMNARA_AGENT_ID)');
+        skip(
+          'resolve_interaction',
+          'set OMNARA_AGENT_ID and OMNARA_INTERACTION_ID to resolve an interaction',
+        );
+      } else {
+        const scheduleMessage =
+          envString(env, 'OMNARA_SMOKE_MESSAGE') ??
+          'dsh-omnara manual live smoke scheduled check: no action needed.';
+        let scheduledInputId;
+        let scheduleCanceled = false;
+        try {
+          let scheduledFor;
+          try {
+            scheduledFor = new Date(Date.now() + SCHEDULE_DELAY_MS).toISOString();
+            const response = await sdk.createAgentInput({
+              client,
+              path: { orgID: orgId, projectID: projectId, agentID: agentId },
+              body: {
+                content_blocks: [{ type: 'text', text: scheduleMessage }],
+                scheduled_for: scheduledFor,
+              },
+              headers: {
+                'Idempotency-Key': `live-smoke-schedule-${Date.now()}-${crypto.randomUUID()}`,
+              },
+            });
+            scheduledInputId = response.data?.agent_input?.id;
+            if (typeof scheduledInputId !== 'string' || scheduledInputId.length === 0) {
+              throw new Error('schedule response did not include an input id');
+            }
+          } catch (error) {
+            fail('schedule', formatError(error));
+          }
+          if (scheduledInputId !== undefined && scheduledFor !== undefined) {
+            pass('schedule', `inputId=${scheduledInputId} scheduledFor=${scheduledFor}`);
+          }
+          if (scheduledInputId !== undefined) {
+            try {
+              await sdk.cancelQueuedBacklogInput({
+                client,
+                path: { orgID: orgId, projectID: projectId, agentID: agentId, inputID: scheduledInputId },
+              });
+              scheduleCanceled = true;
+              pass('schedule_cancel', `canceled scheduled input ${scheduledInputId}`);
+            } catch (error) {
+              fail(
+                'schedule_cancel',
+                `${formatError(error)} (cleanup will retry in finally; otherwise cancel input ${scheduledInputId} manually via omnara_agent_backlog action "cancel")`,
+              );
+            }
+          }
+        } finally {
+          if (scheduledInputId !== undefined && !scheduleCanceled) {
+            try {
+              await sdk.cancelQueuedBacklogInput({
+                client,
+                path: { orgID: orgId, projectID: projectId, agentID: agentId, inputID: scheduledInputId },
+              });
+              pass('schedule_cleanup', `cleanup canceled scheduled input ${scheduledInputId}`);
+            } catch (error) {
+              fail(
+                'schedule_cleanup',
+                `${formatError(error)} (cleanup: cancel scheduled input ${scheduledInputId} manually via omnara_agent_backlog action "cancel")`,
+              );
+            }
+          }
+        }
+
+        if (interactionId === undefined) {
+          skip(
+            'resolve_interaction',
+            'set OMNARA_INTERACTION_ID (and optionally OMNARA_INTERACTION_OPTION_INDEX, default 0) to resolve an interaction',
+          );
+        } else {
+          const optionIndex =
+            interactionOptionIndexRaw === undefined ? 0 : Number(interactionOptionIndexRaw);
+          if (!Number.isInteger(optionIndex) || optionIndex < 0) {
+            fail('resolve_interaction', 'OMNARA_INTERACTION_OPTION_INDEX must be a non-negative integer');
+          } else {
+            try {
+              const response = await sdk.resolveAgentInteraction({
+                client,
+                path: {
+                  orgID: orgId,
+                  projectID: projectId,
+                  agentID: agentId,
+                  interactionID: interactionId,
+                },
+                body: { answers: [{ option_indices: [optionIndex] }] },
+              });
+              pass(
+                'resolve_interaction',
+                `interactionId=${interactionId} state=${response.data?.state ?? 'unknown'} (irreversible; agent may resume and spend tokens)`,
+              );
+            } catch (error) {
+              fail(
+                'resolve_interaction',
+                `${formatError(error)} (interaction ${interactionId} may still be open; resolve it manually if needed)`,
+              );
+            }
+          }
+        }
+      }
     }
   }
 
@@ -596,13 +1165,13 @@ async function run(argv, env) {
     return 2;
   }
 
-  const { bearerToken, createOmnaraClient, sdk } = await import('@omnara/sdk');
+  const { bearerToken, createOmnaraClient, openAgentEventStream, sdk } = await import('@omnara/sdk');
   const client = createOmnaraClient({
     baseUrl: resolved.url,
     auth: bearerToken(envKey),
   });
   out(`dsh-omnara manual live smoke against ${resolved.url}`);
-  return runLive(client, sdk, env, flags.allowMutations === true);
+  return runLive(client, sdk, openAgentEventStream, env, flags.allowMutations === true);
 }
 
 run(process.argv.slice(2), process.env)
