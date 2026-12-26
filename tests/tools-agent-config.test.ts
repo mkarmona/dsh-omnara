@@ -27,6 +27,10 @@ import type { FetchInit, FetchInput } from './helpers/omnara-tools.js';
 const DIGEST = `sha256:${'a'.repeat(64)}`;
 const NAME = 'acfg_bbbbbbbbbbbbbbbbbbbbbbbbbb';
 
+function occurrences(haystack: string, needle: string): number {
+  return haystack.split(needle).length - 1;
+}
+
 function createConfigHarness(options: Parameters<typeof createHarness>[1] = {}) {
   return createHarness(registerAgentConfigTool, {
     config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
@@ -296,6 +300,13 @@ describe('omnara_agent_config tool', () => {
     expect(message).toContain('Field issues: /instruction (line 1, column 1): stale');
     expect(message).toContain('[REDACTED]');
     expect(message).not.toContain(PAT);
+    expect(occurrences(message, 'The agent config changed concurrently')).toBe(1);
+    expect(occurrences(message, `expectedCurrentConfigId ${ACFG_A}`)).toBe(1);
+    expect(occurrences(message, 'Field issues:')).toBe(1);
+    expect(occurrences(message, `Current digest: ${DIGEST}`)).toBe(1);
+    expect(message).not.toContain(
+      'The resource may already be in a terminal state; refresh it with omnara_get_agent before retrying.',
+    );
   });
 
   it('surfaces 422 field issues with line/column and redacts secret text', async () => {
@@ -331,6 +342,35 @@ describe('omnara_agent_config tool', () => {
     expect(message).toContain('Field issues:');
     expect(message).toContain('/model/name (line 3, column 5): unknown model [REDACTED]');
     expect(message).toContain(': document rejected');
+    expect(message).not.toContain(PAT);
+    expect(occurrences(message, 'Field issues:')).toBe(1);
+    expect(occurrences(message, '/model/name (line 3, column 5): unknown model [REDACTED]')).toBe(1);
+    expect(message).not.toContain('The resource may already be in a terminal state');
+  });
+
+  it('normalizes a 401 update failure once with a single re-login hint', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ error: `denied Bearer ${PAT}`, code: 'unauthorized' }, 401),
+    );
+    const harness = createConfigHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_agent_config')!;
+    let caught: unknown;
+    try {
+      await tool.execute(
+        { action: 'update', agentId: AGT_A, source: 'instruction: New\n', sourceFormat: 'yaml' },
+        execFor(),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ name: 'OmnaraApiError', status: 401 });
+    const message = (caught as Error).message;
+    expect(message).toContain('denied Bearer [REDACTED]');
+    expect(occurrences(message, 'The stored Omnara credential was rejected')).toBe(1);
+    expect(message).not.toContain('The resource may already be in a terminal state');
     expect(message).not.toContain(PAT);
   });
 

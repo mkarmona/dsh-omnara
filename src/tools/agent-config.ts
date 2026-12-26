@@ -234,6 +234,7 @@ export function registerAgentConfigTool(
       },
     },
     async execute(args, exec) {
+      let conflictHint: string | undefined;
       try {
         assertNotAborted(exec.signal);
         validateScopeArgs(args);
@@ -308,27 +309,20 @@ export function registerAgentConfigTool(
           service.getSessionScope(),
         );
         const signalOption = exec.signal !== undefined ? { signal: exec.signal } : {};
-        let response;
-        try {
-          response = await omnaraSdk.updateAgentConfig({
-            client,
-            path: { orgID: orgId, projectID: projectId, agentID: agentId },
-            body: {
-              source: parsedSource.sdk.source,
-              source_format: parsedSource.sdk.source_format,
-              ...(expectedCurrentConfigId !== undefined
-                ? { expected_current_config_id: expectedCurrentConfigId }
-                : {}),
-            },
-            headers: { 'Idempotency-Key': idempotencyKey },
-            ...signalOption,
-          });
-        } catch (error) {
-          throw normalizeToolError(
-            error,
-            configConflictHint(agentId, expectedCurrentConfigId),
-          );
-        }
+        conflictHint = configConflictHint(agentId, expectedCurrentConfigId);
+        const response = await omnaraSdk.updateAgentConfig({
+          client,
+          path: { orgID: orgId, projectID: projectId, agentID: agentId },
+          body: {
+            source: parsedSource.sdk.source,
+            source_format: parsedSource.sdk.source_format,
+            ...(expectedCurrentConfigId !== undefined
+              ? { expected_current_config_id: expectedCurrentConfigId }
+              : {}),
+          },
+          headers: { 'Idempotency-Key': idempotencyKey },
+          ...signalOption,
+        });
         const summary = mapAgentConfigSummary(response.data.agent_config);
         const input = response.data.agent_input;
         const result: AgentConfigUpdateResult = {
@@ -348,7 +342,7 @@ export function registerAgentConfigTool(
         return redactDeep(result);
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') throw error;
-        throw normalizeToolError(error);
+        throw normalizeToolError(error, conflictHint);
       }
     },
   });
