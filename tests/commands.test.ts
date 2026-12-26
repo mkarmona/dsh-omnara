@@ -36,6 +36,7 @@ import {
   AGT_A,
   AGT_B,
   AGT_SUB,
+  AGT_X,
   ORG_A,
   ORG_B,
   PAT,
@@ -1403,7 +1404,68 @@ describe('/omnara watches', () => {
     const result = await harness.invoke('watches');
     expect(result.kind).toBe('success');
     const text = result.text ?? '';
-    expect(text).toContain('error');
+    expect(text).toContain('Omnara watches (0 active, 0 retained, 1 errored):');
+    expect(text).toContain('Errored watches (no open stream; last stream errored):');
+    expect(text).toContain('errored, connection: error');
+    expect(text).not.toContain('retained, connection: error');
+    expect(text).not.toContain('Retained snapshots');
+    expect(text).not.toContain('lastError');
+    expect(text).not.toContain(PAT);
+    harness.service.dispose();
+  });
+
+  it('separates active, retained stopped, and errored watches without mislabeling errors as retained', async () => {
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const harness = createCommandHarness({
+      deps: {
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+      },
+    });
+    const hub = harness.service.streamHub;
+    for (const id of [AGT_A, AGT_B, AGT_X]) {
+      hub.startWatch({
+        client: {} as never,
+        orgId: ORG_A,
+        projectId: 'proj_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        agentId: id,
+      });
+    }
+    await flush();
+    fakeStream.stream(0).push(inputEvent(1));
+    fakeStream.stream(1).push(inputEvent(2));
+    await flush();
+    hub.stopWatch(AGT_B);
+    fakeStream
+      .stream(2)
+      .fail(new Error(`stream failed with Bearer ${PAT}`));
+    await flush();
+    await flush();
+
+    const entries = harness.service.listWatches();
+    expect(entries.find((entry) => entry.agentId === AGT_B)).toMatchObject({
+      active: false,
+      connectionState: 'stopped',
+    });
+    expect(entries.find((entry) => entry.agentId === AGT_X)).toMatchObject({
+      active: false,
+      connectionState: 'error',
+    });
+
+    const result = await harness.invoke('watches');
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain('Omnara watches (1 active, 1 retained, 1 errored):');
+    expect(text).toContain('Active:');
+    expect(text).toContain('Retained snapshots (no open stream or auto-wake):');
+    expect(text).toContain('Errored watches (no open stream; last stream errored):');
+    expect(text).toContain(`${AGT_A}, active, connection: connecting`);
+    expect(text).toContain(`${AGT_B}, retained, connection: stopped`);
+    expect(text).toContain(`${AGT_X}, errored, connection: error`);
+    expect(text).not.toContain(`${AGT_X}, retained, connection: error`);
     expect(text).not.toContain('lastError');
     expect(text).not.toContain(PAT);
     harness.service.dispose();
@@ -5201,11 +5263,11 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
   it('keeps full and detailed help within the default render budget with headroom and no truncation', async () => {
     const maxChars = Config({}).maxRenderTextChars;
     expect(OMNARA_COMMAND_USAGE.length).toBeLessThan(maxChars - 64);
-    expect(OMNARA_COMMAND_USAGE).toHaveLength(4_030);
-    expect(maxChars - OMNARA_COMMAND_USAGE.length).toBe(66);
+    expect(OMNARA_COMMAND_USAGE).toHaveLength(4_028);
+    expect(maxChars - OMNARA_COMMAND_USAGE.length).toBe(68);
     expect(
       Math.max(...OMNARA_COMMAND_USAGE.split('\n').map((line) => line.length)),
-    ).toBe(91);
+    ).toBe(93);
     expect(OMNARA_COMMAND_USAGE).toContain(
       'Scope: explicit arg > /omnara use session > config > sole visible org/project.',
     );
@@ -5246,7 +5308,7 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     const watches = specFor('watches');
     expect(watches.note ?? '').toContain('omnara_watch_agent(action: "start")');
     expect(watches.note ?? '').toMatch(/host-side only/u);
-    expect(watches.note ?? '').toContain('retained: no open stream/auto-wake.');
+    expect(watches.note ?? '').toContain('retained: no stream/auto-wake; errored: last error.');
     expect(watches.note ?? '').not.toMatch(/\/omnara watch\b/u);
     const archive = specFor('archive');
     expect(archive.note ?? '').toMatch(/server-side/iu);

@@ -1079,6 +1079,9 @@ describe('omnara_watch_agent', () => {
     expect(clock.pending()).toBe(0);
     const rendered = renderText(tool, { action: 'status', agentId: AGT_A }, status, config.maxRenderTextChars);
     expect(rendered).not.toContain(PAT);
+    expect(rendered).toContain('No active watch for agent');
+    expect(rendered).toContain('(last stream errored)');
+    expect(rendered).not.toContain('stopped snapshot retained');
     const stoppedAfterError = (await tool.execute(
       { action: 'stop', agentId: AGT_A },
       execFor(),
@@ -3686,6 +3689,32 @@ describe('v0.9.2 polish regression: retained snapshot status and wait surfaces',
     expect(renderedWait).not.toContain('not_started');
     expect(renderedWait).toContain('omnara_watch_agent action "start"');
     expect(renderedWait.length).toBeLessThanOrEqual(config.maxRenderTextChars);
+
+    const stoppedAgain = (await tool.execute(
+      { action: 'stop', agentId: AGT_A },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, stoppedAgain);
+    expect(stoppedAgain).toMatchObject({
+      action: 'stop',
+      status: 'not_active',
+      active: false,
+      connectionState: 'stopped',
+      lastSavedSequence: 1,
+      bufferedEvents: 1,
+    });
+    const renderedStoppedAgain = renderText(
+      tool,
+      { action: 'stop', agentId: AGT_A },
+      stoppedAgain,
+      config.maxRenderTextChars,
+    );
+    expect(renderedStoppedAgain).toContain('No active watch for agent');
+    expect(renderedStoppedAgain).toContain(
+      'stopped snapshot retained; no open stream or auto-wake',
+    );
+    expect(renderedStoppedAgain).not.toContain('(last stream errored)');
+    expect(renderedStoppedAgain.length).toBeLessThanOrEqual(config.maxRenderTextChars);
 
     const unknownStatus = (await watchTool(harness).execute(
       { action: 'status', agentId: AGT_X },
