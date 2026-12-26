@@ -1402,7 +1402,7 @@ async function handleInteractionsCommand(
 
 const OMNARA_HELP_FOOTER_LINES = [
   'English-only in v0.9.0; plain text, no ANSI.',
-  'Scope: explicit arg > /omnara use session > config > sole visible.',
+  'Scope: explicit arg > /omnara use session > config > sole visible org/project.',
   'A standalone omnara CLI login is not read by dsh-omnara (ctx.credentials).',
 ] as const;
 
@@ -1702,7 +1702,7 @@ export const OMNARA_SUBCOMMANDS: readonly OmnaraSubcommandSpec[] = [
       'Server-side archive (idempotent; repeat calls are a no-op).',
       'LLM tool omnara_archive_agent stays strictly ask.',
       'For archive/delete in approvals-disabled apps: temporarily set permissionMode: allow-all.',
-      'Prefer enabling interactive approvals; setting allow-all in cordis.patch.yml',
+      'Prefer enabling approvals; allow-all in cordis.patch.yml',
       'is a temporary workaround only — revert it right after archive/delete.',
     ].join('\n'),
     handler: (context) =>
@@ -1734,7 +1734,7 @@ export const OMNARA_SUBCOMMANDS: readonly OmnaraSubcommandSpec[] = [
       'The project interactions endpoint has no state filter and returns open interactions only.',
       'resolved/canceled are agent-scope only; rejected pre-network.',
       'Invalid flags are rejected without a network call.',
-      'Agent scope sends include_subagents: true; client-side; limit 50.',
+      'Agent scope sends include_subagents: true; client-side filters; limit 50.',
     ].join('\n'),
     handler: (context) =>
       handleInteractionsCommand(

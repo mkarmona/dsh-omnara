@@ -4788,7 +4788,7 @@ describe('/omnara interactions command (v0.9.0 B2b)', () => {
       '--state open, not --state=open',
       'defaults to open',
       'include_subagents: true',
-      'client-side',
+      'client-side filters',
       'project interactions endpoint has no state filter and returns open interactions only',
       'resolved/canceled are agent-scope only',
       'rejected pre-network',
@@ -5141,6 +5141,14 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
   it('keeps full and detailed help within the default render budget with headroom and no truncation', async () => {
     const maxChars = Config({}).maxRenderTextChars;
     expect(OMNARA_COMMAND_USAGE.length).toBeLessThan(maxChars - 64);
+    expect(OMNARA_COMMAND_USAGE).toHaveLength(4_021);
+    expect(maxChars - OMNARA_COMMAND_USAGE.length).toBe(75);
+    expect(
+      Math.max(...OMNARA_COMMAND_USAGE.split('\n').map((line) => line.length)),
+    ).toBe(91);
+    expect(OMNARA_COMMAND_USAGE).toContain(
+      'Scope: explicit arg > /omnara use session > config > sole visible org/project.',
+    );
     expect(OMNARA_COMMAND_USAGE).not.toContain('[truncated]');
     for (const spec of OMNARA_SUBCOMMANDS) {
       const detail = renderOmnaraSubcommandHelp(spec);
@@ -5184,7 +5192,7 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     expect(archive.note ?? '').toContain('omnara_archive_agent');
     expect(archive.note ?? '').toMatch(/strictly ask/u);
     expect(archive.note ?? '').toContain(
-      'Prefer enabling interactive approvals; setting allow-all in cordis.patch.yml',
+      'Prefer enabling approvals; allow-all in cordis.patch.yml',
     );
     expect(archive.note ?? '').toContain(
       'is a temporary workaround only — revert it right after archive/delete.',
@@ -5212,6 +5220,9 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
       'project interactions endpoint has no state filter and returns open interactions only',
     );
     expect(interactions.note ?? '').toContain('--state defaults to open');
+    expect(interactions.note ?? '').toContain(
+      'Agent scope sends include_subagents: true; client-side filters; limit 50.',
+    );
     const login = specFor('login');
     expect(login.note ?? '').toContain('ask auto-denied');
     expect(login.note ?? '').toContain('/omnara login → approve in browser → /omnara poll');
@@ -5242,7 +5253,7 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
       'resolved/canceled are agent-scope only',
       'project interactions endpoint has no state filter and returns open interactions only',
       'dashboard/API revocation remains manual',
-      'Prefer enabling interactive approvals; setting allow-all in cordis.patch.yml',
+      'Prefer enabling approvals; allow-all in cordis.patch.yml',
       'is a temporary workaround only — revert it right after archive/delete.',
       'When the watch and wake were both armed it prints:',
       'With nothing active it prints "No active host-side watch for <agentId>."',

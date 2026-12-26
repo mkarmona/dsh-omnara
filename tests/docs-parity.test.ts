@@ -3987,6 +3987,7 @@ describe('docs parity', () => {
       'honesty notes',
       'compact budget-safe non-echoing error',
       'safe headroom and never truncate',
+      'full help 4,021 chars, 75-char headroom, longest rendered line 91 chars; detailed views max line 96 chars',
       'omnara_watch_agent(action: "start")',
     ]) {
       expect(readmeSection, `README /omnara section must contain ${required}`).toContain(required);
@@ -4014,6 +4015,7 @@ describe('docs parity', () => {
       'no ANSI',
       'phone-friendly short lines',
       'Full help and every detailed view stay below the default 4,096-char render budget with headroom and never truncate',
+      'full help 4,021 chars with 75-char headroom; longest rendered line 91 chars; detailed views max line 96 chars',
       'unwatch labels its example outputs with lead-ins',
       'archive keeps the temporary allow-all workaround plus enable-approvals/cordis.patch.yml/revert framing',
       'use marks `projectId` required and shows `Pass either` guidance',
@@ -4060,10 +4062,13 @@ describe('docs parity', () => {
       'Run /omnara help for usage or /omnara help <command> for details.',
       'Show Omnara credential, sign-in status, active scope, and pending logins.',
       'Pass either /omnara use <projectId> [orgId] or /omnara use clear.',
-      'Prefer enabling interactive approvals; setting allow-all in cordis.patch.yml',
+      'Prefer enabling approvals; allow-all in cordis.patch.yml',
       'is a temporary workaround only — revert it right after archive/delete.',
       'When the watch and wake were both armed it prints:',
       'With nothing active it prints "No active host-side watch for <agentId>."',
+      'Agent scope sends include_subagents: true; client-side filters; limit 50.',
+      'Scope: explicit arg > /omnara use session > config > sole visible org/project.',
+      'Prefer enabling approvals; allow-all in cordis.patch.yml',
     ]) {
       expect(commandsSrc, `commands.ts must contain ${required}`).toContain(required);
     }
@@ -4105,7 +4110,8 @@ describe('docs parity', () => {
       'English-only in v0.9.0',
       'no ANSI',
       'no wide multi-column ASCII table',
-      'longest line ≤ 96 chars',
+      'longest rendered line 91 ≤ 96 chars',
+      '4,021 chars with 75-char headroom under the 4,096-char default budget',
       '4,096',
       'zero model tokens',
       'zero network',
@@ -4133,6 +4139,11 @@ describe('docs parity', () => {
       '23/23 killed, 0 survivors',
       '4,021 chars',
       '75-char headroom',
+      'longest rendered line 91',
+      'Round-2 review fixes',
+      'client-side filters',
+      'sole visible org/project.',
+      'Prefer enabling approvals; allow-all in cordis.patch.yml',
       'Pass either /omnara use <projectId> [orgId] or /omnara use clear.',
       'Show Omnara credential, sign-in status, active scope, and pending logins.',
       'UNVERIFIED',
@@ -4141,6 +4152,12 @@ describe('docs parity', () => {
     }
     expect(b7Log).not.toMatch(/__[A-Z_]+__/);
     expect(b7Log).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
+    expect(b7Log).toContain(
+      'unknown top-level subcommand returns a compact non-echoing',
+    );
+    expect(b7Log).not.toContain(
+      'unknown top-level subcommand keeps the non-echoing',
+    );
   });
 
 });
