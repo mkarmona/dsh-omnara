@@ -98,7 +98,7 @@ worker), inline media attachments, and admin surfaces.
 - **pnpm-without-npm proofs (manual):** `/tmp/nonpm-bin` symlinks `node` (v24.24.0) and `pnpm` (12.30.1)
   only; `PATH=/tmp/nonpm-bin:/usr/bin:/bin` proves `npm` **NOT FOUND** and `tsc` **NOT FOUND** before
   and after installs. Packed `dsh-omnara-0.9.1.tgz` (151 files) `pnpm add` exit 0 (`+ dsh-omnara 0.9.1`,
-  `Done in 47ms using pnpm v12.30.1`), lifecycle `[]`, exports `["Config","apply","inject","name"]`,
+  `Done in 89ms using pnpm v12.30.1`), lifecycle `[]`, exports `["Config","apply","inject","name"]`,
   `import.meta.resolve('dsh-omnara')` → installed `dist/index.js`, `pnpm peers check` → `No peer
   dependency issues found` (exit 0). Consumers `rc25` (`0.2.2-rc.5`, cordis 4.1.0, schemastery 3.19.0),
   `rc30` (`0.3.0-rc.5`, cordis 4.2.1, schemastery 3.20.1), and `rc4` (`0.3.0-rc.4`, cordis 4.2.1,
