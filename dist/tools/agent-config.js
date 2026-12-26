@@ -92,7 +92,7 @@ export function registerAgentConfigTool(ctx, config, service) {
     const agentConfigTool = defineTool({
         name: 'omnara_agent_config',
         ...presentersFor('omnara_agent_config', config.maxRenderTextChars),
-        description: "Read one agent config by ID, or replace an active agent's config without restarting its conversation; update supports YAML/JSON source, optimistic concurrency, and 409/422 diagnostics.",
+        description: "Read one agent config by ID, or replace an active agent's config without restarting its conversation; update takes YAML/JSON source, optimistic concurrency, and returns new config/input/event IDs (409/422 diagnostics preserved).",
         parameters: {
             action: {
                 type: 'string',

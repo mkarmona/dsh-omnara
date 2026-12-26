@@ -14,6 +14,10 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
+const EXPECTED_CHARS = 32_077;
+const EXPECTED_TOTAL_TOKENS = 8_027;
+const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
+const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
 // Batch 1–3 (15) + Batch 4 (2) + Batch 4b (2) + v0.7.0 (2) + v0.8.0 (2) = 23 tools.
 const SHIPPED_TOOLS = [
@@ -464,7 +468,12 @@ describe('docs parity', () => {
     expect(readme).toMatch(/no SVG was extracted/i);
     expect(readme).toContain('maintainer-installed `.github/workflows/ci.yml` and `.github/workflows/release.yml`');
     expect(readme).toMatch(/672\/673/);
-    expect(readme).toMatch(/32,033|8,016/);
+    expect(readme).toContain(
+      `and trims first-turn tool prompt tokens (${EXPECTED_CHARS_LABEL} chars / ${EXPECTED_TOKENS_LABEL} estimated tokens).`,
+    );
+    expect(readme).toContain(
+      `(still 23 tools; ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens)`,
+    );
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toMatch(/First release \(v0\.1\.0\)/);
     expect(knownLimits).toMatch(/not yet published to npm/i);
@@ -1573,6 +1582,9 @@ describe('docs parity', () => {
     expect(versioning).toContain('8859958');
     expect(versioning).toContain('e9ef0d4');
     expect(versioning).toMatch(/v0\.5\.1|Node[- ]24 action majors|Node 20 deprecation/);
+    expect(versioning).toMatch(/byte-identical/i);
+    expect(versioning).not.toMatch(/older `?@v4`?/i);
+    expect(versioning).not.toMatch(/warnings remain until|keep producing Node 20 deprecation warnings/i);
   });
 
   it('stages upgraded least-privilege CI/release templates under docs/ci and validates all YAMLs', () => {
@@ -1867,6 +1879,8 @@ describe('docs parity', () => {
     expect(ciDocs).toContain('cp docs/ci/proposed-release.yml .github/workflows/release.yml');
     expect(ciDocs).toMatch(/npm run verify/);
     expect(ciDocs).toMatch(/repo-only|not packed/i);
+    expect(ciDocs).not.toMatch(/after a maintainer refreshes them/i);
+    expect(ciDocs).toMatch(/runs the installed\s+workflows on `main` as-is/i);
 
     for (const [label, text] of [
       ['ci template', ciYaml],
@@ -2329,8 +2343,9 @@ describe('docs parity', () => {
     expect(section).toMatch(/never reaches the model/i);
     expect(section).toMatch(/zero model tokens/i);
     expect(section).toMatch(/23 tools/i);
-    expect(section).toMatch(/32,033/);
-    expect(section).toMatch(/8,016/);
+    expect(section).toContain(
+      `measured at ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens`,
+    );
     expect(section).toContain('/omnara agents');
     expect(section).toContain('/omnara archive <agentId>');
     expect(section).toMatch(/zero fs I\/O/i);
@@ -3381,8 +3396,8 @@ describe('docs parity', () => {
       '0.4.0-alpha.2',
       'rc25',
       'rc30',
-      '32,033',
-      '8,016',
+      '32,077',
+      '8,027',
       'byte-identical',
       'Node-24 action majors',
       'B1→B3→B2a',

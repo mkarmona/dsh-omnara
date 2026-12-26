@@ -25,8 +25,9 @@ The `mkdir -p` keeps the commands copy-ready for fresh checkouts; when the workf
 installed on `main`, the two `cp` commands update them in place. Automation on feature branches still
 never creates or edits `.github/**`; the copy commands are the only step.
 
-The local `npm run verify` gate remains the evidence source for branch work; GitHub Actions runs the
-installed workflows after a maintainer refreshes them from these templates.
+The local `npm run verify` gate remains the branch evidence source; GitHub Actions runs the installed
+workflows on `main` as-is (they are byte-identical to these templates). The two `cp` commands above are
+only needed if a template is deliberately changed.
 
 ## `proposed-ci.yml` → `.github/workflows/ci.yml`
 
