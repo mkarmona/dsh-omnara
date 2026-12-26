@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
-import { clearEphemeralSecrets } from '../src/redact.js';
+import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import {
   MAX_WAKE_SNIPPET_CHARS,
   WAKE_DEDUPE_LIMIT,
@@ -938,6 +938,30 @@ describe('v0.9.1 dogfooding regression: stall wake hints and clean preview trunc
       pending: false,
       wakesSent: 0,
     });
+    bridge.dispose();
+  });
+
+  it('redacts registered secrets before bounding so a truncated preview never leaks a partial secret', () => {
+    const { bridge } = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
+    const agent = fakeAgent();
+    const secret = `devcode_${'k'.repeat(40)}`;
+    const unregister = registerEphemeralSecret(secret);
+    try {
+      bridge.arm({ agentId: AGT_A, mode: 'followup', events: ALL_EVENTS, agent });
+      bridge.handleSignal(
+        signalOf({ sequence: 3, afterSequence: 2, summary: `${'x'.repeat(180)}${secret} tail` }),
+      );
+      const text = deliveredText(agent.followup);
+      expect(text).toContain('[REDACTED]');
+      expect(text).not.toContain('devcode_');
+      expect(text).not.toContain(secret.slice(0, 16));
+      const line = text.split('\n').find((entry) => entry.includes('Summary: ')) ?? '';
+      const snippet = line.split('Summary: ')[1] ?? '';
+      expect(snippet.length).toBeLessThanOrEqual(MAX_WAKE_SNIPPET_CHARS);
+      expect(snippet).toContain('[REDACTED]');
+    } finally {
+      unregister();
+    }
     bridge.dispose();
   });
 

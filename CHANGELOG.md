@@ -24,8 +24,7 @@ watch/wake copy plus the buffered-tail catch-up hint, so it is **`0.9.1`** (not 
 `0.10.0`). `1.0.0` still waits on the full live checks in `VERSIONING.md`; B4 remains blocked on
 B4 remains blocked on `@omnara/sdk@0.1.67` (`B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`). Package and lockfile versions move in a single version bump
 `0.9.0` → `0.9.1` (`package.json` and `package-lock.json` root/package version only) with no
-engines/peers/dev/dependency drift; earlier tags `v0.9.0` (`628f271`, tag object
-`bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` (`5e4b330`), and all earlier release tags remain
+engines/peers/dev/dependency drift; earlier tags `v0.9.0` (`628f271`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` (`5e4b330`), and all earlier release tags remain
 immutable; there is no `v0.9.1` tag on this release branch (the controller applies the annotated tag
 on the release commit on `main` post-merge), and no npm publish or GitHub Release has been created for
 `0.9.1`. Live npm truth: only `dsh-omnara@0.9.0` was published manually by the maintainer via
@@ -84,7 +83,7 @@ worker), inline media attachments, and admin surfaces.
 - **B4 mandatory gate check:** `npm view @omnara/sdk version` → `0.1.67`; `npx vitest run tests/sdk-drift.test.ts`
   → 6 passed plus the verbatim status line `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing
   media_ref, list/upload/delete artifact endpoints)`. B4 stays blocked; no SDK bump.
-- **Tests & verification:** full suite **947 tests across 31 files**; `rm -rf dist && npm run verify`
+- **Tests & verification:** full suite **948 tests across 31 files**; `rm -rf dist && npm run verify`
   green (typecheck main + scripts clean, build clean, vitest 947/947, `npm pack --dry-run` **151 files**,
   `dsh-omnara-0.9.1.tgz`, no checklist/scripts); committed `dist/**` **140 tracked LF files**
   (dist-freshness green); tokens unchanged **32,077/8,027**; descriptions **272/272**;
@@ -105,8 +104,7 @@ worker), inline media attachments, and admin surfaces.
   `rc30` (`0.3.0-rc.5`, cordis 4.2.1, schemastery 3.20.1), and `rc4` (`0.3.0-rc.4`, cordis 4.2.1,
   schemastery 3.20.1) all install exit 0, lifecycle `[]`, exports/resolve green, `pnpm peers check` →
   `No peer dependency issues found`.
-- **Probes (manual, in-place mutate → targeted/full tests → exact restore):** ledger in the plan
-  v0.9.1 log; all temp tarballs/probe dirs removed.
+- **Probes (manual, in-place mutate → targeted/full tests → exact restore, hash-checked):** **70/70 killed, 0 survivors** (ledger in the plan v0.9.1 log) covering the pending/stall/preview fixes, version/lock/docs/pack/dist drift, protected files, B4 gate/live-smoke skip/checklist pointer, OIDC workflow/proposed equality, README structural/metrics pins, and test-pin weakening; temp tarballs/probe dirs removed.
 - **UNVERIFIED / deferred:** live Omnara API/OAuth/SSE behavior, live `dsh` host install, Plugin Manager
   UI, translated es/zh Plugin Manager UI, rendered command cards, and real provider tokenizer counts
   remain UNVERIFIED (`docs/LIVE-CHECKLIST.md`, every gate still unchecked); B4 remains blocked on
