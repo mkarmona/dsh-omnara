@@ -63,26 +63,26 @@ export function registerAgentReadTools(
     name: 'omnara_list_agents',
     ...presentersFor('omnara_list_agents', config.maxRenderTextChars),
     description:
-      'List Omnara agents in a project, or the direct subagents of one agent, with lifecycle and activity summaries. Returns a page of agents and the cursor for the following page.',
+      "List project agents or direct subagents of one agent with lifecycle/activity summaries; returns a page and next cursor.",
     parameters: {
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
       },
       parentAgentId: {
         type: 'string',
         description:
-          'List direct subagents of this agent instead of top-level agents. Only cursor and limit may accompany it.',
+          "List direct subagents instead of top-level agents; only cursor and limit may accompany.",
       },
       cursor: {
         type: 'string',
-        description: 'Opaque cursor from a previous nextCursor.',
+        description: "Cursor from nextCursor.",
       },
       limit: {
         type: 'integer',
@@ -90,11 +90,11 @@ export function registerAgentReadTools(
       },
       name: {
         type: 'string',
-        description: 'Case-insensitive glob over agent names (* and ? wildcards).',
+        description: "Case-insensitive glob over names (* and ?).",
       },
       agentProfileId: {
         type: 'string',
-        description: 'Return only agents launched from this agent profile.',
+        description: "Only agents launched from this agent profile.",
       },
       includeSubagents: {
         type: 'boolean',
@@ -112,12 +112,12 @@ export function registerAgentReadTools(
       sort: {
         type: 'string',
         enum: RESOURCE_SORTS,
-        description: 'Sort order; prefix with - for descending. Defaults to newest first.',
+        description: "Sort order; prefix with - for descending (default newest first).",
       },
       includeUsage: {
         type: 'boolean',
         description:
-          "Include each agent's bounded all-time usage totals (model calls, tokens, effective USD). Not supported with parentAgentId.",
+          "Include bounded per-agent all-time usage totals (model calls, tokens, effective USD); unsupported with parentAgentId.",
       },
     },
     timeoutMs: READ_TIMEOUT_MS,
@@ -249,48 +249,48 @@ export function registerAgentReadTools(
     name: 'omnara_get_agent',
     ...presentersFor('omnara_get_agent', config.maxRenderTextChars),
     description:
-      'Read one Omnara agent by ID with its lifecycle state, activity, pending interactions, and machine count. Optionally includes bounded model usage totals.',
+      "Read one Omnara agent by ID with lifecycle/activity state, pending interactions, machine count, and optional bounded usage.",
     parameters: {
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
       },
       agentId: {
         type: 'string',
         required: true,
         description:
-          'Agent ID (agt_...) to read; find one with omnara_list_agents.',
+          "Agent ID (agt_...); list with omnara_list_agents.",
       },
       includeUsage: {
         type: 'boolean',
         description:
-          'Include bounded model usage totals for the agent (all-time unless since/until narrow the window).',
+          "Include bounded model usage totals (all-time unless since/until narrow the window).",
       },
       since: {
         type: 'string',
         description:
-          'Usage window start (includeUsage only): ISO 8601 timestamp with timezone on a whole UTC hour (e.g. 2026-01-01T00:00:00Z).',
+          "Usage start (includeUsage only): whole-UTC-hour ISO 8601 timestamp with timezone (e.g. 2026-01-01T00:00:00Z).",
       },
       until: {
         type: 'string',
         description:
-          'Usage window end, exclusive (includeUsage only): ISO 8601 whole-UTC-hour timestamp later than since.',
+          "Usage end, exclusive (includeUsage only): whole-UTC-hour ISO 8601 timestamp later than since.",
       },
       includeSubagents: {
         type: 'boolean',
         description:
-          'With includeUsage: also include usage from this agent\'s subagents at every depth (SDK include_subagents, default false).',
+          "With includeUsage: include subagent usage at every depth (default false).",
       },
       includeAncestors: {
         type: 'boolean',
         description:
-          'Include the ancestor chain from the top-level root down to this agent\'s immediate parent.',
+          "Include ancestor chain from top-level root to this agent's immediate parent.",
       },
     },
     timeoutMs: READ_TIMEOUT_MS,

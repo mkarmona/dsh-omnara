@@ -349,44 +349,44 @@ export function registerWatchAgentTool(ctx, config, service) {
     const watchAgentTool = defineTool({
         name: 'omnara_watch_agent',
         ...presentersFor('omnara_watch_agent', config.maxRenderTextChars),
-        description: 'Start, inspect, or stop a host-side live event watch for one agent. A watch delivers saved events and tool-call or interaction updates to omnara_wait_for_update and is bounded by the configured active-stream and idle limits. Start can opt in to delivering meaningful Omnara events to the calling dsh agent in-process: followup or steer wakes an idle agent, while inject only queues silent context for a running agent and never wakes an idle driver. By default notify wakes only on terminal model_output answers, interactions, and stream errors; intermediate tool_use steps and recovered tool failures do not wake unless opted in with includeIntermediateToolUse or notifyEvents: ["tool_result_failed"].',
+        description: "Start, inspect, or stop a host-side live watch for one agent; updates go to omnara_wait_for_update and stay within active-stream/idle limits. Start can notify the calling dsh agent in-process: followup or steer wakes an idle agent, while inject only queues silent context for a running agent and never wakes an idle driver. By default notify wakes only on terminal model_output answers, interactions, and stream errors; intermediate tool_use steps and recovered tool failures do not wake unless opted in with includeIntermediateToolUse or notifyEvents: [\"tool_result_failed\"].",
         parameters: {
             action: {
                 type: 'string',
                 required: true,
                 enum: WATCH_ACTIONS,
-                description: 'Watch action: start opens a live watch, status inspects it, stop closes it.',
+                description: "start opens a watch, status inspects, stop closes.",
             },
             agentId: {
                 type: 'string',
                 required: true,
-                description: 'Agent ID (agt_...) whose live watch to start, inspect, or stop.',
+                description: "Agent ID (agt_...) to watch.",
             },
             orgId: {
                 type: 'string',
-                description: 'Organization ID (org_...); start action only. Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+                description: "Org ID (org_...); start only. Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
             },
             projectId: {
                 type: 'string',
-                description: 'Project ID (proj_...); start action only. Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+                description: "Project ID (proj_...); start only. Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
             },
             afterSequence: {
                 type: 'integer',
-                description: 'Saved-event sequence cursor to resume from when starting a watch; omit to start at the current latest saved-event sequence (one bounded listEvents lookup, never replaying historical events), or pass an explicit value to override and deliberately replay. Start action only.',
+                description: "Saved-event cursor to resume from on start; omit to start at the current latest saved-event sequence (one bounded listEvents lookup, never replaying historical events), or pass an explicit value to override and deliberately replay. Start only.",
             },
             notify: {
                 type: 'string',
                 enum: NOTIFY_MODES,
-                description: 'Notify mode for the calling dsh agent: default off, or inject, followup, or steer to call the matching wake method on that agent. followup or steer wakes an idle agent and authorizes background turn wake-ups that may spend model tokens; inject queues silent model-facing context that a running agent claims at its next step and never wakes an idle driver. Start action only; a mode other than off requires an agent context.',
+                description: "Notify mode for the calling dsh agent: default off, or inject/followup/steer to call the matching wake method. followup or steer wakes an idle agent and authorizes background turn wake-ups that may spend model tokens; inject queues silent model-facing context claimed at the agent's next step and never wakes an idle driver. Start only; non-off needs an agent context.",
             },
             notifyEvents: {
                 type: 'array',
                 items: { type: 'string', enum: NOTIFY_EVENTS },
-                description: 'Wake event kinds to deliver: model_output, interaction, tool_result_failed, or stream_error (the former turn_error value was renamed to tool_result_failed); default model_output, interaction, and stream_error (tool_result_failed is opt-in for failed/denied/canceled tool_result events). Start action only; requires notify other than off.',
+                description: "Wake kinds: model_output, interaction, tool_result_failed, or stream_error (former turn_error value was renamed to tool_result_failed); default model_output, interaction, and stream_error; tool_result_failed is opt-in for failed/denied/canceled events. Start only; requires non-off notify.",
             },
             includeIntermediateToolUse: {
                 type: 'boolean',
-                description: 'Also wake on intermediate model_output stop_reason "tool_use" steps; default false. max_tokens, missing, and unknown stop reasons never wake. Start action only; requires notify other than off.',
+                description: "Also wake on intermediate model_output stop_reason \"tool_use\" steps; default false. max_tokens, missing, and unknown stop reasons never wake. Start only; requires non-off notify.",
             },
         },
         timeoutMs: READ_TIMEOUT_MS,
@@ -557,20 +557,20 @@ export function registerWaitForUpdateTool(ctx, config, service) {
     const waitForUpdateTool = defineTool({
         name: 'omnara_wait_for_update',
         ...presentersFor('omnara_wait_for_update', config.maxRenderTextChars),
-        description: 'Wait briefly for the next update on a watched agent: a new saved event, a tool-call or interaction update, or a reconnect that needs an authoritative refresh. Settles on timeout or cancellation and never stops the shared watch.',
+        description: "Wait briefly for the next update on a watched agent: saved event, tool-call/interaction update, or reconnect needing authoritative refresh; settles on timeout/cancel without stopping the shared watch.",
         parameters: {
             agentId: {
                 type: 'string',
                 required: true,
-                description: 'Agent ID (agt_...) whose active watch to wait on.',
+                description: "Agent ID (agt_...) with the active watch.",
             },
             afterSequence: {
                 type: 'integer',
-                description: 'Saved-event sequence cursor from a previous nextSequence: only events with a later sequence count as updates. Omit to accept any buffered event or wait for the next update.',
+                description: "Saved-event cursor from a previous nextSequence; only later sequences count as updates. Omit to accept any buffered event or wait for the next update.",
             },
             timeoutMs: {
                 type: 'integer',
-                description: `Maximum wait in milliseconds from 1 to ${waitHardMax}; defaults to ${waitHardMax}. The limit is the host's defaultWaitTimeoutMs.`,
+                description: `Max wait 1-${waitHardMax} ms; default ${waitHardMax} (host defaultWaitTimeoutMs).`,
             },
         },
         timeoutMs: waitHardMax + WAIT_TIMEOUT_OVERHEAD_MS,

@@ -705,29 +705,29 @@ export function registerInteractionTools(
   const interactionsTool = defineTool({
     name: 'omnara_interactions',
     description:
-      'Lists Omnara interactions for a project or for one agent (including its subagents by default; pass includeSubagents: false to exclude them), or resolves an open interaction. Resolving is a gated mutation.',
+      "List project or agent interactions (subagents included by default; set includeSubagents: false to exclude), or resolve an open interaction. Resolve is a gated mutation.",
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: INTERACTION_ACTIONS,
         description:
-          'list changes nothing and may target one agent (including its subagents) or the project; resolve requires agentId and interactionId and needs answers matched to the form.',
+          "list reads one agent (with subagents) or the project; resolve requires agentId and interactionId and form-matched answers.",
       },
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
       },
       agentId: {
         type: 'string',
         description:
-          'Agent ID (agt_...). For list, restricts to that agent and its subagents (unless includeSubagents is false); for resolve, the agent that owns the interaction (use the subagent id for subagent interactions).',
+          "Agent ID (agt_...). list restricts to this agent/subagents; resolve uses the owning agent (subagent id for subagent interactions).",
       },
       interactionId: {
         type: 'string',
@@ -746,17 +746,17 @@ export function registerInteractionTools(
       agentProfileId: {
         type: 'string',
         description:
-          'Return only interactions from agents launched from this agent profile. Project-wide lists only.',
+          "Only interactions from agents launched from this agent profile; project-wide lists only.",
       },
       includeSubagents: {
         type: 'boolean',
         description:
-          'Agent lists only: include interactions from every subagent beneath agentId. Defaults to true; false excludes subagents.',
+          "Agent lists only: include subagents under agentId; defaults to true, false excludes.",
       },
       answers: {
         type: 'array',
         description:
-          'Answers for resolve, one per form question in order. Each answer selects one or more zero-based optionIndices and optional text when the option allows it.',
+          "Resolve answers, one per form question in order; each selects zero-based optionIndices and optional text when allowed.",
         items: {
           type: 'object',
           additionalProperties: false,
@@ -768,7 +768,7 @@ export function registerInteractionTools(
       },
       cursor: {
         type: 'string',
-        description: 'Opaque cursor from a previous nextCursor.',
+        description: "Cursor from nextCursor.",
       },
       limit: {
         type: 'integer',

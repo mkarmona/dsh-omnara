@@ -116,70 +116,70 @@ export function registerAgentLifecycleTools(
     name: 'omnara_launch_agent',
     ...presentersFor('omnara_launch_agent', config.maxRenderTextChars),
     description:
-      'Launch a new Omnara agent from an agent profile, an existing config, or inline YAML/JSON config source (mutually exclusive), optionally with name, message or text initialInput, integration tools, and budgets. Returns the stable agent ID, config IDs, and whether an earlier request was replayed; prefer watch/notify + wait over bash sleep/polling.',
+      "Launch an Omnara agent from exactly one of profile, config, or inline configSource, with optional name, message or text initialInput, integration tools, and budgets; returns stable agent/config IDs and replay status; prefer watch/notify + wait over bash sleep/polling.",
     parameters: {
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
       },
       profile: {
         type: 'string',
         description:
-          'Agent profile ID (aprf_...) to launch; mutually exclusive with config and configSource. List with omnara_list_resources resource "agent_profiles".',
+          "Agent profile ID (aprf_...) to launch; exclusive with config/configSource; list via omnara_list_resources agent_profiles.",
       },
       config: {
         type: 'string',
         description:
-          'Existing agent config ID (acfg_...) to launch directly; mutually exclusive with profile and configSource. Find one via omnara_get_agent currentConfigId.',
+          "Existing config ID (acfg_...) to launch; exclusive with profile/configSource; from omnara_get_agent currentConfigId.",
       },
       configSource: {
         type: 'object',
         additionalProperties: false,
         description:
-          'Inline config source { source, sourceFormat } stored and compiled atomically with launch; mutually exclusive with profile and config. JSON objects are accepted only when sourceFormat is "json"; max 1 MiB. Server diagnostics return via 422 field issues.',
+          "Inline source { source, sourceFormat } stored/compiled with launch; exclusive with profile/config. JSON objects only with sourceFormat \"json\"; max 1 MiB; server diagnostics return as 422 field issues.",
         properties: {
-          source: { type: 'json', required: true, description: 'YAML/JSON config text, or a JSON object when sourceFormat is "json".' },
+          source: { type: 'json', required: true, description: "YAML/JSON config text, or JSON object when sourceFormat is \"json\"." },
           sourceFormat: {
             type: 'string',
             enum: ['yaml', 'json'],
             required: true,
-            description: 'Encoding of source: "yaml" or "json".',
+            description: "Encoding: \"yaml\" or \"json\".",
           },
         },
       },
       name: {
         type: 'string',
-        description: 'Optional agent name; omit to inherit the profile name.',
+        description: "Optional name; omit to inherit the profile name.",
       },
       message: {
         type: 'string',
-        description: 'Optional initial text message sent to the new agent; mutually exclusive with initialInput.',
+        description: "Optional initial text message; mutually exclusive with initialInput.",
       },
       initialInput: {
         type: 'object',
         additionalProperties: false,
         description:
-          'Optional text-only initial queued input { text } committed atomically with launch (max 1 MiB UTF-8); mutually exclusive with message. Attachments and media blocks are not supported by the SDK create shape.',
+          "Optional text-only initial queued input { text } (max 1 MiB); mutually exclusive with message. Attachments/media blocks unsupported by the SDK create shape.",
         properties: {
-          text: { type: 'string', required: true, description: 'Initial text message content.' },
+          text: { type: 'string', required: true, description: "Initial text content." },
         },
       },
       tools: {
         type: 'object',
         additionalProperties: true,
         description:
-          'Optional agent-local integration tool definitions keyed by int__<integration>__<operation>, list_interaction_handlers, or set_interaction_handler; each value is a tool definition object.',
+          "Optional integration tool definitions keyed by int__<integration>__<operation>, list_interaction_handlers, or set_interaction_handler; values are tool definition objects.",
       },
       budgets: {
         type: 'array',
         description:
-          'Optional budgets created atomically with launch, one per interval (day, week, month, lifetime), each with a positive decimal USD amountUsd.',
+          "Optional launch budgets, one per interval (day/week/month/lifetime), each with positive decimal USD amountUsd.",
         items: {
           type: 'object',
           additionalProperties: false,
@@ -196,7 +196,7 @@ export function registerAgentLifecycleTools(
       idempotencyKey: {
         type: 'string',
         description:
-          'Optional 1-255 character caller key. Reuse the same key when retrying after a disconnect so the same agent is returned instead of launching another.',
+          "Optional 1-255 char caller key; reuse on retry after disconnect to return the same agent instead of launching another.",
       },
     },
     timeoutMs: MUTATION_TIMEOUT_MS,
@@ -332,47 +332,47 @@ export function registerAgentLifecycleTools(
     name: 'omnara_send_message',
     ...presentersFor('omnara_send_message', config.maxRenderTextChars),
     description:
-      'Send a text message to an Omnara agent and return the stable input ID, delivery state, and whether the request was replayed; optionally schedule delivery up to 90 days ahead with scheduledFor, or cancel open interactions on a steering send with cancelOpenInteractions; prefer watch/notify + wait over bash sleep/polling.',
+      "Send a text message to an Omnara agent; returns stable input ID, delivery state, and replay status. Optionally schedule up to 90 days ahead with scheduledFor, or cancel open interactions on steering with cancelOpenInteractions; prefer watch/notify + wait over bash sleep/polling.",
     parameters: {
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
       },
       agentId: {
         type: 'string',
         required: true,
-        description: 'Agent ID (agt_...) that receives the message.',
+        description: "Agent ID (agt_...) to message.",
       },
       message: {
         type: 'string',
         required: true,
-        description: 'Plain-text message content to send.',
+        description: "Plain-text message content.",
       },
       deliveryMode: {
         type: 'string',
         enum: DELIVERY_MODES,
-        description: 'queued waits for the agent to be free; steering reaches it at its next model call. Defaults to queued.',
+        description: "queued waits for the agent to be free; steering reaches it at its next model call. Default queued.",
       },
       scheduledFor: {
         type: 'string',
         description:
-          'Optional ISO 8601 timestamp with timezone for future delivery, at most 90 days ahead; omitted sends immediately.',
+          "Optional ISO 8601 timestamp with timezone up to 90 days ahead; omitted sends immediately.",
       },
       cancelOpenInteractions: {
         type: 'boolean',
         description:
-          'Optional steering-only flag: only valid with deliveryMode "steering" and when scheduledFor is omitted; atomically cancels open interactions tied to unfinished tool calls before sending.',
+          "Steering-only: requires deliveryMode \"steering\" and no scheduledFor; atomically cancels open interactions tied to unfinished tool calls before sending.",
       },
       idempotencyKey: {
         type: 'string',
         description:
-          'Optional 1-255 character caller key. Reuse the same key when retrying after a disconnect so the message is not sent twice.',
+          "Optional 1-255 char caller key; reuse on retry after disconnect so the message is not sent twice.",
       },
     },
     timeoutMs: MUTATION_TIMEOUT_MS,
@@ -471,17 +471,17 @@ export function registerAgentLifecycleTools(
     name: 'omnara_cancel_agent',
     ...presentersFor('omnara_cancel_agent', config.maxRenderTextChars),
     description:
-      'Request cancellation of an Omnara agent, or cancel one queued backlog input when an input ID is supplied. Returns what the server reported as affected.',
+      "Cancel an Omnara agent, or one queued backlog input when inputId is given; returns the server-reported affected result.",
     parameters: {
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
       },
       agentId: {
         type: 'string',
@@ -491,7 +491,7 @@ export function registerAgentLifecycleTools(
       inputId: {
         type: 'string',
         description:
-          'Queued or scheduled input ID (ain_...). When set, cancels only that input instead of the agent.',
+          "Queued/scheduled input ID (ain_...); cancels only that input instead of the agent.",
       },
     },
     timeoutMs: MUTATION_TIMEOUT_MS,
@@ -594,17 +594,17 @@ export function registerAgentLifecycleTools(
     name: 'omnara_archive_agent',
     ...presentersFor('omnara_archive_agent', config.maxRenderTextChars),
     description:
-      'Archive an Omnara agent so it no longer appears in default listings. Returns the archived agent state.',
+      "Archive an Omnara agent so it leaves default listings; returns its archived state.",
     parameters: {
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
       },
       agentId: {
         type: 'string',

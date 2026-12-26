@@ -92,46 +92,46 @@ export function registerAgentConfigTool(ctx, config, service) {
     const agentConfigTool = defineTool({
         name: 'omnara_agent_config',
         ...presentersFor('omnara_agent_config', config.maxRenderTextChars),
-        description: 'Read one Omnara agent config by ID, or replace an active agent\'s config without restarting its conversation. Update accepts YAML/JSON source plus optional expectedCurrentConfigId optimistic concurrency, returns the new config/input/event IDs, and preserves upstream 409 conflict and 422 field-issue diagnostics.',
+        description: "Read one agent config by ID, or replace an active agent's config without restarting its conversation; update supports YAML/JSON source, optimistic concurrency, and 409/422 diagnostics.",
         parameters: {
             action: {
                 type: 'string',
                 enum: CONFIG_ACTIONS,
                 required: true,
-                description: 'get reads one config by agentConfigId; update replaces one agent\'s config by agentId.',
+                description: "get reads by agentConfigId; update replaces by agentId.",
             },
             orgId: {
                 type: 'string',
-                description: 'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+                description: "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
             },
             projectId: {
                 type: 'string',
-                description: 'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+                description: "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
             },
             agentConfigId: {
                 type: 'string',
-                description: 'Agent config ID (acfg_...) for get; list via omnara_get_agent currentConfigId. Rejected for update.',
+                description: "Config ID (acfg_...) for get; from omnara_get_agent currentConfigId. Rejected for update.",
             },
             agentId: {
                 type: 'string',
-                description: 'Agent ID (agt_...) whose live config is replaced by update. Rejected for get.',
+                description: "Agent ID (agt_...) for update; rejected for get.",
             },
             source: {
                 type: 'json',
-                description: 'For update: complete config source text (YAML or JSON), or a JSON object when sourceFormat is "json". At most 1 MiB UTF-8/JSON bytes.',
+                description: "update: complete config source (YAML/JSON text, or JSON object when sourceFormat is \"json\"); max 1 MiB.",
             },
             sourceFormat: {
                 type: 'string',
                 enum: ['yaml', 'json'],
-                description: 'For update: source encoding, "yaml" or "json" (required with source).',
+                description: "update: \"yaml\" or \"json\" (required with source).",
             },
             expectedCurrentConfigId: {
                 type: 'string',
-                description: 'For update: optimistic concurrency guard (expected_current_config_id). If the agent no longer runs this config, the API returns 409 with a conflict hint/current digest.',
+                description: "update: optimistic concurrency guard; mismatch returns 409 with conflict hint/current digest.",
             },
             idempotencyKey: {
                 type: 'string',
-                description: 'Optional 1-255 character caller key for update; reuse it when retrying after a disconnect.',
+                description: "Optional 1-255 char update key; reuse when retrying after disconnect.",
             },
         },
         timeoutMs: MUTATION_TIMEOUT_MS,

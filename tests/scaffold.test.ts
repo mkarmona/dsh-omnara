@@ -14,11 +14,11 @@ const DSH_ACCEPTED_VERSIONS = ['0.2.2-rc.5', '0.2.2', '0.3.0-rc.4', '0.3.0-rc.5'
 const DSH_REJECTED_VERSIONS = ['0.2.0', '0.4.0-alpha.1', '0.4.0'] as const;
 const HOST_SHARED_PEERS = [
   ['@deepseek-ai/cordis', '^4.1.0', '~4.2.1'],
-  ['@deepseek-ai/dsh-agent', DSH_PEER_RANGE, '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-commands', DSH_PEER_RANGE, '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-llm', DSH_PEER_RANGE, '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-tools', DSH_PEER_RANGE, '0.3.0-rc.4'],
-  ['@deepseek-ai/dsh-credentials', DSH_PEER_RANGE, '0.3.0-rc.4'],
+  ['@deepseek-ai/dsh-agent', DSH_PEER_RANGE, '0.3.0-rc.5'],
+  ['@deepseek-ai/dsh-commands', DSH_PEER_RANGE, '0.3.0-rc.5'],
+  ['@deepseek-ai/dsh-llm', DSH_PEER_RANGE, '0.3.0-rc.5'],
+  ['@deepseek-ai/dsh-tools', DSH_PEER_RANGE, '0.3.0-rc.5'],
+  ['@deepseek-ai/dsh-credentials', DSH_PEER_RANGE, '0.3.0-rc.5'],
   ['@deepseek-ai/schemastery', '^3.19.0', '~3.20.1'],
 ] as const;
 

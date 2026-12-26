@@ -1,22 +1,19 @@
 # Staged CI and release workflow templates
 
-These templates are **staged** in `docs/ci/` because the GitHub App token available in this
-repository's development environment lacks the `workflows` permission, so automation here cannot
-create or modify `.github/workflows/**`. They are repo-only: `docs/ci` is excluded from the npm package
-(`!docs/ci` in `package.json` `files`) and is not packed into the tarball.
+These templates are **staged** in `docs/ci/` as reference/copy templates because the GitHub App token
+available in this repository's development environment lacks the `workflows` permission, so automation
+here cannot create or modify `.github/workflows/**`. They are repo-only: `docs/ci` is excluded from the
+npm package (`!docs/ci` in `package.json` `files`) and is not packed into the tarball.
 
-All proposed workflow actions are pinned to Node-24 majors — `actions/checkout@v7`,
-`actions/setup-node@v7`, `actions/upload-artifact@v7`, and `pnpm/action-setup@v6` — to eliminate the
-GitHub Actions Node 20 deprecation warnings (`actions/checkout@v4`, `actions/setup-node@v4`,
-`actions/upload-artifact@v4`, and `pnpm/action-setup@v4` target Node 20) once the templates are
-applied. The maintainer-installed `.github/workflows/ci.yml` (PR #20, `073d635`) and
-`.github/workflows/release.yml` (PR #21, `8859958`) are present on `main` and still use older @v4
-majors; the Node 20 deprecation warnings remain until a maintainer copies the staged templates over
-them. The staged `docs/ci/proposed-ci.yml` and `docs/ci/proposed-release.yml` carry the newer v0.5.0
-upgrades (`git diff --exit-code` freshness check, `pnpm`-without-`npm` smoke job with
-`0.2.2-rc.5`/`0.3.0-rc.4` peers, release tag/version guard, and the duplicate pack dry-run step removed)
-plus the v0.5.1 Node-24 action majors. Copying the staged files over the installed workflows is the
-only step needed to pick up those upgrades and eliminate the warnings:
+The maintainer-installed `.github/workflows/ci.yml` and `.github/workflows/release.yml` are present on
+`main` (PR #20 `073d635` and PR #21 `8859958`) and are **byte-identical** to
+`docs/ci/proposed-ci.yml` and `docs/ci/proposed-release.yml` (`git diff --exit-code`). Both installed and
+staged workflows use Node-24 action majors — `actions/checkout@v7`, `actions/setup-node@v7`,
+`actions/upload-artifact@v7`, and `pnpm/action-setup@v6` — and carry the newer v0.5.0 upgrades
+(`git diff --exit-code` freshness check, `pnpm`-without-`npm` smoke job with `0.2.2-rc.5`/`0.3.0-rc.4`
+peers, release tag/version guard, duplicate pack dry-run removed, no publish step, `contents: read`). The
+earlier GitHub Actions Node 20 deprecation warnings are resolved/gone. The
+reference templates keep the installed workflows refreshable with:
 
 ```sh
 mkdir -p .github/workflows
@@ -29,7 +26,7 @@ installed on `main`, the two `cp` commands update them in place. Automation on f
 never creates or edits `.github/**`; the copy commands are the only step.
 
 The local `npm run verify` gate remains the evidence source for branch work; GitHub Actions runs the
-copied workflows after a maintainer copies them.
+installed workflows after a maintainer refreshes them from these templates.
 
 ## `proposed-ci.yml` → `.github/workflows/ci.yml`
 
@@ -41,15 +38,19 @@ copied workflows after a maintainer copies them.
   `git diff --exit-code` ("Ensure committed dist and lockfile are fresh") so stale committed `dist/**`
   or `package-lock.json` drift fails CI.
 - **`pnpm-without-npm` smoke job:** fast separate job on Node 22 with `actions/checkout@v7`,
-  `actions/setup-node@v7` (`node-version: 22`), and `pnpm/action-setup@v6` pinned to pnpm `12.30.1`. It creates a temp bin directory under
-  `$RUNNER_TEMP` with only `node` and `pnpm` symlinks, sets `PATH` to it, asserts `command -v npm` fails,
-  then packs the committed tarball and installs it into two `$RUNNER_TEMP` consumers:
-  `0.2.2-rc.5` (`@deepseek-ai/cordis@4.1.0`, `@deepseek-ai/schemastery@3.19.0`, and `@deepseek-ai/dsh-*`
-  `0.2.2-rc.5`) and `0.3.0-rc.4` (`@deepseek-ai/cordis@4.2.1`, `@deepseek-ai/schemastery@3.20.1`, and
-  `@deepseek-ai/dsh-*` `0.3.0-rc.4`). Each consumer must pass `pnpm peers check` and import
-  `dsh-omnara` with exactly the `Config`, `apply`, `inject`, and `name` exports, catching
-  `ERR_PNPM_PREPARE_PACKAGE` and peer-dependency regressions without `npm`. Everything runs under
-  `$RUNNER_TEMP` so the repository stays clean for the `git diff --exit-code` check.
+  `actions/setup-node@v7` (`node-version: 22`), and `pnpm/action-setup@v6` pinned to pnpm `12.30.1`. It
+  creates a temp bin directory under `$RUNNER_TEMP` with only `node` and `pnpm` symlinks, sets `PATH` to
+  it, asserts `command -v npm` fails, then packs the committed tarball and installs it into two
+  `$RUNNER_TEMP` consumers: `consumer-rc5` on the `0.2.2-rc.5` line (`@deepseek-ai/cordis@4.1.0`,
+  `@deepseek-ai/schemastery@3.19.0`, and `@deepseek-ai/dsh-*` `0.2.2-rc.5`) and `consumer-rc4` on the
+  `0.3.0-rc.4` line (`@deepseek-ai/cordis@4.2.1`, `@deepseek-ai/schemastery@3.20.1`, and
+  `@deepseek-ai/dsh-*` `0.3.0-rc.4`). Those consumer labels are the shipped workflow/installed copy
+  labels (both files stay byte-identical); the local B1 proof names its matching consumers `rc25`
+  (`0.2.2-rc.5`) and `rc30` (`0.3.0-rc.5`), with an optional `rc4` (`0.3.0-rc.4`) consumer. Each
+  consumer must pass `pnpm peers check` and import `dsh-omnara` with exactly the `Config`, `apply`,
+  `inject`, and `name` exports, catching `ERR_PNPM_PREPARE_PACKAGE` and peer-dependency regressions
+  without `npm`. Everything runs under `$RUNNER_TEMP` so the repository stays clean for the
+  `git diff --exit-code` check.
 - **Least privilege:** `permissions: { contents: read }` at workflow level; no write scopes, no secrets.
 - **Concurrency:** cancels superseded runs on the same ref (`cancel-in-progress: true`).
 - **Cache:** `actions/setup-node` npm cache keyed on `package-lock.json` for the `verify` job.
@@ -60,10 +61,10 @@ copied workflows after a maintainer copies them.
   created.
 - **Tag-match guard:** an early step (after Node setup, before `npm ci`) checks `GITHUB_REF_TYPE`; for tag
   pushes it computes `v$(node -p "require('./package.json').version")` and fails unless
-  `GITHUB_REF_NAME` matches (tag must match package.json version), so a tag like `v0.5.1` must equal the `package.json` version. Manual
-  `workflow_dispatch` runs skip the tag check. Pushing the `v0.5.1` tag therefore triggers this
-  packaging workflow (no npm publish; publish stays a manual maintainer action with explicit
-  sign-off).
+  `GITHUB_REF_NAME` matches (tag must match package.json version), so a release tag must equal the
+  `package.json` version. Manual `workflow_dispatch` runs skip the tag check. Pushing a release tag
+  triggers this packaging workflow (no npm publish; publish stays a manual maintainer action with
+  explicit sign-off).
 - **Action majors:** `actions/checkout@v7`, `actions/setup-node@v7` (Node 22, `cache: npm`), and
   `actions/upload-artifact@v7` (all Node 24 runtime actions).
 - **Steps:** `npm ci`, `npm run verify` (already includes `npm pack --dry-run`; the duplicate explicit
@@ -78,11 +79,13 @@ copied workflows after a maintainer copies them.
 ## Why staged instead of committed
 
 - The bot/App token used for these branches is rejected on `.github/workflows/**` without the `workflows`
-  permission, so automation cannot create or update `.github/**`; the maintainer installs/copies the
-  templates when needed (`.github/workflows/ci.yml` and `release.yml` were installed on `main` in PRs
-  #20/#21 with older @v4 majors; docs/ci carries the newer v0.5.0 upgrades and v0.5.1 Node-24 action
-  majors for the next copy).
+  permission, so automation cannot create or update `.github/**`. The maintainer installed
+  `.github/workflows/ci.yml` and `.github/workflows/release.yml` on `main` (PRs #20 `073d635` and #21
+  `8859958`), and they are kept **byte-identical** to the `docs/ci/proposed-ci.yml` and
+  `docs/ci/proposed-release.yml` reference templates (`git diff --exit-code`); `docs/ci/` remains the
+  copy-ready reference source for refreshing them.
 - Keeping the templates in `docs/ci/` lets docs-parity tests pin the caller-visible gates (`npm ci` +
   `npm run verify` + `git diff --exit-code`, Node 22/24, pnpm-without-npm rc5/rc4 peer smoke, release
-  tag guard, least-privilege permissions, Node-24 action majors, and the absence of a publish step)
-  without editing `.github/`.
+  tag guard, least-privilege permissions, Node-24 action majors, absence of deprecated Node-20 majors,
+  byte-equality with the installed workflows, and the absence of a publish step) without editing
+  `.github/`.

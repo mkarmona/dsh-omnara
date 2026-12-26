@@ -107,24 +107,24 @@ export function registerMemoryStoreTool(
   const storesTool = defineTool({
     name: 'omnara_memory_stores',
     description:
-      'Lists, reads, creates, updates, or deletes Omnara memory stores for an organization or project. Store lists are paginated with cursor and limit. Deleting a store is destructive and permanently removes it and asks for approval in the default ask-destructive mode; other mutations ask in ask-mutating mode.',
+      "Lists, reads, creates, updates, or deletes Omnara memory stores for an org or project. Store lists are paginated; delete is destructive and permanently removes the store, asking approval in default ask-destructive mode; other mutations ask in ask-mutating mode.",
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: [...MEMORY_STORE_ACTIONS],
         description:
-          'list lists project stores; list_org lists stores across readable projects (organization-only); get reads one store (requires memoryStoreId); create creates a store (requires name); update changes description or agentAccess (requires memoryStoreId); delete deletes the store (requires memoryStoreId).',
+          "list project stores; list_org all readable project stores (org only); get one store (requires memoryStoreId); create (requires name); update description/agentAccess (requires memoryStoreId); delete (requires memoryStoreId).",
       },
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
       },
       memoryStoreId: {
         type: 'string',
@@ -133,7 +133,7 @@ export function registerMemoryStoreTool(
       name: {
         type: 'string',
         description:
-          'Store name (lowercase ASCII segments separated by single hyphens) or a case-insensitive glob filter with * and ?.',
+          "Store name (lowercase ASCII segments, single hyphens) or case-insensitive *? glob filter.",
       },
       description: {
         type: 'string',
@@ -142,11 +142,11 @@ export function registerMemoryStoreTool(
       agentAccess: {
         type: 'string',
         enum: [...MEMORY_ACCESS_LEVELS],
-        description: 'Agent access level (read or read_write).',
+        description: "Access level: read or read_write.",
       },
       cursor: {
         type: 'string',
-        description: 'Opaque cursor from a previous nextCursor.',
+        description: "Cursor from nextCursor.",
       },
       limit: {
         type: 'integer',

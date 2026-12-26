@@ -237,7 +237,7 @@ export function registerAuthTools(
     name: 'omnara_auth_status',
     ...presentersFor('omnara_auth_status', config.maxRenderTextChars),
     description:
-      'Report whether this host is authenticated to Omnara, which account and organizations the configured credential belongs to, and whether the credential is writable. Does not start a login or reveal the credential.',
+      "Report whether this host is authenticated to Omnara, the credential's account/organizations, and writability; never starts login or reveals the credential.",
     parameters: {},
     timeoutMs: AUTH_STATUS_TIMEOUT_MS,
     isConcurrencySafe: () => true,
@@ -304,7 +304,7 @@ export function registerAuthTools(
     name: 'omnara_login_start',
     ...presentersFor('omnara_login_start', config.maxRenderTextChars),
     description:
-      'Begin a device-code sign-in for Omnara. Returns a code and browser links for the user to approve; does not open a browser.',
+      "Begin a device-code Omnara sign-in; returns a code and browser links to approve and does not open a browser.",
     parameters: {},
     timeoutMs: LOGIN_START_TIMEOUT_MS,
     isConcurrencySafe: () => false,
@@ -337,13 +337,13 @@ export function registerAuthTools(
     name: 'omnara_login_poll',
     ...presentersFor('omnara_login_poll', config.maxRenderTextChars),
     description:
-      'Check whether a device-code sign-in started by omnara_login_start has completed, waiting briefly for approval.',
+      "Check whether a device-code sign-in started by omnara_login_start completed, waiting briefly for approval.",
     parameters: {
       loginSessionId: {
         type: 'string',
         required: true,
         description:
-          'Login session returned by omnara_login_start. Reuse the same ID until the result is authenticated, access_denied, or expired_token.',
+          "Login session from omnara_login_start; reuse the same ID until authenticated, access_denied, or expired_token.",
       },
     },
     timeoutMs: config.maxPollWaitMs + POLL_TIMEOUT_OVERHEAD_MS,
@@ -404,7 +404,7 @@ export function registerAuthTools(
     name: 'omnara_logout',
     ...presentersFor('omnara_logout', config.maxRenderTextChars),
     description:
-      'Remove the Omnara credential stored on this host and discard pending sign-ins. Does not revoke tokens already minted.',
+      "Remove this host's stored Omnara credential and pending sign-ins; does not revoke already-minted tokens.",
     parameters: {},
     timeoutMs: LOGOUT_TIMEOUT_MS,
     isConcurrencySafe: () => false,

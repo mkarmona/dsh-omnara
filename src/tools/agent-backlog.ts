@@ -264,24 +264,24 @@ export function registerAgentBacklogTool(
     name: 'omnara_agent_backlog',
     ...presentersFor('omnara_agent_backlog', config.maxRenderTextChars),
     description:
-      'Inspect or reorder an Omnara agent\x27s queued backlog: list queued inputs, move one queued input, promote a queued input to steering, demote a steering input back to queued, or cancel one queued input. Returns the affected queued input identifiers and whether the server accepted the change.',
+      "Inspect or reorder an agent's queued backlog; returns affected input IDs and whether the server accepted the change.",
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: [...BACKLOG_ACTIONS],
         description:
-          'list lists queued backlog inputs; move reorders one queued input (requires inputId and position); promote promotes a queued input to steering (requires inputId); demote demotes a steering input to queued (requires inputId); cancel cancels one queued backlog input (requires inputId).',
+          "list queued inputs; move reorders one (needs inputId and position); promote turns queued into steering; demote steering into queued; cancel drops one queued input (promote/demote/cancel need inputId).",
       },
       orgId: {
         type: 'string',
         description:
-          'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+          "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
       },
       projectId: {
         type: 'string',
         description:
-          'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+          "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
       },
       agentId: {
         type: 'string',
@@ -291,27 +291,27 @@ export function registerAgentBacklogTool(
       inputId: {
         type: 'string',
         description:
-          'Queued backlog input ID (ain_...); required for move, promote, demote, and cancel.',
+          "Queued input ID (ain_...); required for move/promote/demote/cancel.",
       },
       position: {
         type: 'string',
         enum: [...MOVE_POSITIONS],
         description:
-          'Target position for action move: front, back, before, or after. before and after require anchorInputId; front and back forbid it.',
+          "Move target: front, back, before, or after; before/after need anchorInputId, front/back forbid it.",
       },
       anchorInputId: {
         type: 'string',
         description:
-          'Anchor backlog input ID (ain_...) used by move before/after; required for before and after and forbidden for front and back.',
+          "Anchor input ID (ain_...) for move before/after; required there, forbidden for front/back.",
       },
       cancelOpenInteractions: {
         type: 'boolean',
         description:
-          'promote only: when true, atomically cancels open interactions tied to the current turn\x27s unfinished tool calls as the queued input becomes steering.',
+          "promote only: cancel open interactions tied to unfinished tool calls as the input becomes steering.",
       },
       cursor: {
         type: 'string',
-        description: 'Opaque cursor from a previous nextCursor.',
+        description: "Cursor from nextCursor.",
       },
       limit: {
         type: 'integer',

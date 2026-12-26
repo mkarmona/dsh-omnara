@@ -111,21 +111,21 @@ export function registerTokenTool(ctx, config, service) {
     const tokensTool = defineTool({
         name: 'omnara_tokens',
         ...presentersFor('omnara_tokens', config.maxRenderTextChars),
-        description: 'List your Omnara personal access tokens as non-secret metadata only (never token values) or permanently revoke one personal access token by ID. Revocation is destructive and irreversible and asks for approval in the default ask-destructive mode.',
+        description: "List your Omnara personal access tokens as non-secret metadata only (never token values), or permanently revoke one by ID; revoke is destructive, irreversible, and asks approval in default ask-destructive mode.",
         parameters: {
             action: {
                 type: 'string',
                 required: true,
                 enum: [...TOKEN_ACTIONS],
-                description: 'list lists your personal access tokens as safe metadata; revoke permanently revokes one token (requires tokenId, irreversible).',
+                description: "list safe token metadata; revoke permanently revokes one (requires tokenId, irreversible).",
             },
             tokenId: {
                 type: 'string',
-                description: 'Personal access token ID (pat_...) to revoke; list tokens first with action "list".',
+                description: "Personal access token ID (pat_...) to revoke; list first with action \"list\".",
             },
             cursor: {
                 type: 'string',
-                description: 'Opaque cursor from a previous nextCursor.',
+                description: "Cursor from nextCursor.",
             },
             limit: {
                 type: 'integer',

@@ -352,55 +352,55 @@ export function registerUsageTool(ctx, config, service) {
     const usageTool = defineTool({
         name: 'omnara_usage',
         ...presentersFor('omnara_usage', config.maxRenderTextChars),
-        description: 'Read bounded Omnara model usage totals for a project, organization, agent profile, or agent (optional whole-UTC-hour since/until window), or an organization usage timeseries (`view: "timeseries"`) by hour/day/week/month with metric, timezone, and optional model/profile grouping.',
+        description: "Read bounded Omnara model usage totals for a project, organization, agent profile, or agent, or an organization usage timeseries (`view: \"timeseries\"`); both support optional whole-UTC-hour since/until windows.",
         parameters: {
             target: {
                 type: 'string',
                 enum: USAGE_TARGETS,
                 required: true,
-                description: 'Usage scope: project, org, agent_profile (needs agentProfileId), or agent (needs agentId).',
+                description: "project, org, agent_profile (needs agentProfileId), or agent (needs agentId).",
             },
             view: {
                 type: 'string',
                 enum: USAGE_VIEWS,
-                description: 'report (default) returns totals and per-model rows; timeseries (target org only) returns bucketed series via getOrgUsageTimeseries.',
+                description: "report (default): totals and per-model rows; timeseries (target org only): bucketed series.",
             },
             orgId: {
                 type: 'string',
-                description: 'Organization ID (org_...). Overrides the /omnara use session default and defaultOrgId; else the session default, configured default, or the only visible organization.',
+                description: "Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.",
             },
             projectId: {
                 type: 'string',
-                description: 'Project ID (proj_...). Overrides the /omnara use session default and defaultProjectId; find one with omnara_list_projects.',
+                description: "Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.",
             },
             agentProfileId: {
                 type: 'string',
-                description: 'Agent profile ID (aprf_...) for target agent_profile; rejected for other targets.',
+                description: "Agent profile ID (aprf_...) for target agent_profile; rejected otherwise.",
             },
             agentId: {
                 type: 'string',
-                description: 'Agent ID (agt_...) for target agent; rejected for other targets.',
+                description: "Agent ID (agt_...) for target agent; rejected otherwise.",
             },
             since: {
                 type: 'string',
-                description: 'Only tally model calls at or after this whole-UTC-hour ISO 8601 timestamp (e.g. 2026-01-01T00:00:00Z).',
+                description: "Only calls at/after this whole-UTC-hour ISO 8601 timestamp (e.g. 2026-01-01T00:00:00Z).",
             },
             until: {
                 type: 'string',
-                description: 'Only tally model calls before this whole-UTC-hour ISO 8601 timestamp; must be later than since.',
+                description: "Only calls before this whole-UTC-hour ISO 8601 timestamp; must be later than since.",
             },
             includeSubagents: {
                 type: 'boolean',
-                description: 'Also include subagents: report target agent_profile/agent, or timeseries with agentProfileIds.',
+                description: "Also include subagents: report target agent_profile/agent, or timeseries with agentProfileIds.",
             },
             timezone: {
                 type: 'string',
-                description: 'Timeseries only: IANA time zone deciding bucket boundaries (whole-hour UTC offsets at bucket starts).',
+                description: "Timeseries only: IANA timezone for bucket boundaries (whole-hour UTC offsets at bucket starts).",
             },
             interval: {
                 type: 'string',
                 enum: USAGE_INTERVALS,
-                description: 'Timeseries bucket width: hour, day, week, or month (server chooses from window when omitted).',
+                description: "Timeseries bucket width: hour, day, week, or month (server default from window).",
             },
             metric: {
                 type: 'string',
@@ -410,21 +410,21 @@ export function registerUsageTool(ctx, config, service) {
             groupBy: {
                 type: 'string',
                 enum: USAGE_GROUP_BY,
-                description: 'Timeseries grouping: model or profile.',
+                description: "Timeseries grouping: model or profile.",
             },
             groupLimit: {
                 type: 'integer',
-                description: 'Timeseries with groupBy: 1-100 groups kept as series; the rest fold into an other series.',
+                description: "Timeseries with groupBy: 1-100 groups kept as series; rest fold into an other series.",
             },
             projectIds: {
                 type: 'array',
                 items: { type: 'string' },
-                description: 'Org report only: limit to these project IDs (include_project_ids). Timeseries: project_ids filter.',
+                description: "Org report only: limit to these project IDs (include_project_ids); timeseries: project_ids filter.",
             },
             agentProfileIds: {
                 type: 'array',
                 items: { type: 'string' },
-                description: 'Timeseries only: count top-level agents launched from these profile IDs; include their subagents when includeSubagents is true.',
+                description: "Timeseries only: count top-level agents from these profile IDs; include their subagents when includeSubagents is true.",
             },
         },
         timeoutMs: READ_TIMEOUT_MS,
