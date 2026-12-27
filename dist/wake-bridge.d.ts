@@ -1,5 +1,6 @@
 import type { ContextFormed, UserMessage } from '@deepseek-ai/dsh-llm';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { LiveConfigValue } from './config.js';
 declare module '@deepseek-ai/dsh-llm' {
     interface MessageSourceMap {
         /** Opt-in host-side reactive wake message injected by the Omnara plugin. */
@@ -84,8 +85,8 @@ export interface WakeStatus {
     wakesSent: number;
 }
 export interface WakeBridgeConfig {
-    notifyDebounceMs: number;
-    maxAutoWakesPerHour: number;
+    notifyDebounceMs: LiveConfigValue<number>;
+    maxAutoWakesPerHour: LiveConfigValue<number>;
     maxRenderTextChars: number;
 }
 export interface WakeMessageInput {

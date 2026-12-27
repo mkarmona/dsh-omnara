@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { sdk as omnaraSdk } from '@omnara/sdk';
 import type { OmnaraClient } from '@omnara/sdk';
+import { CONFIG_FALLBACKS, readLiveNumber } from '../config.js';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
@@ -273,7 +274,10 @@ export function reconcileActiveWakeArm(params: {
 }
 
 function parseWaitTimeout(timeoutMs: unknown, config: Pick<Config, 'defaultWaitTimeoutMs'>): number {
-  const hardMax = Math.min(config.defaultWaitTimeoutMs, MAX_WAIT_TIMEOUT_MS);
+  const hardMax = Math.min(
+    readLiveNumber(config.defaultWaitTimeoutMs, CONFIG_FALLBACKS.defaultWaitTimeoutMs),
+    MAX_WAIT_TIMEOUT_MS,
+  );
   if (timeoutMs === undefined) return hardMax;
   if (
     typeof timeoutMs !== 'number' ||
@@ -745,7 +749,10 @@ export function registerWaitForUpdateTool(
   config: Config,
   service: OmnaraService,
 ): () => void {
-  const waitHardMax = Math.min(config.defaultWaitTimeoutMs, MAX_WAIT_TIMEOUT_MS);
+  const waitHardMax = Math.min(
+    readLiveNumber(config.defaultWaitTimeoutMs, CONFIG_FALLBACKS.defaultWaitTimeoutMs),
+    MAX_WAIT_TIMEOUT_MS,
+  );
 
   const waitForUpdateTool = defineTool({
     name: 'omnara_wait_for_update',

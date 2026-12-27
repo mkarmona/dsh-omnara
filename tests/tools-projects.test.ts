@@ -1123,16 +1123,25 @@ describe('project discovery input validation and error-code hygiene', () => {
     });
     expect(spy).not.toHaveBeenCalled();
 
+    // Blank/whitespace configured defaults are treated as unset (hand-edited
+    // YAML must never yield orgID/projectID: ""); they fall through to
+    // discovery instead of rejecting or forwarding the blank value.
+    const blankFetch = createRecordingFetch(() =>
+      jsonResponse(projectPage({ data: [], next_cursor: null })),
+    );
     const blankDefault = createProjectHarness({
       config: Config({ defaultOrgId: ORG_A, defaultProjectId: '  ' }),
       stored: { value: PAT, source: 'env' },
-      deps: { fetch: fetchImpl },
+      deps: { fetch: blankFetch.fetchImpl },
     });
     await expect(
       blankDefault.byName
         .get('omnara_list_resources')!
         .execute({ resource: 'agent_profiles' }, execFor()),
-    ).rejects.toMatchObject({ name: 'OmnaraInvalidArgumentError', code: 'omnara_invalid_argument' });
+    ).rejects.toMatchObject({ name: 'OmnaraMissingIdError', code: 'omnara_missing_project_id' });
+    expect(
+      blankFetch.requests.map((request) => pathAndQuery(request).pathname),
+    ).toEqual([`/v1/orgs/${ORG_A}/projects`]);
     expect(spy).not.toHaveBeenCalled();
 
     const projectResult = await projects.execute({ cursor: 'valid_cursor' }, execFor());

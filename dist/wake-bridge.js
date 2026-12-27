@@ -1,4 +1,5 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
+import { CONFIG_FALLBACKS, readLiveNumber } from './config.js';
 import { redactSecrets } from './redact.js';
 import { sliceCharsSafe, trimSnippetToBoundary } from './event-projection.js';
 export const NOTIFY_MODES = ['off', 'inject', 'followup', 'steer'];
@@ -459,7 +460,8 @@ export class WakeBridge {
                 arm.droppedEphemeralPending += 1;
             }
         }
-        if (this.config.notifyDebounceMs <= 0 || normalized.kind === 'stream_error') {
+        const notifyDebounceMs = readLiveNumber(this.config.notifyDebounceMs, CONFIG_FALLBACKS.notifyDebounceMs);
+        if (notifyDebounceMs <= 0 || normalized.kind === 'stream_error') {
             // Stream errors never wait in the debounce window: a stop, idle
             // eviction, or disarm right after the failure cannot drop the wake.
             this.flushArm(arm);
@@ -472,7 +474,7 @@ export class WakeBridge {
             if (this.arms.get(arm.agentId) !== arm)
                 return;
             this.flushArm(arm);
-        }, this.config.notifyDebounceMs);
+        }, notifyDebounceMs);
     }
     /**
      * Record saved-event sequences actually delivered to dsh (for example via
@@ -550,9 +552,10 @@ export class WakeBridge {
     ensureRateBudget(arm) {
         const now = this.now();
         arm.timestamps = arm.timestamps.filter((timestamp) => now - timestamp < WAKE_RATE_WINDOW_MS);
-        if (arm.timestamps.length < this.config.maxAutoWakesPerHour)
+        const maxAutoWakesPerHour = readLiveNumber(this.config.maxAutoWakesPerHour, CONFIG_FALLBACKS.maxAutoWakesPerHour);
+        if (arm.timestamps.length < maxAutoWakesPerHour)
             return true;
-        this.pauseArm(arm, rateLimitReason(this.config.maxAutoWakesPerHour));
+        this.pauseArm(arm, rateLimitReason(maxAutoWakesPerHour));
         return false;
     }
     flushArm(arm) {

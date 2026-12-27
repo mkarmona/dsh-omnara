@@ -1,4 +1,5 @@
 import { sdk as omnaraSdk } from '@omnara/sdk';
+import { readOptionalString } from './config.js';
 import { normalizeOmnaraError } from './client.js';
 import { redactSecrets } from './redact.js';
 import { formatAuthStatusText, formatLoginPollText, formatLoginStartText, formatLogoutText, } from './tools/auth.js';
@@ -464,10 +465,7 @@ function parseUseArgs(args) {
 function activeOrgDefault(config, sessionOrg) {
     if (sessionOrg !== undefined && sessionOrg.trim().length > 0)
         return sessionOrg;
-    if (config.defaultOrgId !== undefined && config.defaultOrgId.trim().length > 0) {
-        return config.defaultOrgId;
-    }
-    return undefined;
+    return readOptionalString(config.defaultOrgId);
 }
 async function handleProjectsCommand(authCtx, config, service, invocation) {
     const client = await service.resolveClient(authCtx);

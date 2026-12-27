@@ -5,6 +5,7 @@ import type {
   CommandResult,
 } from '@deepseek-ai/dsh-commands';
 import { sdk as omnaraSdk } from '@omnara/sdk';
+import { readOptionalString } from './config.js';
 import type { Config } from './config.js';
 import { normalizeOmnaraError } from './client.js';
 import { redactSecrets } from './redact.js';
@@ -627,10 +628,7 @@ function activeOrgDefault(
   sessionOrg: string | undefined,
 ): string | undefined {
   if (sessionOrg !== undefined && sessionOrg.trim().length > 0) return sessionOrg;
-  if (config.defaultOrgId !== undefined && config.defaultOrgId.trim().length > 0) {
-    return config.defaultOrgId;
-  }
-  return undefined;
+  return readOptionalString(config.defaultOrgId);
 }
 
 async function handleProjectsCommand(

@@ -568,9 +568,9 @@ describe('v0.4.0 ask-destructive default permission matrix', () => {
   });
 
   it('defaults to ask-destructive and accepts all four modes in config', () => {
-    expect(Config({}).permissionMode).toBe('ask-destructive');
+    expect(Config({}).permissionMode.get()).toBe('ask-destructive');
     for (const mode of ['ask-destructive', 'ask-mutating', 'ask-all', 'allow-all'] as const) {
-      expect(Config({ permissionMode: mode }).permissionMode).toBe(mode);
+      expect(Config({ permissionMode: mode }).permissionMode.get()).toBe(mode);
     }
     expect(() => Config({ permissionMode: 'bogus' } as never)).toThrow();
   });
@@ -696,5 +696,151 @@ describe('v0.8.0 permission classifications', () => {
     expect(classifyPermission('omnara_archive_agent', { agentId: 'agt_123' }, 'ask-mutating')).toBe(
       'ask',
     );
+  });
+});
+
+describe('v0.10.0 allowArchiveWithoutAsk opt-in', () => {
+  const archiveArgs = { agentId: 'agt_123' };
+
+  it('allows omnara_archive_agent only under ask-destructive with allowArchiveWithoutAsk true', () => {
+    expect(
+      classifyPermission('omnara_archive_agent', archiveArgs, 'ask-destructive', {
+        allowArchiveWithoutAsk: true,
+      }),
+    ).toBe('allow');
+    expect(
+      classifyPermission('omnara_archive_agent', archiveArgs, 'ask-destructive', {
+        allowArchiveWithoutAsk: false,
+      }),
+    ).toBe('ask');
+    expect(classifyPermission('omnara_archive_agent', archiveArgs, 'ask-destructive')).toBe('ask');
+    expect(
+      classifyPermission('omnara_archive_agent', archiveArgs, 'ask-mutating', {
+        allowArchiveWithoutAsk: true,
+      }),
+    ).toBe('ask');
+    expect(
+      classifyPermission('omnara_archive_agent', archiveArgs, 'ask-all', {
+        allowArchiveWithoutAsk: true,
+      }),
+    ).toBe('ask');
+    expect(
+      classifyPermission('omnara_archive_agent', archiveArgs, 'allow-all', {
+        allowArchiveWithoutAsk: true,
+      }),
+    ).toBe('allow');
+  });
+
+  it('keeps memory delete, token revoke, and unknown tools/actions asking with allowArchiveWithoutAsk true', () => {
+    const options = { allowArchiveWithoutAsk: true } as const;
+    expect(
+      classifyPermission(
+        'omnara_memory_stores',
+        { action: 'delete', memoryStoreId: 'mst_123' },
+        'ask-destructive',
+        options,
+      ),
+    ).toBe('ask');
+    expect(
+      classifyPermission(
+        'omnara_memory_files',
+        { action: 'delete', path: 'notes.txt' },
+        'ask-destructive',
+        options,
+      ),
+    ).toBe('ask');
+    expect(
+      classifyPermission('omnara_tokens', { action: 'revoke', tokenId: 'pat_123' }, 'ask-destructive', options),
+    ).toBe('ask');
+    expect(classifyPermission('omnara_future_tool', {}, 'ask-destructive', options)).toBe('ask');
+    expect(
+      classifyPermission('omnara_future_tool', { action: 'archive' }, 'ask-destructive', options),
+    ).toBe('ask');
+    expect(
+      classifyPermission('omnara_memory_stores', { action: 'bogus' }, 'ask-destructive', options),
+    ).toBe('ask');
+  });
+
+  it('delegates archive through the gate when allowArchiveWithoutAsk is true while delete and revoke still ask', async () => {
+    const config = Config({ permissionMode: 'ask-destructive', allowArchiveWithoutAsk: true });
+    const { listener, next, exec } = setupGate('ask-destructive', config);
+
+    const archiveNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+    const archiveResult = await listener(exec('omnara_archive_agent', archiveArgs), archiveNext);
+    expect(archiveNext).toHaveBeenCalledTimes(1);
+    expect(archiveResult).toEqual({ kind: 'allow' });
+
+    const deleteResult = await listener(
+      exec('omnara_memory_stores', { action: 'delete', memoryStoreId: 'mst_123' }),
+      next,
+    );
+    expect(deleteResult.kind).toBe('ask');
+    const revokeResult = await listener(
+      exec('omnara_tokens', { action: 'revoke', tokenId: 'pat_123' }),
+      next,
+    );
+    expect(revokeResult.kind).toBe('ask');
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('keeps archive asking by default and mentions the archive-only opt-in in the approval reason', async () => {
+    for (const config of [
+      Config({}),
+      Config({ permissionMode: 'ask-destructive', allowArchiveWithoutAsk: false }),
+    ]) {
+      const { listener, next, exec } = setupGate('ask-destructive', config);
+      const result = await listener(exec('omnara_archive_agent', archiveArgs), next);
+      expect(next).not.toHaveBeenCalled();
+      expect(result.kind).toBe('ask');
+      if (result.kind === 'ask') {
+        expect(result.reason).toContain('allowArchiveWithoutAsk: true');
+        expect(result.reason).toContain('ask-destructive');
+        expect(result.reason).toMatch(/Fish Pocket/);
+        expect(result.reason).toMatch(/permissionMode: allow-all/);
+        expect(result.displayReason?.en).toContain('allowArchiveWithoutAsk: true');
+      }
+    }
+  });
+
+  it('reads permissionMode and allowArchiveWithoutAsk live on every call without re-registering', async () => {
+    let currentMode: PermissionMode = 'ask-destructive';
+    let currentAllowArchive = false;
+    const off = vi.fn(() => true);
+    const on = vi.fn((_event: string, _listener: GateListener) => off);
+    registerPermissionGate({ on } as never, {
+      permissionMode: { get: () => currentMode },
+      allowArchiveWithoutAsk: { get: () => currentAllowArchive },
+    });
+    const listener = on.mock.calls[0]?.[1] as GateListener;
+    const exec = (name: string, args: unknown = {}): GateExec => ({
+      name,
+      arguments: args,
+      signal: new AbortController().signal,
+    });
+
+    const firstNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+    const first = await listener(exec('omnara_archive_agent', archiveArgs), firstNext);
+    expect(first.kind).toBe('ask');
+    expect(firstNext).not.toHaveBeenCalled();
+
+    currentAllowArchive = true;
+    const secondNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+    const second = await listener(exec('omnara_archive_agent', archiveArgs), secondNext);
+    expect(secondNext).toHaveBeenCalledTimes(1);
+    expect(second).toEqual({ kind: 'allow' });
+
+    currentMode = 'ask-mutating';
+    const thirdNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+    const third = await listener(exec('omnara_archive_agent', archiveArgs), thirdNext);
+    expect(third.kind).toBe('ask');
+    expect(thirdNext).not.toHaveBeenCalled();
+    if (third.kind === 'ask') expect(third.reason).toContain('ask-mutating');
+
+    currentMode = 'ask-destructive';
+    currentAllowArchive = false;
+    const fourthNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+    const fourth = await listener(exec('omnara_archive_agent', archiveArgs), fourthNext);
+    expect(fourth.kind).toBe('ask');
+    expect(fourthNext).not.toHaveBeenCalled();
   });
 });

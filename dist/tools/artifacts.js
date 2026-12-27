@@ -1,5 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { FILE_DIGEST_HEADER, sdk as omnaraSdk } from '@omnara/sdk';
+import { CONFIG_FALLBACKS, readLiveNumber } from '../config.js';
 import { redactSecrets } from '../redact.js';
 import { EVENT_KINDS, artifactReferencesOfEvent, jsonByteLength } from '../event-projection.js';
 import { presentersFor } from '../presentation.js';
@@ -182,7 +183,7 @@ function nullableIntegerSchema() {
 }
 /** Register the Batch 4 core artifact tool and return its disposer. */
 export function registerArtifactTools(ctx, config, service) {
-    const limitMax = Math.max(1, Math.min(config.maxEventsPerRead, MAX_EVENTS_HARD_MAX));
+    const limitMax = Math.max(1, Math.min(readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead), MAX_EVENTS_HARD_MAX));
     const artifactTool = defineTool({
         name: 'omnara_artifact',
         description: "Reads artifact metadata/digest, a bounded UTF-8 preview, or timeline-derived references from one bounded agent timeline scan. Nothing is written to local files.",
@@ -373,7 +374,7 @@ export function registerArtifactTools(ctx, config, service) {
                 if (afterSequence !== undefined && beforeSequence !== undefined) {
                     throw invalid('afterSequence and beforeSequence cannot be combined.');
                 }
-                const limit = parseScanLimit(args.limit, config.maxEventsPerRead);
+                const limit = parseScanLimit(args.limit, readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead));
                 const client = await service.resolveClient(ctx);
                 const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
                 const response = await omnaraSdk.listEvents({

@@ -221,7 +221,7 @@ describe('optional /omnara command registration', () => {
 
   async function mountPlugin(ctx: Context) {
     const plugin = { name, inject, Config, apply };
-    return (await ctx.plugin(plugin as never, Config({}) as never)) as unknown as {
+    return (await ctx.plugin(plugin as never, {} as never)) as unknown as {
       dispose(): Promise<void>;
     };
   }
@@ -1619,7 +1619,7 @@ describe('/omnara signal forwarding and redacted errors', () => {
     const register = vi.fn(() => vi.fn());
     ctx.provide('commands', { register } as never);
     const plugin = { name, inject, Config: exportedConfig, apply };
-    const fiber = (await ctx.plugin(plugin as never, Config({}) as never)) as unknown as {
+    const fiber = (await ctx.plugin(plugin as never, {} as never)) as unknown as {
       dispose(): Promise<void>;
     };
     await flush();

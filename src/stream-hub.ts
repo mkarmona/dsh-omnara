@@ -4,6 +4,7 @@ import type {
   AgentEventStreamFrame,
   OmnaraClient,
 } from '@omnara/sdk';
+import { CONFIG_FALLBACKS, readLiveBoolean, readLiveNumber } from './config.js';
 import type { Config } from './config.js';
 import {
   MAX_DELTA_PREVIEW_BYTES,
@@ -345,7 +346,13 @@ export class StreamHub {
 
   /** Durable ring/delta retention cap: min(maxEventsPerRead, RETAINED_EVENT_CAP). */
   private retainedEventCap(): number {
-    return Math.max(1, Math.min(this.config.maxEventsPerRead, RETAINED_EVENT_CAP));
+    return Math.max(
+      1,
+      Math.min(
+        readLiveNumber(this.config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead),
+        RETAINED_EVENT_CAP,
+      ),
+    );
   }
 
   /** Total live/errored state cap; errored watches are retained only within this bound. */
@@ -423,6 +430,7 @@ export class StreamHub {
     const carryRefresh = prior?.needsAuthoritativeRefresh ?? false;
     const carrying = prior !== undefined && params.explicitAfterSequence !== true;
     const carriedEvents = carrying ? [...(prior?.events ?? [])] : [];
+    const streamDeltas = readLiveBoolean(this.config.streamDeltas, CONFIG_FALLBACKS.streamDeltas);
     const state: StreamState = {
       agentId: params.agentId,
       orgId: params.orgId,
@@ -435,7 +443,7 @@ export class StreamHub {
         carrying ? (prior?.lastSavedSequence ?? 0) : 0,
       ),
       connectionState: 'connecting',
-      deltaPreviews: this.config.streamDeltas ? new Map() : undefined,
+      deltaPreviews: streamDeltas ? new Map() : undefined,
       events: carriedEvents,
       droppedBeforeSequence: prior?.droppedBeforeSequence ?? 0,
       needsAuthoritativeRefresh: carryRefresh,
@@ -451,7 +459,7 @@ export class StreamHub {
     state.abortController = controller;
     this.states.set(params.agentId, state);
     const query: { after_sequence?: number; stream_deltas: boolean } = {
-      stream_deltas: this.config.streamDeltas,
+      stream_deltas: streamDeltas,
       ...(resumeFrom !== undefined ? { after_sequence: resumeFrom } : {}),
     };
     let generator: AsyncGenerator<AgentEventStreamFrame>;
@@ -573,11 +581,15 @@ export class StreamHub {
   }): Promise<WaitResult> {
     const started = this.now();
     const cursor = params.afterSequence ?? 0;
-    const requested = params.timeoutMs ?? this.config.defaultWaitTimeoutMs;
+    const defaultWaitTimeoutMs = readLiveNumber(
+      this.config.defaultWaitTimeoutMs,
+      CONFIG_FALLBACKS.defaultWaitTimeoutMs,
+    );
+    const requested = params.timeoutMs ?? defaultWaitTimeoutMs;
     const timeoutMs =
       Number.isFinite(requested) && requested > 0
         ? Math.min(Math.floor(requested), MAX_WAIT_TIMEOUT_MS)
-        : this.config.defaultWaitTimeoutMs;
+        : defaultWaitTimeoutMs;
     if (params.signal?.aborted === true) {
       return Promise.reject(abortError());
     }
@@ -873,7 +885,12 @@ export class StreamHub {
       return;
     }
     if (typeof record.seq === 'number' && asRecord(record.event) !== undefined) {
-      if (!this.config.streamDeltas || state.deltaPreviews === undefined) return;
+      if (
+        !readLiveBoolean(this.config.streamDeltas, CONFIG_FALLBACKS.streamDeltas) ||
+        state.deltaPreviews === undefined
+      ) {
+        return;
+      }
       this.applyDelta(state, record);
     }
   }
@@ -1154,7 +1171,10 @@ export class StreamHub {
         ? 'update'
         : 'timeout';
     const effectiveReason: WaitResult['reason'] = hasEvents ? 'saved_event' : reason;
-    const kept = eligible.slice(0, this.config.maxEventsPerRead);
+    const kept = eligible.slice(
+      0,
+      readLiveNumber(this.config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead),
+    );
     const moreBuffered = eligible.length > kept.length;
     const gap = state !== undefined && state.droppedBeforeSequence > cursor;
     const truncated = moreBuffered || gap;
