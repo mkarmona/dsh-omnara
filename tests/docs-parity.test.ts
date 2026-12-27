@@ -16,15 +16,16 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
-const EXPECTED_CHARS = 35_030;
-const EXPECTED_TOTAL_TOKENS = 8_766;
+const EXPECTED_CHARS = 38_218;
+const EXPECTED_TOTAL_TOKENS = 9_563;
 const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
 const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
-// Batch 1–3 (15) + Batch 4 (2) + Batch 4b (2) + v0.7.0 (2) + v0.8.0 (2) = 23 tools.
+// Batch 1–3 (15) + Batch 4 (2) + Batch 4b (2) + v0.7.0 (2) + v0.8.0 (2) + v0.12.0 P1 (1) = 24 tools.
 const SHIPPED_TOOLS = [
   'omnara_agent_backlog',
   'omnara_agent_config',
+  'omnara_agent_profiles',
   'omnara_archive_agent',
   'omnara_artifact',
   'omnara_auth_status',
@@ -71,6 +72,7 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
   omnara_agent_backlog: 'list: allow / allow; move/promote/demote/cancel: allow / ask',
   omnara_tokens: 'list: allow / allow; revoke: ask / ask',
   omnara_agent_config: 'get: allow / allow; update: allow / ask',
+  omnara_agent_profiles: 'list/get: allow / allow; create/update/rename: allow / ask; delete: ask / ask',
   omnara_usage: 'allow / allow',
 };
 
@@ -459,7 +461,7 @@ describe('docs parity', () => {
     expect(installSection).not.toMatch(/created immediately after this release PR merges/i);
   });
 
-  it('states the truthful live implementation status and exact 23-tool table in the README', () => {
+  it('states the truthful live implementation status and exact 24-tool table in the README', () => {
     expect(readme).toMatch(
       /^\*\*Version:\*\* v0\.11\.0 — current release on this branch; the annotated `v0\.11\.0` tag is applied on the release commit on `main` post-merge\.$/m,
     );
@@ -496,7 +498,7 @@ describe('docs parity', () => {
     expect(readme).not.toMatch(/implemented in (?:this PR|PR #8|PR #12)/i);
     expect(readme).not.toMatch(/Batch 6 .*not implemented/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*wake bridge/i);
-    expect(readme).toContain('## Shipped tools (23 of the planned 23)');
+    expect(readme).toContain('## Shipped tools (24 of the planned 25)');
     expect(readme).not.toMatch(/Memory tools are not included/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*memory stores/i);
 
@@ -512,7 +514,7 @@ describe('docs parity', () => {
       expect(row).toMatch(
         /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only|status only) \| [^|]+ \|/,
       );
-      expect(row).toMatch(/\| (?:allow \/ allow|allow \/ ask|ask \/ ask|list: allow \/ allow; resolve: allow \/ ask|list\/list_org\/get: allow \/ allow; create\/update: allow \/ ask; delete: ask \/ ask|list\/read: allow \/ allow; write: allow \/ ask; delete: ask \/ ask|status: allow \/ allow; start\/stop\/prune_retained\/notify: allow \/ ask|list: allow \/ allow; move\/promote\/demote\/cancel: allow \/ ask|list: allow \/ allow; revoke: ask \/ ask|get: allow \/ allow; update: allow \/ ask) \|/);
+      expect(row).toMatch(/\| (?:allow \/ allow|allow \/ ask|ask \/ ask|list: allow \/ allow; resolve: allow \/ ask|list\/list_org\/get: allow \/ allow; create\/update: allow \/ ask; delete: ask \/ ask|list\/read: allow \/ allow; write: allow \/ ask; delete: ask \/ ask|status: allow \/ allow; start\/stop\/prune_retained\/notify: allow \/ ask|list: allow \/ allow; move\/promote\/demote\/cancel: allow \/ ask|list: allow \/ allow; revoke: ask \/ ask|get: allow \/ allow; update: allow \/ ask|list\/get: allow \/ allow; create\/update\/rename: allow \/ ask; delete: ask \/ ask) \|/);
     }
     const rowNames = toolRows
       .map((line) => /^\| `(omnara_[a-z_]+)`/.exec(line)?.[1])
@@ -643,7 +645,7 @@ describe('docs parity', () => {
   });
 
   it('records the Batch 5 token measurement and verification honesty in the README', () => {
-    expect(readme).toContain('## First-turn prompt token estimate (23 tools)');
+    expect(readme).toContain('## First-turn prompt token estimate (24 tools)');
     expect(readme).toMatch(/projectToolSchema/);
     expect(readme).toMatch(/chars\s*\/\s*4/);
     expect(readme).toContain('lowering totals from 36,578/9,154 to 32,077/8,027');
@@ -683,7 +685,7 @@ describe('docs parity', () => {
       `and first-turn tool prompt tokens stay at ${EXPECTED_CHARS_LABEL} chars / ${EXPECTED_TOKENS_LABEL} estimated tokens.`,
     );
     expect(readme).toContain(
-      `(still 23 tools; ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens)`,
+      `(still 24 tools; ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens)`,
     );
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toMatch(/First release \(v0\.1\.0\)/);
@@ -3068,7 +3070,7 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Manual live-smoke script is UNVERIFIED against the live API/i);
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('docs/LIVE-CHECKLIST.md');
-    expect(knownLimits).toMatch(/155 files[^\n]*docs\/LIVE-CHECKLIST\.md/);
+    expect(knownLimits).toMatch(/159 files[^\n]*docs\/LIVE-CHECKLIST\.md/);
     expect(knownLimits).toMatch(/docs\/LIVE-CHECKLIST\.md[^\n]*excluded/i);
     const ciYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-ci.yml'), 'utf8');
     const releaseYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-release.yml'), 'utf8');
@@ -3095,7 +3097,7 @@ describe('docs parity', () => {
     expect(packed.status, packed.stderr).toBe(0);
     const parsed = JSON.parse(packed.stdout) as Array<{ files?: Array<{ path: string }> }>;
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBe(155);
+    expect(packedPaths.length).toBe(159);
     expect(packedPaths).not.toContain('docs/LIVE-CHECKLIST.md');
     expect(packedPaths.some((packedPath) => packedPath.startsWith('scripts/'))).toBe(false);
     expect(packedPaths).toContain('docs/DETAIL.md');
@@ -3326,7 +3328,7 @@ describe('docs parity', () => {
     expect(section).toMatch(/UI command plane|UI-only/i);
     expect(section).toMatch(/never reaches the model/i);
     expect(section).toMatch(/zero model tokens/i);
-    expect(section).toMatch(/23 tools/i);
+    expect(section).toMatch(/24 tools/i);
     expect(section).toContain(
       `measured at ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens`,
     );
@@ -4231,13 +4233,13 @@ describe('docs parity', () => {
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
     expect(readme).toMatch(/\*\*Version:\*\* v0\.11\.0 — current release/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.9\.2 — current release/);
-    expect(readme).toContain('## Shipped tools (23 of the planned 23)');
+    expect(readme).toContain('## Shipped tools (24 of the planned 25)');
     expect(readme).toContain('**v0.8.0** was released/tagged on `main` at squash merge `5e4b330` (tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`; PR #27)');
     expect(readme).not.toContain('`v0.9.0` tag is created on `main` at merge');
     expect(readme).toContain('annotated tag `v0.7.0` at `fccf2a7`');
     expect(readme).toContain('`v0.8.0` packs 149 files');
     expect(readme).toContain('`v0.9.0` packs 151 files');
-    expect(readme).toContain('### Exhaustive permission matrix (23 tools/actions × 4 modes)');
+    expect(readme).toContain('### Exhaustive permission matrix (24 tools/actions × 4 modes)');
     const matrixStart = readme.indexOf('### Exhaustive permission matrix');
     const matrixEnd = readme.indexOf('## `/omnara` command');
     const matrix = readme.slice(matrixStart, matrixEnd);
@@ -5075,7 +5077,7 @@ describe('docs parity', () => {
     }
     expect(localeSection).toMatch(/Rendered Plugin Manager UI translations[^\n]*UNVERIFIED/u);
     expect(knownLimits).toMatch(/rendered Plugin Manager UI translations[^\n]*UNVERIFIED/iu);
-    expect(readme).toContain('155 files: runtime/metadata');
+    expect(readme).toContain('159 files: runtime/metadata');
     expect(readme).toContain('`v0.8.0` packs 149 files');
 
     const planStart = plan.indexOf('### v0.9.0 Batch B6 — ');
@@ -5345,8 +5347,8 @@ describe('docs parity', () => {
     }
     for (const requiredHeading of [
       '# dsh-omnara',
-      '## Shipped tools (23 of the planned 23)',
-      '## First-turn prompt token estimate (23 tools)',
+      '## Shipped tools (24 of the planned 25)',
+      '## First-turn prompt token estimate (24 tools)',
       '## Configuration',
       '## `/omnara` command (optional, UI-only)',
       '## Opt-in reactive wake bridge',
@@ -5516,10 +5518,11 @@ describe('docs parity', () => {
       'ask-destructive / ask-mutating',
       'Purpose',
     ]);
-    expect(toolTable.rows).toHaveLength(23);
+    expect(toolTable.rows).toHaveLength(24);
     const expectedReadOnly: Record<(typeof SHIPPED_TOOLS)[number], string> = {
       omnara_agent_backlog: 'list only',
       omnara_agent_config: 'reads only',
+      omnara_agent_profiles: 'reads only',
       omnara_archive_agent: 'no',
       omnara_artifact: 'yes',
       omnara_auth_status: 'yes',
@@ -5752,12 +5755,12 @@ describe('docs parity', () => {
       expect(readme, `config docs must contain ${requiredConfigFact}`).toContain(requiredConfigFact);
     }
 
-    const tokenSection = readmeSection('## First-turn prompt token estimate (23 tools)', '## Configuration');
+    const tokenSection = readmeSection('## First-turn prompt token estimate (24 tools)', '## Configuration');
     expect(parseMarkdownTables(tokenSection)).toHaveLength(1);
     const tokenTable = findReadmeTable(['Family', 'Tools (estimated tokens)', 'Family total']);
     const expectedFamilies: Record<string, string> = {
       Auth: '259',
-      'Projects & agents': '3,999',
+      'Projects & agents': '4,796',
       'Timeline, watch & wait': '1,481',
       'Interactions & artifact': '918',
       'Backlog & tokens': '609',
@@ -5770,8 +5773,8 @@ describe('docs parity', () => {
       expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
       expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
     }
-    expect(tokenSection).toContain('**Total: 35,030 serialized chars → 8,766 estimated tokens**');
-    expect(tokenSection).toContain('family totals sum to the same 8,766');
+    expect(tokenSection).toContain('**Total: 38,218 serialized chars → 9,563 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 9,563');
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
@@ -6809,7 +6812,7 @@ describe('docs parity', () => {
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
-    expect(readme).toContain('**Total: 35,030 serialized chars → 8,766 estimated tokens**');
+    expect(readme).toContain('**Total: 38,218 serialized chars → 9,563 estimated tokens**');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
@@ -7198,7 +7201,7 @@ describe('docs parity', () => {
     for (const required of [
       'The exhaustive matrix below shows defaults with `allowArchiveWithoutAsk: false`',
       'with `allowArchiveWithoutAsk: true` under `ask-destructive` only `omnara_archive_agent` is allowed (one-way archive)',
-      'memory delete, token revoke, and unknown/unlisted tools remain `ask`',
+      'memory delete, agent profile delete, token revoke, and unknown/unlisted tools remain `ask`',
       '`ask-mutating`/`ask-all` are unchanged',
       '`allowArchiveWithoutAsk` and `permissionMode` are user-only configuration (no tool/command path)',
       'With `allowArchiveWithoutAsk: true` (valid under `ask-destructive` only) the archive tool alone is allowed (archive is one-way; `@omnara/sdk@0.1.67` has no unarchive API)',
@@ -7534,7 +7537,7 @@ describe('docs parity', () => {
       'git describe --tags --exact-match HEAD',
       'git status --porcelain',
       'npm view "dsh-omnara@${VERSION}" version',
-      '**Total: 35,030 serialized chars → 8,766 estimated tokens**',
+      '**Total: 38,218 serialized chars → 9,563 estimated tokens**',
     ]) {
       expect(
         docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
@@ -7614,14 +7617,14 @@ describe('docs parity', () => {
       ts.ScriptKind.TS,
     );
     const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(35_030);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(8_766);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(38_218);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(9_563);
     const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
     expect(
       expectedTools &&
         ts.isObjectLiteralExpression(expectedTools) &&
         expectedTools.properties.length,
-    ).toBe(23);
+    ).toBe(24);
     const expectedFamilies = tokenMeta.variables.get('EXPECTED_FAMILY_TOTALS');
     expect(
       expectedFamilies &&
@@ -7687,7 +7690,7 @@ describe('docs parity', () => {
     }
     expect(readme).toContain('status: allow / allow; start/stop/prune_retained/notify: allow / ask');
     expect(readme).toContain('| `omnara_watch_agent` start/stop/prune_retained/notify | allow | ask | ask | allow |');
-    const tokenSection = readme.slice(readme.indexOf('## First-turn prompt token estimate (23 tools)'), readme.indexOf('## Configuration'));
+    const tokenSection = readme.slice(readme.indexOf('## First-turn prompt token estimate (24 tools)'), readme.indexOf('## Configuration'));
     expect(tokenSection).toContain('`omnara_watch_agent` 774');
     expect(tokenSection).toContain('| Timeline, watch & wait |');
     expect(tokenSection).toContain('| 1,481 |');
@@ -7793,14 +7796,14 @@ describe('docs parity', () => {
       expect(permissionSection, `README permission E2 must contain ${required}`).toContain(required);
     }
     const tokenSection = readme.slice(
-      readme.indexOf('## First-turn prompt token estimate (23 tools)'),
+      readme.indexOf('## First-turn prompt token estimate (24 tools)'),
       readme.indexOf('## Configuration'),
     );
     expect(tokenSection).toContain('`omnara_launch_agent` 1009');
     expect(tokenSection).toContain('`omnara_send_message` 684');
     expect(tokenSection).toContain('| Projects & agents |');
-    expect(tokenSection).toContain('| 3,999 |');
-    expect(tokenSection).toContain('**Total: 35,030 serialized chars → 8,766 estimated tokens**');
+    expect(tokenSection).toContain('| 4,796 |');
+    expect(tokenSection).toContain('**Total: 38,218 serialized chars → 9,563 estimated tokens**');
 
     const watchStartSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
     for (const required of [
@@ -7907,13 +7910,13 @@ describe('docs parity', () => {
       expect(listAgentsDetail, `README list_agents E3 detail must contain ${required}`).toContain(required);
     }
     const tokenSection = readme.slice(
-      readme.indexOf('## First-turn prompt token estimate (23 tools)'),
+      readme.indexOf('## First-turn prompt token estimate (24 tools)'),
       readme.indexOf('## Configuration'),
     );
     expect(tokenSection).toContain('`omnara_list_agents` 470');
     expect(tokenSection).toContain('| Projects & agents |');
-    expect(tokenSection).toContain('| 3,999 |');
-    expect(tokenSection).toContain('**Total: 35,030 serialized chars → 8,766 estimated tokens**');
+    expect(tokenSection).toContain('| 4,796 |');
+    expect(tokenSection).toContain('**Total: 38,218 serialized chars → 9,563 estimated tokens**');
 
     const agentsReadSrc = readFileSync(join(repoRoot, 'src/tools/agents-read.ts'), 'utf8');
     const unsupported =
@@ -8038,7 +8041,7 @@ describe('docs parity', () => {
       '144 tracked LF files',
       '4,031 chars / 65-char headroom',
       'detailed views max line 96',
-      `README metric at this E4 bump: \`${readmeMetricForE4}\``,
+      'README metric at this E4 bump: `176,825 chars / 1,121 lines`',
     ]) {
       expect(e4ChangelogEntry, `0.11.0 CHANGELOG must contain ${required}`).toContain(required);
     }
@@ -8074,9 +8077,9 @@ describe('docs parity', () => {
       '**155 files** `dsh-omnara-0.11.0.tgz`',
       '**144 tracked LF files**',
       '**35,030 / 8,766** prompt tokens',
-      '**Total: 35,030 serialized chars → 8,766 estimated tokens**',
+      '**Total: 38,218 serialized chars → 9,563 estimated tokens**',
       '`omnara_list_agents` 470',
-      '| 3,999 |',
+      '| 4,796 |',
       'full help 4,031 chars, 65-char headroom, longest rendered line 93 chars; detailed views max line 96 chars',
       '**272/272** descriptions',
       '`1.0.0` waits on the live checks',
@@ -8209,5 +8212,97 @@ describe('docs parity', () => {
     expect(e4PlanLog).not.toMatch(/__[A-Z_]+__/u);
     expect(e4PlanLog).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
     expect(e4PlanLog).not.toContain('PENDING_PROBE_LEDGER');
+  });
+
+  it('documents v0.12.0 Batch P1 omnara_agent_profiles as a narrow profiles-only admin boundary', () => {
+    const detail = readmeToolDetail('omnara_agent_profiles');
+    expect(detail, 'README omnara_agent_profiles detail').not.toBe('');
+    for (const required of [
+      'admin-boundary override for **agent profiles only**',
+      '`list`, `get`, `create`, `update`, `rename`, and `delete`',
+      'never wraps org/RBAC/billing/budgets/cron/webhooks/integrations/model-providers/MCP/OTel/secrets/`omnara_tool_calls`',
+      '`omnara_list_resources(resource: "agent_profiles")` behavior is unchanged',
+      '`includeStats` → `include_stats`',
+      '`statsSince` → `stats_since`',
+      'whole UTC hour',
+      '`agentCount` only when stats are present',
+      'bounded, redacted config summary',
+      'trimmed, 1–120 chars',
+      '**exactly one** of `configId`',
+      '`Idempotency-Key` header to `createAgentProfile` only',
+      '`replayed: true` on HTTP 200',
+      '**never sends `budgets`**',
+      '`409` conflict hints plus `currentDigest`/`issues`',
+      '`422` field diagnostics',
+      '`allowArchiveWithoutAsk: true` loosens only `omnara_archive_agent`, so profile delete stays `ask`',
+      'Peer messaging is **not** a create flag by design',
+      '`AgentConfigDefinition.agents`',
+      '`all_project_agents`',
+      'passed verbatim',
+      'nothing silently sets `all_project_agents: true`',
+      'Partial-failure honesty',
+      'reuse `configId "<id>"`',
+      '`omnara_usage` target `"agent_profile"`',
+      'rejected before credentials or network',
+      'strict per-action schemas',
+    ]) {
+      expect(detail, `README omnara_agent_profiles detail must contain ${required}`).toContain(
+        required,
+      );
+    }
+    expect(readme).toContain('| `omnara_agent_profiles` list/get | allow | allow | ask | allow |');
+    expect(readme).toContain(
+      '| `omnara_agent_profiles` create/update/rename | allow | ask | ask | allow |',
+    );
+    expect(readme).toContain('| `omnara_agent_profiles` delete | ask | ask | ask | allow |');
+    expect(readme).toContain(
+      '| `omnara_agent_profiles` | reads only | list/get: allow / allow; create/update/rename: allow / ask; delete: ask / ask |',
+    );
+
+    const profilesSrc = readFileSync(join(repoRoot, 'src/tools/agent-profiles.ts'), 'utf8');
+    for (const required of [
+      "name: 'omnara_agent_profiles'",
+      "const PROFILE_ACTIONS = ['list', 'get', 'create', 'update', 'rename', 'delete'] as const",
+      "Usage is available via omnara_usage target agent_profile.",
+      'Peer messaging lives in AgentConfigDefinition.agents inside configSource and is passed verbatim: nothing here sets all_project_agents or widens messaging; budgets are never sent on create.',
+      'parseConfigSource(args.configSource, \'configSource\')',
+      'omnaraSdk.listAgentProfiles(',
+      'omnaraSdk.getAgentProfile(',
+      'omnaraSdk.createAgentConfig(',
+      'omnaraSdk.createAgentProfile(',
+      'omnaraSdk.updateAgentProfile(',
+      'omnaraSdk.renameAgentProfile(',
+      'omnaraSdk.deleteAgentProfile(',
+      'headers: { \'Idempotency-Key\': idempotencyKey }',
+      'body: { name, config: configId }',
+      'expected_current_config_id: expectedCurrentConfigId',
+      'A config was created first (${safeId}); reuse configId "${safeId}" with action "${action}" to retry without recompiling.',
+      'Profile config changed concurrently',
+      'mapAgentConfigSummary(config, { includeSource: false })',
+      'include_stats: args.includeStats',
+      'stats_since: statsSince',
+    ]) {
+      expect(profilesSrc, `src/tools/agent-profiles.ts must contain ${required}`).toContain(required);
+    }
+    expect(profilesSrc, 'profile create must not send budgets').not.toMatch(
+      /createAgentProfile\([\s\S]*?budgets\s*:/u,
+    );
+    expect(profilesSrc, 'no silent all_project_agents injection').not.toContain(
+      'all_project_agents: true',
+    );
+    expect(profilesSrc, 'no silent agents injection').not.toMatch(/\bagents:\s*\{\s*all_project_agents/u);
+    expect(profilesSrc, 'no budgets argument accepted').not.toContain("'budgets'");
+    expect(profilesSrc, 'no getAgentProfileUsage call').not.toContain('getAgentProfileUsage');
+    expect(profilesSrc, 'no usage action').not.toContain("'usage'");
+
+    const permissionsSrc = readFileSync(join(repoRoot, 'src/permissions.ts'), 'utf8');
+    expect(permissionsSrc).toContain('omnara_agent_profiles: {');
+    expect(permissionsSrc).toContain("if (toolName === 'omnara_agent_profiles' && actionOf(args) === 'delete') return true;");
+    expect(permissionsSrc).toContain(
+      "if (toolName === 'omnara_agent_profiles') return 'this permanently deletes the Omnara agent profile';",
+    );
+    const indexSrc = readFileSync(join(repoRoot, 'src/index.ts'), 'utf8');
+    expect(indexSrc).toContain('registerAgentProfileTools');
+    expect(indexSrc).toContain('disposeAgentProfiles();');
   });
 });

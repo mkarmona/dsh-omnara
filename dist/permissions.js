@@ -78,6 +78,24 @@ const ACTION_TOOLS = {
         destructive: { list: 'allow', get: 'allow', check_connection: 'allow' },
         mutating: { list: 'allow', get: 'allow', check_connection: 'allow' },
     },
+    omnara_agent_profiles: {
+        destructive: {
+            list: 'allow',
+            get: 'allow',
+            create: 'allow',
+            update: 'allow',
+            rename: 'allow',
+            delete: 'ask',
+        },
+        mutating: {
+            list: 'allow',
+            get: 'allow',
+            create: 'ask',
+            update: 'ask',
+            rename: 'ask',
+            delete: 'ask',
+        },
+    },
 };
 /** Explicit classifications for shipped tools without an `action` argument. */
 const PLAIN_TOOLS = {
@@ -173,6 +191,8 @@ export function isDestructiveAction(toolName, args) {
         return true;
     if (toolName === 'omnara_tokens' && actionOf(args) === 'revoke')
         return true;
+    if (toolName === 'omnara_agent_profiles' && actionOf(args) === 'delete')
+        return true;
     return isDestructiveMemoryAction(toolName, args);
 }
 function destructiveActionLabel(toolName) {
@@ -185,6 +205,8 @@ function destructiveActionLabel(toolName) {
         return 'this permanently deletes the Omnara memory file';
     if (toolName === 'omnara_memory_stores')
         return 'this permanently deletes the Omnara memory store';
+    if (toolName === 'omnara_agent_profiles')
+        return 'this permanently deletes the Omnara agent profile';
     return 'this permanently deletes Omnara data';
 }
 const DESTRUCTIVE_APPROVALS_GUIDANCE = 'If interactive approvals are disabled (for example in a chat client such as Fish Pocket without an approval prompt UI), destructive actions fail closed: enable approvals or temporarily set permissionMode: allow-all in cordis.patch.yml (never silently bypass), then revert it. Under the default permissionMode: ask-destructive, archive, permanent delete, and token revoke ask; allowArchiveWithoutAsk: true is an archive-only opt-in (archive is one-way: there is no unarchive API in @omnara/sdk@0.1.67, and memory delete and token revoke remain ask).';

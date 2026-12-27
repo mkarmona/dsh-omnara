@@ -11,6 +11,7 @@ import { registerMemoryTools } from '../../src/tools/memory.js';
 import { registerAuthTools } from '../../src/tools/auth.js';
 import { registerTokenTool } from '../../src/tools/tokens.js';
 import { registerAgentConfigTool } from '../../src/tools/agent-config.js';
+import { registerAgentProfileTools } from '../../src/tools/agent-profiles.js';
 import { registerUsageTool } from '../../src/tools/usage.js';
 import { createHarness, execFor } from './omnara-tools.js';
 import type { HarnessOptions } from './omnara-tools.js';
@@ -129,6 +130,7 @@ export function registerAllProductionTools(
     registerAuthTools(ctx, config, service),
     registerTokenTool(ctx, config, service),
     registerAgentConfigTool(ctx, config, service),
+    registerAgentProfileTools(ctx, config, service),
     registerUsageTool(ctx, config, service),
   ];
   return () => {

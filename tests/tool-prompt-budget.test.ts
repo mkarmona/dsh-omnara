@@ -7,10 +7,11 @@ import { mountPluginWithCordis } from './helpers/e2e-server.js';
 
 const repoRoot = join(import.meta.dirname, '..');
 
-describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', () => {
+describe('Batch 5 first-turn prompt token measurement for the 24-tool surface', () => {
   const EXPECTED_TOOLS: Record<string, { tokens: number; chars: number }> = {
     omnara_agent_backlog: { tokens: 426, chars: 1_703 },
     omnara_agent_config: { tokens: 391, chars: 1_561 },
+    omnara_agent_profiles: { tokens: 797, chars: 3_188 },
     omnara_archive_agent: { tokens: 151, chars: 603 },
     omnara_artifact: { tokens: 385, chars: 1_537 },
     omnara_auth_status: { tokens: 62, chars: 248 },
@@ -35,7 +36,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
     Auth: 259,
-    'Projects & agents': 3_999,
+    'Projects & agents': 4_796,
     'Timeline, watch & wait': 1_481,
     'Interactions & artifact': 918,
     'Backlog & tokens': 609,
@@ -54,6 +55,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
       'omnara_cancel_agent',
       'omnara_archive_agent',
       'omnara_agent_config',
+      'omnara_agent_profiles',
     ],
     'Timeline, watch & wait': [
       'omnara_read_timeline',
@@ -65,8 +67,8 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     Memory: ['omnara_memory_stores', 'omnara_memory_files'],
     Usage: ['omnara_usage'],
   };
-  const EXPECTED_CHARS = 35_030;
-  const EXPECTED_TOTAL_TOKENS = 8_766;
+  const EXPECTED_CHARS = 38_218;
+  const EXPECTED_TOTAL_TOKENS = 9_563;
   const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
   const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
   const EXPECTED_TOTAL_SENTENCE = `**Total: ${EXPECTED_CHARS_LABEL} serialized chars → ${EXPECTED_TOKENS_LABEL} estimated tokens**`;
@@ -80,7 +82,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
       issuerUrl: 'https://app.omnara.com',
     });
     try {
-      expect(mounted.tools.size).toBe(23);
+      expect(mounted.tools.size).toBe(24);
       let totalChars = 0;
       let totalTokens = 0;
       for (const name of Object.keys(EXPECTED_TOOLS).sort()) {
@@ -114,7 +116,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     ).toBe(EXPECTED_TOTAL_TOKENS);
 
     const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
-    expect(readme).toContain('## First-turn prompt token estimate (23 tools)');
+    expect(readme).toContain('## First-turn prompt token estimate (24 tools)');
     expect(readme).toMatch(/projectToolSchema/);
     expect(readme).toMatch(/chars\s*\/\s*4/);
     expect(readme).toMatch(/prompt token/i);
@@ -152,7 +154,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     );
     expect(commandKnownLimitLine, 'README /omnara known-limit line').toBeDefined();
     expect(commandKnownLimitLine, 'README /omnara known-limit token total').toContain(
-      `(still 23 tools; ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens)`,
+      `(still 24 tools; ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens)`,
     );
     expect(readme).toContain(`family totals sum to the same ${EXPECTED_TOKENS_LABEL}`);
     expect(readme).toContain(
@@ -230,7 +232,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     }
 
     const tokenSection = readme.slice(
-      readme.indexOf('## First-turn prompt token estimate (23 tools)'),
+      readme.indexOf('## First-turn prompt token estimate (24 tools)'),
       readme.indexOf('## Configuration'),
     );
     for (const [family, total] of Object.entries(EXPECTED_FAMILY_TOTALS)) {
@@ -383,6 +385,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
         'omnara_memory_files',
         'omnara_agent_backlog',
         'omnara_agent_config',
+        'omnara_agent_profiles',
         'omnara_usage',
       ]) {
         expect(propDescription(name, 'orgId'), `${name}.orgId`).toBe(orgText);
@@ -404,6 +407,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
         'omnara_memory_files',
         'omnara_agent_backlog',
         'omnara_agent_config',
+        'omnara_agent_profiles',
         'omnara_usage',
       ]) {
         expect(propDescription(name, 'projectId'), `${name}.projectId`).toBe(projectText);
@@ -422,6 +426,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
         'omnara_memory_stores',
         'omnara_memory_files',
         'omnara_agent_backlog',
+        'omnara_agent_profiles',
         'omnara_tokens',
       ]) {
         expect(propDescription(name, 'cursor'), `${name}.cursor`).toBe(cursorText);
