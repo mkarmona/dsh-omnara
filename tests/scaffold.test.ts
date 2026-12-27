@@ -168,10 +168,15 @@ describe('batch 0 bundle manifest', () => {
       bundle: { patch: './cordis.patch.yml' },
       client: {
         platform: 'web',
-        immediately: true,
-        inject: ['@deepseek-ai/dsh-client-ui-plugin-manager'],
+        inject: [
+          '@deepseek-ai/dsh-client-locale',
+          '@deepseek-ai/dsh-client-ui-settings',
+          '@deepseek-ai/dsh-client-ui-plugin-manager',
+        ],
       },
     });
+    expect(Object.keys(pkg.dsh?.client ?? {})).toEqual(['platform', 'inject']);
+    expect(pkg.dsh?.client).not.toHaveProperty('immediately');
     expect(pkg.main).toBe('./dist/index.js');
     expect(pkg.types).toBe('./dist/index.d.ts');
   });
