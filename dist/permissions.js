@@ -96,6 +96,20 @@ const ACTION_TOOLS = {
             delete: 'ask',
         },
     },
+    omnara_skills: {
+        destructive: {
+            list: 'allow',
+            list_project: 'allow',
+            get: 'allow',
+            list_grants: 'allow',
+        },
+        mutating: {
+            list: 'allow',
+            list_project: 'allow',
+            get: 'allow',
+            list_grants: 'allow',
+        },
+    },
 };
 /** Explicit classifications for shipped tools without an `action` argument. */
 const PLAIN_TOOLS = {

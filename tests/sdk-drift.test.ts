@@ -192,6 +192,7 @@ const REQUIRED_SDK_METHODS = [
   'getOrgUsage',
   'getOrgUsageTimeseries',
   'getProjectUsage',
+  'getSkill',
   'getTurnTrace',
   'listAgentInteractions',
   'listAgentProfiles',
@@ -203,8 +204,11 @@ const REQUIRED_SDK_METHODS = [
   'listMemoryStores',
   'listOrgMemoryStores',
   'listPersonalAccessTokens',
+  'listProjectAvailableSkills',
   'listProjectInteractions',
   'listQueuedBacklogInputs',
+  'listSkillGrants',
+  'listSkills',
   'listTurnEvents',
   'listTurns',
   'listVisibleMachines',
@@ -284,6 +288,13 @@ describe('v0.8.0 SDK drift guard', () => {
       'type RenameAgentProfileRequest = {',
       "url: '/orgs/{orgID}/projects/{projectID}/agent-configs';",
       "url: '/orgs/{orgID}/projects/{projectID}/agent-profiles/{agentProfileID}/config';",
+      'type Skill = {',
+      'type SkillGrant = {',
+      'type SkillFile = {',
+      "url: '/orgs/{orgID}/skills';",
+      "url: '/orgs/{orgID}/projects/{projectID}/skills';",
+      "url: '/orgs/{orgID}/skills/{skillID}';",
+      "url: '/orgs/{orgID}/skills/{skillID}/grants';",
     ]) {
       expect(sdkGenDts, `verified sdk.gen .d.ts snippet ${snippet}`).toContain(snippet);
     }

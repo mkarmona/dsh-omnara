@@ -24,6 +24,7 @@ const KNOWN_TOOLS = new Set([
     'omnara_memory_stores',
     'omnara_read_timeline',
     'omnara_send_message',
+    'omnara_skills',
     'omnara_tokens',
     'omnara_usage',
     'omnara_wait_for_update',
@@ -424,6 +425,28 @@ function describeCall(toolName, args) {
                     return { title: 'Inspect Omnara agent profiles', kind: 'read' };
             }
         }
+        case 'omnara_skills': {
+            const action = textOf(args.action);
+            const skillId = textOf(args.skillId);
+            switch (action) {
+                case 'list':
+                    return { title: 'List Omnara skills', kind: 'search' };
+                case 'list_project':
+                    return { title: 'List Omnara project skills', kind: 'search' };
+                case 'get':
+                    return {
+                        title: `Read Omnara skill${skillId ? ` ${skillId}` : ''}`,
+                        kind: 'read',
+                    };
+                case 'list_grants':
+                    return {
+                        title: `List Omnara skill grants${skillId ? ` for ${skillId}` : ''}`,
+                        kind: 'search',
+                    };
+                default:
+                    return { title: 'Inspect Omnara skills', kind: 'read' };
+            }
+        }
         case 'omnara_usage': {
             const target = textOf(args.target);
             const view = textOf(args.view);
@@ -613,6 +636,20 @@ function rawInputFor(toolName, args) {
                 ['sourceFormat', textOf(args.sourceFormat)],
                 ['expectedCurrentConfigId', textOf(args.expectedCurrentConfigId)],
                 ['idempotencyKey', textOf(args.idempotencyKey)],
+            ]);
+        case 'omnara_skills':
+            return compact([
+                ['action', textOf(args.action)],
+                ['orgId', textOf(args.orgId)],
+                ['projectId', textOf(args.projectId)],
+                ['skillId', textOf(args.skillId)],
+                ['name', textOf(args.name)],
+                ['ownerKind', textOf(args.ownerKind)],
+                ['ownerProjectId', textOf(args.ownerProjectId)],
+                ['availabilitySource', textOf(args.availabilitySource)],
+                ['sort', textOf(args.sort)],
+                ['cursor', textOf(args.cursor)],
+                ['limit', args.limit],
             ]);
         case 'omnara_agent_profiles':
             return compact([

@@ -336,7 +336,7 @@ describe('batch 0 bundle manifest', () => {
     }>;
     expect(parsed[0]?.filename).toBe('dsh-omnara-0.11.0.tgz');
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBe(159);
+    expect(packedPaths.length).toBe(163);
 
     for (const required of [
       'cordis.patch.yml',
@@ -755,7 +755,7 @@ describe('batch 0 config schema', () => {
     expect(local.issuerUrl).toBe('http://localhost:4011');
     const fake = createApplyFakeContext();
     expect(apply(fake.ctx as never, local)).toBeUndefined();
-    expect(fake.register).toHaveBeenCalledTimes(24);
+    expect(fake.register).toHaveBeenCalledTimes(25);
   });
 });
 
@@ -981,7 +981,7 @@ describe('batch 0 iOS R1 constraints', () => {
       expect(result).toBeUndefined();
       for (const spy of timerAndNetworkSpies) expect(spy).not.toHaveBeenCalled();
 
-      expect(fake.register).toHaveBeenCalledTimes(24);
+      expect(fake.register).toHaveBeenCalledTimes(25);
       expect(fake.registeredTools.map((tool) => tool.name).sort()).toEqual([
         'omnara_agent_backlog',
         'omnara_agent_config',
@@ -1003,6 +1003,7 @@ describe('batch 0 iOS R1 constraints', () => {
         'omnara_memory_stores',
         'omnara_read_timeline',
         'omnara_send_message',
+        'omnara_skills',
         'omnara_tokens',
         'omnara_usage',
         'omnara_wait_for_update',
