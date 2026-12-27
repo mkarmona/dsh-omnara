@@ -541,7 +541,8 @@ export function registerWatchAgentTool(ctx, config, service) {
                 if (action === 'stop') {
                     const stopped = hub.stopWatch(agentId);
                     const retainedForgotten = forget === true ? service.forgetRetainedWatch(agentId) : undefined;
-                    return redactDeep(toWatchOutput('stop', agentId, stopped.status, stopped.stopped ? 'stopped' : 'not_active', service.wakeBridge.status(agentId), retainedForgotten));
+                    const status = retainedForgotten === true ? hub.status(agentId) : stopped.status;
+                    return redactDeep(toWatchOutput('stop', agentId, status, stopped.stopped ? 'stopped' : 'not_active', service.wakeBridge.status(agentId), retainedForgotten));
                 }
                 const notify = parseNotify(args.notify);
                 const notifyEvents = parseNotifyEvents(args.notifyEvents);

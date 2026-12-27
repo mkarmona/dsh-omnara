@@ -5527,24 +5527,67 @@ describe('/omnara unwatch --forget and watches --prune (v0.11.0 E1)', () => {
       deps: { fetch: fetchImpl },
     });
     const sentinelFlag = `--bogus_${PAT}`;
-    for (const raw of [
-      `unwatch ${AGT_A} --forget --forget`,
-      `unwatch ${AGT_A} ${sentinelFlag}`,
-      `unwatch ${AGT_A} --forget extra`,
-      `unwatch ${AGT_A} --forget=1`,
-    ]) {
+    const plainSentinel = 'bogus_sentinel_9f3k';
+    const plainFlag = `--${plainSentinel}`;
+    const unknownFlagMessage =
+      'Unknown /omnara unwatch flag. Pass one agentId and optional --forget. Usage: /omnara unwatch <agentId> [--forget].';
+    const oneAgentIdMessage =
+      'Pass exactly one agentId. Usage: /omnara unwatch <agentId>. Unwatch stops only the host-side SSE watch / auto-wake; agent execution on Omnara continues unaffected.';
+    const cases: Array<{ raw: string; expected: string; absent: string[] }> = [
+      {
+        raw: `unwatch ${AGT_A} --forget --forget`,
+        expected:
+          'Duplicate --forget flag; pass it at most once. Usage: /omnara unwatch <agentId> [--forget].',
+        absent: [],
+      },
+      {
+        raw: `unwatch ${AGT_A} ${plainFlag}`,
+        expected: unknownFlagMessage,
+        absent: [plainFlag, plainSentinel],
+      },
+      {
+        raw: `unwatch ${AGT_A} ${sentinelFlag}`,
+        expected: unknownFlagMessage,
+        absent: [sentinelFlag],
+      },
+      {
+        raw: `unwatch ${AGT_A} --forget extra`,
+        expected: oneAgentIdMessage,
+        absent: ['extra'],
+      },
+      {
+        raw: `unwatch ${AGT_A} ${plainSentinel}`,
+        expected: oneAgentIdMessage,
+        absent: [plainSentinel],
+      },
+      {
+        raw: `unwatch ${AGT_A} --forget=1`,
+        expected: unknownFlagMessage,
+        absent: ['--forget=1'],
+      },
+    ];
+    for (const { raw, expected, absent } of cases) {
       const result = await harness.invoke(raw);
       expect(result.kind, raw).toBe('error');
+      expect(result.text, raw).toBe(expected);
       expect(result.text, raw).not.toContain(PAT);
-      expect(result.text, raw).not.toContain(sentinelFlag);
-      expect(result.text, raw).toContain('Usage: /omnara unwatch <agentId>');
+      for (const value of absent) {
+        expect(result.text, raw).not.toContain(value);
+      }
     }
-    for (const candidate of ['agt_bad', 'agt_AAAAAAAAAAAAAAAAAAAAAAAAAA', `agt_${PAT}`]) {
+    for (const candidate of [
+      'agt_bad',
+      'agt_bogus_sentinel_9f3k',
+      'agt_AAAAAAAAAAAAAAAAAAAAAAAAAA',
+      `agt_${PAT}`,
+    ]) {
       const result = await harness.invoke(`unwatch ${candidate} --forget`);
       expect(result.kind, candidate).toBe('error');
-      expect(result.text, candidate).toMatch(/Invalid agentId format/i);
-      expect(result.text, candidate).toContain('Usage: /omnara unwatch <agentId>');
+      expect(result.text, candidate).toBe(
+        'Invalid agentId format. Pass an agent ID like agt_... shown by /omnara agents or omnara_list_agents; malformed values are not echoed. Usage: /omnara unwatch <agentId>.',
+      );
       expect(result.text, candidate).not.toContain(candidate);
+      expect(result.text, candidate).not.toContain(plainSentinel);
       expect(result.text, candidate).not.toContain(PAT);
     }
     expect(spy).not.toHaveBeenCalled();
@@ -5616,18 +5659,45 @@ describe('/omnara unwatch --forget and watches --prune (v0.11.0 E1)', () => {
     expect(empty.text).toBe('No retained snapshots to prune.');
 
     const sentinel = `secret_${PAT}`;
-    for (const raw of [
-      `watches --prune ${sentinel}`,
-      'watches --prune --prune',
-      `watches --bogus_${PAT}`,
-      'watches --prune=1',
-      'watches extra',
-    ]) {
+    const plainSentinel = 'bogus_sentinel_9f3k';
+    const plainFlag = `--${plainSentinel}`;
+    const unknownFlagMessage = 'Unknown /omnara watches flag. Usage: /omnara watches [--prune].';
+    const duplicateMessage =
+      'Duplicate --prune flag; pass it at most once. Usage: /omnara watches [--prune].';
+    const unexpectedMessage = 'Unexpected argument. Usage: /omnara watches [--prune].';
+    const cases: Array<{ raw: string; expected: string; absent: string[] }> = [
+      { raw: `watches --prune ${sentinel}`, expected: unexpectedMessage, absent: [sentinel] },
+      {
+        raw: 'watches --prune --prune',
+        expected: duplicateMessage,
+        absent: ['--prune --prune'],
+      },
+      {
+        raw: `watches --bogus_${PAT}`,
+        expected: unknownFlagMessage,
+        absent: [`--bogus_${PAT}`],
+      },
+      {
+        raw: `watches ${plainFlag}`,
+        expected: unknownFlagMessage,
+        absent: [plainFlag, plainSentinel],
+      },
+      { raw: 'watches --prune=1', expected: unknownFlagMessage, absent: ['--prune=1'] },
+      { raw: 'watches extra', expected: unexpectedMessage, absent: ['watches extra'] },
+      {
+        raw: `watches --prune ${plainSentinel}`,
+        expected: unexpectedMessage,
+        absent: [plainSentinel],
+      },
+    ];
+    for (const { raw, expected, absent } of cases) {
       const result = await harness.invoke(raw);
       expect(result.kind, raw).toBe('error');
-      expect(result.text, raw).toContain('Usage: /omnara watches [--prune]');
+      expect(result.text, raw).toBe(expected);
       expect(result.text, raw).not.toContain(PAT);
-      expect(result.text, raw).not.toContain(sentinel);
+      for (const value of absent) {
+        expect(result.text, raw).not.toContain(value);
+      }
     }
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
