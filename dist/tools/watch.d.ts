@@ -2,9 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { OmnaraClient } from '@omnara/sdk';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
-import { DEFAULT_NOTIFY_EVENTS } from '../wake-bridge.js';
 import type { ActiveNotifyMode, NotifyEventKind, NotifyMode, WakeAgentTarget, WakeStatus } from '../wake-bridge.js';
-export { DEFAULT_NOTIFY_EVENTS };
 export type WatchSkipReason = 'max_active_streams' | 'no_agent_context' | 'watch_error';
 export type WatchStartOutcome = {
     kind: 'started';

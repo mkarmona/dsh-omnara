@@ -1341,7 +1341,8 @@ describe('docs parity', () => {
       'pre-#38 workflow',
       '0.0.0-stage',
       'earlier releases remain unpublished',
-      'no `v0.10.0` tag on this release branch',
+      'The v0.10.0 release branch created no tag of its own',
+      'immutable annotated `v0.10.0` tag was applied on the release commit on `main` post-merge (commit `a3c74347`, tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`)',
       'no npm publish or GitHub Release has been created for `0.10.0`',
       'PR #38 (`bd8d0bd`)',
       'UNVERIFIED',
@@ -7806,7 +7807,6 @@ describe('docs parity', () => {
       'export function parseWatchOption',
       'export async function startHostWatchForAgent',
       'export async function resolveLatestSavedSequence',
-      'export { DEFAULT_NOTIFY_EVENTS };',
       'explicitAfterSequence: false',
       'no_agent_context',
       'max_active_streams',
@@ -7828,6 +7828,9 @@ describe('docs parity', () => {
     ]) {
       expect(watchStartSrc, `watch.ts E2 must contain ${required}`).toContain(required);
     }
+    expect(watchStartSrc, 'watch.ts must not re-export DEFAULT_NOTIFY_EVENTS').not.toContain(
+      'export { DEFAULT_NOTIFY_EVENTS };',
+    );
     expect(watchStartSrc).not.toContain('from \'./watch-start.js\'');
     expect(watchStartSrc).not.toContain('config: params.config');
     expect(watchStartSrc).not.toMatch(

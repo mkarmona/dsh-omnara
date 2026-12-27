@@ -124,8 +124,8 @@ tagged on `main` at `3280884fd05fb6aee9ee1480a5832735ecef67d8` (annotated tag ob
 maintainer-dispatched OIDC trusted publishing (gitHead `3280884`, 151 files, no GitHub Release);
 earlier tags `v0.9.1` (`7f095a2`, tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`), `v0.9.0`
 (`628f271`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` (`5e4b330`), and all
-earlier release tags remain immutable. There is no `v0.10.0` tag on this release branch (the
-immutable annotated `v0.10.0` tag was applied on the release commit on `main` post-merge: commit `a3c74347`, tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`), and no npm publish or GitHub Release has been created for `0.10.0` at PR time. Live npm truth: `npm view
+earlier release tags remain immutable. The v0.10.0 release branch created no tag of its own; the
+immutable annotated `v0.10.0` tag was applied on the release commit on `main` post-merge (commit `a3c74347`, tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`), and no npm publish or GitHub Release has been created for `0.10.0` at PR time. Live npm truth: `npm view
 dsh-omnara versions` reports `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]` with `dist-tags.latest = "0.9.2"`; `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published 2026-12-26T21:46:19Z via
 maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret) with no GitHub Release; `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z the same
 way; `dsh-omnara@0.9.0` was published manually by the maintainer via `Publish to npm` run

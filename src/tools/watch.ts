@@ -108,8 +108,6 @@ interface WatchPruneOutput {
 
 type WatchToolOutput = WatchOutput | WatchPruneOutput;
 
-export { DEFAULT_NOTIFY_EVENTS };
-
 const WATCH_OPTION_KEYS = new Set(['notify', 'notifyEvents', 'includeIntermediateToolUse']);
 
 export type WatchSkipReason = 'max_active_streams' | 'no_agent_context' | 'watch_error';
@@ -343,6 +341,11 @@ export async function startHostWatchForAgent(
     if (watchStarted && hub.status(agentId).active) {
       try {
         hub.stopWatch(agentId);
+      } catch {
+        // Best-effort cleanup; the send/launch result must not be altered.
+      }
+      try {
+        hub.forgetRetained(agentId);
       } catch {
         // Best-effort cleanup; the send/launch result must not be altered.
       }

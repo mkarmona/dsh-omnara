@@ -36,7 +36,6 @@ const WAIT_REASONS = [
     'budget_too_small',
 ];
 const WAIT_TIMEOUT_OVERHEAD_MS = 5_000;
-export { DEFAULT_NOTIFY_EVENTS };
 const WATCH_OPTION_KEYS = new Set(['notify', 'notifyEvents', 'includeIntermediateToolUse']);
 export function parseNotify(notify) {
     if (notify === undefined)
@@ -212,6 +211,12 @@ export async function startHostWatchForAgent(params) {
         if (watchStarted && hub.status(agentId).active) {
             try {
                 hub.stopWatch(agentId);
+            }
+            catch {
+                // Best-effort cleanup; the send/launch result must not be altered.
+            }
+            try {
+                hub.forgetRetained(agentId);
             }
             catch {
                 // Best-effort cleanup; the send/launch result must not be altered.

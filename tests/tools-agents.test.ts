@@ -2871,6 +2871,7 @@ describe('v0.11.0 E2 opt-in watch on omnara_send_message and omnara_launch_agent
       expect(requests).toHaveLength(2);
       expect(fakeStream.open).toHaveBeenCalledTimes(1);
       expect(harness.service.streamHub.status(AGT_A).active).toBe(false);
+      expect(harness.service.streamHub.status(AGT_A).connectionState).toBe('not_started');
       expect(harness.service.wakeBridge.status(AGT_A)).toEqual({
         mode: 'off',
         paused: false,
