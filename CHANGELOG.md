@@ -8,7 +8,101 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.11.0` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.12.0` is the current release.
+
+## [0.12.0] - 2026-12-27
+
+Minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules: it adds **two new tools** —
+`omnara_agent_profiles` (agent profile CRUD plus the `createAgentConfig` compile prerequisite) and
+read-only `omnara_skills` — moving the shipped surface from **23 → 25 tools** (the first release since
+`v0.9.0` with new tools) under the captain-approved **narrow admin-boundary override** (profiles +
+config compile prerequisite + read-only skills only; org/RBAC/billing/budgets/cron/webhooks/integrations/
+model-providers/MCP/OTel/secrets/`omnara_tool_calls` remain permanently out of scope). Because new tools
+and tool schemas/permission classifications are added, under the pre-1.0 rules this is **`0.12.0`**
+(not `0.11.1` and not `1.0.0`; `1.0.0` still waits on the full live checklist). It keeps `locale/**`
+descriptions at **272/272**, keeps the **9 `.volatile()` live config fields**, `allowArchiveWithoutAsk`,
+the `dsh-web` Configure UI, the retained watch cleanup/opt-in `watch`/`includeSubagents` behavior
+unchanged from `v0.10.0`/`v0.11.0`, and keeps the user-only config boundary intact. First-turn prompt
+tokens move to **40,241 serialized chars / 10,069 estimated tokens** across **8 families** (new
+`Profiles & skills` family `1,303`; `Projects & agents` `3,999`; `omnara_agent_profiles` 797,
+`omnara_skills` 506); `/omnara help` stays **4,031 chars / 65-char headroom / longest line 93 /
+detailed views max line 96**. Package and lockfile versions move in a single version bump
+`0.11.0` → `0.12.0` (`package.json` and `package-lock.json` root/package version only) with no
+engines/peers/dev/dependency drift, and `dist/**` is rebuilt LF (**152 tracked LF files**).
+
+### Added
+
+- **`omnara_agent_profiles` (narrow admin-boundary override, profiles only):** `list`, `get`, `create`,
+  `update`, `rename`, and `delete` one agent profile; never wraps org/RBAC/billing/budgets/cron/webhooks/
+  integrations/model-providers/MCP/OTel/secrets/`omnara_tool_calls`. `list` maps `name` (case-insensitive
+  glob), `includeStats`, `statsSince`, `sort`, `limit`, and `cursor`; `get` reads one `aprf_...` profile
+  with a bounded, redacted `currentConfig` summary. `create`/`update` accept `configId` (`acfg_…`) or
+  inline `configSource` compiled first via `createAgentConfig` (no `budgets` ever sent;
+  `createAgentConfig` has no Idempotency-Key in `@omnara/sdk@0.1.67`, so `Idempotency-Key` is sent only
+  on `createAgentProfile`); a partial failure keeps the created `acfg_…` id and tells the caller to
+  reuse `configId "<id>"` without recompiling. `update` requires `expectedCurrentConfigId` and preserves
+  `409` conflict hints plus `currentDigest`/`issues` and `422` field diagnostics. `delete` is strictly
+  `ask` in both approval modes and is never loosened by `allowArchiveWithoutAsk: true` (which loosens
+  only `omnara_archive_agent`). Permissions: `list`/`get` allow/allow/ask/allow, `create`/`update`/
+  `rename` allow/ask/ask/allow, `delete` ask/ask/ask/allow. Read-only `usage` is omitted because
+  `omnara_usage` target `agent_profile` covers it. Peer messaging lives in
+  `AgentConfigDefinition.agents` (`all_project_agents?`, `agent_ids?`, `agent_profile_ids?`) passed
+  verbatim via `configSource` — never silently injects `all_project_agents: true`; outbound uses
+  the new profile's `config.agents`, inbound uses the calling peer's `config.agents`, and direct
+  `omnara_send_message` works with user credentials.
+- **`omnara_skills` (captain-approved read-only skills surface):** `list` (org skills: `name`,
+  `ownerKind` → `owner_kind`, `ownerProjectId` → `owner_project_id`, `sort`, `limit`, `cursor`),
+  `list_project` (project-available skills with `availability` `direct`/`grant`; no `owner_project_id`
+  wire field), `get` (bounded/redacted `skill_md` preview via `maxEventTextBytes` + `skillMdTruncated`,
+  files capped at 200 with each `path` ≤512 chars + `filesTruncated`, zero filesystem reads and no
+  archive-byte fetch), and `list_grants` (grant + target project mapping). Permissions are all
+  allow/allow/ask/allow; skill CRUD and grant mutations are deferred out of scope.
+
+### Changed
+
+- **Docs, help, and release consolidation:** `README.md` documents all v0.12.0 surfaces, the
+  captain-approved narrow admin-boundary override record, peer-messaging semantics, and the read-only
+  skills surface honestly; `/omnara help` remains **4,031 chars / 65-char headroom / longest line 93 /
+  detailed views max line 96**; descriptions remain **272/272**; README metric at this v0.12.0 bump: `188,541 chars / 1,173 lines`; full test suite **1106 tests across 35 files** at P2 head
+  `9568a6cb3afdb19e964ec3b1583afefa4a13c307` and at this P3 bump; `npm pack --dry-run` **163 files**
+  `dsh-omnara-0.12.0.tgz`; committed `dist/**` **152 tracked LF files** (0 CRLF); all gates in
+  `docs/LIVE-CHECKLIST.md` remain unchecked with new v0.12.0 Gate 1 items; `1.0.0` still waits on the
+  live checklist; B4 remains blocked on `@omnara/sdk@0.1.67` (`B4 media_ref gate: blocked on
+  @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`).
+
+### Release facts
+
+- **Immutable previous release record:** `v0.11.0` is tagged on `main` at commit `82a6ef81…` (tag object
+  `d3d82ebf…`; full commit `82a6ef814f559cbfedcccd8ffaf2a81d28e402a6`) and `0.11.0` is unpublished on
+  npm at PR time. `v0.10.0` remains immutable at `a3c74347` (tag object
+  `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`); `v0.9.2` stays at `3280884` (tag object
+  `3107978cb24684f2a240122f2330b3968f7a127e`); earlier tags remain immutable. There is no `v0.12.0`
+  tag on this release branch — the controller applies the annotated `v0.12.0` tag on the release commit
+  on `main` post-merge — and `0.12.0` is unpublished with no GitHub Release at PR time.
+- **Live npm truth:** `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published
+  2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing with no GitHub Release;
+  `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z the same way;
+  `dsh-omnara@0.9.0` was published manually by the maintainer via `Publish to npm` run `51967483701`.
+  npm `latest` remains `0.9.2`; registry versions are
+  `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]`; `0.10.0`, `0.11.0`, and `0.12.0` are unpublished at PR
+  time; GitHub Releases exist only for `v0.9.0`. No automation or bot publish occurs: the publish
+  workflow stays manual `workflow_dispatch`-only OIDC trusted publishing, zero `.github/**` edits are
+  made this release, and the protected paths (`docs/ci/proposed-*.yml`,
+  `docs/superpowers/specs/**`, `locale/**`) are untouched.
+
+### Verification
+
+- **B4 mandatory gate check:** `npm view @omnara/sdk version` → `0.1.67`; `npx vitest run
+  tests/sdk-drift.test.ts` → exact status line
+  `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`.
+  B4 stays blocked; no SDK bump.
+- **Tests and proofs:** `rm -rf dist && npm run verify` green (typecheck main + scripts clean, build
+  clean, **1106/1106 tests across 35 files**, `npm pack --dry-run` **163 files**
+  `dsh-omnara-0.12.0.tgz`); committed `dist/**` **152 tracked LF files**; pnpm-without-npm proofs for
+  `rc25`/`rc30`/`rc4` green (`pnpm peers check` → `No peer dependency issues found`); mutation probes
+  killed with 0 survivors (ledger in the plan log); rendered live `dsh` host/Plugin Manager/live
+  Omnara API/OAuth/SSE/rendered command cards/configured UI remain UNVERIFIED
+  (`docs/LIVE-CHECKLIST.md` all gates unchecked).
 
 ## [0.11.0] - 2026-12-27
 

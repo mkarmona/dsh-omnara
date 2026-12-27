@@ -163,7 +163,7 @@ describe('batch 0 bundle manifest', () => {
     expect(pkg.name).toBe('dsh-omnara');
     expect(pkg.type).toBe('module');
     expect(semver.valid(pkg.version)).not.toBeNull();
-    expect(pkg.version).toBe('0.11.0');
+    expect(pkg.version).toBe('0.12.0');
     expect(pkg.dsh).toEqual({
       bundle: { patch: './cordis.patch.yml' },
       client: {
@@ -334,7 +334,7 @@ describe('batch 0 bundle manifest', () => {
       filename?: string;
       files?: Array<{ path: string }>;
     }>;
-    expect(parsed[0]?.filename).toBe('dsh-omnara-0.11.0.tgz');
+    expect(parsed[0]?.filename).toBe('dsh-omnara-0.12.0.tgz');
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
     expect(packedPaths.length).toBe(163);
 
@@ -480,8 +480,8 @@ describe('batch 0 dsh-doc metadata and artwork', () => {
       version?: string;
       packages?: Record<string, { version?: string; description?: string }>;
     };
-    expect(lock.version).toBe('0.11.0');
-    expect(lock.packages?.['']?.version).toBe('0.11.0');
+    expect(lock.version).toBe('0.12.0');
+    expect(lock.packages?.['']?.version).toBe('0.12.0');
     expect(lock.packages?.['']?.description).toBeUndefined();
   });
 
