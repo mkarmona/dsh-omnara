@@ -619,17 +619,23 @@
                     return undefined;
                 }
                 const candidates = [];
+                const seen = new Set();
                 for (let index = 0; index < namespaces.length; index += 1) {
                     if (candidates.length >= DIAGNOSTIC_CANDIDATE_LIMIT)
                         break;
                     const name = namespaces[index];
-                    if (name === undefined)
+                    if (name === undefined || seen.has(name))
                         continue;
                     if (name.toLowerCase().indexOf('omnara') === -1)
                         continue;
-                    candidates.push(name.length > DIAGNOSTIC_CANDIDATE_MAX_CHARS
-                        ? name.slice(0, DIAGNOSTIC_CANDIDATE_MAX_CHARS)
-                        : name);
+                    seen.add(name);
+                    let clipped = name;
+                    if (clipped.length > DIAGNOSTIC_CANDIDATE_MAX_CHARS) {
+                        clipped = Array.from(clipped)
+                            .slice(0, DIAGNOSTIC_CANDIDATE_MAX_CHARS)
+                            .join('');
+                    }
+                    candidates.push(clipped);
                 }
                 if (candidates.length === 0)
                     return undefined;
@@ -979,8 +985,7 @@
                 const safeProps = props ? props : {};
                 const suppliedForm = safeProps.form ? safeProps.form : undefined;
                 const wantController = !suppliedForm && safeProps.view !== 'summary';
-                const controllerState = React.useState(() => wantController ? resolveConfigFormController() : undefined);
-                const controller = controllerState[0];
+                const controller = wantController ? resolveConfigFormController() : undefined;
                 const snapshotState = React.useState(() => readControllerSnapshot(controller));
                 const snapshot = snapshotState[0];
                 const setSnapshot = snapshotState[1];
@@ -1003,6 +1008,9 @@
                     return () => {
                         if (typeof unsubscribe === 'function')
                             unsubscribe();
+                        else if (isObject(unsubscribe) && typeof unsubscribe.dispose === 'function') {
+                            unsubscribe.dispose();
+                        }
                     };
                 }, [controller]);
                 const snapshotStatus = snapshot && typeof snapshot.status === 'string' ? snapshot.status : undefined;

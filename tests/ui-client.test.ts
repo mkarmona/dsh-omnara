@@ -81,6 +81,9 @@ function createMiniReact() {
     if (!mount) throw new Error('useState called outside render');
     const index = mount.cursor++;
     let slot = mount.hooks[index];
+    if (slot && slot.kind !== 'state') {
+      throw new Error(`hook order changed at ${index}: expected state, found ${slot.kind}`);
+    }
     if (!slot) {
       slot = {
         kind: 'state',
@@ -105,6 +108,9 @@ function createMiniReact() {
     if (!mount) throw new Error('useEffect called outside render');
     const index = mount.cursor++;
     const prev = mount.hooks[index];
+    if (prev && prev.kind !== 'effect') {
+      throw new Error(`hook order changed at ${index}: expected effect, found ${prev.kind}`);
+    }
     let changed = !prev || prev.kind !== 'effect';
     if (!changed && prev && prev.kind === 'effect') {
       if (deps === undefined || prev.deps === undefined) {
@@ -143,6 +149,11 @@ function createMiniReact() {
         active = state;
         state.cursor = 0;
         state.tree = component(state.props);
+        if (state.hooks.length > 0 && state.cursor !== state.hooks.length) {
+          throw new Error(
+            `hook count changed: consumed ${state.cursor}, expected ${state.hooks.length}`,
+          );
+        }
         const effects = pendingEffects;
         pendingEffects = [];
         for (const runEffect of effects) runEffect();
@@ -1535,6 +1546,150 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     view.unmount();
     expect(harness.unsubscribe).not.toHaveBeenCalled();
   });
+
+  it('resolves the shared controller on every render so a late controller recovers the form', () => {
+    const harness = makeFakeController(makeSnapshot());
+    let calls = 0;
+    const get = vi.fn(() => {
+      calls += 1;
+      return calls === 1 ? undefined : harness.controller;
+    });
+    const { bundle } = applyWithConfigForms({ get });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    let root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(0);
+    expect(textOf(root)).toMatch(/unavailable/i);
+    expect(harness.controller.subscribe).not.toHaveBeenCalled();
+
+    view.rerender();
+
+    root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(harness.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harness.controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('swaps subscriptions when the resolved controller identity changes across renders', async () => {
+    const harnessA = makeFakeController(
+      makeSnapshot({
+        revision: 7,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a' },
+      }),
+    );
+    const harnessB = makeFakeController(
+      makeSnapshot({
+        revision: 11,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_b' },
+      }),
+    );
+    let current = harnessA.controller;
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => current) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(harnessA.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_a');
+
+    current = harnessB.controller;
+    view.rerender();
+
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_b');
+
+    toggleSwitch(view, 'streamDeltas');
+    await clickSave(view);
+    expect(harnessB.controller.mutate).toHaveBeenCalledTimes(1);
+    expect(harnessB.controller.mutate.mock.calls[0]?.[1]).toBe(11);
+    expect(harnessA.controller.mutate).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('recovers when configForms.get throws on mount and returns a controller on a later render', () => {
+    const harness = makeFakeController(makeSnapshot());
+    let attempts = 0;
+    const get = vi.fn(() => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('get boom');
+      return harness.controller;
+    });
+    const { bundle } = applyWithConfigForms({ get });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    let root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(0);
+    expect(textOf(root)).toMatch(/unavailable/i);
+
+    view.rerender();
+
+    root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(harness.controller.subscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls dispose on an object disposer returned by subscribe when unmounting', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const disposer = { dispose: vi.fn() };
+    const controller = {
+      ...harness.controller,
+      subscribe: vi.fn(() => disposer),
+    };
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(disposer.dispose).not.toHaveBeenCalled();
+    expect(() => view.unmount()).not.toThrow();
+    expect(disposer.dispose).toHaveBeenCalledTimes(1);
+    expect(controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('renders the snapshot and unmounts cleanly when subscribe throws', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const controller = {
+      ...harness.controller,
+      subscribe: vi.fn(() => {
+        throw new Error('subscribe boom');
+      }),
+    };
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(() => view.unmount()).not.toThrow();
+  });
+
+  it('ignores store notifications delivered after unmount', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
+    let renders = 0;
+    const tracking = (props: Record<string, any>): FakeElement | string => {
+      renders += 1;
+      return bundle(props);
+    };
+    const view = miniReact.mount(tracking, { view: 'page' });
+    expect(controlFor(view.tree, 'streamDeltas').props['aria-checked']).toBe(false);
+    view.unmount();
+    expect(harness.unsubscribe).toHaveBeenCalledTimes(1);
+    const rendersAfterUnmount = renders;
+    expect(() =>
+      harness.notify(
+        makeSnapshot({
+          revision: 9,
+          value: { ...FULL_SNAPSHOT_VALUE, streamDeltas: true },
+        }),
+      ),
+    ).not.toThrow();
+    expect(renders).toBe(rendersAfterUnmount);
+  });
 });
 
 describe('namespace diagnostics', () => {
@@ -1644,6 +1799,68 @@ describe('namespace diagnostics', () => {
       expect(text).toContain(longName.slice(0, 80));
       expect(text).not.toContain(longName);
     }
+  });
+
+  it('clips long mismatch candidates on code points without splitting surrogate pairs', () => {
+    for (const testCase of [
+      { label: 'under limit astral namespace', repeat: 60 },
+      { label: 'over limit astral namespace', repeat: 100 },
+    ]) {
+      const harness = makeFakeController(
+        makeSnapshot({ status: 'loading', value: {}, user: {} }),
+      );
+      const namespace = 'omnara-' + '\u{1F600}'.repeat(testCase.repeat);
+      const { bundle } = applyWithConfigForms({
+        ...describeCtx([{ ns: namespace }]),
+        get: vi.fn(() => harness.controller),
+      });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      const nodes = diagnostics(root);
+      expect(nodes, testCase.label).toHaveLength(1);
+      const diagnosticText = textOf(nodes[0]!);
+      expect(diagnosticText, testCase.label).not.toMatch(
+        /[\uD800-\uDFFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u,
+      );
+      const expectedCandidate =
+        Array.from(namespace).length <= 80
+          ? namespace
+          : Array.from(namespace).slice(0, 80).join('');
+      expect(Array.from(expectedCandidate).length, testCase.label).toBeLessThanOrEqual(80);
+      expect(diagnosticText, testCase.label).toContain(expectedCandidate);
+      if (Array.from(namespace).length > 80) {
+        expect(diagnosticText, testCase.label).not.toContain(namespace);
+      }
+    }
+  });
+
+  it('de-duplicates mismatch candidates before applying the 5-candidate cap', () => {
+    const harness = makeFakeController(makeSnapshot({ status: 'loading', value: {}, user: {} }));
+    const namespaces = [
+      'omnara-dup',
+      'omnara-dup',
+      'omnara-dup',
+      'omnara-dup',
+      'omnara-dup',
+      'omnara-real',
+    ];
+    const { bundle } = applyWithConfigForms({
+      ...describeCtx(namespaces),
+      get: vi.fn(() => harness.controller),
+    });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    const nodes = diagnostics(root);
+    expect(nodes).toHaveLength(1);
+    const text = textOf(nodes[0]!);
+    expect(text).toContain('omnara-dup, omnara-real');
+    expect(text).not.toContain('omnara-dup, omnara-dup');
+    const expected = (capturedDictionaries.en['diagnostic.namespaceMismatch'] ?? '')
+      .split('{expected}')
+      .join('dsh-omnara')
+      .split('{found}')
+      .join('omnara-dup, omnara-real');
+    expect(text).toContain(expected);
   });
 
   it('renders no diagnostic when the expected namespace is present or no omnara candidate exists', () => {
