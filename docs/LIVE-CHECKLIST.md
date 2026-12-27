@@ -10,8 +10,8 @@ All gates remain UNVERIFIED until signed off.
 
 **Procedure / commands:**
 
-1. `rm -rf dist && npm run verify` (typecheck, build, tests, `npm pack --dry-run`: 155 files, `dsh-omnara-0.9.2.tgz`, no checklist/scripts).
-2. Build the tarball with `npm pack` and install it into a real `dsh` profile: `dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.9.2.tgz` (or the checkout path per README), then run `dsh --profile web --dump-config` and confirm the `dsh-omnara` row/config defaults.
+1. `rm -rf dist && npm run verify` (typecheck, build, tests, `npm pack --dry-run`: 155 files, `dsh-omnara-0.10.0.tgz`, no checklist/scripts).
+2. Build the tarball with `npm pack` and install it into a real `dsh` profile: `dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.10.0.tgz` (or the checkout path per README), then run `dsh --profile web --dump-config` and confirm the `dsh-omnara` row/config defaults.
 3. Start `dsh` and open the Plugin Manager: verify name, description, icon/detail, links, and permission defaults (including es/zh Plugin Manager metadata fallback where the host locale selects them; English `docs/DETAIL.md` detail fallback).
 4. Exercise rendered tool cards for the 23 tools and rendered command cards for `/omnara` commands: `/omnara status`, `/omnara projects`, `/omnara use`, `/omnara poll`, `/omnara agents --subagents --archived --state <running|idle|waiting_on_interaction|archived> --name <glob> --cursor <c>`, `/omnara archive <agentId>`, `/omnara interactions [agentId]`, `/omnara watches`, `/omnara unwatch <agentId>`, and `/omnara help [command]`.
 5. Confirm `/omnara login` → approve in browser → `/omnara poll` works on the host and that archive/delete remain approval-gated unless `permissionMode: allow-all` is deliberately set.
@@ -27,6 +27,7 @@ All gates remain UNVERIFIED until signed off.
 - [ ] Gate 1 v0.9.0 release surface (`/omnara help [command]`, `/omnara agents` flags, `/omnara interactions`, `/omnara unwatch`, es/zh Plugin Manager metadata fallback) UNVERIFIED
 - [ ] Gate 1 v0.9.1 wake/pending fixes re-verified in a live host (pending warning clears with zero open interactions, stall wake with buffered-tail hint, clean preview ellipsis) UNVERIFIED
 - [ ] Gate 1 v0.9.2 retained-snapshot status and `/omnara watches` active/retained/errored presentation re-verified in a live host (stopped after unwatch/idle, `0 active, 2 retained`, `0 active, 1 retained, 1 errored` grouping, no-open-stream/no-auto-wake and last-stream-errored headings) UNVERIFIED
+- [ ] Gate 1 live `dsh-web` Plugin Manager Configure page (9 controls: 5 Core + collapsible 4 Advanced; `en`/`es`/`zh` copy; `allowArchiveWithoutAsk`/`permissionMode` switches/select work and persist to `cordis.patch.yml`; clearing `defaultOrgId`/`defaultProjectId` emits `op: 'unset'` and auto-select applies; 390px/coarse-pointer layout; stale-revision conflict/read-only/absent-form guidance; `dist/ui/client.js` is web-only and `dist/client.js` remains the Host client) UNVERIFIED
 
 ## Gate 2 — Live Omnara API, OAuth device login, SSE timeline/watch/wake, and v0.3–v0.8 endpoints
 
@@ -90,7 +91,7 @@ All gates remain UNVERIFIED until signed off.
 
 **Procedure / commands:**
 
-1. Confirm installed `.github/workflows/ci.yml` and `.github/workflows/release.yml` are byte-identical to `docs/ci/proposed-ci.yml` and `docs/ci/proposed-release.yml` (`git diff --exit-code`).
+1. Confirm the three installed workflows are byte-identical to their templates: `ci.yml` ↔ `docs/ci/proposed-ci.yml`, `release.yml` ↔ `docs/ci/proposed-release.yml`, and `publish.yml` ↔ `docs/ci/proposed-publish.yml` (`git diff --exit-code`).
 2. Run `npm run verify` locally and check the GitHub Actions CI run on Node 22 and Node 24 (verify job + pnpm-without-npm job) with recorded run URLs/IDs.
 3. Run `pnpm peers check` in the isolated `rc25` (dsh 0.2.2-rc.5), `rc30` (dsh 0.3.0-rc.5), and `rc4` (dsh 0.3.0-rc.4) consumers and confirm `No peer dependency issues found` plus expected export checks.
 
@@ -104,14 +105,14 @@ All gates remain UNVERIFIED until signed off.
 
 **Procedure / commands:**
 
-1. Wait until Gates 1–5 are checked and the maintainer gives explicit manual sign-off; never automate publishing. The maintainer's `.github/workflows/publish.yml` (PR #34, OIDC trusted publishing in PR #38) is a manual-only `workflow_dispatch` workflow that was not modified by the v0.9.0, v0.9.1, or v0.9.2 releases; no publish automation is added.
-2. Run `npm run verify` and inspect `npm pack --dry-run` (155 files, `dsh-omnara-0.9.2.tgz`; tests, scripts, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; `CHANGELOG.md`, `README.md`, `LICENSE`, `docs/DETAIL.md`, `docs/preview.svg`, and the `en`/`es`/`zh` locale metadata intentionally packed).
+1. Wait until Gates 1–5 are checked and the maintainer gives explicit manual sign-off; never automate publishing. The maintainer's `.github/workflows/publish.yml` (PR #34, OIDC trusted publishing in PR #38) is a manual-only `workflow_dispatch` workflow that was not modified by the v0.9.0, v0.9.1, v0.9.2, or v0.10.0 releases; no publish automation is added.
+2. Run `npm run verify` and inspect `npm pack --dry-run` (155 files, `dsh-omnara-0.10.0.tgz`; tests, scripts, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; `CHANGELOG.md`, `README.md`, `LICENSE`, `docs/DETAIL.md`, `docs/preview.svg`, and the `en`/`es`/`zh` locale metadata intentionally packed).
 3. Confirm the release tag matches the `package.json` version and `CHANGELOG.md` heading; publish manually only after explicit sign-off and record the approver, time, version, tarball sha256, and registry result.
 
 **Evidence to capture:** explicit maintainer sign-off record (approver/time), version/tag pair, tarball sha256, `npm pack --dry-run` list, and npm publish output.
 
 **Status:**
-- [ ] Gate 6 npm publish manual sign-off UNVERIFIED (no publish automation; no version bump in B3)
+- [ ] Gate 6 npm publish manual sign-off UNVERIFIED (no publish automation)
 
 ## Sign-off record
 

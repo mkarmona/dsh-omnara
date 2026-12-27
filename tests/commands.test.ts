@@ -4915,6 +4915,7 @@ describe('/omnara interactions command (v0.9.0 B2b)', () => {
       'resolved/canceled are agent-scope only',
       'rejected pre-network',
       'rejected; no network call',
+      'Invalid flags are rejected without a network call.',
       'When the watch and wake were both armed it prints:',
       '"Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>."',
       'With nothing active it prints "No active host-side watch for <agentId>."',
@@ -5352,6 +5353,9 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     expect(interactions.note ?? '').toContain('--state defaults to open');
     expect(interactions.note ?? '').toContain(
       'Agent scope sends include_subagents: true; client-side filters; limit 50.',
+    );
+    expect(interactions.note ?? '').toContain(
+      'Invalid flags are rejected without a network call.',
     );
     const login = specFor('login');
     expect(login.note ?? '').toContain('ask auto-denied');

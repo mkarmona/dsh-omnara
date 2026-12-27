@@ -1245,7 +1245,7 @@ describe('static UI bundle and packaging contracts', () => {
       string,
       any
     >;
-    expect(pkg.version).toBe('0.9.2');
+    expect(pkg.version).toBe('0.10.0');
     expect(pkg.exports?.['./client']).toBe('./dist/ui/client.js');
     expect(pkg.exports?.['.']).toEqual({
       types: './dist/index.d.ts',
