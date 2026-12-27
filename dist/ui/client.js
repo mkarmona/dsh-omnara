@@ -594,13 +594,25 @@
                 const errorState = React.useState('');
                 const mutationError = errorState[0];
                 const setMutationError = errorState[1];
+                let snapshotValueKey = '';
+                if (rawState) {
+                    try {
+                        snapshotValueKey = JSON.stringify(rawState.value ?? null) ?? '';
+                    }
+                    catch {
+                        snapshotValueKey = '';
+                    }
+                }
+                const snapshotKey = rawState
+                    ? [status, String(revision), snapshotValueKey].join('|')
+                    : '';
                 React.useEffect(() => {
                     if (!rawState)
                         return;
                     const next = normalizeDraftFromSnapshot(rawState);
                     setDraft((previous) => (sameDraft(previous, next.draft) ? previous : next.draft));
                     setBaseline((previous) => (sameDraft(previous, next.baseline) ? previous : next.baseline));
-                }, [status, revision]);
+                }, [snapshotKey]);
                 function makeRoot(children) {
                     return h('div', { className: 'dsh-omnara-config', 'data-plugin': 'dsh-omnara' }, h('style', null, CSS), ...children);
                 }

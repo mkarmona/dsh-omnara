@@ -702,6 +702,77 @@ describe('Configure page hydration and markup', () => {
   });
 });
 
+describe('Configure page snapshot hydration lifecycle', () => {
+  it('hydrates when a ready snapshot arrives in a later render without a revision', () => {
+    const view = miniReact.mount(capturedComponent, { view: 'page' });
+    expect(
+      findAll(view.tree, (el) => ['input', 'select', 'button'].includes(String(el.type))),
+    ).toHaveLength(0);
+
+    view.rerender({
+      view: 'page',
+      form: {
+        mutate: vi.fn((..._args: any[]) => Promise.resolve(true)),
+        state: {
+          status: 'ready',
+          value: {
+            allowArchiveWithoutAsk: true,
+            permissionMode: 'ask-mutating',
+            defaultOrgId: 'org_x',
+            maxEventsPerRead: 250,
+            notifyDebounceMs: 0,
+          },
+          user: { defaultOrgId: 'org_x' },
+          writable: true,
+        },
+      },
+    });
+
+    const root = asElement(view.tree);
+    expect(controlFor(root, 'allowArchiveWithoutAsk').props['aria-checked']).toBe(true);
+    expect(controlFor(root, 'permissionMode').props.value).toBe('ask-mutating');
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(controlFor(root, 'maxEventsPerRead').props.value).toBe('250');
+    expect(controlFor(root, 'notifyDebounceMs').props.value).toBe('0');
+    expect(controlFor(root, 'streamDeltas').props['aria-checked']).toBe(false);
+    expect(resetButtons(view, 'defaultOrgId')).toHaveLength(1);
+  });
+
+  it('preserves unsaved edits when the same snapshot rerenders', () => {
+    const value = {
+      allowArchiveWithoutAsk: false,
+      permissionMode: 'ask-mutating',
+      maxEventsPerRead: 250,
+    };
+    const { view } = mountPage({ value, user: {}, revision: 3 });
+    editField(view, 'maxEventsPerRead', '777');
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('777');
+
+    view.rerender(makePageProps({ value, user: {}, revision: 3 }));
+
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('777');
+  });
+
+  it('rehydrates when snapshot values change while the revision stays equal', () => {
+    const { view } = mountPage({
+      value: { streamDeltas: false, maxEventsPerRead: 250 },
+      user: {},
+      revision: 3,
+    });
+    expect(controlFor(view.tree, 'streamDeltas').props['aria-checked']).toBe(false);
+
+    view.rerender(
+      makePageProps({
+        value: { streamDeltas: true, maxEventsPerRead: 250 },
+        user: {},
+        revision: 3,
+      }),
+    );
+
+    expect(controlFor(view.tree, 'streamDeltas').props['aria-checked']).toBe(true);
+  });
+});
+
 describe('Configure page editing, validation, and mutation', () => {
   it('emits set ops for toggles, selects, and zero-valued numbers without ever using unset/null', async () => {
     {
