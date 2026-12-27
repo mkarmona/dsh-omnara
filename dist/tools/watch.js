@@ -1,5 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { sdk as omnaraSdk } from '@omnara/sdk';
+import { CONFIG_FALLBACKS, readLiveNumber } from '../config.js';
 import { redactSecrets } from '../redact.js';
 import { READ_TIMEOUT_MS, assertNotAborted, normalizeToolError, redactDeep, renderFullTextBlock, renderTextBlock, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
 import { MAX_WAIT_TIMEOUT_MS } from '../stream-hub.js';
@@ -179,8 +180,8 @@ export function reconcileActiveWakeArm(params) {
         reason: `A watch is already active for agent ${params.agentId}; call omnara_watch_agent action "stop" before changing notify settings.`,
     };
 }
-function parseWaitTimeout(timeoutMs, config) {
-    const hardMax = Math.min(config.defaultWaitTimeoutMs, MAX_WAIT_TIMEOUT_MS);
+function parseWaitTimeout(timeoutMs, config, cap = MAX_WAIT_TIMEOUT_MS) {
+    const hardMax = Math.min(readLiveNumber(config.defaultWaitTimeoutMs, CONFIG_FALLBACKS.defaultWaitTimeoutMs), cap);
     if (timeoutMs === undefined)
         return hardMax;
     if (typeof timeoutMs !== 'number' ||
@@ -561,7 +562,7 @@ export function registerWatchAgentTool(ctx, config, service) {
 }
 /** Register the Batch 3 wait tool and return its disposer. */
 export function registerWaitForUpdateTool(ctx, config, service) {
-    const waitHardMax = Math.min(config.defaultWaitTimeoutMs, MAX_WAIT_TIMEOUT_MS);
+    const waitHardMax = Math.min(readLiveNumber(config.defaultWaitTimeoutMs, CONFIG_FALLBACKS.defaultWaitTimeoutMs), MAX_WAIT_TIMEOUT_MS);
     const waitForUpdateTool = defineTool({
         name: 'omnara_wait_for_update',
         ...presentersFor('omnara_wait_for_update', config.maxRenderTextChars),
@@ -620,7 +621,7 @@ export function registerWaitForUpdateTool(ctx, config, service) {
                 assertNotAborted(exec.signal);
                 const agentId = requireId(args.agentId, 'agentId');
                 const afterSequence = parseNonNegativeSequence(args.afterSequence, 'afterSequence');
-                const timeoutMs = parseWaitTimeout(args.timeoutMs, config);
+                const timeoutMs = parseWaitTimeout(args.timeoutMs, config, waitHardMax);
                 const result = await service.streamHub.waitForUpdate({
                     agentId,
                     ...(afterSequence !== undefined ? { afterSequence } : {}),

@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { sdk as omnaraSdk } from '@omnara/sdk';
+import { CONFIG_FALLBACKS, readLiveNumber } from '../config.js';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
@@ -526,7 +527,13 @@ export function registerTimelineTool(
   config: Config,
   service: OmnaraService,
 ): () => void {
-  const limitMax = Math.max(1, Math.min(config.maxEventsPerRead, MAX_EVENTS_HARD_MAX));
+  const limitMax = Math.max(
+    1,
+    Math.min(
+      readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead),
+      MAX_EVENTS_HARD_MAX,
+    ),
+  );
 
   const readTimelineTool = defineTool({
     name: 'omnara_read_timeline',
@@ -690,7 +697,11 @@ export function registerTimelineTool(
           view === 'turn_events' || view === 'trace'
             ? requireId(args.turnId, 'turnId')
             : explicitId(args.turnId, 'turnId');
-        const limit = parseTimelineLimit(args.limit, config.maxEventsPerRead);
+        const maxEventsPerRead = readLiveNumber(
+          config.maxEventsPerRead,
+          CONFIG_FALLBACKS.maxEventsPerRead,
+        );
+        const limit = parseTimelineLimit(args.limit, maxEventsPerRead);
         if (view !== 'trace' && traceVariant !== undefined) {
           throw invalidArgument('traceVariant is only supported with the trace view.');
         }
@@ -858,7 +869,7 @@ export function registerTimelineTool(
           });
           const rawEvents = response.data.data ?? [];
           const events = rawEvents
-            .slice(0, config.maxEventsPerRead)
+            .slice(0, limit)
             .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
           const limited = rawEvents.length > events.length;
           const nextBefore = response.data.next_before_sequence;
@@ -887,7 +898,7 @@ export function registerTimelineTool(
           });
           const rawTurns = response.data.data ?? [];
           const turns: TimelineTurnSummary[] = rawTurns
-            .slice(0, config.maxEventsPerRead)
+            .slice(0, limit)
             .map((turn) => {
               const latestEvent =
                 turn.latest_event !== undefined
@@ -942,7 +953,7 @@ export function registerTimelineTool(
           });
           const rawEvents = response.data.data ?? [];
           const events = rawEvents
-            .slice(0, config.maxEventsPerRead)
+            .slice(0, limit)
             .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
           const limited = rawEvents.length > events.length;
           const nextBefore = response.data.next_before_sequence ?? null;

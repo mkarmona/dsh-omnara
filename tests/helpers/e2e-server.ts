@@ -333,7 +333,7 @@ export async function mountPluginWithCordis(options: MountOptions): Promise<Moun
     },
   });
   ctx.provide('credentials', credentials);
-  const config = Config({
+  const rawConfig = {
     apiBaseUrl: options.apiBaseUrl,
     issuerUrl: options.issuerUrl,
     allowInsecureHttp: options.allowInsecureHttp ?? false,
@@ -350,9 +350,12 @@ export async function mountPluginWithCordis(options: MountOptions): Promise<Moun
       ? { maxResponseBytes: options.maxResponseBytes }
       : {}),
     ...(options.streamIdleTtlMs !== undefined ? { streamIdleTtlMs: options.streamIdleTtlMs } : {}),
-  });
+  };
+  const config = Config(rawConfig);
   const plugin = { name: pluginName, inject, Config, apply };
-  const fiber = (await ctx.plugin(plugin as never, config as never)) as unknown as Fiber;
+  // Cordis validates and parses the raw config through the schema, producing
+  // live volatile refs for the plugin; pass raw values rather than refs.
+  const fiber = (await ctx.plugin(plugin as never, rawConfig as never)) as unknown as Fiber;
   const service = (ctx as unknown as { omnara: OmnaraService }).omnara;
   return { ctx, fiber, config, tools, credentials, service };
 }

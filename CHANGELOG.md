@@ -8,7 +8,101 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.9.2` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.10.0` is the current release.
+
+## [0.10.0] - 2026-12-27
+
+Minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules: it adds a new opt-in config key
+`allowArchiveWithoutAsk`, expands the config schema surface by making **9 fields `.volatile()` live**
+(`allowArchiveWithoutAsk`, `permissionMode`, `defaultOrgId`, `defaultProjectId`, `streamDeltas`,
+`maxEventsPerRead`, `defaultWaitTimeoutMs`, `notifyDebounceMs`, `maxAutoWakesPerHour`), and adds a
+new package/browser client surface — the `dsh-web` Plugin Manager Configure page bundle
+`dist/ui/client.js` (classic script exported as `./client`) — so under the pre-1.0 clause ("new
+options ... config schema, or package metadata that could affect a host") this is **`0.10.0`** (not
+`0.9.3` and not `1.0.0`; `1.0.0` still waits on the full live checks in `VERSIONING.md`). It adds no new tools
+(still 23), no tool input/output schema or wire-protocol changes, and no prompt-token
+change (32,077 serialized chars / 8,027 estimated tokens); B4 remains blocked on `@omnara/sdk@0.1.67`
+(`B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`).
+Package and lockfile versions move in a single version bump `0.9.2` → `0.10.0` (`package.json` and
+`package-lock.json` root/package version only) with no engines/peers/dev/dependency drift. `v0.9.2` is
+tagged on `main` at `3280884fd05fb6aee9ee1480a5832735ecef67d8` (annotated tag object
+`3107978cb24684f2a240122f2330b3968f7a127e`) and was published to npm 2026-12-26T21:46:19Z via
+maintainer-dispatched OIDC trusted publishing (gitHead `3280884`, 151 files, no GitHub Release);
+earlier tags `v0.9.1` (`7f095a2`, tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`), `v0.9.0`
+(`628f271`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` (`5e4b330`), and all
+earlier release tags remain immutable. There is no `v0.10.0` tag on this release branch (the
+controller applies the annotated `v0.10.0` tag on the release commit on `main` post-merge), and no npm publish or GitHub Release has been created for `0.10.0` at PR time. Live npm truth: `npm view
+dsh-omnara versions` reports `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]` with `dist-tags.latest = "0.9.2"`; `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published 2026-12-26T21:46:19Z via
+maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret) with no GitHub Release; `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z the same
+way; `dsh-omnara@0.9.0` was published manually by the maintainer via `Publish to npm` run
+`51967483701` using the pre-#38 workflow; GitHub Releases exist only for `v0.9.0`; the `0.0.0-stage`
+placeholder stub is also listed; earlier releases remain unpublished. `0.10.0` is unpublished to npm
+at PR time. The current `.github/workflows/publish.yml` from PR #38 (`bd8d0bd`) remains manual
+`workflow_dispatch`-only OIDC trusted publishing with no repository secret; this release makes no `.github/**` edits. Branch live record: **1018 tests across 33 files** at B3 head `24a782a2`, **155
+files** in `dsh-omnara-0.10.0.tgz`, and **144 tracked LF files** in `dist/**`. Permanently out of
+scope by maintainer decision: `omnara_tool_calls` / `createCustomToolWorker` (custom tool worker),
+inline media attachments, and admin surfaces.
+
+### Added
+
+- **Opt-in `allowArchiveWithoutAsk` config key (`src/config.ts`, `src/permissions.ts`):** Boolean,
+  default `false`. When `true` under `permissionMode: ask-destructive` it allows only
+  `omnara_archive_agent`; `ask-mutating` and `ask-all` still ask, and memory delete, token revoke, and
+  unknown/unlisted tools remain `ask`. Archive is one-way — `@omnara/sdk@0.1.67` has no unarchive API
+  (no unarchive endpoint; archived history stays readable via `include_archived`/`--archived`).
+  **User-only:** no LLM tool or `/omnara` command flips `allowArchiveWithoutAsk` or `permissionMode`.
+- **`dsh-web` Plugin Manager Configure page (`src/ui/client.ts` → `dist/ui/client.js`):** browser
+  bundle shipped as a classic script (no ESM/CJS syntax) exported as `./client`, with `dsh.client`
+  `{ platform: "web", immediately: true, inject: ["@deepseek-ai/dsh-client-ui-plugin-manager"] }`. It
+  registers `plugins.row.config` keyed `dsh-omnara#dsh-omnara` and `en`/`es`/`zh` dictionaries via
+  `ctx.locale.register`, renders **5 Core** fields (`allowArchiveWithoutAsk`, `permissionMode`,
+  `defaultOrgId`, `defaultProjectId`, `streamDeltas`) plus a collapsible **4 Advanced** numeric fields
+  (`maxEventsPerRead`, `defaultWaitTimeoutMs`, `notifyDebounceMs`, `maxAutoWakesPerHour`) with
+  `role="switch"`/`aria-checked` for booleans, `<select>` for `permissionMode`, and inline range validation, offers Save + per-field Reset to default, emits `{ op: "set", path: [field], value }` for
+  booleans/numbers (including `0`)/enum and `{ op: "unset", path: [field] }` (never `null`/`""`) when
+  clearing optional strings (`defaultOrgId`/`defaultProjectId`), handles absent `form`,
+  `loading`/`unavailable`, `writable: false` (read-only), stale-`revision` refusal, and
+  transport-failure guidance honestly, uses `--dsw-alias-*` CSS tokens only with a 390px/coarse-pointer
+  responsive layout, and adds zero new runtime dependencies. `tsconfig.build.json` sets
+  `moduleDetection: "legacy"` so the bundle stays a classic script; **`dist/client.js` remains the Host
+  Omnara API client** (`src/client.ts`), distinct from this browser-only bundle. The rendered live
+  Configure UI remains **UNVERIFIED** here (no browser was launched; rendered live Configure UI remains **UNVERIFIED**).
+
+### Changed
+
+- **9 `.volatile()` live config fields (`src/config.ts` and Host consumers):**
+  `allowArchiveWithoutAsk`, `permissionMode`, `defaultOrgId`, `defaultProjectId`, `streamDeltas`,
+  `maxEventsPerRead`, `defaultWaitTimeoutMs`, `notifyDebounceMs`, and `maxAutoWakesPerHour` are read
+  live via `.get()` helpers by Host consumers (`permissions.ts`, `tool-helpers.ts`, `commands.ts`,
+  `stream-hub.ts`, `wake-bridge.ts`, and `tools/{watch,timeline,artifacts}.ts`) with plain-value-safe
+  fallbacks; the **12 patch-only fields** are unchanged and still take effect only from the config
+  file on reload. `readOptionalString` trims configured values and treats blank/whitespace-only as
+  unset so the Host never forwards `orgID: ""`.
+- **`/omnara archive` help note and consolidated docs:** the archive help note covers the
+  `allowArchiveWithoutAsk` archive-only opt-in (`ask-destructive` only, one-way, user-only) while full
+  `/omnara help` stays bounded (4,031 chars / 65-char headroom / longest line 93 / detailed views max
+  line 96, ≤ 4,096); `README.md` consolidates the 21 config keys, 4-level scope precedence, and
+  155-file pack.
+
+### Verification
+
+- **B4 mandatory gate check:** `npm view @omnara/sdk version` → `0.1.67`; `npx vitest run tests/sdk-drift.test.ts`
+  → passed plus the verbatim status line `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`. B4 stays blocked; no SDK bump.
+- **Tests & verification:** full suite **1018 tests across 33 files**; `rm -rf dist && npm run verify`
+  green (typecheck main + scripts clean, build clean, vitest 1018/1018, `npm pack --dry-run` **155 files**,
+  `dsh-omnara-0.10.0.tgz`, no checklist/scripts/docs-ci); committed `dist/**` **144 tracked LF files**
+  (including 4 `dist/ui/**` files; dist-freshness green); tokens unchanged **32,077/8,027**;
+  `locale/en.json` descriptions **272/272**; protected diff vs `3280884fd05fb6aee9ee1480a5832735ecef67d8`
+  empty for `.github/**`, `docs/ci/proposed-{ci,release,publish}.yml`, `docs/superpowers/specs/**`, and
+  `locale/**`; installed `.github/workflows/ci.yml`/`release.yml` byte-identical to
+  `docs/ci/proposed-{ci,release}.yml` and installed `publish.yml` byte-identical to
+  `docs/ci/proposed-publish.yml`; tags `v0.1.0`–`v0.9.2` intact (`v0.9.2` object
+  `3107978cb24684f2a240122f2330b3968f7a127e` → `3280884`) and no `v0.10.0` tag on this branch; no
+  `.github/**` edits; pnpm-without-npm rc25/rc30/rc4 install/export/`pnpm peers check` proofs green
+  (`No peer dependency issues found`); rendered live Configure UI, Plugin Manager UI, live Omnara API,
+  and rendered command cards remain UNVERIFIED (`docs/LIVE-CHECKLIST.md` all gates unchecked); `1.0.0`
+  still waits on the full live checklist; `dsh-omnara@0.9.2` is npm `latest` and `0.10.0` is unpublished
+  at PR time.
 
 ## [0.9.2] - 2026-12-26
 

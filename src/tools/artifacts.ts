@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { FILE_DIGEST_HEADER, sdk as omnaraSdk } from '@omnara/sdk';
+import { CONFIG_FALLBACKS, readLiveNumber } from '../config.js';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
@@ -275,7 +276,13 @@ export function registerArtifactTools(
   config: Config,
   service: OmnaraService,
 ): () => void {
-  const limitMax = Math.max(1, Math.min(config.maxEventsPerRead, MAX_EVENTS_HARD_MAX));
+  const limitMax = Math.max(
+    1,
+    Math.min(
+      readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead),
+      MAX_EVENTS_HARD_MAX,
+    ),
+  );
 
   const artifactTool = defineTool({
     name: 'omnara_artifact',
@@ -479,7 +486,10 @@ export function registerArtifactTools(
         if (afterSequence !== undefined && beforeSequence !== undefined) {
           throw invalid('afterSequence and beforeSequence cannot be combined.');
         }
-        const limit = parseScanLimit(args.limit, config.maxEventsPerRead);
+        const limit = parseScanLimit(
+          args.limit,
+          readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead),
+        );
         const client = await service.resolveClient(ctx);
         const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
         const response = await omnaraSdk.listEvents({

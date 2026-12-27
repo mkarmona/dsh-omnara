@@ -353,7 +353,7 @@ describe('wake bridge anti-loop guardrails', () => {
     expect(text).toContain('afterSequence 0');
     expect(text).toContain('afterSequence 1');
     expect(clock.pending()).toBe(1);
-    const configValue = config.notifyDebounceMs;
+    const configValue = (config.notifyDebounceMs as { get: () => number }).get();
     expect(configValue).toBe(1_000);
     harness.service.dispose();
     harness.dispose();

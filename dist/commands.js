@@ -1,4 +1,5 @@
 import { sdk as omnaraSdk } from '@omnara/sdk';
+import { readOptionalString } from './config.js';
 import { normalizeOmnaraError } from './client.js';
 import { redactSecrets } from './redact.js';
 import { formatAuthStatusText, formatLoginPollText, formatLoginStartText, formatLogoutText, } from './tools/auth.js';
@@ -464,10 +465,7 @@ function parseUseArgs(args) {
 function activeOrgDefault(config, sessionOrg) {
     if (sessionOrg !== undefined && sessionOrg.trim().length > 0)
         return sessionOrg;
-    if (config.defaultOrgId !== undefined && config.defaultOrgId.trim().length > 0) {
-        return config.defaultOrgId;
-    }
-    return undefined;
+    return readOptionalString(config.defaultOrgId);
 }
 async function handleProjectsCommand(authCtx, config, service, invocation) {
     const client = await service.resolveClient(authCtx);
@@ -1317,19 +1315,17 @@ export const OMNARA_SUBCOMMANDS = [
         summary: 'List agents in the active scope.',
         params: agentsParamSpecs(),
         note: [
-            'Defaults (no flags): top-level, non-archived, limit 50.',
+            'Defaults: top-level, non-archived, limit 50.',
             '--state archived includes archived rows even without --archived;',
-            'it sends include_archived: true with activity_state=archived.',
+            'sends include_archived: true with activity_state=archived.',
             '--name <glob> is a single-token case-insensitive glob; unquoted.',
-            '* matches zero or more, ? matches one, \\ escapes.',
-            'Flags may be combined in any order;',
-            'values are separate tokens (--state idle, not --state=idle).',
-            'duplicates, unknown flags, and trailing arguments are rejected without a network call.',
-            'Continue pages: /omnara agents --cursor <nextCursor>; active flags are carried in order.',
-            'If next_cursor is redacted or is invalid/unusable, a non-copyable note points to',
-            'omnara_list_agents instead of printing an unusable command.',
-            '--cursor takes one opaque token (no spaces, quotes, or control chars);',
-            'it is not -- prefixed.',
+            '* zero or more, ? one, \\ escapes.',
+            'Any flag order; values are separate tokens (--state idle, not --state=idle).',
+            'duplicates/unknown flags/trailing args rejected; no network call.',
+            'Continue: /omnara agents --cursor <nextCursor>; active flags are carried in order.',
+            'Redacted or invalid/unusable next_cursor: non-copyable note points to',
+            'omnara_list_agents, not an unusable command.',
+            '--cursor takes one opaque token (no spaces, quotes, control chars); not -- prefixed.',
         ].join('\n'),
         handler: (context) => handleAgentsCommand(context.authCtx, context.config, context.service, context.invocation, context.args),
     },
@@ -1348,9 +1344,11 @@ export const OMNARA_SUBCOMMANDS = [
             },
         ],
         note: [
-            'Server-side archive (idempotent; repeat calls are a no-op).',
-            'LLM tool omnara_archive_agent stays strictly ask.',
-            'For archive/delete in approvals-disabled apps: temporarily set permissionMode: allow-all.',
+            'Server-side archive (idempotent; one-way, no unarchive).',
+            'LLM omnara_archive_agent asks by default; allowArchiveWithoutAsk: true',
+            '(ask-destructive only; dsh-web Configure page toggle) allows archive alone;',
+            'memory delete and token revoke still ask.',
+            'For archive/delete without approvals: set permissionMode: allow-all.',
             'Prefer enabling approvals; allow-all in cordis.patch.yml',
             'is a temporary workaround only — revert it right after archive/delete.',
         ].join('\n'),

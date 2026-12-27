@@ -1,5 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { sdk as omnaraSdk } from '@omnara/sdk';
+import { CONFIG_FALLBACKS, readLiveNumber } from '../config.js';
 import { redactSecrets } from '../redact.js';
 import { READ_TIMEOUT_MS, OmnaraInvalidArgumentError, OmnaraNotFoundError, assertNotAborted, explicitId, normalizeToolError, redactDeep, renderFullTextBlock, renderTextBlock, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
 import { EVENT_KINDS, jsonByteLength, projectAgentEvent, sliceCharsSafe, truncateToBytes, utf8ByteLength } from '../event-projection.js';
@@ -414,7 +415,7 @@ export function capTimelineResult(result, maxBytes, context) {
 }
 /** Register the Batch 3 timeline read tool and return its disposer. */
 export function registerTimelineTool(ctx, config, service) {
-    const limitMax = Math.max(1, Math.min(config.maxEventsPerRead, MAX_EVENTS_HARD_MAX));
+    const limitMax = Math.max(1, Math.min(readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead), MAX_EVENTS_HARD_MAX));
     const readTimelineTool = defineTool({
         name: 'omnara_read_timeline',
         ...presentersFor('omnara_read_timeline', config.maxRenderTextChars),
@@ -559,7 +560,8 @@ export function registerTimelineTool(ctx, config, service) {
                 const turnId = view === 'turn_events' || view === 'trace'
                     ? requireId(args.turnId, 'turnId')
                     : explicitId(args.turnId, 'turnId');
-                const limit = parseTimelineLimit(args.limit, config.maxEventsPerRead);
+                const maxEventsPerRead = readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead);
+                const limit = parseTimelineLimit(args.limit, maxEventsPerRead);
                 if (view !== 'trace' && traceVariant !== undefined) {
                     throw invalidArgument('traceVariant is only supported with the trace view.');
                 }
@@ -724,7 +726,7 @@ export function registerTimelineTool(ctx, config, service) {
                     });
                     const rawEvents = response.data.data ?? [];
                     const events = rawEvents
-                        .slice(0, config.maxEventsPerRead)
+                        .slice(0, limit)
                         .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
                     const limited = rawEvents.length > events.length;
                     const nextBefore = response.data.next_before_sequence;
@@ -754,7 +756,7 @@ export function registerTimelineTool(ctx, config, service) {
                     });
                     const rawTurns = response.data.data ?? [];
                     const turns = rawTurns
-                        .slice(0, config.maxEventsPerRead)
+                        .slice(0, limit)
                         .map((turn) => {
                         const latestEvent = turn.latest_event !== undefined
                             ? projectAgentEvent(turn.latest_event, config.maxEventTextBytes, {
@@ -808,7 +810,7 @@ export function registerTimelineTool(ctx, config, service) {
                     });
                     const rawEvents = response.data.data ?? [];
                     const events = rawEvents
-                        .slice(0, config.maxEventsPerRead)
+                        .slice(0, limit)
                         .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
                     const limited = rawEvents.length > events.length;
                     const nextBefore = response.data.next_before_sequence ?? null;

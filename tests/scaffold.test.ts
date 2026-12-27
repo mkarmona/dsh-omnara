@@ -163,8 +163,15 @@ describe('batch 0 bundle manifest', () => {
     expect(pkg.name).toBe('dsh-omnara');
     expect(pkg.type).toBe('module');
     expect(semver.valid(pkg.version)).not.toBeNull();
-    expect(pkg.version).toBe('0.9.2');
-    expect(pkg.dsh).toEqual({ bundle: { patch: './cordis.patch.yml' } });
+    expect(pkg.version).toBe('0.10.0');
+    expect(pkg.dsh).toEqual({
+      bundle: { patch: './cordis.patch.yml' },
+      client: {
+        platform: 'web',
+        immediately: true,
+        inject: ['@deepseek-ai/dsh-client-ui-plugin-manager'],
+      },
+    });
     expect(pkg.main).toBe('./dist/index.js');
     expect(pkg.types).toBe('./dist/index.d.ts');
   });
@@ -251,6 +258,7 @@ describe('batch 0 bundle manifest', () => {
     ensureDist();
     expect(pkg.exports).toMatchObject({
       '.': { types: './dist/index.d.ts', default: './dist/index.js' },
+      './client': './dist/ui/client.js',
       './locale/*.json': './locale/*.json',
       './icon': './icon.svg',
     });
@@ -258,6 +266,7 @@ describe('batch 0 bundle manifest', () => {
     const directTargets: Array<[string, string]> = [
       ['exports["."].types', pkg.exports['.'].types],
       ['exports["."].default', pkg.exports['.'].default],
+      ['exports["./client"]', pkg.exports['./client']],
       ['exports["./icon"]', pkg.exports['./icon']],
     ];
     for (const [label, target] of directTargets) {
@@ -325,9 +334,9 @@ describe('batch 0 bundle manifest', () => {
       filename?: string;
       files?: Array<{ path: string }>;
     }>;
-    expect(parsed[0]?.filename).toBe('dsh-omnara-0.9.2.tgz');
+    expect(parsed[0]?.filename).toBe('dsh-omnara-0.10.0.tgz');
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBe(151);
+    expect(packedPaths.length).toBe(155);
 
     for (const required of [
       'cordis.patch.yml',
@@ -342,6 +351,8 @@ describe('batch 0 bundle manifest', () => {
       'LICENSE',
       'dist/index.js',
       'dist/index.d.ts',
+      'dist/ui/client.js',
+      'dist/ui/client.d.ts',
       'dist/presentation.js',
       'dist/tools/interactions.js',
       'dist/tools/artifacts.js',
@@ -469,8 +480,8 @@ describe('batch 0 dsh-doc metadata and artwork', () => {
       version?: string;
       packages?: Record<string, { version?: string; description?: string }>;
     };
-    expect(lock.version).toBe('0.9.2');
-    expect(lock.packages?.['']?.version).toBe('0.9.2');
+    expect(lock.version).toBe('0.10.0');
+    expect(lock.packages?.['']?.version).toBe('0.10.0');
     expect(lock.packages?.['']?.description).toBeUndefined();
   });
 
@@ -620,40 +631,41 @@ describe('batch 0 config schema', () => {
     expect(defaults.apiBaseUrl).toBe('https://api.omnara.com/v1');
     expect(defaults.issuerUrl).toBe('https://app.omnara.com');
     expect(defaults.credentialRefName).toBe('OMNARA_TOKEN');
-    expect(defaults.permissionMode).toBe('ask-destructive');
-    expect(defaults.maxEventsPerRead).toBe(50);
+    expect(defaults.allowArchiveWithoutAsk.get()).toBe(false);
+    expect(defaults.permissionMode.get()).toBe('ask-destructive');
+    expect(defaults.maxEventsPerRead.get()).toBe(50);
     expect(defaults.maxEventTextBytes).toBe(65_536);
     expect(defaults.maxRenderTextChars).toBe(4_096);
     expect(defaults.maxResponseBytes).toBe(131_072);
     expect(defaults.maxActiveStreams).toBe(8);
     expect(defaults.streamIdleTtlMs).toBe(900_000);
-    expect(defaults.streamDeltas).toBe(false);
-    expect(defaults.defaultWaitTimeoutMs).toBe(30_000);
+    expect(defaults.streamDeltas.get()).toBe(false);
+    expect(defaults.defaultWaitTimeoutMs.get()).toBe(30_000);
     expect(defaults.maxPollWaitMs).toBe(30_000);
     expect(defaults.maxPendingLogins).toBe(5);
     expect(defaults.allowInsecureHttp).toBe(false);
-    expect(defaults.notifyDebounceMs).toBe(1_500);
-    expect(defaults.maxAutoWakesPerHour).toBe(30);
-    expect(defaults.defaultOrgId).toBeUndefined();
-    expect(defaults.defaultProjectId).toBeUndefined();
+    expect(defaults.notifyDebounceMs.get()).toBe(1_500);
+    expect(defaults.maxAutoWakesPerHour.get()).toBe(30);
+    expect(defaults.defaultOrgId.get()).toBeUndefined();
+    expect(defaults.defaultProjectId.get()).toBeUndefined();
     expect(defaults.tokenName).toBeUndefined();
   });
 
   it('bounds the Batch 6 wake-bridge config keys (notifyDebounceMs, maxAutoWakesPerHour)', async () => {
     const { Config } = await import('../src/config.js');
-    expect(Config({ notifyDebounceMs: 0 }).notifyDebounceMs).toBe(0);
-    expect(Config({ notifyDebounceMs: 60_000 }).notifyDebounceMs).toBe(60_000);
+    expect(Config({ notifyDebounceMs: 0 }).notifyDebounceMs.get()).toBe(0);
+    expect(Config({ notifyDebounceMs: 60_000 }).notifyDebounceMs.get()).toBe(60_000);
     expect(() => Config({ notifyDebounceMs: -1 })).toThrow();
     expect(() => Config({ notifyDebounceMs: 60_001 })).toThrow();
     expect(() => Config({ notifyDebounceMs: 1.5 })).toThrow();
-    expect(Config({ maxAutoWakesPerHour: 1 }).maxAutoWakesPerHour).toBe(1);
-    expect(Config({ maxAutoWakesPerHour: 1_000 }).maxAutoWakesPerHour).toBe(1_000);
+    expect(Config({ maxAutoWakesPerHour: 1 }).maxAutoWakesPerHour.get()).toBe(1);
+    expect(Config({ maxAutoWakesPerHour: 1_000 }).maxAutoWakesPerHour.get()).toBe(1_000);
     expect(() => Config({ maxAutoWakesPerHour: 0 })).toThrow();
     expect(() => Config({ maxAutoWakesPerHour: 1_001 })).toThrow();
     expect(() => Config({ maxAutoWakesPerHour: 2.5 })).toThrow();
-    expect(Config({}).streamDeltas).toBe(false);
-    expect(Config({ streamDeltas: true }).streamDeltas).toBe(true);
-    expect(Config({ streamDeltas: false }).streamDeltas).toBe(false);
+    expect(Config({}).streamDeltas.get()).toBe(false);
+    expect(Config({ streamDeltas: true }).streamDeltas.get()).toBe(true);
+    expect(Config({ streamDeltas: false }).streamDeltas.get()).toBe(false);
     expect(() => Config({ streamDeltas: 'yes' } as never)).toThrow();
   });
 
@@ -665,16 +677,16 @@ describe('batch 0 config schema', () => {
       tokenName: 'dsh-omnara (laptop)',
     });
 
-    expect(config.defaultOrgId).toBe('org_123');
-    expect(config.defaultProjectId).toBe('proj_456');
+    expect(config.defaultOrgId.get()).toBe('org_123');
+    expect(config.defaultProjectId.get()).toBe('proj_456');
     expect(config.tokenName).toBe('dsh-omnara (laptop)');
   });
 
   it('accepts all four permissionMode values with ask-destructive default', async () => {
     const { Config } = await import('../src/config.js');
-    expect(Config({}).permissionMode).toBe('ask-destructive');
+    expect(Config({}).permissionMode.get()).toBe('ask-destructive');
     for (const mode of ['ask-destructive', 'ask-mutating', 'ask-all', 'allow-all'] as const) {
-      expect(Config({ permissionMode: mode }).permissionMode).toBe(mode);
+      expect(Config({ permissionMode: mode }).permissionMode.get()).toBe(mode);
     }
     expect(() => Config({ permissionMode: 'nope' } as never)).toThrow();
   });
@@ -685,8 +697,8 @@ describe('batch 0 config schema', () => {
     expect(() => Config({ permissionMode: 'bogus' } as never)).toThrow();
     expect(() => Config({ credentialRefName: 'not-a-valid-ref' })).toThrow();
     expect(() => Config({ tokenName: 'x'.repeat(65) })).toThrow();
-    expect(Config({ maxEventsPerRead: 500 }).maxEventsPerRead).toBe(500);
-    expect(Config({}).maxEventsPerRead).toBe(50);
+    expect(Config({ maxEventsPerRead: 500 }).maxEventsPerRead.get()).toBe(500);
+    expect(Config({}).maxEventsPerRead.get()).toBe(50);
     expect(() => Config({ maxEventsPerRead: 501 })).toThrow();
     expect(() => Config({ defaultWaitTimeoutMs: 120_001 })).toThrow();
     expect(() => Config({ maxPollWaitMs: 120_001 })).toThrow();
@@ -744,6 +756,141 @@ describe('batch 0 config schema', () => {
     const fake = createApplyFakeContext();
     expect(apply(fake.ctx as never, local)).toBeUndefined();
     expect(fake.register).toHaveBeenCalledTimes(23);
+  });
+});
+
+describe('v0.10.0 volatile config and allowArchiveWithoutAsk', () => {
+  const VOLATILE_FIELDS = [
+    'allowArchiveWithoutAsk',
+    'permissionMode',
+    'defaultOrgId',
+    'defaultProjectId',
+    'streamDeltas',
+    'maxEventsPerRead',
+    'defaultWaitTimeoutMs',
+    'notifyDebounceMs',
+    'maxAutoWakesPerHour',
+  ] as const;
+  const PATCH_ONLY_FIELDS = [
+    'apiBaseUrl',
+    'issuerUrl',
+    'credentialRefName',
+    'tokenName',
+    'maxEventTextBytes',
+    'maxRenderTextChars',
+    'maxResponseBytes',
+    'maxActiveStreams',
+    'streamIdleTtlMs',
+    'maxPollWaitMs',
+    'maxPendingLogins',
+    'allowInsecureHttp',
+  ] as const;
+
+  it('pins allowArchiveWithoutAsk default false, explicit true, and boolean validation', async () => {
+    const { Config } = await import('../src/config.js');
+    expect(Config({}).allowArchiveWithoutAsk.get()).toBe(false);
+    expect(Config({ allowArchiveWithoutAsk: true }).allowArchiveWithoutAsk.get()).toBe(true);
+    expect(Config({ allowArchiveWithoutAsk: false }).allowArchiveWithoutAsk.get()).toBe(false);
+    expect(() => Config({ allowArchiveWithoutAsk: 'yes' } as never)).toThrow();
+  });
+
+  it('marks exactly the 9 live fields volatile and keeps the 12 patch-only fields non-volatile', async () => {
+    const { Config } = await import('../src/config.js');
+    const dict = (Config as unknown as {
+      dict: Record<string, { meta?: { volatile?: boolean } }>;
+    }).dict;
+    expect(Object.keys(dict).length).toBe(21);
+    for (const field of VOLATILE_FIELDS) {
+      expect(dict[field]?.meta?.volatile, `${field} volatile`).toBe(true);
+    }
+    for (const field of PATCH_ONLY_FIELDS) {
+      expect(dict[field]?.meta?.volatile, `${field} non-volatile`).not.toBe(true);
+    }
+    expect([...VOLATILE_FIELDS, ...PATCH_ONLY_FIELDS].sort()).toEqual(
+      Object.keys(dict).sort(),
+    );
+  });
+
+  it('exposes optional volatile string fields via get() and preserves undefined when absent', async () => {
+    const { Config } = await import('../src/config.js');
+    const config = Config({ defaultOrgId: 'org_123' });
+    expect(config.defaultOrgId.get()).toBe('org_123');
+    expect(config.defaultProjectId.get()).toBeUndefined();
+  });
+
+  it('preserves volatile: true metadata through Config.toJSON()', async () => {
+    const { Config } = await import('../src/config.js');
+    const json = Config.toJSON() as {
+      uid: number;
+      refs: Record<string, { meta?: { volatile?: boolean }; dict?: Record<string, number> }>;
+    };
+    const root = json.refs[String(json.uid)];
+    expect(root?.dict).toBeDefined();
+    for (const field of VOLATILE_FIELDS) {
+      const refId = root?.dict?.[field];
+      expect(refId, `${field} ref id`).toBeDefined();
+      expect(json.refs[String(refId)]?.meta?.volatile, `${field} toJSON volatile`).toBe(true);
+    }
+    for (const field of PATCH_ONLY_FIELDS) {
+      const refId = root?.dict?.[field];
+      expect(refId, `${field} ref id`).toBeDefined();
+      expect(json.refs[String(refId)]?.meta?.volatile, `${field} toJSON non-volatile`).not.toBe(true);
+    }
+  });
+
+  it('pins the readLive* helpers and CONFIG_FALLBACKS against nullish, blank, plain, and ref values', async () => {
+    const {
+      CONFIG_FALLBACKS,
+      readLiveBoolean,
+      readLiveConfigValue,
+      readLiveNumber,
+      readOptionalString,
+    } = await import('../src/config.js');
+
+    expect(CONFIG_FALLBACKS).toEqual({
+      permissionMode: 'ask-destructive',
+      allowArchiveWithoutAsk: false,
+      maxEventsPerRead: 50,
+      defaultWaitTimeoutMs: 30_000,
+      notifyDebounceMs: 1_500,
+      maxAutoWakesPerHour: 30,
+      streamDeltas: false,
+    });
+
+    expect(readLiveConfigValue(undefined)).toBeUndefined();
+    expect(readLiveConfigValue(null)).toBeUndefined();
+    expect(readLiveConfigValue('plain')).toBe('plain');
+    expect(readLiveConfigValue(0)).toBe(0);
+    expect(readLiveConfigValue({ get: () => 'live' })).toBe('live');
+
+    expect(readOptionalString(undefined)).toBeUndefined();
+    expect(readOptionalString(null)).toBeUndefined();
+    expect(readOptionalString('')).toBeUndefined();
+    expect(readOptionalString('   ')).toBeUndefined();
+    expect(readOptionalString(' org_1 ')).toBe('org_1');
+    expect(readOptionalString({ get: () => '   ' })).toBeUndefined();
+    expect(readOptionalString({ get: () => '  org_2  ' })).toBe('org_2');
+    expect(readOptionalString(42 as never)).toBeUndefined();
+
+    expect(readLiveBoolean({ get: () => false }, true)).toBe(false);
+    expect(readLiveBoolean({ get: () => true }, false)).toBe(true);
+    expect(readLiveBoolean(false, true)).toBe(false);
+    expect(readLiveBoolean(true, false)).toBe(true);
+    expect(readLiveBoolean(undefined, true)).toBe(true);
+    expect(readLiveBoolean(null, false)).toBe(false);
+    expect(readLiveBoolean('yes' as never, true)).toBe(true);
+    expect(readLiveBoolean({ get: () => 'no' as never }, true)).toBe(true);
+
+    expect(readLiveNumber({ get: () => 0 }, 30)).toBe(0);
+    expect(readLiveNumber({ get: () => 42 }, 30)).toBe(42);
+    expect(readLiveNumber(0, 5)).toBe(0);
+    expect(readLiveNumber(7, 5)).toBe(7);
+    expect(readLiveNumber(undefined, 30)).toBe(30);
+    expect(readLiveNumber(null, 30)).toBe(30);
+    expect(readLiveNumber(Number.NaN, 5)).toBe(5);
+    expect(readLiveNumber(Number.POSITIVE_INFINITY, 5)).toBe(5);
+    expect(readLiveNumber({ get: () => Number.NaN }, 5)).toBe(5);
+    expect(readLiveNumber('5' as never, 5)).toBe(5);
   });
 });
 

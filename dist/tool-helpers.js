@@ -1,4 +1,5 @@
 import { sdk as omnaraSdk } from '@omnara/sdk';
+import { readOptionalString } from './config.js';
 import { MAX_ERROR_TEXT_CHARS, boundErrorText, errorStatus, normalizeOmnaraError, omnaraSignInHint, OmnaraApiError, sanitizeErrorCode, } from './client.js';
 import { redactSecrets } from './redact.js';
 import { sliceCharsSafe } from './event-projection.js';
@@ -268,7 +269,7 @@ export async function resolveOrgId(params) {
     const sessionOrg = explicitId(params.session?.orgId, 'orgId');
     if (sessionOrg !== undefined)
         return sessionOrg;
-    const configured = explicitId(params.config.defaultOrgId, 'defaultOrgId');
+    const configured = explicitId(readOptionalString(params.config.defaultOrgId), 'defaultOrgId');
     if (configured !== undefined)
         return configured;
     const visible = await fetchVisibleOrgs(params.client, params.signal);
@@ -299,7 +300,7 @@ export async function resolveProjectId(params) {
     const sessionProject = explicitId(params.session?.projectId, 'projectId');
     if (sessionProject !== undefined)
         return sessionProject;
-    const configured = explicitId(params.config.defaultProjectId, 'defaultProjectId');
+    const configured = explicitId(readOptionalString(params.config.defaultProjectId), 'defaultProjectId');
     if (configured !== undefined)
         return configured;
     const listed = await listVisibleProjectsBounded(params.client, params.orgId, params.signal);
@@ -343,8 +344,8 @@ export async function resolveScope(client, config, args, signal, session) {
 export async function computeScopeStatus(params) {
     const sessionOrg = nonEmptyId(params.session?.orgId);
     const sessionProject = nonEmptyId(params.session?.projectId);
-    const configOrg = nonEmptyId(params.config.defaultOrgId);
-    const configProject = nonEmptyId(params.config.defaultProjectId);
+    const configOrg = readOptionalString(params.config.defaultOrgId);
+    const configProject = readOptionalString(params.config.defaultProjectId);
     let orgId;
     let orgSource = 'unset';
     if (sessionOrg !== undefined) {

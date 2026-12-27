@@ -8,7 +8,9 @@ export type PermissionDecision = 'allow' | 'ask';
  * actions are explicitly enumerated; unknown or unlisted omnara tools/actions
  * fail closed to `ask` in the approval modes.
  */
-export declare function classifyPermission(toolName: string, args: unknown, mode: PermissionMode): PermissionDecision;
+export declare function classifyPermission(toolName: string, args: unknown, mode: PermissionMode, options?: {
+    allowArchiveWithoutAsk?: boolean;
+}): PermissionDecision;
 /** True when a memory delete action needs an explicit destructive warning. */
 export declare function isDestructiveMemoryAction(toolName: string, args: unknown): boolean;
 /** True for destructive/irreversible actions (archive, permanent delete, token revoke). */
@@ -19,5 +21,5 @@ export declare function isDestructiveAction(toolName: string, args: unknown): bo
  * `ask` decision that dsh denies automatically when no approval service is
  * available (fail closed).
  */
-export declare function registerPermissionGate(ctx: Pick<Context, 'on'>, config: Pick<Config, 'permissionMode'>): () => void;
+export declare function registerPermissionGate(ctx: Pick<Context, 'on'>, config: Pick<Config, 'permissionMode' | 'allowArchiveWithoutAsk'>): () => void;
 //# sourceMappingURL=permissions.d.ts.map

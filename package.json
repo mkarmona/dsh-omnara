@@ -1,6 +1,6 @@
 {
   "name": "dsh-omnara",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "description": "Connect DeepSeek Harness (dsh) to Omnara agents with OAuth device login, durable SSE watches, and permission-gated agent, interaction, artifact, and memory tools. Defaults to ask-destructive so collaboration runs smoothly while archive and permanent delete stay protected.",
   "icon": "icon.svg",
   "type": "module",
@@ -11,6 +11,7 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./client": "./dist/ui/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -32,6 +33,11 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-plugin-manager"]
     }
   },
   "engines": {

@@ -1,3 +1,4 @@
+import { CONFIG_FALLBACKS, readLiveBoolean, readLiveConfigValue } from './config.js';
 /**
  * Explicit action tables for every shipped action-bearing Omnara tool.
  * `ask-destructive` allows collaboration actions and asks only for archive,
@@ -116,13 +117,18 @@ function wakeNotifyOf(args) {
  * actions are explicitly enumerated; unknown or unlisted omnara tools/actions
  * fail closed to `ask` in the approval modes.
  */
-export function classifyPermission(toolName, args, mode) {
+export function classifyPermission(toolName, args, mode, options) {
     if (!toolName.startsWith('omnara_'))
         return 'allow';
     if (mode === 'allow-all')
         return 'allow';
     if (mode === 'ask-all')
         return 'ask';
+    if (toolName === 'omnara_archive_agent' &&
+        mode === 'ask-destructive' &&
+        options?.allowArchiveWithoutAsk === true) {
+        return 'allow';
+    }
     const actionTool = ACTION_TOOLS[toolName];
     if (actionTool !== undefined) {
         const action = actionOf(args);
@@ -164,7 +170,7 @@ function destructiveActionLabel(toolName) {
         return 'this permanently deletes the Omnara memory store';
     return 'this permanently deletes Omnara data';
 }
-const DESTRUCTIVE_APPROVALS_GUIDANCE = 'If interactive approvals are disabled (for example in a chat client such as Fish Pocket without an approval prompt UI), archive, delete, and token revoke fail closed: enable approvals or temporarily set permissionMode: allow-all in cordis.patch.yml (never silently bypass), then revert it. The default permissionMode: ask-destructive asks only for archive, permanent delete, and token revoke actions.';
+const DESTRUCTIVE_APPROVALS_GUIDANCE = 'If interactive approvals are disabled (for example in a chat client such as Fish Pocket without an approval prompt UI), destructive actions fail closed: enable approvals or temporarily set permissionMode: allow-all in cordis.patch.yml (never silently bypass), then revert it. Under the default permissionMode: ask-destructive, archive, permanent delete, and token revoke ask; allowArchiveWithoutAsk: true is an archive-only opt-in (archive is one-way: there is no unarchive API in @omnara/sdk@0.1.67, and memory delete and token revoke remain ask).';
 /**
  * Register the `tools/pre-execute` waterfall gate. Non-omnara calls pass
  * through unchanged; Omnara calls either delegate as allowed or return an
@@ -177,7 +183,11 @@ export function registerPermissionGate(ctx, config) {
             return next();
         if (exec.signal.aborted)
             return { kind: 'cancel' };
-        const decision = classifyPermission(exec.name, exec.arguments, config.permissionMode);
+        const mode = readLiveConfigValue(config.permissionMode) ?? CONFIG_FALLBACKS.permissionMode;
+        const allowArchiveWithoutAsk = readLiveBoolean(config.allowArchiveWithoutAsk, CONFIG_FALLBACKS.allowArchiveWithoutAsk);
+        const decision = classifyPermission(exec.name, exec.arguments, mode, {
+            allowArchiveWithoutAsk,
+        });
         if (decision === 'allow')
             return next();
         const destructive = isDestructiveAction(exec.name, exec.arguments);
@@ -188,7 +198,7 @@ export function registerPermissionGate(ctx, config) {
         if (wakeOptIn && wakeNotify === 'inject') {
             return {
                 kind: 'ask',
-                reason: `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode. Enabling notify "inject" queues silent model-facing context for the calling dsh agent at its next step; it never wakes an idle driver and may spend model tokens only if the agent is already running.`,
+                reason: `Omnara tool ${exec.name} requires approval in ${mode} mode. Enabling notify "inject" queues silent model-facing context for the calling dsh agent at its next step; it never wakes an idle driver and may spend model tokens only if the agent is already running.`,
                 displayReason: {
                     en: `Allow ${exec.name} to queue silent model-facing inject context for this agent? inject never wakes an idle driver and may spend model tokens only while the agent runs.`,
                 },
@@ -197,7 +207,7 @@ export function registerPermissionGate(ctx, config) {
         if (wakeOptIn && (wakeNotify === 'followup' || wakeNotify === 'steer')) {
             return {
                 kind: 'ask',
-                reason: `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode. Enabling notify "${wakeNotify}" wakes the calling dsh agent in the background and authorizes background turn wake-ups that may spend model tokens.`,
+                reason: `Omnara tool ${exec.name} requires approval in ${mode} mode. Enabling notify "${wakeNotify}" wakes the calling dsh agent in the background and authorizes background turn wake-ups that may spend model tokens.`,
                 displayReason: {
                     en: `Allow ${exec.name} to wake this agent in the background on Omnara events? Background wake-ups may spend model tokens.`,
                 },
@@ -207,7 +217,7 @@ export function registerPermissionGate(ctx, config) {
             const actionLabel = destructiveActionLabel(exec.name);
             return {
                 kind: 'ask',
-                reason: `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode. Destructive action: ${actionLabel}. ${DESTRUCTIVE_APPROVALS_GUIDANCE}`,
+                reason: `Omnara tool ${exec.name} requires approval in ${mode} mode. Destructive action: ${actionLabel}. ${DESTRUCTIVE_APPROVALS_GUIDANCE}`,
                 displayReason: {
                     en: `Allow Omnara to proceed with ${exec.name}? Destructive action: ${actionLabel}. ${DESTRUCTIVE_APPROVALS_GUIDANCE}`,
                 },
@@ -215,7 +225,7 @@ export function registerPermissionGate(ctx, config) {
         }
         return {
             kind: 'ask',
-            reason: `Omnara tool ${exec.name} requires approval in ${config.permissionMode} mode.`,
+            reason: `Omnara tool ${exec.name} requires approval in ${mode} mode.`,
             displayReason: {
                 en: `Allow Omnara to run ${exec.name}?`,
             },

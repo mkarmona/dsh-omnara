@@ -1,6 +1,8 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import type { ContextFormed, UserMessage } from '@deepseek-ai/dsh-llm';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import { CONFIG_FALLBACKS, readLiveNumber } from './config.js';
+import type { LiveConfigValue } from './config.js';
 import { redactSecrets } from './redact.js';
 import { sliceCharsSafe, trimSnippetToBoundary } from './event-projection.js';
 
@@ -119,8 +121,8 @@ export interface WakeStatus {
 }
 
 export interface WakeBridgeConfig {
-  notifyDebounceMs: number;
-  maxAutoWakesPerHour: number;
+  notifyDebounceMs: LiveConfigValue<number>;
+  maxAutoWakesPerHour: LiveConfigValue<number>;
   maxRenderTextChars: number;
 }
 
@@ -623,7 +625,11 @@ export class WakeBridge {
         arm.droppedEphemeralPending += 1;
       }
     }
-    if (this.config.notifyDebounceMs <= 0 || normalized.kind === 'stream_error') {
+    const notifyDebounceMs = readLiveNumber(
+      this.config.notifyDebounceMs,
+      CONFIG_FALLBACKS.notifyDebounceMs,
+    );
+    if (notifyDebounceMs <= 0 || normalized.kind === 'stream_error') {
       // Stream errors never wait in the debounce window: a stop, idle
       // eviction, or disarm right after the failure cannot drop the wake.
       this.flushArm(arm);
@@ -634,7 +640,7 @@ export class WakeBridge {
       arm.pendingTimer = undefined;
       if (this.arms.get(arm.agentId) !== arm) return;
       this.flushArm(arm);
-    }, this.config.notifyDebounceMs);
+    }, notifyDebounceMs);
   }
 
   /**
@@ -707,8 +713,12 @@ export class WakeBridge {
   private ensureRateBudget(arm: WakeArm): boolean {
     const now = this.now();
     arm.timestamps = arm.timestamps.filter((timestamp) => now - timestamp < WAKE_RATE_WINDOW_MS);
-    if (arm.timestamps.length < this.config.maxAutoWakesPerHour) return true;
-    this.pauseArm(arm, rateLimitReason(this.config.maxAutoWakesPerHour));
+    const maxAutoWakesPerHour = readLiveNumber(
+      this.config.maxAutoWakesPerHour,
+      CONFIG_FALLBACKS.maxAutoWakesPerHour,
+    );
+    if (arm.timestamps.length < maxAutoWakesPerHour) return true;
+    this.pauseArm(arm, rateLimitReason(maxAutoWakesPerHour));
     return false;
   }
 
