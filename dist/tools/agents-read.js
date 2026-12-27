@@ -31,7 +31,7 @@ export function registerAgentReadTools(ctx, config, service) {
             },
             parentAgentId: {
                 type: 'string',
-                description: "List direct subagents instead of top-level agents; only cursor and limit may accompany.",
+                description: "List direct subagents instead of top-level agents; only cursor and limit apply (includeSubagents: true is accepted as a no-op); other filters reject.",
             },
             cursor: {
                 type: 'string',

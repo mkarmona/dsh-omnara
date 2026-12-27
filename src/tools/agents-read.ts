@@ -77,7 +77,7 @@ export function registerAgentReadTools(
       parentAgentId: {
         type: 'string',
         description:
-          "List direct subagents instead of top-level agents; only cursor and limit may accompany.",
+          "List direct subagents instead of top-level agents; only cursor and limit apply (includeSubagents: true is accepted as a no-op); other filters reject.",
       },
       cursor: {
         type: 'string',

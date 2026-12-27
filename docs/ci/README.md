@@ -116,7 +116,7 @@ only needed if a template is deliberately changed.
   with no repository secret, `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published
   2026-12-26T18:53:03Z and `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published
   2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing with no GitHub Release;
-  `0.10.0` is unpublished at PR time. No npm publish has been executed by automation or the bot in B8;
+  `0.10.0` and `0.11.0` are unpublished at PR time. No npm publish has been executed by automation or the bot in B8;
   future publishes remain manual maintainer dispatch plus explicit maintainer sign-off. Never claim a
   publish occurred without verified maintainer evidence.
 

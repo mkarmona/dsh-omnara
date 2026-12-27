@@ -239,7 +239,9 @@ describe('registerAgentTools metadata', () => {
     }).properties!;
     expect(agentsProps.cursor?.description).toMatch(/nextCursor/i);
     expect(agentsProps.limit?.description).toMatch(/1.*100/);
-    expect(agentsProps.parentAgentId?.description).toMatch(/subagent/i);
+    expect(agentsProps.parentAgentId?.description).toBe(
+      'List direct subagents instead of top-level agents; only cursor and limit apply (includeSubagents: true is accepted as a no-op); other filters reject.',
+    );
 
     for (const name of ['omnara_launch_agent', 'omnara_send_message']) {
       const props = (harness.byName.get(name)!.parameters as {
