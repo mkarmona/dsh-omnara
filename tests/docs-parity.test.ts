@@ -2816,7 +2816,7 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Manual live-smoke script is UNVERIFIED against the live API/i);
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('docs/LIVE-CHECKLIST.md');
-    expect(knownLimits).toMatch(/151 files[^\n]*docs\/LIVE-CHECKLIST\.md/);
+    expect(knownLimits).toMatch(/155 files[^\n]*docs\/LIVE-CHECKLIST\.md/);
     expect(knownLimits).toMatch(/docs\/LIVE-CHECKLIST\.md[^\n]*excluded/i);
     const ciYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-ci.yml'), 'utf8');
     const releaseYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-release.yml'), 'utf8');
@@ -2843,7 +2843,7 @@ describe('docs parity', () => {
     expect(packed.status, packed.stderr).toBe(0);
     const parsed = JSON.parse(packed.stdout) as Array<{ files?: Array<{ path: string }> }>;
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBe(151);
+    expect(packedPaths.length).toBe(155);
     expect(packedPaths).not.toContain('docs/LIVE-CHECKLIST.md');
     expect(packedPaths.some((packedPath) => packedPath.startsWith('scripts/'))).toBe(false);
     expect(packedPaths).toContain('docs/DETAIL.md');
@@ -2907,10 +2907,10 @@ describe('docs parity', () => {
       .split(/\r?\n/u)
       .filter((line) => line.includes('tests/sdk-drift.test.ts') && line.includes('B4_MEDIA_REF_GATE'));
     expect(checklist, 'LIVE-CHECKLIST current verify step must pin packed file count').toContain(
-      '`npm pack --dry-run`: 151 files, `dsh-omnara-0.9.2.tgz`, no checklist/scripts',
+      '`npm pack --dry-run`: 155 files, `dsh-omnara-0.9.2.tgz`, no checklist/scripts',
     );
     expect(checklist, 'LIVE-CHECKLIST release-gate step must pin packed file count').toContain(
-      'inspect `npm pack --dry-run` (151 files, `dsh-omnara-0.9.2.tgz`',
+      'inspect `npm pack --dry-run` (155 files, `dsh-omnara-0.9.2.tgz`',
     );
     expect(pointerLines, 'exactly one SDK gate pointer line').toHaveLength(1);
     expect(pointerLines[0]).toMatch(/single source of truth/i);
@@ -4772,7 +4772,7 @@ describe('docs parity', () => {
     }
     expect(localeSection).toMatch(/Rendered Plugin Manager UI translations[^\n]*UNVERIFIED/u);
     expect(knownLimits).toMatch(/rendered Plugin Manager UI translations[^\n]*UNVERIFIED/iu);
-    expect(readme).toContain('151 files: runtime/metadata');
+    expect(readme).toContain('155 files: runtime/metadata');
     expect(readme).toContain('`v0.8.0` packs 149 files');
 
     const planStart = plan.indexOf('### v0.9.0 Batch B6 — ');

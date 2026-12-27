@@ -164,7 +164,14 @@ describe('batch 0 bundle manifest', () => {
     expect(pkg.type).toBe('module');
     expect(semver.valid(pkg.version)).not.toBeNull();
     expect(pkg.version).toBe('0.9.2');
-    expect(pkg.dsh).toEqual({ bundle: { patch: './cordis.patch.yml' } });
+    expect(pkg.dsh).toEqual({
+      bundle: { patch: './cordis.patch.yml' },
+      client: {
+        platform: 'web',
+        immediately: true,
+        inject: ['@deepseek-ai/dsh-client-ui-plugin-manager'],
+      },
+    });
     expect(pkg.main).toBe('./dist/index.js');
     expect(pkg.types).toBe('./dist/index.d.ts');
   });
@@ -251,6 +258,7 @@ describe('batch 0 bundle manifest', () => {
     ensureDist();
     expect(pkg.exports).toMatchObject({
       '.': { types: './dist/index.d.ts', default: './dist/index.js' },
+      './client': './dist/ui/client.js',
       './locale/*.json': './locale/*.json',
       './icon': './icon.svg',
     });
@@ -258,6 +266,7 @@ describe('batch 0 bundle manifest', () => {
     const directTargets: Array<[string, string]> = [
       ['exports["."].types', pkg.exports['.'].types],
       ['exports["."].default', pkg.exports['.'].default],
+      ['exports["./client"]', pkg.exports['./client']],
       ['exports["./icon"]', pkg.exports['./icon']],
     ];
     for (const [label, target] of directTargets) {
@@ -327,7 +336,7 @@ describe('batch 0 bundle manifest', () => {
     }>;
     expect(parsed[0]?.filename).toBe('dsh-omnara-0.9.2.tgz');
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBe(151);
+    expect(packedPaths.length).toBe(155);
 
     for (const required of [
       'cordis.patch.yml',
@@ -342,6 +351,8 @@ describe('batch 0 bundle manifest', () => {
       'LICENSE',
       'dist/index.js',
       'dist/index.d.ts',
+      'dist/ui/client.js',
+      'dist/ui/client.d.ts',
       'dist/presentation.js',
       'dist/tools/interactions.js',
       'dist/tools/artifacts.js',
