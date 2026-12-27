@@ -5432,7 +5432,7 @@ describe('docs parity', () => {
     const releaseTable = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']);
     const expectedReleases: Record<string, string> = {
       'v0.11.0': 'post-merge (`main`)',
-      'v0.10.0': 'post-merge (`main`)',
+      'v0.10.0': 'a3c74347',
       'v0.9.2': '3280884',
       'v0.9.1': '7f095a2',
       'v0.9.0': '628f271',
@@ -5455,13 +5455,15 @@ describe('docs parity', () => {
       const version = row[0]?.replace(/`/gu, '') ?? '';
       expect(row[1], `${version} tag/SHA cell`).toContain(expectedReleases[version] ?? '__missing__');
       expect(row[1], `${version} tag cell`).toContain(version);
-      if (version === 'v0.11.0' || version === 'v0.10.0') {
+      if (version === 'v0.11.0') {
         expect(row[1], `${version} tag cell marks post-merge`).toContain('post-merge');
-        expect(row[2], `${version} highlight cell`).toContain(
-          version === 'v0.11.0' ? 'Current minor release' : 'Previous minor release',
-        );
+        expect(row[2], `${version} highlight cell`).toContain('Current minor release');
       } else {
         expect(row[1], `${version} immutable SHA cell`).toContain(expectedReleases[version] ?? '__missing__');
+        expect(row[1], `${version} tag cell is immutable`).not.toContain('post-merge');
+        if (version === 'v0.10.0') {
+          expect(row[2], `${version} highlight cell`).toContain('Previous minor release');
+        }
       }
       expect((row[2]?.length ?? 0), `${version} highlight cell`).toBeGreaterThan(10);
     }
@@ -6152,7 +6154,10 @@ describe('docs parity', () => {
     expect(readmePublicationV010Line).toContain('no GitHub Release exists for `0.9.1`/`0.9.2`/`0.10.0`/`0.11.0`');
     expect(readmePublicationV010Line).toContain('`v0.9.1` is tagged on `main` at `7f095a2`');
     expect(readmePublicationV010Line).toContain('`v0.9.2` is tagged on `main` at `3280884`');
-    expect(readmePublicationV010Line).toContain('the `v0.10.0` tag is applied post-merge');
+    expect(readmePublicationV010Line).toContain('`v0.10.0` is tagged on `main` at `a3c74347`');
+    expect(readmePublicationV010Line).toContain('f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8');
+    expect(readmePublicationV010Line).toContain('only the `v0.11.0` tag is applied post-merge');
+    expect(readmePublicationV010Line).not.toContain('the `v0.10.0` tag is applied post-merge');
     const readmePublicationV011Line =
       readmeLines.find((line) => line.startsWith('- `0.11.0` has not been published to npm at PR time')) ?? '';
     expect(readmePublicationV011Line).toContain('`0.11.0` has not been published to npm at PR time and has no GitHub Release');

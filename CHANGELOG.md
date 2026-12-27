@@ -62,7 +62,7 @@ and relaxes parameter validation, under the pre-1.0 rules this is **`0.11.0`** (
 - **Docs, help, and release consolidation:** `README.md` documents all v0.11.0 surfaces, the
   local-only retained cleanup honesty, opt-in `watch` semantics, and the `includeSubagents` no-op
   rule; `/omnara help` remains bounded unchanged at **4,031 chars / 65-char headroom / longest line
-  93 / detailed views max line 96**; descriptions remain **272/272**; README metric at this E4 bump: `176,694 chars / 1,121 lines`; full test
+  93 / detailed views max line 96**; descriptions remain **272/272**; README metric at this E4 bump: `176,825 chars / 1,121 lines`; full test
   suite **1064 tests
   across 33 files** at E3 head `163eba282cf03b1fa74333b37d5d5d19c96fa174` and **1064 tests across 33
   files** at this E4 bump (no test-count change); `npm pack --dry-run` **155 files**
@@ -125,7 +125,7 @@ maintainer-dispatched OIDC trusted publishing (gitHead `3280884`, 151 files, no 
 earlier tags `v0.9.1` (`7f095a2`, tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`), `v0.9.0`
 (`628f271`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` (`5e4b330`), and all
 earlier release tags remain immutable. There is no `v0.10.0` tag on this release branch (the
-controller applies the annotated `v0.10.0` tag on the release commit on `main` post-merge), and no npm publish or GitHub Release has been created for `0.10.0` at PR time. Live npm truth: `npm view
+immutable annotated `v0.10.0` tag was applied on the release commit on `main` post-merge: commit `a3c74347`, tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`), and no npm publish or GitHub Release has been created for `0.10.0` at PR time. Live npm truth: `npm view
 dsh-omnara versions` reports `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]` with `dist-tags.latest = "0.9.2"`; `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published 2026-12-26T21:46:19Z via
 maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret) with no GitHub Release; `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z the same
 way; `dsh-omnara@0.9.0` was published manually by the maintainer via `Publish to npm` run
