@@ -71,6 +71,8 @@ const MUTATING_NAMES: Array<[string, Record<string, unknown>]> = [
   ['omnara_interactions', { action: 'resolve' }],
   ['omnara_watch_agent', { action: 'start', agentId: 'agt_123' }],
   ['omnara_watch_agent', { action: 'stop', agentId: 'agt_123' }],
+  ['omnara_watch_agent', { action: 'stop', agentId: 'agt_123', forget: true }],
+  ['omnara_watch_agent', { action: 'prune_retained' }],
   ['omnara_memory_stores', { action: 'create', name: 'notes' }],
   ['omnara_memory_stores', { action: 'update', memoryStoreId: 'mst_123' }],
   ['omnara_memory_stores', { action: 'delete', memoryStoreId: 'mst_123' }],
@@ -476,6 +478,9 @@ const EXHAUSTIVE_MATRIX: MatrixCase[] = [
   { tool: 'omnara_watch_agent', args: { action: 'start', agentId: 'agt_123', notify: 'followup' }, askDestructive: 'allow', askMutating: 'ask' },
   { tool: 'omnara_watch_agent', args: { action: 'start', agentId: 'agt_123', notify: 'steer' }, askDestructive: 'allow', askMutating: 'ask' },
   { tool: 'omnara_watch_agent', args: { action: 'stop', agentId: 'agt_123' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_watch_agent', args: { action: 'stop', agentId: 'agt_123', forget: true }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_watch_agent', args: { action: 'stop', agentId: 'agt_123', forget: false }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_watch_agent', args: { action: 'prune_retained' }, askDestructive: 'allow', askMutating: 'ask' },
   { tool: 'omnara_wait_for_update', args: { agentId: 'agt_123' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_interactions', args: { action: 'list' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_interactions', args: { action: 'resolve' }, askDestructive: 'allow', askMutating: 'ask' },
@@ -842,5 +847,58 @@ describe('v0.10.0 allowArchiveWithoutAsk opt-in', () => {
     const fourth = await listener(exec('omnara_archive_agent', archiveArgs), fourthNext);
     expect(fourth.kind).toBe('ask');
     expect(fourthNext).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('v0.11.0 E1 local forget/prune classification', () => {
+  it('classifies watch prune_retained like stop under both approval modes and fails closed for unknown actions', () => {
+    expect(classifyPermission('omnara_watch_agent', { action: 'prune_retained' }, 'ask-destructive')).toBe('allow');
+    expect(classifyPermission('omnara_watch_agent', { action: 'prune_retained' }, 'ask-mutating')).toBe('ask');
+    expect(classifyPermission('omnara_watch_agent', { action: 'prune_retained' }, 'ask-all')).toBe('ask');
+    expect(classifyPermission('omnara_watch_agent', { action: 'prune_retained' }, 'allow-all')).toBe('allow');
+    for (const args of [
+      { action: 'stop', agentId: 'agt_123', forget: true },
+      { action: 'stop', agentId: 'agt_123', forget: false },
+    ]) {
+      expect(classifyPermission('omnara_watch_agent', args, 'ask-destructive')).toBe('allow');
+      expect(classifyPermission('omnara_watch_agent', args, 'ask-mutating')).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', args, 'ask-all')).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', args, 'allow-all')).toBe('allow');
+    }
+    for (const action of ['bogus', 'prune_retained_extra', 'prune', 'forget', '']) {
+      expect(classifyPermission('omnara_watch_agent', { action }, 'ask-destructive')).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', { action }, 'ask-mutating')).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', { action }, 'ask-all')).toBe('ask');
+    }
+  });
+
+  it('keeps allowArchiveWithoutAsk archive-only so prune_retained still allows only under ask-destructive defaults', () => {
+    for (const allowArchiveWithoutAsk of [false, true]) {
+      expect(
+        classifyPermission(
+          'omnara_watch_agent',
+          { action: 'prune_retained' },
+          'ask-destructive',
+          { allowArchiveWithoutAsk },
+        ),
+      ).toBe('allow');
+      expect(
+        classifyPermission(
+          'omnara_watch_agent',
+          { action: 'prune_retained' },
+          'ask-mutating',
+          { allowArchiveWithoutAsk },
+        ),
+      ).toBe('ask');
+      expect(
+        classifyPermission(
+          'omnara_archive_agent',
+          { agentId: 'agt_123' },
+          'ask-destructive',
+          { allowArchiveWithoutAsk },
+        ),
+      ).toBe(allowArchiveWithoutAsk ? 'allow' : 'ask');
+    }
   });
 });

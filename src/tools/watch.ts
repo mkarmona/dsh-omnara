@@ -43,7 +43,7 @@ import {
 } from './timeline.js';
 import { presentersFor } from '../presentation.js';
 
-const WATCH_ACTIONS = ['start', 'status', 'stop'] as const;
+const WATCH_ACTIONS = ['start', 'status', 'stop', 'prune_retained'] as const;
 const WATCH_STATUSES = [
   'started',
   'already_active',
@@ -74,11 +74,12 @@ const WAIT_REASONS = [
 const WAIT_TIMEOUT_OVERHEAD_MS = 5_000;
 
 type WatchAction = (typeof WATCH_ACTIONS)[number];
+type WatchOutputAction = Exclude<WatchAction, 'prune_retained'>;
 type WatchStatus = (typeof WATCH_STATUSES)[number];
 type WaitOutput = WaitResult & { wake: WakeStatus };
 
 interface WatchOutput {
-  action: WatchAction;
+  action: WatchOutputAction;
   agentId: string;
   status: WatchStatus;
   active: boolean;
@@ -94,7 +95,18 @@ interface WatchOutput {
   lastActivityAt?: string;
   lastError?: string;
   wake: WakeStatus;
+  retainedForgotten?: boolean;
 }
+
+interface WatchPruneOutput {
+  action: 'prune_retained';
+  pruned: number;
+  activeWatchesUnchanged: boolean;
+  erroredWatchesUnchanged: boolean;
+  serverHistoryUntouched: boolean;
+}
+
+type WatchToolOutput = WatchOutput | WatchPruneOutput;
 
 function wakeStatusSchema() {
   return {
@@ -298,7 +310,15 @@ function parseWatchAction(action: unknown): WatchAction {
   if (typeof action === 'string' && (WATCH_ACTIONS as readonly string[]).includes(action)) {
     return action as WatchAction;
   }
-  throw invalidArgument('action must be one of start, status, or stop.');
+  throw invalidArgument('action must be one of start, status, stop, or prune_retained.');
+}
+
+function parseForget(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') {
+    throw invalidArgument('forget must be a boolean.');
+  }
+  return value;
 }
 
 function inactiveWatchSuffix(
@@ -309,6 +329,14 @@ function inactiveWatchSuffix(
     return ' (stopped snapshot retained; no open stream or auto-wake)';
   }
   return '';
+}
+
+function renderPrune(value: WatchPruneOutput, maxChars: number): RenderBlock[] {
+  const text =
+    value.pruned === 0
+      ? 'No retained snapshots to prune.'
+      : `Pruned ${value.pruned} retained snapshot(s) (active and errored watches unchanged; server history untouched).`;
+  return renderTextBlock(text, maxChars);
 }
 
 function renderWatch(value: WatchOutput, maxChars: number): RenderBlock[] {
@@ -332,8 +360,15 @@ function renderWatch(value: WatchOutput, maxChars: number): RenderBlock[] {
     lines.push(
       value.status === 'stopped'
         ? `Watch stopped for agent ${value.agentId}.`
-        : `No active watch for agent ${value.agentId}${inactiveWatchSuffix(value.connectionState)}.`,
+        : value.retainedForgotten === true
+          ? `No active watch for agent ${value.agentId}.`
+          : `No active watch for agent ${value.agentId}${inactiveWatchSuffix(value.connectionState)}.`,
     );
+  }
+  if (value.retainedForgotten === true) {
+    lines.push('Local retained snapshot removed; server history untouched.');
+  } else if (value.retainedForgotten === false) {
+    lines.push('No local retained snapshot existed; server history untouched.');
   }
   lines.push(
     `Saved sequence: ${value.lastSavedSequence}; buffered events: ${value.bufferedEvents}; delta previews: ${value.deltaPreviewCount}.`,
@@ -462,11 +497,12 @@ function appendWaitWakeLines(lines: string[], wake: WakeStatus): void {
 }
 
 function toWatchOutput(
-  action: WatchAction,
+  action: WatchOutputAction,
   agentId: string,
   status: AgentStreamStatus,
   watchStatus: WatchStatus,
   wake: WakeStatus,
+  retainedForgotten?: boolean,
 ): WatchOutput {
   return {
     action,
@@ -485,6 +521,7 @@ function toWatchOutput(
     ...(status.lastActivityAt !== undefined ? { lastActivityAt: status.lastActivityAt } : {}),
     ...(status.lastError !== undefined ? { lastError: redactSecrets(status.lastError) } : {}),
     wake: wakeStatusOf(wake),
+    ...(retainedForgotten !== undefined ? { retainedForgotten } : {}),
   };
 }
 
@@ -498,18 +535,23 @@ export function registerWatchAgentTool(
     name: 'omnara_watch_agent',
     ...presentersFor('omnara_watch_agent', config.maxRenderTextChars),
     description:
-      "Start, inspect, or stop a host-side live watch for one agent; updates go to omnara_wait_for_update and stay within active-stream/idle limits. Start can notify the calling dsh agent in-process: followup or steer wakes an idle agent, while inject only queues silent context for a running agent and never wakes an idle driver. By default notify wakes only on terminal model_output answers, interactions, and stream errors; intermediate tool_use steps and recovered tool failures do not wake unless opted in with includeIntermediateToolUse or notifyEvents: [\"tool_result_failed\"].",
+      "Start, inspect, or stop a host-side live watch for one agent (stop with forget: true also drops its local retained snapshot); prune_retained clears all local retained stopped snapshots. Updates go to omnara_wait_for_update and stay within active-stream/idle limits. Start can notify the calling dsh agent in-process: followup or steer wakes an idle agent, while inject only queues silent context for a running agent and never wakes an idle driver. By default notify wakes only on terminal model_output answers, interactions, and stream errors; intermediate tool_use steps and recovered tool failures do not wake unless opted in with includeIntermediateToolUse or notifyEvents: [\"tool_result_failed\"].",
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: WATCH_ACTIONS,
-        description: "start opens a watch, status inspects, stop closes.",
+        description:
+          "start opens a watch, status inspects, stop closes; prune_retained removes all local retained stopped snapshots.",
       },
       agentId: {
         type: 'string',
-        required: true,
-        description: "Agent ID (agt_...) to watch.",
+        description: "Agent ID (agt_...); required for start/status/stop; omit for prune_retained.",
+      },
+      forget: {
+        type: 'boolean',
+        description:
+          "stop only: also drop the local retained cursor/buffer snapshot; server history untouched; starts from latest saved event.",
       },
       orgId: {
         type: 'string',
@@ -548,41 +590,97 @@ export function registerWatchAgentTool(
     isConcurrencySafe: () => false,
     output: {
       schema: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          action: { type: 'string', enum: WATCH_ACTIONS, required: true },
-          agentId: { type: 'string', required: true },
-          status: { type: 'string', enum: WATCH_STATUSES, required: true },
-          active: { type: 'boolean', required: true },
-          connectionState: {
-            type: 'string',
-            enum: CONNECTION_STATES,
-            required: true,
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              action: { type: 'string', enum: ['start', 'status', 'stop'], required: true },
+              agentId: { type: 'string', required: true },
+              status: { type: 'string', enum: WATCH_STATUSES, required: true },
+              active: { type: 'boolean', required: true },
+              connectionState: {
+                type: 'string',
+                enum: CONNECTION_STATES,
+                required: true,
+              },
+              lastSavedSequence: { type: 'integer', required: true },
+              bufferedEvents: { type: 'integer', required: true },
+              deltaPreviewCount: { type: 'integer', required: true },
+              needsAuthoritativeRefresh: { type: 'boolean', required: true },
+              pendingInteraction: { type: 'boolean', required: true },
+              activeStreams: { type: 'integer', required: true },
+              maxActiveStreams: { type: 'integer', required: true },
+              idleTtlMs: { type: 'integer', required: true },
+              lastActivityAt: { type: 'string' },
+              lastError: { type: 'string' },
+              retainedForgotten: { type: 'boolean' },
+              wake: { ...wakeStatusSchema(), required: true },
+            },
           },
-          lastSavedSequence: { type: 'integer', required: true },
-          bufferedEvents: { type: 'integer', required: true },
-          deltaPreviewCount: { type: 'integer', required: true },
-          needsAuthoritativeRefresh: { type: 'boolean', required: true },
-          pendingInteraction: { type: 'boolean', required: true },
-          activeStreams: { type: 'integer', required: true },
-          maxActiveStreams: { type: 'integer', required: true },
-          idleTtlMs: { type: 'integer', required: true },
-          lastActivityAt: { type: 'string' },
-          lastError: { type: 'string' },
-          wake: { ...wakeStatusSchema(), required: true },
-        },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              action: { type: 'string', const: 'prune_retained', required: true },
+              pruned: { type: 'integer', required: true },
+              activeWatchesUnchanged: { type: 'boolean', required: true },
+              erroredWatchesUnchanged: { type: 'boolean', required: true },
+              serverHistoryUntouched: { type: 'boolean', required: true },
+            },
+          },
+        ],
       },
       render(_args, value) {
-        return renderWatch(value as WatchOutput, config.maxRenderTextChars);
+        const output = value as WatchToolOutput;
+        return output.action === 'prune_retained'
+          ? renderPrune(output, config.maxRenderTextChars)
+          : renderWatch(output, config.maxRenderTextChars);
       },
     },
     async execute(args, exec) {
       try {
         assertNotAborted(exec.signal);
+        const action = parseWatchAction(args.action);
+        const forget = parseForget(args.forget);
+        if (action === 'prune_retained') {
+          if (args.agentId !== undefined) {
+            throw invalidArgument('agentId is not supported with action "prune_retained".');
+          }
+          if (forget !== undefined) {
+            throw invalidArgument('forget is only supported with action "stop".');
+          }
+          if (args.orgId !== undefined) {
+            throw invalidArgument('orgId is only supported with action "start".');
+          }
+          if (args.projectId !== undefined) {
+            throw invalidArgument('projectId is only supported with action "start".');
+          }
+          if (args.afterSequence !== undefined) {
+            throw invalidArgument('afterSequence is only supported with action "start".');
+          }
+          if (args.notify !== undefined) {
+            throw invalidArgument('notify is only supported with action "start".');
+          }
+          if (args.notifyEvents !== undefined) {
+            throw invalidArgument('notifyEvents is only supported with action "start".');
+          }
+          if (args.includeIntermediateToolUse !== undefined) {
+            throw invalidArgument(
+              'includeIntermediateToolUse is only supported with action "start".',
+            );
+          }
+          const pruned = service.pruneRetainedWatches();
+          return redactDeep({
+            action: 'prune_retained',
+            pruned,
+            activeWatchesUnchanged: true,
+            erroredWatchesUnchanged: true,
+            serverHistoryUntouched: true,
+          });
+        }
         validateScopeArgs(args);
         const agentId = requireId(args.agentId, 'agentId');
-        const action = parseWatchAction(args.action);
         const afterSequence = parseNonNegativeSequence(args.afterSequence, 'afterSequence');
         if (action !== 'start' && afterSequence !== undefined) {
           throw invalidArgument('afterSequence is only supported with action "start".');
@@ -597,6 +695,9 @@ export function registerWatchAgentTool(
           throw invalidArgument(
             'includeIntermediateToolUse is only supported with action "start".',
           );
+        }
+        if (action !== 'stop' && forget !== undefined) {
+          throw invalidArgument('forget is only supported with action "stop".');
         }
         const hub = service.streamHub;
         if (action === 'status') {
@@ -613,6 +714,8 @@ export function registerWatchAgentTool(
         }
         if (action === 'stop') {
           const stopped = hub.stopWatch(agentId);
+          const retainedForgotten =
+            forget === true ? service.forgetRetainedWatch(agentId) : undefined;
           return redactDeep(
             toWatchOutput(
               'stop',
@@ -620,6 +723,7 @@ export function registerWatchAgentTool(
               stopped.status,
               stopped.stopped ? 'stopped' : 'not_active',
               service.wakeBridge.status(agentId),
+              retainedForgotten,
             ),
           );
         }

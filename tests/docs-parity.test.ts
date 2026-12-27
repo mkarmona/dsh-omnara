@@ -16,8 +16,8 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
-const EXPECTED_CHARS = 32_077;
-const EXPECTED_TOTAL_TOKENS = 8_027;
+const EXPECTED_CHARS = 32_483;
+const EXPECTED_TOTAL_TOKENS = 8_129;
 const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
 const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
@@ -67,7 +67,7 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
   omnara_read_timeline: 'allow / allow',
   omnara_send_message: 'allow / ask',
   omnara_wait_for_update: 'allow / allow',
-  omnara_watch_agent: 'status: allow / allow; start/stop/notify: allow / ask',
+  omnara_watch_agent: 'status: allow / allow; start/stop/prune_retained/notify: allow / ask',
   omnara_agent_backlog: 'list: allow / allow; move/promote/demote/cancel: allow / ask',
   omnara_tokens: 'list: allow / allow; revoke: ask / ask',
   omnara_agent_config: 'get: allow / allow; update: allow / ask',
@@ -499,7 +499,7 @@ describe('docs parity', () => {
       expect(row).toMatch(
         /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only|status only) \| [^|]+ \|/,
       );
-      expect(row).toMatch(/\| (?:allow \/ allow|allow \/ ask|ask \/ ask|list: allow \/ allow; resolve: allow \/ ask|list\/list_org\/get: allow \/ allow; create\/update: allow \/ ask; delete: ask \/ ask|list\/read: allow \/ allow; write: allow \/ ask; delete: ask \/ ask|status: allow \/ allow; start\/stop\/notify: allow \/ ask|list: allow \/ allow; move\/promote\/demote\/cancel: allow \/ ask|list: allow \/ allow; revoke: ask \/ ask|get: allow \/ allow; update: allow \/ ask) \|/);
+      expect(row).toMatch(/\| (?:allow \/ allow|allow \/ ask|ask \/ ask|list: allow \/ allow; resolve: allow \/ ask|list\/list_org\/get: allow \/ allow; create\/update: allow \/ ask; delete: ask \/ ask|list\/read: allow \/ allow; write: allow \/ ask; delete: ask \/ ask|status: allow \/ allow; start\/stop\/prune_retained\/notify: allow \/ ask|list: allow \/ allow; move\/promote\/demote\/cancel: allow \/ ask|list: allow \/ allow; revoke: ask \/ ask|get: allow \/ allow; update: allow \/ ask) \|/);
     }
     const rowNames = toolRows
       .map((line) => /^\| `(omnara_[a-z_]+)`/.exec(line)?.[1])
@@ -514,7 +514,7 @@ describe('docs parity', () => {
       expect(cells[3], `${name} permission cell`).toBe(EXPECTED_PERMISSION_CELL[name]);
     }
     expect(readmeRow('omnara_watch_agent')).toContain(
-      '| status: allow / allow; start/stop/notify: allow / ask |',
+      '| status: allow / allow; start/stop/prune_retained/notify: allow / ask |',
     );
     expect(readmeToolDetail('omnara_watch_agent')).toMatch(/notify/i);
     expect(readmeToolDetail('omnara_watch_agent')).toMatch(/notifyEvents/i);
@@ -4577,7 +4577,7 @@ describe('docs parity', () => {
       'No ${options.state} interactions on this page; more pages may remain — see the cursor note above.',
       'More interactions may be available on later pages; the next_cursor was redacted and cannot be reused;',
       'Stopped the host-side SSE watch and disarmed the auto-wake for',
-      'usage: \'unwatch <agentId>\'',
+      'usage: \'unwatch <agentId> [--forget]\'',
     ]) {
       expect(commandsSrc, `commands.ts must contain ${required}`).toContain(required);
     }
@@ -4684,7 +4684,7 @@ describe('docs parity', () => {
     for (const required of [
       'OMNARA_SUBCOMMANDS',
       '/omnara help <command>',
-      'help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches | unwatch <agentId> | logout',
+      'help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches [--prune] | unwatch <agentId> [--forget] | logout',
       'English-only in v0.9.0',
       'zero ANSI',
       'phone-friendly short lines',
@@ -4737,7 +4737,7 @@ describe('docs parity', () => {
       'archive keeps the temporary allow-all workaround plus enable-approvals/cordis.patch.yml/revert framing',
       'use marks `projectId` required and shows `Pass either` guidance',
       'status summary includes pending logins',
-      '32,077/8,027 unchanged',
+      '32,483/8,129 unchanged',
       'omnara_watch_agent(action: "start")',
       'omnara_archive_agent',
       'strictly `ask`',
@@ -5498,7 +5498,7 @@ describe('docs parity', () => {
     const omnaraSection = readmeSection('## `/omnara` command (optional, UI-only)', '## Opt-in reactive wake bridge');
     for (const required of [
       'OMNARA_SUBCOMMANDS',
-      'help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches | unwatch <agentId> | logout',
+      'help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches [--prune] | unwatch <agentId> [--forget] | logout',
       'English-only in v0.9.0',
       'zero ANSI',
       'phone-friendly short lines',
@@ -5607,7 +5607,7 @@ describe('docs parity', () => {
     const expectedFamilies: Record<string, string> = {
       Auth: '259',
       'Projects & agents': '3,362',
-      'Timeline, watch & wait': '1,379',
+      'Timeline, watch & wait': '1,481',
       'Interactions & artifact': '918',
       'Backlog & tokens': '609',
       Memory: '806',
@@ -5619,8 +5619,8 @@ describe('docs parity', () => {
       expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
       expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
     }
-    expect(tokenSection).toContain('**Total: 32,077 serialized chars → 8,027 estimated tokens**');
-    expect(tokenSection).toContain('family totals sum to the same 8,027');
+    expect(tokenSection).toContain('**Total: 32,483 serialized chars → 8,129 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 8,129');
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
@@ -5715,11 +5715,11 @@ describe('docs parity', () => {
     expect(readme).not.toContain('`0.9.1`/`0.9.2` have not been published to npm');
     expect(readme).not.toContain('`0.9.1` is also unpublished');
     const toolRowMax = Math.max(...toolTable.rowLines.map((line) => line.length));
-    expect(toolRowMax, 'longest shipped-tool table row').toBe(180);
+    expect(toolRowMax, 'longest shipped-tool table row').toBe(233);
     const allTableRowLines = readme
       .split(/\r?\n/u)
       .filter((line) => line.startsWith('|'));
-    expect(Math.max(...allTableRowLines.map((line) => line.length)), 'longest table row').toBe(274);
+    expect(Math.max(...allTableRowLines.map((line) => line.length)), 'longest table row').toBe(305);
   });
 
   it('syncs VERSIONING, README, and docs/ci with the hardened manual-dispatch publish policy', () => {
@@ -6608,7 +6608,7 @@ describe('docs parity', () => {
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
-    expect(readme).toContain('**Total: 32,077 serialized chars → 8,027 estimated tokens**');
+    expect(readme).toContain('**Total: 32,483 serialized chars → 8,129 estimated tokens**');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
@@ -6645,7 +6645,7 @@ describe('docs parity', () => {
     expect(packBulletLine).toContain('`v0.9.2` packs 151 files in `dsh-omnara-0.9.2.tgz`');
     expect(packBulletLine).toContain('`v0.10.0` packs 155 files in `dsh-omnara-0.10.0.tgz`');
     const watchesDetailLine =
-      lines.find((line) => line.startsWith('- `/omnara watches` — header')) ?? '';
+      lines.find((line) => line.startsWith('- `/omnara watches [--prune]` —')) ?? '';
     expect(watchesDetailLine).toContain('appends `, <E> errored` only when errored watches exist');
 
     const v091KnownLine =
@@ -6799,8 +6799,8 @@ describe('docs parity', () => {
     );
     expect(versioningCurrentLine).not.toContain('and not published to npm');
     const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
-    expect(commandsSrc).toContain('List host-side watch states.');
-    expect(commandsSrc).toContain("summary: 'List host-side watch states.'");
+    expect(commandsSrc).toContain('List watch states or prune local retained snapshots.');
+    expect(commandsSrc).toContain("summary: 'List watch states or prune local retained snapshots.'");
     expect(commandsSrc).toContain('Errored watches (no open stream; last stream errored):');
     expect(commandsSrc).toContain('Omnara watches (');
     expect(v092).toContain('Omnara watches (0 active, 1 retained, 1 errored):');
@@ -7288,7 +7288,7 @@ describe('docs parity', () => {
       'git describe --tags --exact-match HEAD',
       'git status --porcelain',
       'npm view "dsh-omnara@${VERSION}" version',
-      '**Total: 32,077 serialized chars → 8,027 estimated tokens**',
+      '**Total: 32,483 serialized chars → 8,129 estimated tokens**',
     ]) {
       expect(
         docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
@@ -7311,7 +7311,7 @@ describe('docs parity', () => {
       '`dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files)',
       'Errored watches (no open stream; last stream errored):',
       'Omnara watches (0 active, 1 retained, 1 errored):',
-      'List host-side watch states.',
+      'List watch states or prune local retained snapshots.',
       'Publish to npm',
       '# Publish to npm via OIDC trusted publishing',
       'id-token: write # Publish to npm via OIDC trusted publishing',
@@ -7368,8 +7368,8 @@ describe('docs parity', () => {
       ts.ScriptKind.TS,
     );
     const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(32_077);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(8_027);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(32_483);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(8_129);
     const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
     expect(
       expectedTools &&
@@ -7396,6 +7396,97 @@ describe('docs parity', () => {
     expect(tokenMeta.variables.has('tokenSection') || tokenSource.includes('const tokenSection')).toBe(
       true,
     );
+  });
+
+
+  it('documents v0.11.0 E1 local retained forget/prune surfaces and honesty without server history mutation', () => {
+    const omnaraReadmeSection = readme.slice(
+      readme.indexOf('## `/omnara` command (optional, UI-only)'),
+      readme.indexOf('## Opt-in reactive wake bridge'),
+    );
+    for (const required of [
+      'unwatch <agentId> [--forget]',
+      'watches [--prune]',
+      '--forget',
+      '--prune',
+      'Removed the local retained cursor/buffer snapshot for <agentId>',
+      'No active host-side watch and no local retained snapshot for <agentId>.',
+      'Nothing was stopped or removed',
+      'No retained snapshots to prune.',
+      'Pruned N retained snapshots (active and errored watches unchanged; server history untouched).',
+      'server history is untouched',
+      'future implicit-baseline watch starts from the latest saved event',
+      'local retained cursor/buffer',
+      'OmnaraService.forgetRetainedWatch',
+    ]) {
+      expect(omnaraReadmeSection, `README /omnara E1 docs must contain ${required}`).toContain(required);
+    }
+    const commandTable = findReadmeTable(['Command', 'Flags / Args', 'Scope & Notes']);
+    const watchesRow = commandTable.rows.find((row) => (row[0] ?? '').includes('/omnara watches')) ?? [];
+    expect(watchesRow[1]).toContain('--prune');
+    const unwatchRow = commandTable.rows.find((row) => (row[0] ?? '').includes('/omnara unwatch')) ?? [];
+    expect(unwatchRow[1]).toContain('--forget');
+    expect(unwatchRow[2]).toContain('server history untouched');
+    expect(unwatchRow[2]).toContain('future implicit-baseline watch starts from latest');
+    const watchDetail = readmeToolDetail('omnara_watch_agent');
+    for (const required of [
+      'forget: true',
+      'prune_retained',
+      'local retained snapshots',
+      'server history is untouched',
+      'future implicit-baseline watch starts from the latest saved event',
+      'active and live errored watch states stay untouched',
+    ]) {
+      expect(watchDetail, `README watch detail E1 must contain ${required}`).toContain(required);
+    }
+    expect(readme).toContain('status: allow / allow; start/stop/prune_retained/notify: allow / ask');
+    expect(readme).toContain('| `omnara_watch_agent` start/stop/prune_retained/notify | allow | ask | ask | allow |');
+    const tokenSection = readme.slice(readme.indexOf('## First-turn prompt token estimate (23 tools)'), readme.indexOf('## Configuration'));
+    expect(tokenSection).toContain('`omnara_watch_agent` 774');
+    expect(tokenSection).toContain('| Timeline, watch & wait |');
+    expect(tokenSection).toContain('| 1,481 |');
+
+    const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
+    for (const required of [
+      'parseUnwatchArgs',
+      'parseWatchesArgs',
+      'service.forgetRetainedWatch',
+      'service.pruneRetainedWatches',
+      "usage: 'unwatch <agentId> [--forget]'",
+      "usage: 'watches [--prune]'",
+      'Removed the local retained cursor/buffer snapshot for',
+      'No active host-side watch and no local retained snapshot for',
+      'A future implicit-baseline watch starts from the latest saved event',
+      'Pruned ${pruned} retained snapshots (active and errored watches unchanged; server history untouched).',
+      'No retained snapshots to prune.',
+      'server history untouched',
+      '--forget',
+      '--prune',
+    ]) {
+      expect(commandsSrc, `commands.ts E1 must contain ${required}`).toContain(required);
+    }
+    expect(commandsSrc).not.toContain('cancelAgent');
+    const watchSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
+    for (const required of [
+      "prune_retained",
+      'retainedForgotten',
+      'activeWatchesUnchanged',
+      'erroredWatchesUnchanged',
+      'serverHistoryUntouched',
+      'Local retained snapshot removed; server history untouched.',
+      'No retained snapshots to prune.',
+      'forget is only supported with action "stop".',
+    ]) {
+      expect(watchSrc, `watch tool E1 must contain ${required}`).toContain(required);
+    }
+    expect(watchSrc).not.toContain('cancelAgent');
+    const hubSrc = readFileSync(join(repoRoot, 'src/stream-hub.ts'), 'utf8');
+    expect(hubSrc).toContain('forgetRetained(agentId: string): boolean');
+    expect(hubSrc).toContain('pruneRetained(): number');
+    const serviceSrc = readFileSync(join(repoRoot, 'src/service.ts'), 'utf8');
+    expect(serviceSrc).toContain('forgetRetainedWatch(agentId: string): boolean');
+    expect(serviceSrc).toContain('pruneRetainedWatches(): number');
+    expect(serviceSrc).not.toContain('cancelAgent');
   });
 
 });

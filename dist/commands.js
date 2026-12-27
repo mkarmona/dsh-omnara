@@ -935,20 +935,46 @@ function formatWatches(watches) {
     return lines.join('\n');
 }
 function parseUnwatchArgs(args) {
-    if (args.length !== 1) {
+    let agentId;
+    let forget = false;
+    for (const token of args) {
+        if (token === '--forget') {
+            if (forget) {
+                return {
+                    ok: false,
+                    message: 'Duplicate --forget flag; pass it at most once. Usage: /omnara unwatch <agentId> [--forget].',
+                };
+            }
+            forget = true;
+            continue;
+        }
+        if (token.startsWith('-')) {
+            return {
+                ok: false,
+                message: 'Unknown /omnara unwatch flag. Pass one agentId and optional --forget. Usage: /omnara unwatch <agentId> [--forget].',
+            };
+        }
+        if (agentId !== undefined) {
+            return {
+                ok: false,
+                message: 'Pass exactly one agentId. Usage: /omnara unwatch <agentId>. Unwatch stops only the host-side SSE watch / auto-wake; agent execution on Omnara continues unaffected.',
+            };
+        }
+        agentId = token;
+    }
+    if (agentId === undefined) {
         return {
             ok: false,
             message: 'Pass exactly one agentId. Usage: /omnara unwatch <agentId>. Unwatch stops only the host-side SSE watch / auto-wake; agent execution on Omnara continues unaffected.',
         };
     }
-    const candidate = args[0] ?? '';
-    if (!COMMAND_AGENT_ID_PATTERN.test(candidate)) {
+    if (!COMMAND_AGENT_ID_PATTERN.test(agentId)) {
         return {
             ok: false,
             message: 'Invalid agentId format. Pass an agent ID like agt_... shown by /omnara agents or omnara_list_agents; malformed values are not echoed. Usage: /omnara unwatch <agentId>.',
         };
     }
-    return { ok: true, agentId: candidate };
+    return { ok: true, args: { agentId, forget } };
 }
 function handleUnwatchCommand(config, service, invocation, args) {
     const parsed = parseUnwatchArgs(args);
@@ -957,17 +983,70 @@ function handleUnwatchCommand(config, service, invocation, args) {
     if (invocation.signal.aborted) {
         return failure('The /omnara command was aborted; no watch state was changed.', config);
     }
-    const result = service.stopWatch(parsed.agentId);
-    const agentId = redactSecrets(parsed.agentId);
+    const { agentId: rawAgentId, forget } = parsed.args;
+    const result = service.stopWatch(rawAgentId);
+    const agentId = redactSecrets(rawAgentId);
+    if (!forget) {
+        if (result.watchStopped || result.wakeDisarmed) {
+            const lead = result.watchStopped
+                ? result.wakeDisarmed
+                    ? `Stopped the host-side SSE watch and disarmed the auto-wake for ${agentId}.`
+                    : `Stopped the host-side SSE watch for ${agentId} (auto-wake disarmed if armed).`
+                : `Disarmed the orphan host-side auto-wake for ${agentId} (no active watch).`;
+            return success(`${lead}\nThis stops only the host-side SSE watch / auto-wake; agent execution on Omnara continues unaffected. No server-side watch unsubscribe or agent cancel is sent.`, config);
+        }
+        return success(`No active host-side watch for ${agentId}.\nNothing was stopped; no active host-side SSE watch or auto-wake exists (retained stopped snapshots are local only). No server-side watch unsubscribe or agent cancel is sent; agent execution on Omnara continues unaffected.`, config);
+    }
+    const retainedForgotten = service.forgetRetainedWatch(rawAgentId);
     if (result.watchStopped || result.wakeDisarmed) {
         const lead = result.watchStopped
             ? result.wakeDisarmed
                 ? `Stopped the host-side SSE watch and disarmed the auto-wake for ${agentId}.`
                 : `Stopped the host-side SSE watch for ${agentId} (auto-wake disarmed if armed).`
             : `Disarmed the orphan host-side auto-wake for ${agentId} (no active watch).`;
-        return success(`${lead}\nThis stops only the host-side SSE watch / auto-wake; agent execution on Omnara continues unaffected. No server-side watch unsubscribe or agent cancel is sent.`, config);
+        const retainedLine = retainedForgotten
+            ? `Removed the local retained cursor/buffer snapshot for ${agentId}; server history is untouched. A future implicit-baseline watch starts from the latest saved event.`
+            : `No local retained snapshot existed for ${agentId}; server history is untouched.`;
+        return success(`${lead}\n${retainedLine}\nThis stops only the host-side SSE watch / auto-wake; agent execution on Omnara continues unaffected. No server-side watch unsubscribe or agent cancel is sent.`, config);
     }
-    return success(`No active host-side watch for ${agentId}.\nNothing was stopped; no active host-side SSE watch or auto-wake exists (retained stopped snapshots are local only). No server-side watch unsubscribe or agent cancel is sent; agent execution on Omnara continues unaffected.`, config);
+    if (retainedForgotten) {
+        return success(`Removed the local retained cursor/buffer snapshot for ${agentId} (no active host-side watch or auto-wake existed); server history is untouched. A future implicit-baseline watch starts from the latest saved event; agent execution on Omnara continues unaffected. No server-side watch unsubscribe or agent cancel is sent.`, config);
+    }
+    return success(`No active host-side watch and no local retained snapshot for ${agentId}.\nNothing was stopped or removed; no active host-side SSE watch, auto-wake, or retained snapshot exists; server history is untouched. No server-side watch unsubscribe or agent cancel is sent; agent execution on Omnara continues unaffected.`, config);
+}
+function parseWatchesArgs(args) {
+    const usage = 'Usage: /omnara watches [--prune].';
+    if (args.length === 0)
+        return { ok: true, prune: false };
+    let prune = false;
+    for (const token of args) {
+        if (token === '--prune') {
+            if (prune) {
+                return {
+                    ok: false,
+                    message: `Duplicate --prune flag; pass it at most once. ${usage}`,
+                };
+            }
+            prune = true;
+            continue;
+        }
+        if (token.startsWith('-')) {
+            return { ok: false, message: `Unknown /omnara watches flag. ${usage}` };
+        }
+        return { ok: false, message: `Unexpected argument. ${usage}` };
+    }
+    return { ok: true, prune };
+}
+function handleWatchesCommand(config, service, args) {
+    const parsed = parseWatchesArgs(args);
+    if (!parsed.ok)
+        return failure(parsed.message, config);
+    if (!parsed.prune)
+        return success(formatWatches(service.listWatches()), config);
+    const pruned = service.pruneRetainedWatches();
+    return success(pruned === 0
+        ? 'No retained snapshots to prune.'
+        : `Pruned ${pruned} retained snapshots (active and errored watches unchanged; server history untouched).`, config);
 }
 async function handleInteractionsCommand(authCtx, config, service, invocation, args) {
     const parsed = parseInteractionsArgs(args);
@@ -1209,7 +1288,7 @@ export const OMNARA_SUBCOMMANDS = [
     {
         name: 'help',
         usage: 'help [command]',
-        summary: 'Show help or details for one subcommand.',
+        summary: 'Show help or subcommand details.',
         params: [
             {
                 kind: 'positional',
@@ -1237,13 +1316,12 @@ export const OMNARA_SUBCOMMANDS = [
     {
         name: 'login',
         usage: 'login',
-        summary: 'Start a device-code sign-in; finish with /omnara poll.',
+        summary: 'Start device-code sign-in; finish with /omnara poll.',
         params: [],
         note: [
-            'When approvals are disabled (ask auto-denied):',
+            'Approvals disabled (ask auto-denied; ask-destructive allows login):',
             'use /omnara login → approve in browser → /omnara poll',
-            '(ask-destructive allows login tools);',
-            'fallback: set OMNARA_TOKEN in dsh credentials.',
+            'fallback: OMNARA_TOKEN in dsh creds.',
         ].join('\n'),
         handler: async ({ authCtx, config, service, invocation }) => {
             const started = await service.startLogin(authCtx, invocation.signal);
@@ -1253,7 +1331,7 @@ export const OMNARA_SUBCOMMANDS = [
     {
         name: 'poll',
         usage: 'poll [loginSessionId]',
-        summary: 'Check a pending login; picks the only pending session when omitted.',
+        summary: 'Check pending login; auto-selects sole pending session.',
         params: [
             {
                 kind: 'positional',
@@ -1270,7 +1348,7 @@ export const OMNARA_SUBCOMMANDS = [
     {
         name: 'projects',
         usage: 'projects',
-        summary: 'List visible organizations and projects and mark the active scope.',
+        summary: 'List visible orgs/projects and active scope.',
         params: [],
         note: 'Auth required; read-only.',
         handler: async ({ authCtx, config, service, invocation, args }) => {
@@ -1283,7 +1361,7 @@ export const OMNARA_SUBCOMMANDS = [
     {
         name: 'use',
         usage: 'use <projectId> [orgId] | use clear',
-        summary: 'Validate live and save an in-memory session scope; clear resets it.',
+        summary: 'Validate and save an in-memory session scope.',
         params: [
             {
                 kind: 'positional',
@@ -1304,25 +1382,25 @@ export const OMNARA_SUBCOMMANDS = [
         ],
         note: [
             'Pass either /omnara use <projectId> [orgId] or /omnara use clear.',
-            'Saved as an in-memory session default until clear, logout, or dispose.',
-            'The sole persistent config file is $DSH_HOME/profiles/<name>/cordis.patch.yml.',
+            'Saved in-memory session default until clear/logout/dispose.',
+            'Sole persistent config file: $DSH_HOME/profiles/<name>/cordis.patch.yml.',
         ].join('\n'),
         handler: (context) => handleUseCommand(context.authCtx, context.config, context.service, context.invocation, context.args),
     },
     {
         name: 'agents',
         usage: 'agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>]',
-        summary: 'List agents in the active scope.',
+        summary: 'List agents in active scope.',
         params: agentsParamSpecs(),
         note: [
             'Defaults: top-level, non-archived, limit 50.',
             '--state archived includes archived rows even without --archived;',
             'sends include_archived: true with activity_state=archived.',
-            '--name <glob> is a single-token case-insensitive glob; unquoted.',
+            '--name <glob>: single-token case-insensitive glob, unquoted;',
             '* zero or more, ? one, \\ escapes.',
-            'Any flag order; values are separate tokens (--state idle, not --state=idle).',
-            'duplicates/unknown flags/trailing args rejected; no network call.',
-            'Continue: /omnara agents --cursor <nextCursor>; active flags are carried in order.',
+            'values are separate tokens (--state idle, not --state=idle).',
+            'Any flag order; duplicates/unknown/trailing rejected; no network call.',
+            'Continue: /omnara agents --cursor <nextCursor>; active flags carried.',
             'Redacted or invalid/unusable next_cursor: non-copyable note points to',
             'omnara_list_agents, not an unusable command.',
             '--cursor takes one opaque token (no spaces, quotes, control chars); not -- prefixed.',
@@ -1332,7 +1410,7 @@ export const OMNARA_SUBCOMMANDS = [
     {
         name: 'archive',
         usage: 'archive <agentId>',
-        summary: 'Archive one agent server-side in active scope.',
+        summary: 'Archive one agent server-side.',
         params: [
             {
                 kind: 'positional',
@@ -1345,10 +1423,10 @@ export const OMNARA_SUBCOMMANDS = [
         ],
         note: [
             'Server-side archive (idempotent; one-way, no unarchive).',
-            'LLM omnara_archive_agent asks by default; allowArchiveWithoutAsk: true',
+            'omnara_archive_agent asks by default; allowArchiveWithoutAsk: true',
             '(ask-destructive only; dsh-web Configure page toggle) allows archive alone;',
             'memory delete and token revoke still ask.',
-            'For archive/delete without approvals: set permissionMode: allow-all.',
+            'No approvals: archive/delete permissionMode: allow-all.',
             'Prefer enabling approvals; allow-all in cordis.patch.yml',
             'is a temporary workaround only — revert it right after archive/delete.',
         ].join('\n'),
@@ -1357,7 +1435,7 @@ export const OMNARA_SUBCOMMANDS = [
     {
         name: 'interactions',
         usage: 'interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>]',
-        summary: 'List interactions; project scope open-only, resolved/canceled agent-scope only.',
+        summary: 'List interactions; project scope open-only.',
         params: [
             {
                 kind: 'positional',
@@ -1380,19 +1458,29 @@ export const OMNARA_SUBCOMMANDS = [
     },
     {
         name: 'watches',
-        usage: 'watches',
-        summary: 'List host-side watch states.',
-        params: [],
+        usage: 'watches [--prune]',
+        summary: 'List watch states or prune local retained snapshots.',
+        params: [
+            {
+                kind: 'flag',
+                name: '--prune',
+                type: 'boolean',
+                takesValue: false,
+                required: false,
+                description: 'prune local retained only; active and errored watches untouched; server history untouched',
+            },
+        ],
         note: [
             'Start: omnara_watch_agent(action: "start");',
             '/omnara watches/unwatch host-side only; retained: no stream/auto-wake; errored: last error.',
+            '--prune: local retained only; active/errored and server history untouched.',
         ].join('\n'),
-        handler: ({ config, service }) => success(formatWatches(service.listWatches()), config),
+        handler: (context) => handleWatchesCommand(context.config, context.service, context.args),
     },
     {
         name: 'unwatch',
-        usage: 'unwatch <agentId>',
-        summary: 'Stop only the host-side SSE watch / auto-wake for one agent.',
+        usage: 'unwatch <agentId> [--forget]',
+        summary: 'Stop watch/auto-wake; --forget drops local retained snapshot.',
         params: [
             {
                 kind: 'positional',
@@ -1402,6 +1490,14 @@ export const OMNARA_SUBCOMMANDS = [
                 required: true,
                 description: 'one agent ID like agt_... (malformed values are never echoed)',
             },
+            {
+                kind: 'flag',
+                name: '--forget',
+                type: 'boolean',
+                takesValue: false,
+                required: false,
+                description: 'stop only: local retained cursor/buffer only; server history untouched; starts from latest',
+            },
         ],
         note: [
             'host-side SSE watch / auto-wake only; agent execution on Omnara continues unaffected.',
@@ -1410,13 +1506,14 @@ export const OMNARA_SUBCOMMANDS = [
             'When the watch and wake were both armed it prints:',
             '"Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>."',
             'With nothing active it prints "No active host-side watch for <agentId>."',
+            '--forget: local retained cursor/buffer; server history untouched; starts from latest event.'
         ].join('\n'),
         handler: (context) => handleUnwatchCommand(context.config, context.service, context.invocation, context.args),
     },
     {
         name: 'logout',
         usage: 'logout',
-        summary: 'Remove host credential and clear pending logins/session scope.',
+        summary: 'Remove host credential; clear pending login/session scope.',
         params: [],
         note: 'dashboard/API revocation remains manual.',
         handler: async ({ authCtx, config, service, invocation }) => {

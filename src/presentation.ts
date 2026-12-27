@@ -336,6 +336,9 @@ function describeCall(
       };
     case 'omnara_watch_agent': {
       const action = textOf(args.action);
+      if (action === 'prune_retained') {
+        return { title: 'Prune Omnara retained watch snapshots', kind: 'execute' };
+      }
       const verb = action === 'start' ? 'Start' : action === 'stop' ? 'Stop' : 'Check';
       const notify = textOf(args.notify);
       const wakeSuffix = action === 'start' && notify !== undefined && notify !== 'off' ? ` (wake: ${notify})` : '';
@@ -462,6 +465,7 @@ function rawInputFor(toolName: string, args: UnknownRecord): UnknownRecord | und
       return compact([
         ['action', textOf(args.action)],
         ['agentId', textOf(args.agentId)],
+        ['forget', args.forget],
         ['afterSequence', args.afterSequence],
         ['notify', textOf(args.notify)],
         ['notifyEvents', args.notifyEvents],

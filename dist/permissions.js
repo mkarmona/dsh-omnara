@@ -7,8 +7,8 @@ import { CONFIG_FALLBACKS, readLiveBoolean, readLiveConfigValue } from './config
  */
 const ACTION_TOOLS = {
     omnara_watch_agent: {
-        destructive: { start: 'allow', status: 'allow', stop: 'allow' },
-        mutating: { start: 'ask', status: 'allow', stop: 'ask' },
+        destructive: { start: 'allow', status: 'allow', stop: 'allow', prune_retained: 'allow' },
+        mutating: { start: 'ask', status: 'allow', stop: 'ask', prune_retained: 'ask' },
     },
     omnara_interactions: {
         destructive: { list: 'allow', resolve: 'allow' },

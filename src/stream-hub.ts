@@ -504,6 +504,25 @@ export class StreamHub {
     };
   }
 
+  /**
+   * Delete only the local retained snapshot for an agent. Active watches and
+   * live errored states in `states` are never touched; returns true iff a
+   * retained entry existed and was removed. No network access.
+   */
+  forgetRetained(agentId: string): boolean {
+    return this.retained.delete(agentId);
+  }
+
+  /**
+   * Remove every local retained snapshot. Active watches and live errored
+   * states in `states` are untouched; returns the number of snapshots removed.
+   */
+  pruneRetained(): number {
+    const removed = this.retained.size;
+    this.retained.clear();
+    return removed;
+  }
+
   /** Current pending-interaction mutation revision for an agent's live watch (undefined when absent). */
   pendingRevision(agentId: string): number | undefined {
     return this.states.get(agentId)?.pendingRevision;

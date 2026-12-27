@@ -31,12 +31,12 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     omnara_tokens: { tokens: 183, chars: 730 },
     omnara_usage: { tokens: 694, chars: 2_774 },
     omnara_wait_for_update: { tokens: 180, chars: 718 },
-    omnara_watch_agent: { tokens: 672, chars: 2_688 },
+    omnara_watch_agent: { tokens: 774, chars: 3_094 },
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
     Auth: 259,
     'Projects & agents': 3_362,
-    'Timeline, watch & wait': 1_379,
+    'Timeline, watch & wait': 1_481,
     'Interactions & artifact': 918,
     'Backlog & tokens': 609,
     Memory: 806,
@@ -65,8 +65,8 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     Memory: ['omnara_memory_stores', 'omnara_memory_files'],
     Usage: ['omnara_usage'],
   };
-  const EXPECTED_CHARS = 32_077;
-  const EXPECTED_TOTAL_TOKENS = 8_027;
+  const EXPECTED_CHARS = 32_483;
+  const EXPECTED_TOTAL_TOKENS = 8_129;
   const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
   const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
   const EXPECTED_TOTAL_SENTENCE = `**Total: ${EXPECTED_CHARS_LABEL} serialized chars → ${EXPECTED_TOKENS_LABEL} estimated tokens**`;
@@ -149,7 +149,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     );
     expect(readme).toContain(`family totals sum to the same ${EXPECTED_TOKENS_LABEL}`);
     expect(readme).toContain(
-      `lowering totals from 36,578/9,154 to ${EXPECTED_CHARS_LABEL}/${EXPECTED_TOKENS_LABEL}`,
+      'lowering totals from 36,578/9,154 to 32,077/8,027',
     );
 
     const plan = readFileSync(
@@ -215,7 +215,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     const v080Log = plan.slice(v080LogStart, b1LogStart);
     expect(v080Log).toContain(V080_TOTAL_SENTENCE);
     const b1Log = plan.slice(b1LogStart);
-    expect(b1Log).toContain(EXPECTED_TOTAL_SENTENCE);
+    expect(b1Log).toContain('**Total: 32,077 serialized chars → 8,027 estimated tokens**');
     const v040Totals = v040Log.match(totalSentencePattern) ?? [];
     expect(v040Totals.length).toBeGreaterThan(0);
     for (const sentence of v040Totals) {

@@ -2620,3 +2620,271 @@ describe('v0.9.1 dogfooding regression: end-to-end stall wake with buffered tail
     harness.dispose();
   });
 });
+
+
+describe('v0.11.0 E1 local retained snapshot forget and prune actions', () => {
+  it('prune_retained removes only retained snapshots, returns honest fields, and touches no network', async () => {
+    const { harness, fakeStream, fetchRecorder, clock } = createWakeHarness();
+    const tool = watchTool(harness);
+    await startWatch(harness, { action: 'start', agentId: AGT_A, afterSequence: 0 });
+    await startWatch(harness, { action: 'start', agentId: AGT_B, afterSequence: 0 });
+    await startWatch(harness, { action: 'start', agentId: AGT_X, afterSequence: 0 });
+    fakeStream.stream(0).push(inputEvent(1));
+    fakeStream.stream(1).push(inputEvent(2));
+    await flush();
+    await tool.execute({ action: 'stop', agentId: AGT_B }, execWithAgent());
+    fakeStream.stream(2).fail(new Error('stream failed'));
+    await flush();
+    await flush();
+    const hub = harness.service.streamHub;
+    expect(hub.status(AGT_A).active).toBe(true);
+    expect(hub.status(AGT_B)).toMatchObject({ active: false, connectionState: 'stopped' });
+    expect(hub.status(AGT_X)).toMatchObject({ active: false, connectionState: 'error' });
+    const fetchCalls = fetchRecorder.spy.mock.calls.length;
+    const resolveCalls = harness.fake.spies.resolve.mock.calls.length;
+    const pendingTimers = clock.pending();
+
+    const result = (await tool.execute(
+      { action: 'prune_retained' },
+      execWithAgent(),
+    )) as Record<string, unknown>;
+    validateJsonSchemaValue(tool.output.schema, result);
+    expect(result).toMatchObject({
+      action: 'prune_retained',
+      pruned: 1,
+      activeWatchesUnchanged: true,
+      erroredWatchesUnchanged: true,
+      serverHistoryUntouched: true,
+    });
+    expect(hub.status(AGT_B)).toMatchObject({ active: false, connectionState: 'not_started' });
+    expect(hub.status(AGT_A).active).toBe(true);
+    expect(hub.status(AGT_X)).toMatchObject({ active: false, connectionState: 'error' });
+    expect(harness.service.listWatches().map((watch) => watch.agentId).sort()).toEqual(
+      [AGT_A, AGT_X].sort(),
+    );
+    expect(fetchRecorder.spy.mock.calls.length).toBe(fetchCalls);
+    expect(harness.fake.spies.resolve.mock.calls.length).toBe(resolveCalls);
+    expect(clock.pending()).toBe(pendingTimers);
+    const rendered = renderText(
+      tool,
+      { action: 'prune_retained' },
+      result,
+      harness.config.maxRenderTextChars,
+    );
+    expect(rendered).toMatch(/Pruned 1 retained snapshot/i);
+    expect(rendered).toMatch(/active and errored watches unchanged/i);
+    expect(rendered).toMatch(/server history untouched/i);
+
+    const again = (await tool.execute(
+      { action: 'prune_retained' },
+      execWithAgent(),
+    )) as Record<string, unknown>;
+    validateJsonSchemaValue(tool.output.schema, again);
+    expect(again).toMatchObject({ action: 'prune_retained', pruned: 0 });
+    const emptyRender = renderText(
+      tool,
+      { action: 'prune_retained' },
+      again,
+      harness.config.maxRenderTextChars,
+    );
+    expect(emptyRender).toContain('No retained snapshots to prune.');
+    expect(hub.status(AGT_A).active).toBe(true);
+    expect(hub.status(AGT_X)).toMatchObject({ active: false, connectionState: 'error' });
+    expect(clock.pending()).toBe(pendingTimers);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('stop with forget true stops/disarms an active watch and forgets the local retained snapshot', async () => {
+    const { harness, fakeStream, fetchRecorder, clock } = createWakeHarness();
+    const tool = watchTool(harness);
+    const agent = fakeAgent();
+    await startWatch(
+      harness,
+      { action: 'start', agentId: AGT_A, afterSequence: 0, notify: 'followup' },
+      agent,
+    );
+    expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('followup');
+    const fetchCalls = fetchRecorder.spy.mock.calls.length;
+    const stopped = (await tool.execute(
+      { action: 'stop', agentId: AGT_A, forget: true },
+      execWithAgent(agent),
+    )) as Record<string, unknown>;
+    validateJsonSchemaValue(tool.output.schema, stopped);
+    expect(stopped).toMatchObject({
+      action: 'stop',
+      agentId: AGT_A,
+      status: 'stopped',
+      active: false,
+      retainedForgotten: true,
+    });
+    expect(fakeStream.stream(0).aborted).toBe(true);
+    expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
+    expect(harness.service.streamHub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'not_started',
+    });
+    expect(harness.service.listWatches()).toEqual([]);
+    expect(fetchRecorder.spy.mock.calls.length).toBe(fetchCalls);
+    expect(clock.pending()).toBe(0);
+    const rendered = renderText(
+      tool,
+      { action: 'stop', agentId: AGT_A, forget: true },
+      stopped,
+      harness.config.maxRenderTextChars,
+    );
+    expect(rendered).toContain(`Watch stopped for agent ${AGT_A}.`);
+    expect(rendered).toContain('Local retained snapshot removed; server history untouched.');
+    expect(rendered).not.toMatch(/stopped snapshot retained/i);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('stop forget omitted/false keeps existing retained-snapshot behavior and output shape', async () => {
+    for (const extra of [{}, { forget: false }]) {
+      const { harness, fakeStream } = createWakeHarness();
+      const tool = watchTool(harness);
+      await startWatch(harness, { action: 'start', agentId: AGT_A, afterSequence: 0 });
+      const stopped = (await tool.execute(
+        { action: 'stop', agentId: AGT_A, ...extra },
+        execWithAgent(),
+      )) as Record<string, unknown>;
+      validateJsonSchemaValue(tool.output.schema, stopped);
+      expect(stopped).toMatchObject({
+        action: 'stop',
+        status: 'stopped',
+        active: false,
+        connectionState: 'stopped',
+      });
+      expect('retainedForgotten' in stopped).toBe(false);
+      expect(fakeStream.stream(0).aborted).toBe(true);
+      expect(harness.service.streamHub.status(AGT_A)).toMatchObject({
+        active: false,
+        connectionState: 'stopped',
+      });
+      expect(harness.service.listWatches().map((watch) => watch.agentId)).toEqual([AGT_A]);
+      const rendered = renderText(
+        tool,
+        { action: 'stop', agentId: AGT_A, ...extra },
+        stopped,
+        harness.config.maxRenderTextChars,
+      );
+      expect(rendered).toContain(`Watch stopped for agent ${AGT_A}.`);
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('stop with forget true works for a retained-only snapshot and reports honestly', async () => {
+    const { harness, fetchRecorder } = createWakeHarness();
+    const tool = watchTool(harness);
+    await startWatch(harness, { action: 'start', agentId: AGT_A, afterSequence: 0 });
+    await tool.execute({ action: 'stop', agentId: AGT_A }, execWithAgent());
+    expect(harness.service.streamHub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'stopped',
+    });
+    const fetchCalls = fetchRecorder.spy.mock.calls.length;
+    const forgotten = (await tool.execute(
+      { action: 'stop', agentId: AGT_A, forget: true },
+      execWithAgent(),
+    )) as Record<string, unknown>;
+    validateJsonSchemaValue(tool.output.schema, forgotten);
+    expect(forgotten).toMatchObject({
+      action: 'stop',
+      agentId: AGT_A,
+      status: 'not_active',
+      active: false,
+      retainedForgotten: true,
+    });
+    expect(harness.service.streamHub.status(AGT_A)).toMatchObject({
+      active: false,
+      connectionState: 'not_started',
+    });
+    expect(harness.service.listWatches()).toEqual([]);
+    expect(fetchRecorder.spy.mock.calls.length).toBe(fetchCalls);
+    const rendered = renderText(
+      tool,
+      { action: 'stop', agentId: AGT_A, forget: true },
+      forgotten,
+      harness.config.maxRenderTextChars,
+    );
+    expect(rendered).toMatch(/No active watch for agent/i);
+    expect(rendered).toContain('Local retained snapshot removed; server history untouched.');
+    expect(rendered).not.toMatch(/stopped snapshot retained/i);
+    harness.service.dispose();
+    harness.dispose();
+  });
+
+  it('rejects forget true on non-stop actions and extraneous prune_retained args before credentials, streams, or network', async () => {
+    const { harness, fakeStream, fetchRecorder, clock } = createWakeHarness();
+    const tool = watchTool(harness);
+    const cases: Array<Record<string, unknown>> = [
+      { action: 'start', agentId: AGT_A, forget: true },
+      { action: 'start', agentId: AGT_A, forget: false },
+      { action: 'status', agentId: AGT_A, forget: true },
+      { action: 'status', agentId: AGT_A, forget: false },
+      { action: 'stop', agentId: AGT_A, forget: 'yes' },
+      { action: 'stop', agentId: AGT_A, forget: 1 },
+      { action: 'stop', agentId: AGT_A, forget: null },
+      { action: 'prune_retained', agentId: AGT_A },
+      { action: 'prune_retained', forget: true },
+      { action: 'prune_retained', forget: false },
+      { action: 'prune_retained', orgId: ORG_A },
+      { action: 'prune_retained', projectId: PROJ_A },
+      { action: 'prune_retained', afterSequence: 1 },
+      { action: 'prune_retained', notify: 'followup' },
+      { action: 'prune_retained', notifyEvents: ['model_output'] },
+      { action: 'prune_retained', includeIntermediateToolUse: true },
+    ];
+    for (const args of cases) {
+      let caught: unknown;
+      try {
+        await tool.execute(args, execWithAgent(fakeAgent()));
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(args)).toBeInstanceOf(Error);
+      expect(['omnara_invalid_argument', 'INVALID_ARGS'], JSON.stringify(args)).toContain(
+        (caught as { code?: string }).code,
+      );
+    }
+    expect(fetchRecorder.spy).not.toHaveBeenCalled();
+    expect(fakeStream.open).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    expect(clock.pending()).toBe(0);
+    harness.dispose();
+  });
+
+  it('exposes the strict new parameters schema for prune_retained and forget', () => {
+    const { harness } = createWakeHarness();
+    const tool = watchTool(harness);
+    const props = (
+      tool.parameters as {
+        properties?: Record<
+          string,
+          {
+            type?: string;
+            enum?: string[];
+            required?: boolean;
+            description?: string;
+          }
+        >;
+      }
+    ).properties!;
+    expect(props.action?.enum).toEqual(['start', 'status', 'stop', 'prune_retained']);
+    expect(props.action?.description).toMatch(/prune_retained/);
+    expect(props.agentId?.required).not.toBe(true);
+    expect(props.agentId?.description).toMatch(/prune_retained/);
+    expect(props.forget?.type).toBe('boolean');
+    expect(props.forget?.required).not.toBe(true);
+    expect(props.forget?.description).toMatch(/stop only/i);
+    expect(props.forget?.description).toMatch(/local retained/i);
+    expect(props.forget?.description).toMatch(/server history untouched/i);
+    expect(props.forget?.description).toMatch(/starts from (the )?latest/i);
+    expect(tool.description).toMatch(/prune_retained/);
+    expect(tool.description).toMatch(/forget/i);
+    harness.service.dispose();
+    harness.dispose();
+  });
+});

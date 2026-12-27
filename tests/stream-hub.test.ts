@@ -2299,3 +2299,90 @@ describe('v0.9.2 polish regression: retained snapshot status honesty', () => {
     hub.dispose();
   });
 });
+
+
+describe('StreamHub local retained snapshot forget and prune (v0.11.0 E1)', () => {
+  it('forgetRetained removes only the target retained snapshot and reports honestly', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub, AGT_A);
+    startAgent(hub, AGT_B);
+    fake.stream(0).push(inputEvent(1));
+    fake.stream(1).push(inputEvent(2));
+    await flush();
+    hub.stopWatch(AGT_A);
+    expect(hub.status(AGT_A)).toMatchObject({ active: false, connectionState: 'stopped' });
+    expect(hub.status(AGT_B)).toMatchObject({ active: true });
+
+    expect(hub.forgetRetained(AGT_A)).toBe(true);
+    expect(hub.status(AGT_A)).toMatchObject({ active: false, connectionState: 'not_started' });
+    expect(hub.forgetRetained(AGT_A)).toBe(false);
+    // Other retained snapshots stay intact.
+    expect(hub.status(AGT_B).active).toBe(true);
+    expect(hub.status(AGT_B).connectionState).not.toBe('not_started');
+    // An active watch has no retained snapshot yet: forget is an honest false.
+    expect(hub.forgetRetained(AGT_B)).toBe(false);
+    expect(hub.status(AGT_B).active).toBe(true);
+    expect(hub.listAgentIds()).toEqual([AGT_B]);
+    expect(hub.forgetRetained(AGT_X)).toBe(false);
+    hub.dispose();
+  });
+
+  it('forgetRetained deletes only the target among multiple retained snapshots', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub, AGT_A);
+    startAgent(hub, AGT_B);
+    fake.stream(0).push(inputEvent(3));
+    fake.stream(1).push(inputEvent(4));
+    await flush();
+    hub.stopWatch(AGT_A);
+    hub.stopWatch(AGT_B);
+    expect(hub.forgetRetained(AGT_A)).toBe(true);
+    expect(hub.status(AGT_A)).toMatchObject({ active: false, connectionState: 'not_started' });
+    expect(hub.status(AGT_B)).toMatchObject({
+      active: false,
+      connectionState: 'stopped',
+      lastSavedSequence: 4,
+      bufferedEvents: 1,
+    });
+    expect(hub.listAgentIds()).toEqual([AGT_B]);
+    hub.dispose();
+  });
+
+  it('pruneRetained removes only retained snapshots and leaves active and errored states untouched', async () => {
+    const { hub, fake } = createHub();
+    startAgent(hub, AGT_A);
+    startAgent(hub, AGT_B);
+    startAgent(hub, AGT_X);
+    fake.stream(0).push(inputEvent(1));
+    fake.stream(1).push(inputEvent(2));
+    await flush();
+    hub.stopWatch(AGT_B);
+    fake.stream(2).fail(new Error('stream failed'));
+    await flush();
+    await flush();
+    const activeBefore = hub.status(AGT_A);
+    const erroredBefore = hub.status(AGT_X);
+    expect(activeBefore.active).toBe(true);
+    expect(erroredBefore).toMatchObject({ active: false, connectionState: 'error' });
+
+    expect(hub.pruneRetained()).toBe(1);
+    expect(hub.status(AGT_B)).toMatchObject({ active: false, connectionState: 'not_started' });
+    expect(hub.status(AGT_A)).toEqual(activeBefore);
+    expect(hub.status(AGT_X)).toEqual(erroredBefore);
+    expect(hub.status(AGT_X)).toMatchObject({ active: false, connectionState: 'error' });
+    expect(hub.activeCount()).toBe(1);
+    expect(hub.listAgentIds().sort()).toEqual([AGT_A, AGT_X].sort());
+    expect(hub.pruneRetained()).toBe(0);
+    expect(hub.status(AGT_A)).toEqual(activeBefore);
+    expect(hub.status(AGT_X)).toEqual(erroredBefore);
+    hub.dispose();
+  });
+
+  it('pruneRetained is a no-op returning zero when no snapshots are retained', () => {
+    const { hub } = createHub();
+    expect(hub.pruneRetained()).toBe(0);
+    expect(hub.forgetRetained(AGT_A)).toBe(false);
+    expect(hub.listAgentIds()).toEqual([]);
+    hub.dispose();
+  });
+});
