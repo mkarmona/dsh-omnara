@@ -203,7 +203,7 @@ Batch 6 adds no new tool: the opt-in wake bridge extends `omnara_watch_agent` (d
 
 #### `omnara_wait_for_update`
 
-- Waits up to `timeoutMs` (default and maximum `defaultWaitTimeoutMs`, 30,000 ms by default; host ceiling 120,000 ms) for a new saved event, a tool-call/interaction update, or a reconnect that needs an authoritative refresh.
+- Waits up to `timeoutMs` (default and maximum `defaultWaitTimeoutMs`, 30,000 ms by default; host ceiling 120,000 ms) for a new saved event, a tool-call/interaction update, or a reconnect that needs an authoritative refresh; live `defaultWaitTimeoutMs` edits apply to the next wait **up to the boot-time declared budget** (lowering takes effect immediately; raising above the boot value needs a host restart).
 - Wakes immediately on buffered events, settles on timeout or `exec.signal` abort without stopping the shared watch, and returns bounded, redacted JSON plus the `nextSequence` cursor.
 - Saved events carry answer `text` only (reasoning scratchpad is never projected into wait/wake summaries); a single settled event renders its full text with newlines preserved bounded by `maxEventTextBytes`, while multi-event waits stay compact with full-event hints.
 - With no live watch, wait metadata mirrors the retained snapshot (`lastSavedSequence`, `needsAuthoritativeRefresh`, `connectionState: "stopped"`; `not_started` only when neither live nor retained state exists), without replaying events, and notes the snapshot has no open stream or auto-wake.
@@ -371,7 +371,8 @@ Copy-paste `cordis.patch.yml` snippet (adjust IDs; defaults shown are optional):
 - `false` (default) sends `stream_deltas: false`, skips delta buffering/`deltaPreviews` allocation, and delivers **complete saved events only** with identical final model output; there is **no live-typing delta UI**, and the setting applies to the **next watch start**.
 - `true` sends `stream_deltas: true` and retains best-effort delta preview buffering.
 
-- **`defaultWaitTimeoutMs`:** Hard max `120000`.
+- **`defaultWaitTimeoutMs`:** Hard max `120000`; default `30000`.
+- Live edits apply to the next wait **up to the boot-time declared budget**: the model-facing max/description and the declared `omnara_wait_for_update` tool timeout are fixed at registration and refresh on the next host start, so lowering takes effect immediately while raising above the boot value needs a host restart.
 
 - **`maxPollWaitMs`:** Hard max `120000`; internal login poll window.
 
@@ -393,6 +394,7 @@ The page renders the **5 Core fields** (`allowArchiveWithoutAsk`, `permissionMod
 
 - Save/Discard semantics (Save commits; unsaved draft edits are discarded on reload) plus a per-field Reset to default; toggling booleans or numbers (including `0`) or the enum always emits `{ op: 'set', path: [field], value }`, while clearing `defaultOrgId`/`defaultProjectId` emits `{ op: 'unset', path: [field] }` (never `null`/`""`) so auto-select applies again.
 - `form.mutate(...)` operations and the form `revision` are sent by the page; it handles absent `form`, `loading`/`unavailable`, `writable: false`, stale-`revision` refusal (`false`), and transport rejection with honest reload/retry guidance.
+- Live `defaultWaitTimeoutMs` edits apply to the next wait **up to the boot-time declared budget**: lowering takes effect immediately, raising above the boot value needs a host restart (the model-facing max/description and declared tool timeout are fixed at registration and refresh on the next host start).
 - Styling uses `--dsw-alias-*` CSS tokens only (no literal colors) and a 390px / coarse-pointer responsive layout (`@media (max-width: 420px), (pointer: coarse)`); zero new runtime dependencies.
 - **`dist/client.js` remains the Host Omnara API client** (`src/client.ts`), distinct from this browser-only `dist/ui/client.js`.
 - **UNVERIFIED live:** no browser was launched here; the rendered live `dsh-web` Configure page (9 controls, `es`/`zh` copy, 390px/coarse-pointer layout, stale-revision reload guidance) remains UNVERIFIED.
@@ -518,6 +520,7 @@ The exhaustive matrix below shows defaults with `allowArchiveWithoutAsk: false`;
 - `omnara_artifact` exposes only the SDK's `getArtifact` + `getArtifactContent` (no global list/upload/delete).
 - **UI presenters:** every tool has pure, deterministic `presentCall`/`presentResult` projections (`src/presentation.ts`) that redact secrets before truncating and bound rendered result text by `maxRenderTextChars`, and use compact mobile-friendly generic cards (no I/O, clock, or randomness).
 - **Timeouts:** shared read/mutation tool timeouts are **30,000 ms** (`READ_TIMEOUT_MS`/`MUTATION_TIMEOUT_MS`; raised from 15,000/20,000 ms in v0.5.0) so `@omnara/sdk` retries and `Retry-After` (up to 60 s) can complete within mobile proxy limits; auth-status/login/logout tool constants stay 15,000/20,000/15,000 ms, and `omnara_wait_for_update` remains `waitHardMax + 5,000 ms`.
+- The `omnara_wait_for_update` declared timeout `waitHardMax + 5,000 ms` and its model-facing max/description are fixed at registration from the boot-time `defaultWaitTimeoutMs`; live edits apply to the next wait up to that boot-time budget.
 - **Timeline, watch, and wait:** `omnara_read_timeline` views map to the real SDK: `events` → `after_sequence`/`before_sequence`/`limit`, `turns` → `before_turn_sequence`/`limit`, `turn_events` → `before_sequence`/`limit`,
 - `event` → one sequence-window fetch (`after_sequence: seq - 1`, or `before_sequence: 1` for sequence 0, `limit: 1`) verified against the exact requested sequence with a typed `omnara_not_found` error,
 - and `trace` → `getTurnTrace` on `/orgs/{orgID}/projects/{projectID}/agents/{agentID}/turns/{turnID}/trace` (requires `turnId`; optional `traceVariant` maps to `variant`; the `OtelTrace` `resourceSpans` payload is serialized, redacted before truncation, byte-bounded by `maxEventTextBytes` then `maxResponseBytes`, and returned as bounded `trace` text with `resourceSpanCount`/`spanCount`/`truncated`);
@@ -1060,6 +1063,7 @@ OMNARA_API_KEY=... node scripts/live-smoke.mjs --live --allow-mutations  # opt-i
 - **v0.10.0 live config and `dsh-web` Configure UI (UNVERIFIED live):** `allowArchiveWithoutAsk` (archive-only opt-in under `ask-destructive`; one-way archive — `@omnara/sdk@0.1.67` has no unarchive API) and the `.volatile()` live config split are covered by tests with injected fakes,
 - but rendered live Configure page behavior remains UNVERIFIED here (no browser was launched): 9 controls, `es`/`zh` copy, 390px/coarse-pointer responsive layout, and stale-revision reload guidance are structurally tested only.
 - `dist/ui/client.js` is a web-only classic script bundle (never loaded by CLI, headless, or Fish Pocket profiles), while `dist/client.js` remains the Host Omnara API client (`src/client.ts`), distinct from the browser Configure bundle.
+- Live `defaultWaitTimeoutMs` edits apply to the next wait **up to the boot-time declared budget**: lowering takes effect immediately, raising above the boot value needs a host restart; the model-facing max/description and the declared `omnara_wait_for_update` timeout are fixed at registration and refresh on the next host start.
 - `streamDeltas: false` delivers complete saved events only with identical final model output and there is no live-typing delta UI; it applies to the next watch start. `allowArchiveWithoutAsk` and `permissionMode` are user-only configuration (no LLM tool or `/omnara` command path).
 - **v0.9.1 dogfooding fixes (UNVERIFIED live):** `pendingInteraction` derives from explicit open interaction ids (mapped to their owning tool call) plus bounded awaiting latches (mapped to their owning agent) and clears on resolved/canceled frames, the owning `tool_result`, owning-agent `model_output`/non-awaiting `tool_call_update` progress, stop, and complete subagent-inclusive agent-scope `omnara_interactions` lists/resolves.
 - Open ids and subagent awaiting latches are never cleared by `model_output` or a parallel tool call; reconciliation is revision-guarded (`pendingRevision` bumps only on real pending changes; no-watch snapshots apply only at revision 0), carries `tool_call_id` ownership, clears explicit open ids only, skips paginated/cursor/filtered/root-only lists, and resolve clears the id across every live watch; pending-id tracking is bounded to 256 ids.

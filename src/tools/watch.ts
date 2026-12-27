@@ -273,10 +273,14 @@ export function reconcileActiveWakeArm(params: {
   };
 }
 
-function parseWaitTimeout(timeoutMs: unknown, config: Pick<Config, 'defaultWaitTimeoutMs'>): number {
+function parseWaitTimeout(
+  timeoutMs: unknown,
+  config: Pick<Config, 'defaultWaitTimeoutMs'>,
+  cap = MAX_WAIT_TIMEOUT_MS,
+): number {
   const hardMax = Math.min(
     readLiveNumber(config.defaultWaitTimeoutMs, CONFIG_FALLBACKS.defaultWaitTimeoutMs),
-    MAX_WAIT_TIMEOUT_MS,
+    cap,
   );
   if (timeoutMs === undefined) return hardMax;
   if (
@@ -814,7 +818,7 @@ export function registerWaitForUpdateTool(
         assertNotAborted(exec.signal);
         const agentId = requireId(args.agentId, 'agentId');
         const afterSequence = parseNonNegativeSequence(args.afterSequence, 'afterSequence');
-        const timeoutMs = parseWaitTimeout(args.timeoutMs, config);
+        const timeoutMs = parseWaitTimeout(args.timeoutMs, config, waitHardMax);
         const result = await service.streamHub.waitForUpdate({
           agentId,
           ...(afterSequence !== undefined ? { afterSequence } : {}),

@@ -180,8 +180,8 @@ export function reconcileActiveWakeArm(params) {
         reason: `A watch is already active for agent ${params.agentId}; call omnara_watch_agent action "stop" before changing notify settings.`,
     };
 }
-function parseWaitTimeout(timeoutMs, config) {
-    const hardMax = Math.min(readLiveNumber(config.defaultWaitTimeoutMs, CONFIG_FALLBACKS.defaultWaitTimeoutMs), MAX_WAIT_TIMEOUT_MS);
+function parseWaitTimeout(timeoutMs, config, cap = MAX_WAIT_TIMEOUT_MS) {
+    const hardMax = Math.min(readLiveNumber(config.defaultWaitTimeoutMs, CONFIG_FALLBACKS.defaultWaitTimeoutMs), cap);
     if (timeoutMs === undefined)
         return hardMax;
     if (typeof timeoutMs !== 'number' ||
@@ -621,7 +621,7 @@ export function registerWaitForUpdateTool(ctx, config, service) {
                 assertNotAborted(exec.signal);
                 const agentId = requireId(args.agentId, 'agentId');
                 const afterSequence = parseNonNegativeSequence(args.afterSequence, 'afterSequence');
-                const timeoutMs = parseWaitTimeout(args.timeoutMs, config);
+                const timeoutMs = parseWaitTimeout(args.timeoutMs, config, waitHardMax);
                 const result = await service.streamHub.waitForUpdate({
                     agentId,
                     ...(afterSequence !== undefined ? { afterSequence } : {}),

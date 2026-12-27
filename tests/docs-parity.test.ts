@@ -7007,7 +7007,7 @@ describe('docs parity', () => {
       '4,031 chars / 65-char headroom / longest line 93 / detailed max line 96',
       '19/19',
       'pin-hardening SUGGESTION',
-      '164,867 chars / 1,075 lines',
+      '166,271 chars / 1,079 lines',
       '0.9.2` → `0.10.0`',
       '144 tracked LF files',
       'dsh-omnara-0.10.0.tgz',

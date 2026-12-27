@@ -375,6 +375,49 @@ describe('live config validation in registered tools', () => {
     expect(pathAndQuery(recorder.requests[0]!).query.get('limit')).toBe('10');
     harness.service.dispose();
     harness.dispose();
+
+    const capRef = live(3);
+    const config2 = liveConfig({ maxEventsPerRead: capRef });
+    let releaseFetch!: () => void;
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    let fetchStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      fetchStarted = resolve;
+    });
+    const recorder2 = createRecordingFetch(async () => {
+      fetchStarted();
+      await fetchGate;
+      return jsonResponse({
+        data: [inputEvent(1), inputEvent(2)],
+        next_after_sequence: 2,
+        next_before_sequence: null,
+        has_more: false,
+      });
+    });
+    const harness2 = createHarness(registerTimelineTool as unknown as RegisterToolsFn, {
+      config: config2,
+      stored: { value: PAT, source: 'file' },
+      deps: { fetch: recorder2.fetchImpl },
+    });
+    const tool2 = harness2.byName.get('omnara_read_timeline')!;
+    const pending = tool2.execute(
+      { agentId: AGT_A, orgId: ORG_A, projectId: PROJ_A, limit: 2 },
+      execFor(),
+    ) as Promise<Record<string, unknown>>;
+    await started;
+    capRef.set(1);
+    releaseFetch();
+    const page = await pending;
+    validateOutput(tool2, page);
+    expect(pathAndQuery(recorder2.requests[0]!).query.get('limit')).toBe('2');
+    const returned = page.events as Array<Record<string, unknown>>;
+    expect(returned.map((event) => event.sequence)).toEqual([1, 2]);
+    expect(page.truncated).toBe(false);
+    expect(page.hasMore).toBe(false);
+    harness2.service.dispose();
+    harness2.dispose();
   });
 
   it('validates omnara_artifact limit against the live maxEventsPerRead ref', async () => {
@@ -416,25 +459,63 @@ describe('live config validation in registered tools', () => {
   });
 
   it('validates omnara_wait_for_update timeoutMs against the live defaultWaitTimeoutMs ref', async () => {
-    const timeoutRef = live(5);
+    const timeoutRef = live(50);
     const config = liveConfig({ defaultWaitTimeoutMs: timeoutRef });
+    const fake = createFakeOpenStream();
+    const clock = createFakeClock();
     const harness = createHarness(registerWaitForUpdateTool as unknown as RegisterToolsFn, {
       config,
       stored: { value: PAT, source: 'file' },
+      deps: {
+        openAgentEventStream: fake.open,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+      },
+    });
+    harness.service.streamHub.startWatch({
+      client: {} as never,
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
     });
     const tool = harness.byName.get('omnara_wait_for_update')!;
 
+    const waitForTimeout = async (
+      args: Record<string, unknown>,
+      expectedMs: number,
+    ): Promise<void> => {
+      let settled = false;
+      const promise = tool.execute(args, execFor()) as Promise<Record<string, unknown>>;
+      void promise.then(() => {
+        settled = true;
+      });
+      await flush();
+      expect(settled).toBe(false);
+      clock.advance(expectedMs - 1);
+      await flush();
+      expect(settled).toBe(false);
+      clock.advance(1);
+      const result = await promise;
+      validateOutput(tool, result);
+      expect(result.status).toBe('timeout');
+      expect(result.waitedMs).toBe(expectedMs);
+    };
+
+    await waitForTimeout({ agentId: AGT_A, timeoutMs: 10 }, 10);
+
+    timeoutRef.set(5);
     await expect(tool.execute({ agentId: AGT_A, timeoutMs: 10 }, execFor())).rejects.toMatchObject({
       code: 'omnara_invalid_argument',
     });
+    await waitForTimeout({ agentId: AGT_A }, 5);
 
-    timeoutRef.set(50);
-    const result = (await tool.execute({ agentId: AGT_A, timeoutMs: 10 }, execFor())) as Record<
-      string,
-      unknown
-    >;
-    validateOutput(tool, result);
-    expect(result.status).toBe('timeout');
+    timeoutRef.set(500);
+    await expect(tool.execute({ agentId: AGT_A, timeoutMs: 60 }, execFor())).rejects.toMatchObject({
+      code: 'omnara_invalid_argument',
+    });
+    await waitForTimeout({ agentId: AGT_A, timeoutMs: 10 }, 10);
+
     harness.service.dispose();
     harness.dispose();
   });

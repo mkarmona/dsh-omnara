@@ -12,6 +12,7 @@
             const React = require('react');
             const h = React.createElement;
             const NS = 'dsh-omnara';
+            // Concatenated so the shipped browser bundle contains no raw '@omnara' + '/sdk' package specifier (imports are separately proven to be a single require of react only).
             const SDK_TAG = '@omnara' + '/sdk@0.1.67';
             const PERMISSION_MODES = ['ask-destructive', 'ask-mutating', 'ask-all', 'allow-all'];
             const FIELDS = [

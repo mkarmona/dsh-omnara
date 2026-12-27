@@ -560,7 +560,8 @@ export function registerTimelineTool(ctx, config, service) {
                 const turnId = view === 'turn_events' || view === 'trace'
                     ? requireId(args.turnId, 'turnId')
                     : explicitId(args.turnId, 'turnId');
-                const limit = parseTimelineLimit(args.limit, readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead));
+                const maxEventsPerRead = readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead);
+                const limit = parseTimelineLimit(args.limit, maxEventsPerRead);
                 if (view !== 'trace' && traceVariant !== undefined) {
                     throw invalidArgument('traceVariant is only supported with the trace view.');
                 }
@@ -725,7 +726,7 @@ export function registerTimelineTool(ctx, config, service) {
                     });
                     const rawEvents = response.data.data ?? [];
                     const events = rawEvents
-                        .slice(0, readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead))
+                        .slice(0, limit)
                         .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
                     const limited = rawEvents.length > events.length;
                     const nextBefore = response.data.next_before_sequence;
@@ -755,7 +756,7 @@ export function registerTimelineTool(ctx, config, service) {
                     });
                     const rawTurns = response.data.data ?? [];
                     const turns = rawTurns
-                        .slice(0, readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead))
+                        .slice(0, limit)
                         .map((turn) => {
                         const latestEvent = turn.latest_event !== undefined
                             ? projectAgentEvent(turn.latest_event, config.maxEventTextBytes, {
@@ -809,7 +810,7 @@ export function registerTimelineTool(ctx, config, service) {
                     });
                     const rawEvents = response.data.data ?? [];
                     const events = rawEvents
-                        .slice(0, readLiveNumber(config.maxEventsPerRead, CONFIG_FALLBACKS.maxEventsPerRead))
+                        .slice(0, limit)
                         .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
                     const limited = rawEvents.length > events.length;
                     const nextBefore = response.data.next_before_sequence ?? null;

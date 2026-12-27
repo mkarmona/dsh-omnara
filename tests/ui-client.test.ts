@@ -432,6 +432,12 @@ describe('browser module registration contract', () => {
         expect((value ?? '').trim().length, `${code}.${key} non-empty`).toBeGreaterThan(0);
       }
     }
+    for (const code of ['es', 'zh'] as const) {
+      const template = capturedDictionaries[code]['error.integer'] ?? '';
+      for (const placeholder of ['{label}', '{min}', '{max}'] as const) {
+        expect(template, `${code}.error.integer must keep ${placeholder}`).toContain(placeholder);
+      }
+    }
     expect(capturedDictionaries.en['placeholder.optional']).toBe('Leave blank for auto-select');
     expect(capturedDictionaries.es['placeholder.optional']).not.toBe(
       capturedDictionaries.en['placeholder.optional'],
@@ -669,6 +675,14 @@ describe('Configure page hydration and markup', () => {
     const root = asElement(view.tree);
     const archiveText = textOf(fieldRow(root, 'allowArchiveWithoutAsk'));
     expect(archiveText).toContain('@omnara/sdk@0.1.67');
+    const explicitDictionary = mountPage({
+      value: {},
+      t: (key: string) => capturedDictionaries.en[key] ?? key,
+    });
+    const explicitArchiveText = textOf(
+      fieldRow(asElement(explicitDictionary.view.tree), 'allowArchiveWithoutAsk'),
+    );
+    expect(explicitArchiveText).toContain('@omnara/sdk@0.1.67');
     expect(archiveText).toContain('omnara_archive_agent');
     expect(archiveText).toContain('ask-destructive');
     expect(archiveText).toContain('allowArchiveWithoutAsk');
@@ -1205,9 +1219,15 @@ describe('static UI bundle and packaging contracts', () => {
     ] as const) {
       expect(text, `${label} must not use node: specifiers`).not.toMatch(/\bnode:/);
       expect(text, `${label} must not reference @omnara/sdk`).not.toContain('@omnara/sdk');
+      expect(text, `${label} must not import the SDK`).not.toMatch(
+        /\brequire\s*\(\s*['"]@omnara\/sdk|from\s*['"]@omnara\/sdk/,
+      );
       expect(text, `${label} must not use eval`).not.toMatch(/\beval\s*\(/);
       expect(text, `${label} must not use new Function`).not.toMatch(/\bnew\s+Function\b/);
       expect(text, `${label} must not use dynamic import`).not.toMatch(/\bimport\s*\(/);
+      expect(text, `${label} must not schedule timers`).not.toMatch(
+        /\bset(?:Timeout|Interval|Immediate)\b|requestAnimationFrame/,
+      );
 
       const requireSpecifiers = [...text.matchAll(/\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g)]
         .map((match) => match[1])
