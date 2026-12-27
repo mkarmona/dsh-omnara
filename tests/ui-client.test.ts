@@ -1254,6 +1254,12 @@ describe('static UI bundle and packaging contracts', () => {
     expect(built).not.toContain('export {}');
     expect(built).toContain('__ModuleLoader__.load');
     expect(source).not.toMatch(/^\s*(?:import|export)\b/m);
+    expect(source, 'source explains the SDK_TAG concatenation').toContain(
+      "no raw '@omnara' + '/sdk' package specifier",
+    );
+    expect(built, 'built bundle carries the concatenation comment').toContain(
+      "no raw '@omnara' + '/sdk' package specifier",
+    );
   });
 
   it('keeps the Host API client, exports map, build config, and dependency surface intact', () => {
