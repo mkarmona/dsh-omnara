@@ -98,6 +98,7 @@ export interface LaunchAgentResult {
     replayed: boolean;
     watchStarted?: boolean;
     watchNotify?: NotifyMode;
+    watchArmedNotify?: NotifyMode;
     watchAlreadyActive?: boolean;
     watchSkipped?: WatchSkipReason;
     watchBaselineSequence?: number;
@@ -116,6 +117,7 @@ export interface SendMessageResult {
     replayed: boolean;
     watchStarted?: boolean;
     watchNotify?: NotifyMode;
+    watchArmedNotify?: NotifyMode;
     watchAlreadyActive?: boolean;
     watchSkipped?: WatchSkipReason;
     watchBaselineSequence?: number;

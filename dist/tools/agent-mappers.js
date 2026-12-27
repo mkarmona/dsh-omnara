@@ -161,8 +161,9 @@ function watchResultLines(value) {
     if (value.watchStarted === true) {
         const notify = value.watchNotify ?? 'off';
         if (value.watchAlreadyActive === true) {
+            const armed = value.watchArmedNotify ?? notify;
             return [
-                `Watch already active (notify ${notify} left unchanged); next: omnara_wait_for_update.`,
+                `Watch already active (armed notify ${armed}, requested ${notify} not applied); next: omnara_wait_for_update.`,
             ];
         }
         const baseline = value.watchBaselineSequence !== undefined

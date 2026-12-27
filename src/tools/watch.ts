@@ -128,6 +128,7 @@ export interface WatchOption {
 export interface WatchResultFields {
   watchStarted: boolean;
   watchNotify: NotifyMode;
+  watchArmedNotify?: NotifyMode;
   watchAlreadyActive?: boolean;
   watchSkipped?: WatchSkipReason;
   watchBaselineSequence?: number;
@@ -264,7 +265,6 @@ export function requireWakeAgent(agent: unknown, mode: ActiveNotifyMode): WakeAg
 }
 
 export interface StartHostWatchParams {
-  config: Config;
   service: OmnaraService;
   client: OmnaraClient;
   orgId: string;
@@ -339,7 +339,7 @@ export async function startHostWatchForAgent(
       });
     }
     return { kind: 'started', baselineSequence: baseline };
-  } catch {
+  } catch (error) {
     if (watchStarted && hub.status(agentId).active) {
       try {
         hub.stopWatch(agentId);
@@ -354,13 +354,15 @@ export async function startHostWatchForAgent(
         // Best-effort cleanup; the send/launch result must not be altered.
       }
     }
-    return { kind: 'skipped', reason: 'watch_error' };
+    return {
+      kind: 'skipped',
+      reason: error instanceof OmnaraStreamLimitError ? 'max_active_streams' : 'watch_error',
+    };
   }
 }
 
 export async function resolveWatchFieldsForTool(params: {
   option: WatchOption;
-  config: Config;
   service: OmnaraService;
   client: OmnaraClient;
   orgId: string;
@@ -383,7 +385,6 @@ export async function resolveWatchFieldsForTool(params: {
   let outcome: WatchStartOutcome;
   try {
     outcome = await startHostWatchForAgent({
-      config: params.config,
       service: params.service,
       client: params.client,
       orgId: params.orgId,
@@ -409,11 +410,13 @@ export async function resolveWatchFieldsForTool(params: {
     };
   }
   if (outcome.kind === 'already_active') {
+    const armed = params.service.wakeBridge.status(params.agentId).mode;
     return {
       watchStarted: true,
       watchNotify: option.notify,
+      watchArmedNotify: armed,
       watchAlreadyActive: true,
-      watchHint: 'A watch was already active; notify settings were left unchanged.',
+      watchHint: `A watch was already active with notify ${armed}; requested notify ${option.notify} was not applied (left unchanged).`,
     };
   }
   const hint =

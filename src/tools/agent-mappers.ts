@@ -108,6 +108,7 @@ export interface LaunchAgentResult {
   replayed: boolean;
   watchStarted?: boolean;
   watchNotify?: NotifyMode;
+  watchArmedNotify?: NotifyMode;
   watchAlreadyActive?: boolean;
   watchSkipped?: WatchSkipReason;
   watchBaselineSequence?: number;
@@ -127,6 +128,7 @@ export interface SendMessageResult {
   replayed: boolean;
   watchStarted?: boolean;
   watchNotify?: NotifyMode;
+  watchArmedNotify?: NotifyMode;
   watchAlreadyActive?: boolean;
   watchSkipped?: WatchSkipReason;
   watchBaselineSequence?: number;
@@ -382,6 +384,7 @@ function watchNextStepLine(agentId: string): string {
 interface WatchRenderFields {
   watchStarted?: boolean;
   watchNotify?: NotifyMode;
+  watchArmedNotify?: NotifyMode;
   watchAlreadyActive?: boolean;
   watchSkipped?: WatchSkipReason;
   watchBaselineSequence?: number;
@@ -393,8 +396,9 @@ function watchResultLines(value: WatchRenderFields): string[] {
   if (value.watchStarted === true) {
     const notify = value.watchNotify ?? 'off';
     if (value.watchAlreadyActive === true) {
+      const armed = value.watchArmedNotify ?? notify;
       return [
-        `Watch already active (notify ${notify} left unchanged); next: omnara_wait_for_update.`,
+        `Watch already active (armed notify ${armed}, requested ${notify} not applied); next: omnara_wait_for_update.`,
       ];
     }
     const baseline =

@@ -3,6 +3,7 @@ import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
 import { clearEphemeralSecrets } from '../src/redact.js';
 import { OmnaraService } from '../src/service.js';
+import { OmnaraStreamLimitError } from '../src/stream-hub.js';
 import { OmnaraInvalidArgumentError } from '../src/tool-helpers.js';
 import { DEFAULT_NOTIFY_EVENTS, NOTIFY_EVENTS } from '../src/wake-bridge.js';
 import { registerAgentTools } from '../src/tools/agents.js';
@@ -2743,6 +2744,95 @@ describe('v0.11.0 E2 opt-in watch on omnara_send_message and omnara_launch_agent
     }
   });
 
+  it('keeps send/launch successful and cleans up the watch and wake when arming the wake fails', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness, fakeStream, requests } = createWatchToolHarness({ baselineSequence: 42 });
+      const arm = vi
+        .spyOn(harness.service.wakeBridge, 'arm')
+        .mockImplementationOnce(() => {
+          throw new Error('arm boom');
+        });
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'followup' } },
+        execWithAgent(fakeAgent()),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: false,
+        watchNotify: 'followup',
+        watchSkipped: 'watch_error',
+        watchHint: `Watch not started: baseline lookup or stream start failed; the ${toolCase.successNoun} succeeded — retry with omnara_watch_agent action "start".`,
+      });
+      expect('watchAlreadyActive' in result).toBe(false);
+      expect('watchBaselineSequence' in result).toBe(false);
+      expect(arm).toHaveBeenCalledTimes(1);
+      expect(requests).toHaveLength(2);
+      expect(fakeStream.open).toHaveBeenCalledTimes(1);
+      expect(harness.service.streamHub.status(AGT_A).active).toBe(false);
+      expect(harness.service.wakeBridge.status(AGT_A)).toEqual({
+        mode: 'off',
+        paused: false,
+        pending: false,
+        wakesSent: 0,
+      });
+      const text = renderText(tool, toolCase.args, result, 4_096);
+      expect(text).toContain(
+        `Watch not started (watch_error): Watch not started: baseline lookup or stream start failed; the ${toolCase.successNoun} succeeded — retry with omnara_watch_agent action "start".`,
+      );
+      arm.mockRestore();
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('maps a concurrent capacity error from stream start to max_active_streams without leaving a watch or wake', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness, fakeStream, requests } = createWatchToolHarness({ baselineSequence: 42 });
+      const startWatch = vi
+        .spyOn(harness.service.streamHub, 'startWatch')
+        .mockImplementationOnce(() => {
+          throw new OmnaraStreamLimitError(
+            `Maximum of ${harness.config.maxActiveStreams} active streams reached.`,
+          );
+        });
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'followup' } },
+        execWithAgent(fakeAgent()),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: false,
+        watchNotify: 'followup',
+        watchSkipped: 'max_active_streams',
+        watchHint:
+          'Watch not started: active-stream limit reached; stop an unused watch with omnara_watch_agent action "stop" and retry.',
+      });
+      expect('watchAlreadyActive' in result).toBe(false);
+      expect('watchBaselineSequence' in result).toBe(false);
+      expect(startWatch).toHaveBeenCalledTimes(1);
+      expect(requests).toHaveLength(2);
+      expect(fakeStream.open).not.toHaveBeenCalled();
+      expect(harness.service.streamHub.status(AGT_A).active).toBe(false);
+      expect(harness.service.wakeBridge.status(AGT_A)).toEqual({
+        mode: 'off',
+        paused: false,
+        pending: false,
+        wakesSent: 0,
+      });
+      const text = renderText(tool, toolCase.args, result, 4_096);
+      expect(text).toContain(
+        'Watch not started (max_active_streams): Watch not started: active-stream limit reached; stop an unused watch with omnara_watch_agent action "stop" and retry.',
+      );
+      startWatch.mockRestore();
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
   it('returns the succeeded send/launch result with watch_error when the signal aborts during watch start', async () => {
     for (const toolCase of WATCH_TOOL_CASES) {
       const controller = new AbortController();
@@ -2804,8 +2894,10 @@ describe('v0.11.0 E2 opt-in watch on omnara_send_message and omnara_launch_agent
         ...toolCase.coreFields,
         watchStarted: true,
         watchNotify: 'inject',
+        watchArmedNotify: 'followup',
         watchAlreadyActive: true,
-        watchHint: 'A watch was already active; notify settings were left unchanged.',
+        watchHint:
+          'A watch was already active with notify followup; requested notify inject was not applied (left unchanged).',
       });
       expect('watchBaselineSequence' in second).toBe(false);
       expect('watchSkipped' in second).toBe(false);
@@ -2820,8 +2912,9 @@ describe('v0.11.0 E2 opt-in watch on omnara_send_message and omnara_launch_agent
       });
       const text = renderText(tool, toolCase.args, second, 4_096);
       expect(text).toContain(
-        'Watch already active (notify inject left unchanged); next: omnara_wait_for_update.',
+        'Watch already active (armed notify followup, requested inject not applied); next: omnara_wait_for_update.',
       );
+      expect(text).not.toContain('Watch already active (notify inject left unchanged)');
       harness.service.dispose();
       harness.dispose();
     }
@@ -2861,6 +2954,10 @@ describe('v0.11.0 E2 opt-in watch on omnara_send_message and omnara_launch_agent
       ).toBeGreaterThan(0);
       expect(
         validateJsonSchemaValue(tool.output.schema, { ...result, watchNotify: 'bogus' }).length,
+      ).toBeGreaterThan(0);
+      expect(
+        validateJsonSchemaValue(tool.output.schema, { ...result, watchArmedNotify: 'bogus' })
+          .length,
       ).toBeGreaterThan(0);
       expect(
         validateJsonSchemaValue(tool.output.schema, { ...result, watchSkipped: 'bogus' }).length,

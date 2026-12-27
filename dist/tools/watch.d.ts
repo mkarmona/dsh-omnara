@@ -23,6 +23,7 @@ export interface WatchOption {
 export interface WatchResultFields {
     watchStarted: boolean;
     watchNotify: NotifyMode;
+    watchArmedNotify?: NotifyMode;
     watchAlreadyActive?: boolean;
     watchSkipped?: WatchSkipReason;
     watchBaselineSequence?: number;
@@ -46,7 +47,6 @@ export declare function resolveLatestSavedSequence(params: {
 }): Promise<number>;
 export declare function requireWakeAgent(agent: unknown, mode: ActiveNotifyMode): WakeAgentTarget;
 export interface StartHostWatchParams {
-    config: Config;
     service: OmnaraService;
     client: OmnaraClient;
     orgId: string;
@@ -66,7 +66,6 @@ export interface StartHostWatchParams {
 export declare function startHostWatchForAgent(params: StartHostWatchParams): Promise<WatchStartOutcome>;
 export declare function resolveWatchFieldsForTool(params: {
     option: WatchOption;
-    config: Config;
     service: OmnaraService;
     client: OmnaraClient;
     orgId: string;

@@ -7508,10 +7508,13 @@ describe('docs parity', () => {
         'a watch-start failure never fails the ' + verb,
         'watchStarted',
         'watchNotify',
+        'watchArmedNotify',
         'watchAlreadyActive',
         'watchBaselineSequence',
         'watchSkipped',
         'watchHint',
+        'actually armed mode',
+        'Watch already active (armed notify <armed>, requested <requested> not applied); next: omnara_wait_for_update.',
         'max_active_streams',
         'no_agent_context',
         'watch_error',
@@ -7574,10 +7577,20 @@ describe('docs parity', () => {
       'hub.ensureCapacity(agentId)',
       'hub.stopWatch(agentId)',
       'service.wakeBridge.disarm(agentId)',
+      'const armed = params.service.wakeBridge.status(params.agentId).mode;',
+      'A watch was already active with notify ${armed}; requested notify ${option.notify} was not applied (left unchanged).',
+      "error instanceof OmnaraStreamLimitError ? 'max_active_streams' : 'watch_error'",
     ]) {
       expect(watchStartSrc, `watch.ts E2 must contain ${required}`).toContain(required);
     }
     expect(watchStartSrc).not.toContain('from \'./watch-start.js\'');
+    expect(watchStartSrc).not.toContain('config: params.config');
+    expect(watchStartSrc).not.toMatch(
+      /export interface StartHostWatchParams \{\n\s+config: Config;/u,
+    );
+    expect(watchStartSrc).not.toMatch(
+      /resolveWatchFieldsForTool\(params: \{\n\s+option: WatchOption;\n\s+config: Config;/u,
+    );
     expect(existsSync(join(repoRoot, 'src/tools/watch-start.ts'))).toBe(false);
     const lifecycleSrc = readFileSync(join(repoRoot, 'src/tools/agents-lifecycle.ts'), 'utf8');
     for (const required of [
@@ -7587,6 +7600,7 @@ describe('docs parity', () => {
       'WATCH_OUTPUT_PROPERTIES',
       'watchStarted',
       'watchNotify',
+      'watchArmedNotify',
       'watchAlreadyActive',
       'watchSkipped',
       'watchBaselineSequence',
@@ -7600,11 +7614,15 @@ describe('docs parity', () => {
     ]) {
       expect(lifecycleSrc, `agents-lifecycle.ts E2 must contain ${required}`).toContain(required);
     }
+    expect(lifecycleSrc).not.toMatch(
+      /resolveWatchFieldsForTool\(\{\n\s+option: watchOption,\n\s+config,/u,
+    );
     const mappersSrc = readFileSync(join(repoRoot, 'src/tools/agent-mappers.ts'), 'utf8');
     for (const required of [
       'watchResultLines',
       'Watch started (notify ${notify}${baseline}); next: omnara_wait_for_update.',
-      'Watch already active (notify ${notify} left unchanged); next: omnara_wait_for_update.',
+      'Watch already active (armed notify ${armed}, requested ${notify} not applied); next: omnara_wait_for_update.',
+      'const armed = value.watchArmedNotify ?? notify;',
       'Watch not started (${reason}): ${hint}',
       'from \'./watch.js\'',
     ]) {

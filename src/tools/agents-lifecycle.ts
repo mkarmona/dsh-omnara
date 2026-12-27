@@ -106,6 +106,7 @@ function withWatchArgumentErrors<T extends ToolDefinition>(tool: T): T {
 const WATCH_OUTPUT_PROPERTIES = {
   watchStarted: { type: 'boolean' },
   watchNotify: { type: 'string', enum: WATCH_NOTIFY_OPTIONS },
+  watchArmedNotify: { type: 'string', enum: WATCH_NOTIFY_OPTIONS },
   watchAlreadyActive: { type: 'boolean' },
   watchSkipped: { type: 'string', enum: WATCH_SKIP_REASONS },
   watchBaselineSequence: { type: 'integer' },
@@ -400,7 +401,6 @@ export function registerAgentLifecycleTools(
             result,
             await resolveWatchFieldsForTool({
               option: watchOption,
-              config,
               service,
               client,
               orgId,
@@ -562,7 +562,6 @@ export function registerAgentLifecycleTools(
             result,
             await resolveWatchFieldsForTool({
               option: watchOption,
-              config,
               service,
               client,
               orgId,
