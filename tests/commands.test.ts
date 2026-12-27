@@ -3810,22 +3810,22 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
       '--name <glob>',
       '--cursor <c>',
       '--state archived includes archived rows even without --archived',
-      'it sends include_archived: true with activity_state=archived.',
+      'sends include_archived: true with activity_state=archived.',
       'top-level, non-archived, limit 50',
       'single-token case-insensitive glob',
-      '* matches zero or more',
-      '? matches one',
+      '* zero or more',
+      '? one',
       '\\ escapes',
       'unquoted',
       'values are separate tokens (--state idle, not --state=idle)',
       'duplicates',
-      'rejected without a network call',
+      'rejected; no network call',
       '/omnara agents --cursor <nextCursor>',
       'active flags are carried in order',
-      'If next_cursor is redacted or is invalid/unusable, a non-copyable note points to',
-      'omnara_list_agents instead of printing an unusable command.',
-      '--cursor takes one opaque token (no spaces, quotes, or control chars);',
-      'it is not -- prefixed.',
+      'Redacted or invalid/unusable next_cursor: non-copyable note points to',
+      'omnara_list_agents, not an unusable command.',
+      '--cursor takes one opaque token (no spaces, quotes, control chars);',
+      'not -- prefixed.',
     ]) {
       expect(text, `help must contain ${required}`).toContain(required);
     }
@@ -4914,7 +4914,7 @@ describe('/omnara interactions command (v0.9.0 B2b)', () => {
       'project interactions endpoint has no state filter and returns open interactions only',
       'resolved/canceled are agent-scope only',
       'rejected pre-network',
-      'rejected without a network call',
+      'rejected; no network call',
       'When the watch and wake were both armed it prints:',
       '"Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>."',
       'With nothing active it prints "No active host-side watch for <agentId>."',
@@ -5263,8 +5263,8 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
   it('keeps full and detailed help within the default render budget with headroom and no truncation', async () => {
     const maxChars = Config({}).maxRenderTextChars;
     expect(OMNARA_COMMAND_USAGE.length).toBeLessThan(maxChars - 64);
-    expect(OMNARA_COMMAND_USAGE).toHaveLength(4_028);
-    expect(maxChars - OMNARA_COMMAND_USAGE.length).toBe(68);
+    expect(OMNARA_COMMAND_USAGE).toHaveLength(4_031);
+    expect(maxChars - OMNARA_COMMAND_USAGE.length).toBe(65);
     expect(
       Math.max(...OMNARA_COMMAND_USAGE.split('\n').map((line) => line.length)),
     ).toBe(93);
@@ -5313,7 +5313,14 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     const archive = specFor('archive');
     expect(archive.note ?? '').toMatch(/server-side/iu);
     expect(archive.note ?? '').toContain('omnara_archive_agent');
-    expect(archive.note ?? '').toMatch(/strictly ask/u);
+    expect(archive.note ?? '').toContain('asks by default');
+    expect(archive.note ?? '').toContain('allowArchiveWithoutAsk: true');
+    expect(archive.note ?? '').toContain('(ask-destructive only;');
+    expect(archive.note ?? '').toContain('one-way, no unarchive');
+    expect(archive.note ?? '').toContain('memory delete and token revoke still ask');
+    expect(archive.note ?? '').toContain('dsh-web Configure page');
+    expect(archive.note ?? '').toMatch(/toggle/i);
+    expect(archive.note ?? '').not.toMatch(/stays strictly ask/u);
     expect(archive.note ?? '').toContain(
       'Prefer enabling approvals; allow-all in cordis.patch.yml',
     );
@@ -5322,18 +5329,18 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     );
     const agents = specFor('agents');
     expect(agents.note ?? '').toContain(
-      'it sends include_archived: true with activity_state=archived.',
+      'sends include_archived: true with activity_state=archived.',
     );
     expect(agents.note ?? '').toContain(
-      'If next_cursor is redacted or is invalid/unusable, a non-copyable note points to',
+      'Redacted or invalid/unusable next_cursor: non-copyable note points to',
     );
     expect(agents.note ?? '').toContain(
-      'omnara_list_agents instead of printing an unusable command.',
+      'omnara_list_agents, not an unusable command.',
     );
     expect(agents.note ?? '').toContain(
-      '--cursor takes one opaque token (no spaces, quotes, or control chars);',
+      '--cursor takes one opaque token (no spaces, quotes, control chars);',
     );
-    expect(agents.note ?? '').toContain('it is not -- prefixed.');
+    expect(agents.note ?? '').toContain('not -- prefixed.');
     expect(agents.note ?? '').not.toContain(
       '--state <running|idle|waiting_on_interaction|archived>',
     );
@@ -5372,7 +5379,8 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
       'no server-side unsubscribe',
       'omnara_watch_agent(action: "start")',
       'omnara_archive_agent',
-      'strictly ask',
+      'asks by default',
+      'allowArchiveWithoutAsk: true',
       'resolved/canceled are agent-scope only',
       'project interactions endpoint has no state filter and returns open interactions only',
       'dashboard/API revocation remains manual',

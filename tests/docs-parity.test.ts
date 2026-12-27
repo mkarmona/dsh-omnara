@@ -3416,7 +3416,7 @@ describe('docs parity', () => {
     ]) {
       expect(readme, `README must include ${snippet}`).toContain(snippet);
     }
-    expect(readme).toContain('**Scope precedence:** explicit tool arg > `/omnara use <projectId> [orgId]` in-memory session default > `cordis.patch.yml` (`defaultOrgId` / `defaultProjectId`) > auto-selected sole visible org AND sole visible project.');
+    expect(readme).toContain('**Scope precedence:** explicit tool arg > `/omnara use <projectId> [orgId]` in-memory session default > `cordis.patch.yml` / `dsh-web` Configure page (`defaultOrgId` / `defaultProjectId`) > auto-selected sole visible org AND sole visible project.');
     expect(readme).toMatch(/multiple visible orgs\/projects fail with an actionable list of every visible `\{ id, name \}`/i);
     expect(readme).toMatch(/Org-key credentials cannot discover organizations via `\/me`/i);
     expect(readme).toContain('`/omnara use <projectId> [orgId]` / `/omnara use clear`');
@@ -4227,7 +4227,7 @@ describe('docs parity', () => {
       'rawNextCursor !== null && !nextCursorRedacted && isValidAgentsCursor(rawNextCursor)',
       'More agents available (showing ${shown.length} max ${COMMAND_AGENTS_LIMIT}); the next_cursor was redacted',
       'the next_cursor is invalid or unusable and cannot be reused; use omnara_list_agents for the next page.',
-      'redacted or is invalid/unusable',
+      'Redacted or invalid/unusable next_cursor',
       'Duplicate /omnara agents flag',
       'malformed values are not echoed',
       'next page: ${formatAgentsNextPageHint(options, nextCursor)}',
@@ -4531,7 +4531,7 @@ describe('docs parity', () => {
       'honesty notes',
       'compact budget-safe non-echoing error',
       'safe headroom and never truncate',
-      'full help 4,028 chars, 68-char headroom, longest rendered line 93 chars; detailed views max line 96 chars',
+      'full help 4,031 chars, 65-char headroom, longest rendered line 93 chars; detailed views max line 96 chars',
       'omnara_watch_agent(action: "start")',
       'Errored watches (no open stream; last stream errored):',
       ', <E> errored',
@@ -4566,7 +4566,7 @@ describe('docs parity', () => {
       'no ANSI',
       'phone-friendly short lines',
       'Full help and every detailed view stay below the default 4,096-char render budget with headroom and never truncate',
-      'full help 4,028 chars with 68-char headroom; longest rendered line 93 chars; detailed views max line 96 chars',
+      'full help 4,031 chars with 65-char headroom; longest rendered line 93 chars; detailed views max line 96 chars',
       'unwatch labels its example outputs with lead-ins',
       'archive keeps the temporary allow-all workaround plus enable-approvals/cordis.patch.yml/revert framing',
       'use marks `projectId` required and shows `Pass either` guidance',
@@ -4628,7 +4628,8 @@ describe('docs parity', () => {
     expect(commandsSrc).not.toContain('watch [');
     expect(commandsSrc).toContain('host-side SSE watch / auto-wake only');
     expect(commandsSrc).toContain('omnara_watch_agent(action: "start")');
-    expect(commandsSrc).toContain('omnara_archive_agent stays strictly ask');
+    expect(commandsSrc).toContain('omnara_archive_agent asks by default; allowArchiveWithoutAsk: true');
+    expect(commandsSrc).not.toContain('omnara_archive_agent stays strictly ask');
     expect(commandsSrc).toContain('resolved/canceled are agent-scope only');
     const plan = readFileSync(
       join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'),
@@ -5329,7 +5330,7 @@ describe('docs parity', () => {
       'honesty notes',
       'compact budget-safe non-echoing error',
       'safe headroom and never truncate',
-      'full help 4,028 chars, 68-char headroom, longest rendered line 93 chars; detailed views max line 96 chars',
+      'full help 4,031 chars, 65-char headroom, longest rendered line 93 chars; detailed views max line 96 chars',
       'Errored watches (no open stream; last stream errored):',
       ', <E> errored',
       'labels `active`/`retained`/`errored`',
@@ -5354,7 +5355,7 @@ describe('docs parity', () => {
     expect(omnaraSection).not.toContain('/omnara watch ');
     expect(readmeRow('omnara')).toBe('');
 
-    const configTable = findReadmeTable(['Key', 'Default', 'Notes']);
+    const configTable = findReadmeTable(['Key', 'Default', 'Notes', '`dsh-web` UI']);
     const expectedConfig: Record<string, string> = {
       apiBaseUrl: 'https://api.omnara.com/v1',
       issuerUrl: 'https://app.omnara.com',
@@ -5362,6 +5363,7 @@ describe('docs parity', () => {
       'defaultOrgId / defaultProjectId': 'unset',
       tokenName: 'dsh-omnara (<host>)',
       permissionMode: 'ask-destructive',
+      allowArchiveWithoutAsk: 'false',
       maxEventsPerRead: '50',
       maxEventTextBytes: '65536',
       maxRenderTextChars: '4096',
@@ -5377,14 +5379,38 @@ describe('docs parity', () => {
       maxAutoWakesPerHour: '30',
     };
     expect(configTable.rows).toHaveLength(Object.keys(expectedConfig).length);
+    const liveConfigKeys = new Set([
+      'defaultOrgId',
+      'defaultProjectId',
+      'permissionMode',
+      'allowArchiveWithoutAsk',
+      'maxEventsPerRead',
+      'streamDeltas',
+      'defaultWaitTimeoutMs',
+      'notifyDebounceMs',
+      'maxAutoWakesPerHour',
+    ]);
+    const seenConfigKeys: string[] = [];
     for (const row of configTable.rows) {
       const key = (row[0] ?? '').replace(/`/gu, '').trim();
       expect(expectedConfig[key], `config key ${key}`).toBeDefined();
       expect(unquoteCell(row[1] ?? ''), `config default ${key}`).toBe(expectedConfig[key]);
       expect(row[2]?.length ?? 0, `config notes ${key}`).toBeGreaterThan(5);
+      expect(row[2]?.length ?? 0, `config notes ${key} cell <= 140`).toBeLessThanOrEqual(140);
+      for (const part of key.split(' / ')) {
+        seenConfigKeys.push(part);
+        expect(['live (volatile)', 'patch-only'], `config ui kind ${part}`).toContain(row[3]);
+        expect(row[3], `config ui kind ${part}`).toBe(
+          liveConfigKeys.has(part) ? 'live (volatile)' : 'patch-only',
+        );
+      }
     }
+    expect(seenConfigKeys).toHaveLength(21);
+    expect(new Set(seenConfigKeys).size).toBe(21);
+    expect(seenConfigKeys.filter((key) => liveConfigKeys.has(key))).toHaveLength(9);
+    expect(seenConfigKeys.filter((key) => !liveConfigKeys.has(key))).toHaveLength(12);
     for (const requiredConfigFact of [
-      '**Scope precedence:** explicit tool arg > `/omnara use <projectId> [orgId]` in-memory session default > `cordis.patch.yml` (`defaultOrgId` / `defaultProjectId`) > auto-selected sole visible org AND sole visible project.',
+      '**Scope precedence:** explicit tool arg > `/omnara use <projectId> [orgId]` in-memory session default > `cordis.patch.yml` / `dsh-web` Configure page (`defaultOrgId` / `defaultProjectId`) > auto-selected sole visible org AND sole visible project.',
       'sole persistent config file',
       'zero `node:fs`',
       'no `~/.omnara-dsh.json`',
@@ -6465,6 +6491,135 @@ describe('docs parity', () => {
     expect(v092).toContain('Errored watches (no open stream; last stream errored):');
     expect(versioning).toContain('`dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files)');
     expect(versioning).toContain('`dist-tags.latest = "0.9.1"`');
+  });
+
+
+  it('documents v0.10.0 live config, allowArchiveWithoutAsk, and the dsh-web Configure page honestly', () => {
+    const configSection = readmeSection('## Configuration', '### Plugin Manager Configure page (dsh-web)');
+    for (const required of [
+      '21 keys',
+      '9 `.volatile()` live fields',
+      '12 strictly patch-only fields',
+      '`allowArchiveWithoutAsk`',
+      '`permissionMode`',
+      '`defaultOrgId`',
+      '`defaultProjectId`',
+      '`streamDeltas`',
+      '`maxEventsPerRead`',
+      '`defaultWaitTimeoutMs`',
+      '`notifyDebounceMs`',
+      '`maxAutoWakesPerHour`',
+      '`apiBaseUrl`',
+      '`issuerUrl`',
+      '`credentialRefName`',
+      '`allowInsecureHttp`',
+      '`tokenName`',
+      '`maxEventTextBytes`',
+      '`maxRenderTextChars`',
+      '`maxResponseBytes`',
+      '`maxActiveStreams`',
+      '`streamIdleTtlMs`',
+      '`maxPollWaitMs`',
+      '`maxPendingLogins`',
+      '# allowArchiveWithoutAsk: true # archive-only opt-in (ask-destructive); one-way, no unarchive',
+      '**Scope precedence:** explicit tool arg > `/omnara use <projectId> [orgId]` in-memory session default > `cordis.patch.yml` / `dsh-web` Configure page (`defaultOrgId` / `defaultProjectId`) > auto-selected sole visible org AND sole visible project.',
+      'leave both `defaultOrgId` and `defaultProjectId` blank for auto-select',
+      'blank or whitespace-only configured values are treated as unset',
+      "emits `{ op: 'unset', path: [...] }` (never `\"\"`/`null`) so auto-select applies again",
+      '**`defaultOrgId / defaultProjectId`:**',
+      "`{ op: 'unset', path: [...] }`",
+      '**`allowArchiveWithoutAsk`:** Boolean, default `false`. Applies ONLY to `omnara_archive_agent` under `permissionMode: ask-destructive`; `ask-mutating` and `ask-all` still ask.',
+      '@omnara/sdk@0.1.67` has no unarchive endpoint',
+      'archived history stays readable via `include_archived`/`--archived`',
+      'memory delete and token revoke remain `ask`',
+      'Togglable in `cordis.patch.yml` or the `dsh-web` Configure page',
+      '**user-only — no LLM tool or `/omnara` command flips `allowArchiveWithoutAsk` or `permissionMode`**',
+      '`permissionMode` and `allowArchiveWithoutAsk` are user-only configuration (no LLM tool or `/omnara` command can change them)',
+      'delivers **complete saved events only** with identical final model output',
+      'there is **no live-typing delta UI**',
+      'the setting applies to the **next watch start**',
+    ]) {
+      expect(configSection, `Configuration must document ${required}`).toContain(required);
+    }
+    expect(configSection).toContain('one-way, no unarchive');
+    expect(configSection).not.toContain('omnara_archive_agent stays strictly ask');
+    expect(readme).toContain('| `allowArchiveWithoutAsk` | `false` |');
+    expect(readme).toMatch(/\| `allowArchiveWithoutAsk` \|[^\n]*\| live \(volatile\) \|/);
+
+    const configureSection = readmeSection(
+      '### Plugin Manager Configure page (dsh-web)',
+      '### Localization (Plugin Manager metadata)',
+    );
+    for (const required of [
+      '`dist/ui/client.js`',
+      'classic script (no ESM/CJS syntax)',
+      'exported as `./client`',
+      'platform: "web"',
+      'immediately: true',
+      '@deepseek-ai/dsh-client-ui-plugin-manager',
+      '**web-only** and never loaded by CLI, headless, or Fish Pocket profiles',
+      'exports `apply` and `inject: [\'slots\', \'locale\']`',
+      '`plugins.row.config`',
+      '`dsh-omnara#dsh-omnara`',
+      '`ctx.locale.register`',
+      '`dsh-omnara` namespace',
+      '`en`/`es`/`zh`',
+      '**5 Core fields**',
+      '**Advanced** group',
+      '**4 numeric limit fields**',
+      '`allowArchiveWithoutAsk`, `permissionMode`, `defaultOrgId`, `defaultProjectId`, `streamDeltas`',
+      '`maxEventsPerRead`, `defaultWaitTimeoutMs`, `notifyDebounceMs`, `maxAutoWakesPerHour`',
+      '`role="switch"` + `aria-checked`',
+      '`<select>` for `permissionMode`',
+      'inline range validation',
+      'Save/Discard semantics (Save commits; unsaved draft edits are discarded on reload) plus a per-field Reset to default',
+      "toggling booleans or numbers (including `0`) or the enum always emits `{ op: 'set', path: [field], value }`",
+      "clearing `defaultOrgId`/`defaultProjectId` emits `{ op: 'unset', path: [field] }` (never `null`/`\"\"`)",
+      'absent `form`, `loading`/`unavailable`, `writable: false`',
+      'stale-`revision` refusal (`false`)',
+      'transport rejection with honest reload/retry guidance',
+      '`--dsw-alias-*` CSS tokens only (no literal colors)',
+      '390px / coarse-pointer responsive layout',
+      'zero new runtime dependencies',
+      '**`dist/client.js` remains the Host Omnara API client** (`src/client.ts`), distinct from this browser-only `dist/ui/client.js`',
+      '**UNVERIFIED live:** no browser was launched here',
+      '9 controls, `es`/`zh` copy, 390px/coarse-pointer layout, stale-revision reload guidance',
+    ]) {
+      expect(configureSection, `Configure page docs must contain ${required}`).toContain(required);
+    }
+
+    const authSection = readmeSection('## Auth and permissions', '### Exhaustive permission matrix');
+    for (const required of [
+      'The exhaustive matrix below shows defaults with `allowArchiveWithoutAsk: false`',
+      'with `allowArchiveWithoutAsk: true` under `ask-destructive` only `omnara_archive_agent` is allowed (one-way archive)',
+      'memory delete, token revoke, and unknown/unlisted tools remain `ask`',
+      '`ask-mutating`/`ask-all` are unchanged',
+      '`allowArchiveWithoutAsk` and `permissionMode` are user-only configuration (no tool/command path)',
+      'With `allowArchiveWithoutAsk: true` (valid under `ask-destructive` only) the archive tool alone is allowed (archive is one-way; `@omnara/sdk@0.1.67` has no unarchive API)',
+    ]) {
+      expect(authSection, `Auth/permissions docs must contain ${required}`).toContain(required);
+    }
+
+    const omnaraSection = readmeSection('## `/omnara` command (optional, UI-only)', '## Opt-in reactive wake bridge');
+    expect(omnaraSection).toContain('Server-side one-way idempotent archive (no unarchive); LLM asks by default; `allowArchiveWithoutAsk: true` (`ask-destructive`) allows archive alone; `dsh-web` Configure page toggle; memory delete/token revoke still ask.');
+    expect(omnaraSection).toContain('the model-facing `omnara_archive_agent` tool asks by default, and `allowArchiveWithoutAsk: true` (under `ask-destructive` only, also togglable on the `dsh-web` Configure page) allows archive alone while memory delete and token revoke still ask; archive is one-way (`@omnara/sdk@0.1.67` has no unarchive API)');
+    expect(omnaraSection).toContain('For archive/delete in approvals-disabled apps: temporarily set `permissionMode: allow-all` in `cordis.patch.yml` and revert it right after archive/delete; prefer enabling approvals.');
+    expect(omnaraSection).toContain('(the model-facing `omnara_archive_agent` tool asks by default and is allowed only with `allowArchiveWithoutAsk: true` under `ask-destructive`)');
+    expect(omnaraSection).toContain('full help 4,031 chars, 65-char headroom, longest rendered line 93 chars; detailed views max line 96 chars');
+
+    const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
+    for (const required of [
+      'v0.10.0 live config and `dsh-web` Configure UI (UNVERIFIED live)',
+      'one-way archive — `@omnara/sdk@0.1.67` has no unarchive API',
+      'rendered live Configure page behavior remains UNVERIFIED here (no browser was launched)',
+      '9 controls, `es`/`zh` copy, 390px/coarse-pointer responsive layout, and stale-revision reload guidance are structurally tested only',
+      '`dist/ui/client.js` is a web-only classic script bundle (never loaded by CLI, headless, or Fish Pocket profiles)',
+      '`dist/client.js` remains the Host Omnara API client (`src/client.ts`)',
+      '`streamDeltas: false` delivers complete saved events only with identical final model output and there is no live-typing delta UI',
+      '`allowArchiveWithoutAsk` and `permissionMode` are user-only configuration (no LLM tool or `/omnara` command path)',
+    ]) {
+      expect(knownLimits, `Known limits must contain ${required}`).toContain(required);
+    }
   });
 
   it('keeps the B8 structural and publish-policy test pins present (guard against weakened pins)', () => {
