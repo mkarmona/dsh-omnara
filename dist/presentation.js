@@ -6,6 +6,7 @@ const MAX_RAW_ARRAY_ITEMS = 20;
 const KNOWN_TOOLS = new Set([
     'omnara_agent_backlog',
     'omnara_agent_config',
+    'omnara_agent_profiles',
     'omnara_archive_agent',
     'omnara_artifact',
     'omnara_auth_status',
@@ -23,6 +24,7 @@ const KNOWN_TOOLS = new Set([
     'omnara_memory_stores',
     'omnara_read_timeline',
     'omnara_send_message',
+    'omnara_skills',
     'omnara_tokens',
     'omnara_usage',
     'omnara_wait_for_update',
@@ -220,6 +222,9 @@ function destructiveWarning(toolName, args) {
     if (toolName === 'omnara_memory_files') {
         return 'Destructive action: permanently deletes this memory file.';
     }
+    if (toolName === 'omnara_agent_profiles') {
+        return 'Destructive action: permanently deletes this agent profile.';
+    }
     return undefined;
 }
 function agentBacklogTitle(args) {
@@ -383,6 +388,64 @@ function describeCall(toolName, args) {
                 title: `Read Omnara agent config${configId ? ` ${configId}` : ''}`,
                 kind: 'read',
             };
+        }
+        case 'omnara_agent_profiles': {
+            const action = textOf(args.action);
+            const agentProfileId = textOf(args.agentProfileId);
+            const name = textOf(args.name);
+            switch (action) {
+                case 'list':
+                    return { title: 'List Omnara agent profiles', kind: 'search' };
+                case 'get':
+                    return {
+                        title: `Read Omnara agent profile${agentProfileId ? ` ${agentProfileId}` : ''}`,
+                        kind: 'read',
+                    };
+                case 'create':
+                    return {
+                        title: `Create Omnara agent profile${name ? ` ${name}` : ''}`,
+                        kind: 'edit',
+                    };
+                case 'update':
+                    return {
+                        title: `Update Omnara agent profile${agentProfileId ? ` ${agentProfileId}` : ''}`,
+                        kind: 'edit',
+                    };
+                case 'rename':
+                    return {
+                        title: `Rename Omnara agent profile${agentProfileId ? ` ${agentProfileId}` : ''}${name ? ` to ${name}` : ''}`,
+                        kind: 'edit',
+                    };
+                case 'delete':
+                    return {
+                        title: `Delete Omnara agent profile${agentProfileId ? ` ${agentProfileId}` : ''} (destructive)`,
+                        kind: 'delete',
+                    };
+                default:
+                    return { title: 'Inspect Omnara agent profiles', kind: 'read' };
+            }
+        }
+        case 'omnara_skills': {
+            const action = textOf(args.action);
+            const skillId = textOf(args.skillId);
+            switch (action) {
+                case 'list':
+                    return { title: 'List Omnara skills', kind: 'search' };
+                case 'list_project':
+                    return { title: 'List Omnara project skills', kind: 'search' };
+                case 'get':
+                    return {
+                        title: `Read Omnara skill${skillId ? ` ${skillId}` : ''}`,
+                        kind: 'read',
+                    };
+                case 'list_grants':
+                    return {
+                        title: `List Omnara skill grants${skillId ? ` for ${skillId}` : ''}`,
+                        kind: 'search',
+                    };
+                default:
+                    return { title: 'Inspect Omnara skills', kind: 'read' };
+            }
         }
         case 'omnara_usage': {
             const target = textOf(args.target);
@@ -573,6 +636,39 @@ function rawInputFor(toolName, args) {
                 ['sourceFormat', textOf(args.sourceFormat)],
                 ['expectedCurrentConfigId', textOf(args.expectedCurrentConfigId)],
                 ['idempotencyKey', textOf(args.idempotencyKey)],
+            ]);
+        case 'omnara_skills':
+            return compact([
+                ['action', textOf(args.action)],
+                ['orgId', textOf(args.orgId)],
+                ['projectId', textOf(args.projectId)],
+                ['skillId', textOf(args.skillId)],
+                ['name', textOf(args.name)],
+                ['ownerKind', textOf(args.ownerKind)],
+                ['ownerProjectId', textOf(args.ownerProjectId)],
+                ['availabilitySource', textOf(args.availabilitySource)],
+                ['sort', textOf(args.sort)],
+                ['cursor', textOf(args.cursor)],
+                ['limit', args.limit],
+            ]);
+        case 'omnara_agent_profiles':
+            return compact([
+                ['action', textOf(args.action)],
+                ['orgId', textOf(args.orgId)],
+                ['projectId', textOf(args.projectId)],
+                ['agentProfileId', textOf(args.agentProfileId)],
+                ['name', textOf(args.name)],
+                ['configId', textOf(args.configId)],
+                ['configSource', isRecord(args.configSource) ? compact([
+                        ['sourceFormat', textOf(args.configSource.sourceFormat)],
+                    ]) : undefined],
+                ['expectedCurrentConfigId', textOf(args.expectedCurrentConfigId)],
+                ['idempotencyKey', textOf(args.idempotencyKey)],
+                ['cursor', textOf(args.cursor)],
+                ['limit', args.limit],
+                ['sort', textOf(args.sort)],
+                ['includeStats', args.includeStats],
+                ['statsSince', textOf(args.statsSince)],
             ]);
         case 'omnara_usage':
             return compact([

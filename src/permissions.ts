@@ -91,6 +91,38 @@ const ACTION_TOOLS: Record<
     destructive: { list: 'allow', get: 'allow', check_connection: 'allow' },
     mutating: { list: 'allow', get: 'allow', check_connection: 'allow' },
   },
+  omnara_agent_profiles: {
+    destructive: {
+      list: 'allow',
+      get: 'allow',
+      create: 'allow',
+      update: 'allow',
+      rename: 'allow',
+      delete: 'ask',
+    },
+    mutating: {
+      list: 'allow',
+      get: 'allow',
+      create: 'ask',
+      update: 'ask',
+      rename: 'ask',
+      delete: 'ask',
+    },
+  },
+  omnara_skills: {
+    destructive: {
+      list: 'allow',
+      list_project: 'allow',
+      get: 'allow',
+      list_grants: 'allow',
+    },
+    mutating: {
+      list: 'allow',
+      list_project: 'allow',
+      get: 'allow',
+      list_grants: 'allow',
+    },
+  },
 };
 
 /** Explicit classifications for shipped tools without an `action` argument. */
@@ -192,6 +224,7 @@ export function isDestructiveMemoryAction(toolName: string, args: unknown): bool
 export function isDestructiveAction(toolName: string, args: unknown): boolean {
   if (toolName === 'omnara_archive_agent') return true;
   if (toolName === 'omnara_tokens' && actionOf(args) === 'revoke') return true;
+  if (toolName === 'omnara_agent_profiles' && actionOf(args) === 'delete') return true;
   return isDestructiveMemoryAction(toolName, args);
 }
 
@@ -202,6 +235,7 @@ function destructiveActionLabel(toolName: string): string {
   }
   if (toolName === 'omnara_memory_files') return 'this permanently deletes the Omnara memory file';
   if (toolName === 'omnara_memory_stores') return 'this permanently deletes the Omnara memory store';
+  if (toolName === 'omnara_agent_profiles') return 'this permanently deletes the Omnara agent profile';
   return 'this permanently deletes Omnara data';
 }
 

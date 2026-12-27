@@ -1134,11 +1134,11 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
     }
   });
 
-  it('redacts presentCall/presentResult views for all 23 tools including memory write content', async () => {
+  it('redacts presentCall/presentResult views for all 25 tools including memory write content', async () => {
     const ctx = await createFuzzContext();
     const harness = ctx.harness;
     try {
-      expect(harness.tools).toHaveLength(23);
+      expect(harness.tools).toHaveLength(25);
       const argsByTool: Record<string, Record<string, unknown>> = {
         omnara_auth_status: {},
         omnara_login_start: {},
@@ -1225,6 +1225,29 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
           sourceFormat: 'yaml',
           expectedCurrentConfigId: DEVICE_FUZZ,
           idempotencyKey: PAT_FUZZ,
+        },
+        omnara_agent_profiles: {
+          action: 'update',
+          orgId: PAT_FUZZ,
+          projectId: ORG_FUZZ,
+          agentProfileId: `aprf-${PAT_FUZZ}`,
+          name: `name ${ORG_FUZZ}`,
+          configId: `acfg-${DEVICE_FUZZ}`,
+          expectedCurrentConfigId: DEVICE_FUZZ,
+          idempotencyKey: PAT_FUZZ,
+        },
+        omnara_skills: {
+          action: 'get',
+          orgId: PAT_FUZZ,
+          projectId: ORG_FUZZ,
+          skillId: `skl-${PAT_FUZZ}`,
+          name: `name ${ORG_FUZZ}`,
+          ownerKind: 'project',
+          ownerProjectId: PROJ,
+          availabilitySource: 'grant',
+          sort: 'name',
+          cursor: DEVICE_FUZZ,
+          limit: 5,
         },
         omnara_usage: {
           target: 'agent',

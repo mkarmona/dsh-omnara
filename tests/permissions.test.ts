@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
 import type { PermissionMode } from '../src/config.js';
-import { classifyPermission, registerPermissionGate } from '../src/permissions.js';
+import {
+  classifyPermission,
+  isDestructiveAction,
+  registerPermissionGate,
+} from '../src/permissions.js';
 
 interface GateExec {
   name: string;
@@ -47,6 +51,12 @@ const READ_ONLY_NAMES: Array<[string, Record<string, unknown>]> = [
   ['omnara_memory_files', { action: 'list', memoryStoreId: 'mst_123' }],
   ['omnara_memory_files', { action: 'read', memoryStoreId: 'mst_123', path: 'notes.txt' }],
   ['omnara_agent_config', { action: 'get', agentConfigId: 'acfg_123' }],
+  ['omnara_agent_profiles', { action: 'list' }],
+  ['omnara_agent_profiles', { action: 'get', agentProfileId: 'aprf_123' }],
+  ['omnara_skills', { action: 'list' }],
+  ['omnara_skills', { action: 'list_project' }],
+  ['omnara_skills', { action: 'get', skillId: 'skl_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
+  ['omnara_skills', { action: 'list_grants', skillId: 'skl_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
   ['omnara_usage', { target: 'project' }],
   ['omnara_list_resources', { resource: 'machines', action: 'get', machineId: 'mch_123' }],
   [
@@ -90,6 +100,18 @@ const MUTATING_NAMES: Array<[string, Record<string, unknown>]> = [
       sourceFormat: 'yaml',
     },
   ],
+  ['omnara_agent_profiles', { action: 'create', name: 'reviewer', configId: 'acfg_123' }],
+  [
+    'omnara_agent_profiles',
+    {
+      action: 'update',
+      agentProfileId: 'aprf_123',
+      configId: 'acfg_456',
+      expectedCurrentConfigId: 'acfg_123',
+    },
+  ],
+  ['omnara_agent_profiles', { action: 'rename', agentProfileId: 'aprf_123', name: 'reviewer 2' }],
+  ['omnara_agent_profiles', { action: 'delete', agentProfileId: 'aprf_123' }],
 ];
 
 describe('classifyPermission', () => {
@@ -442,6 +464,8 @@ const ALL_TOOL_NAMES = [
   'omnara_agent_backlog',
   'omnara_tokens',
   'omnara_agent_config',
+  'omnara_agent_profiles',
+  'omnara_skills',
   'omnara_usage',
 ] as const;
 
@@ -528,12 +552,28 @@ const EXHAUSTIVE_MATRIX: MatrixCase[] = [
   { tool: 'omnara_agent_config', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_agent_config', args: { action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_agent_config', args: {}, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_agent_profiles', args: { action: 'list' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_agent_profiles', args: { action: 'get', agentProfileId: 'aprf_123' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_agent_profiles', args: { action: 'create', name: 'reviewer', configId: 'acfg_123' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_agent_profiles', args: { action: 'update', agentProfileId: 'aprf_123', configId: 'acfg_456', expectedCurrentConfigId: 'acfg_123' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_agent_profiles', args: { action: 'rename', agentProfileId: 'aprf_123', name: 'reviewer 2' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_agent_profiles', args: { action: 'delete', agentProfileId: 'aprf_123' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_agent_profiles', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_agent_profiles', args: { action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_agent_profiles', args: {}, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_skills', args: { action: 'list' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_skills', args: { action: 'list_project' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_skills', args: { action: 'get', skillId: 'skl_aaaaaaaaaaaaaaaaaaaaaaaaaa' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_skills', args: { action: 'list_grants', skillId: 'skl_aaaaaaaaaaaaaaaaaaaaaaaaaa' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_skills', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_skills', args: { action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_skills', args: {}, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_usage', args: { target: 'project' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_usage', args: { target: 'org', view: 'timeseries' }, askDestructive: 'allow', askMutating: 'allow' },
 ];
 
 describe('v0.4.0 ask-destructive default permission matrix', () => {
-  it('covers all 23 shipped tools across every action variant', () => {
+  it('covers all 25 shipped tools across every action variant', () => {
     expect(new Set(EXHAUSTIVE_MATRIX.map((entry) => entry.tool))).toEqual(new Set(ALL_TOOL_NAMES));
   });
 
@@ -590,6 +630,8 @@ describe('v0.4.0 ask-destructive default permission matrix', () => {
       ['ask-mutating', 'omnara_memory_files', { action: 'delete', path: 'secret.txt' }],
       ['ask-destructive', 'omnara_tokens', { action: 'revoke', tokenId: 'pat_123' }],
       ['ask-mutating', 'omnara_tokens', { action: 'revoke', tokenId: 'pat_123' }],
+      ['ask-destructive', 'omnara_agent_profiles', { action: 'delete', agentProfileId: 'aprf_123' }],
+      ['ask-mutating', 'omnara_agent_profiles', { action: 'delete', agentProfileId: 'aprf_123' }],
     ] as const) {
       const { listener, next, exec } = setupGate(mode as PermissionMode);
       const result = await listener(
@@ -1046,6 +1088,201 @@ describe('v0.11.0 E2 watch opt-in wake-cost approvals', () => {
         expect(allowResult, `${name} allow-all ${notify}`).toEqual({ kind: 'allow' });
         expect(allowNext).toHaveBeenCalledTimes(1);
       }
+    }
+  });
+});
+
+describe('v0.12.0 P1 omnara_agent_profiles permissions', () => {
+  const profileCases: Array<[string, Record<string, unknown>]> = [
+    ['list', { action: 'list' }],
+    ['get', { action: 'get', agentProfileId: 'aprf_123' }],
+    ['create', { action: 'create', name: 'reviewer', configId: 'acfg_123' }],
+    [
+      'update',
+      {
+        action: 'update',
+        agentProfileId: 'aprf_123',
+        configId: 'acfg_456',
+        expectedCurrentConfigId: 'acfg_123',
+      },
+    ],
+    ['rename', { action: 'rename', agentProfileId: 'aprf_123', name: 'reviewer 2' }],
+    ['delete', { action: 'delete', agentProfileId: 'aprf_123' }],
+  ];
+
+  it('allows reads and asks only for delete under ask-destructive while asking for every mutation under ask-mutating', () => {
+    for (const [action, args] of profileCases) {
+      const expectedDestructive = action === 'delete' ? 'ask' : 'allow';
+      const expectedMutating = action === 'list' || action === 'get' ? 'allow' : 'ask';
+      expect(classifyPermission('omnara_agent_profiles', args, 'ask-destructive'), action).toBe(
+        expectedDestructive,
+      );
+      expect(classifyPermission('omnara_agent_profiles', args, 'ask-mutating'), action).toBe(
+        expectedMutating,
+      );
+      expect(classifyPermission('omnara_agent_profiles', args, 'ask-all'), action).toBe('ask');
+      expect(classifyPermission('omnara_agent_profiles', args, 'allow-all'), action).toBe('allow');
+    }
+  });
+
+  it('fails closed for unknown, missing, and non-string actions in both approval modes', () => {
+    for (const mode of ['ask-destructive', 'ask-mutating'] as const) {
+      expect(classifyPermission('omnara_agent_profiles', { action: 'bogus' }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_agent_profiles', { action: 'archive' }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_agent_profiles', {}, mode)).toBe('ask');
+      expect(classifyPermission('omnara_agent_profiles', { action: 42 }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_agent_profiles', { action: null }, mode)).toBe('ask');
+    }
+    expect(classifyPermission('omnara_agent_profiles', { action: 'bogus' }, 'allow-all')).toBe(
+      'allow',
+    );
+  });
+
+  it('keeps delete strictly ask even with allowArchiveWithoutAsk true and labels the destructive warning', async () => {
+    const options = { allowArchiveWithoutAsk: true } as const;
+    expect(
+      classifyPermission(
+        'omnara_agent_profiles',
+        { action: 'delete', agentProfileId: 'aprf_123' },
+        'ask-destructive',
+        options,
+      ),
+    ).toBe('ask');
+    expect(
+      classifyPermission(
+        'omnara_agent_profiles',
+        { action: 'delete', agentProfileId: 'aprf_123' },
+        'ask-mutating',
+        options,
+      ),
+    ).toBe('ask');
+    expect(
+      classifyPermission(
+        'omnara_agent_profiles',
+        { action: 'update', agentProfileId: 'aprf_123' },
+        'ask-destructive',
+        options,
+      ),
+    ).toBe('allow');
+
+    const config = Config({ permissionMode: 'ask-destructive', allowArchiveWithoutAsk: true });
+    const { listener, next, exec } = setupGate('ask-destructive', config);
+    const askNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+    const deleteResult = await listener(
+      exec('omnara_agent_profiles', {
+        action: 'delete',
+        agentProfileId: 'aprf_123',
+        secretLookingArg: 'ShouldNotAppearInPrompt',
+      }),
+      askNext,
+    );
+    expect(deleteResult.kind).toBe('ask');
+    expect(askNext).not.toHaveBeenCalled();
+    if (deleteResult.kind === 'ask') {
+      expect(deleteResult.reason).toContain(
+        'Destructive action: this permanently deletes the Omnara agent profile.',
+      );
+      expect(deleteResult.reason).toMatch(/permissionMode: allow-all/);
+      expect(deleteResult.reason).toMatch(/ask-destructive/);
+      expect(deleteResult.reason).toMatch(/allowArchiveWithoutAsk: true is an archive-only opt-in/);
+      expect(deleteResult.reason).not.toContain('ShouldNotAppearInPrompt');
+      expect(deleteResult.displayReason?.en).toContain(
+        'Destructive action: this permanently deletes the Omnara agent profile.',
+      );
+      expect(deleteResult.displayReason?.en).not.toContain('ShouldNotAppearInPrompt');
+    }
+
+    const createNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+    const createResult = await listener(
+      exec('omnara_agent_profiles', { action: 'create', name: 'reviewer', configId: 'acfg_123' }),
+      createNext,
+    );
+    expect(createNext).toHaveBeenCalledTimes(1);
+    expect(createResult).toEqual({ kind: 'allow' });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('asks with the destructive warning for delete under ask-mutating without leaking arguments', async () => {
+    const { listener, next, exec } = setupGate('ask-mutating');
+    const result = await listener(
+      exec('omnara_agent_profiles', {
+        action: 'delete',
+        agentProfileId: 'aprf_123',
+        secretLookingArg: 'ShouldNotAppearInPrompt',
+      }),
+      next,
+    );
+    expect(next).not.toHaveBeenCalled();
+    expect(result.kind).toBe('ask');
+    if (result.kind === 'ask') {
+      expect(result.reason).toContain(
+        'Destructive action: this permanently deletes the Omnara agent profile.',
+      );
+      expect(result.reason).not.toContain('ShouldNotAppearInPrompt');
+    }
+  });
+});
+
+describe('v0.12.0 P2 omnara_skills permissions', () => {
+  const skillCases: Array<[string, Record<string, unknown>]> = [
+    ['list', { action: 'list' }],
+    ['list_project', { action: 'list_project' }],
+    ['get', { action: 'get', skillId: 'skl_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
+    ['list_grants', { action: 'list_grants', skillId: 'skl_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
+  ];
+
+  it('allows every read-only action under ask-destructive and ask-mutating, asks under ask-all, and allows under allow-all', () => {
+    for (const [action, args] of skillCases) {
+      expect(classifyPermission('omnara_skills', args, 'ask-destructive'), action).toBe('allow');
+      expect(classifyPermission('omnara_skills', args, 'ask-mutating'), action).toBe('allow');
+      expect(classifyPermission('omnara_skills', args, 'ask-all'), action).toBe('ask');
+      expect(classifyPermission('omnara_skills', args, 'allow-all'), action).toBe('allow');
+      expect(isDestructiveAction('omnara_skills', args), action).toBe(false);
+    }
+  });
+
+  it('fails closed for unknown, missing, and non-string actions in both approval modes', () => {
+    for (const mode of ['ask-destructive', 'ask-mutating'] as const) {
+      expect(classifyPermission('omnara_skills', { action: 'bogus' }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_skills', { action: 'delete' }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_skills', {}, mode)).toBe('ask');
+      expect(classifyPermission('omnara_skills', { action: 42 }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_skills', { action: null }, mode)).toBe('ask');
+    }
+    expect(classifyPermission('omnara_skills', { action: 'bogus' }, 'allow-all')).toBe('allow');
+  });
+
+  it('stays read-only with allowArchiveWithoutAsk true and passes through the gate in ask-destructive', async () => {
+    const options = { allowArchiveWithoutAsk: true } as const;
+    for (const [action, args] of skillCases) {
+      expect(
+        classifyPermission('omnara_skills', args, 'ask-destructive', options),
+        action,
+      ).toBe('allow');
+      expect(classifyPermission('omnara_skills', args, 'ask-mutating', options), action).toBe(
+        'allow',
+      );
+      expect(isDestructiveAction('omnara_skills', args), action).toBe(false);
+    }
+
+    const { listener, next, exec } = setupGate('ask-destructive');
+    for (const [action, args] of skillCases) {
+      const allowNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+      const result = await listener(
+        exec('omnara_skills', { ...args, secretLookingArg: 'ShouldNotAppearInPrompt' }),
+        allowNext,
+      );
+      expect(result, action).toEqual({ kind: 'allow' });
+      expect(allowNext, action).toHaveBeenCalledTimes(1);
+    }
+    expect(next).not.toHaveBeenCalled();
+
+    const missing = await listener(exec('omnara_skills', { secretLookingArg: 'x' }), next);
+    expect(missing.kind).toBe('ask');
+    if (missing.kind === 'ask') {
+      expect(missing.reason).toContain('requires approval');
+      expect(missing.reason).not.toContain('ShouldNotAppearInPrompt');
+      expect(missing.reason).not.toContain('Destructive action');
     }
   });
 });

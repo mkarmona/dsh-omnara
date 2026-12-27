@@ -242,7 +242,7 @@ describe('optional /omnara command registration', () => {
     expect(register).toHaveBeenCalledTimes(1);
     expect(registered).toHaveLength(1);
     expect(registered[0]?.name).toBe('omnara');
-    expect(mounted.tools.size).toBe(23);
+    expect(mounted.tools.size).toBe(25);
     expect(mounted.tools.has('omnara')).toBe(false);
 
     const definition = registered[0]!;
@@ -260,7 +260,7 @@ describe('optional /omnara command registration', () => {
     const fiber = await mountPlugin(mounted.ctx);
     await flush();
 
-    expect(mounted.tools.size).toBe(23);
+    expect(mounted.tools.size).toBe(25);
     expect(mounted.ctx.get('commands')).toBeUndefined();
     await expect(fiber.dispose()).resolves.toBeUndefined();
   });
@@ -375,7 +375,7 @@ describe('optional /omnara command registration', () => {
       credentials: fake.ctx.credentials,
     };
     expect(() => apply(ctx as never, Config({}))).not.toThrow();
-    expect(tools).toHaveLength(23);
+    expect(tools).toHaveLength(25);
     expect(register).not.toHaveBeenCalled();
   });
 });
@@ -1623,7 +1623,7 @@ describe('/omnara signal forwarding and redacted errors', () => {
       dispose(): Promise<void>;
     };
     await flush();
-    expect(tools).toHaveLength(23);
+    expect(tools).toHaveLength(25);
     expect(tools.some((tool) => tool.name === 'omnara')).toBe(false);
     expect(register).toHaveBeenCalledTimes(1);
     await fiber.dispose();

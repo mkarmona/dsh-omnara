@@ -163,7 +163,7 @@ describe('batch 0 bundle manifest', () => {
     expect(pkg.name).toBe('dsh-omnara');
     expect(pkg.type).toBe('module');
     expect(semver.valid(pkg.version)).not.toBeNull();
-    expect(pkg.version).toBe('0.11.0');
+    expect(pkg.version).toBe('0.12.0');
     expect(pkg.dsh).toEqual({
       bundle: { patch: './cordis.patch.yml' },
       client: {
@@ -334,9 +334,9 @@ describe('batch 0 bundle manifest', () => {
       filename?: string;
       files?: Array<{ path: string }>;
     }>;
-    expect(parsed[0]?.filename).toBe('dsh-omnara-0.11.0.tgz');
+    expect(parsed[0]?.filename).toBe('dsh-omnara-0.12.0.tgz');
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBe(155);
+    expect(packedPaths.length).toBe(163);
 
     for (const required of [
       'cordis.patch.yml',
@@ -480,8 +480,8 @@ describe('batch 0 dsh-doc metadata and artwork', () => {
       version?: string;
       packages?: Record<string, { version?: string; description?: string }>;
     };
-    expect(lock.version).toBe('0.11.0');
-    expect(lock.packages?.['']?.version).toBe('0.11.0');
+    expect(lock.version).toBe('0.12.0');
+    expect(lock.packages?.['']?.version).toBe('0.12.0');
     expect(lock.packages?.['']?.description).toBeUndefined();
   });
 
@@ -755,7 +755,7 @@ describe('batch 0 config schema', () => {
     expect(local.issuerUrl).toBe('http://localhost:4011');
     const fake = createApplyFakeContext();
     expect(apply(fake.ctx as never, local)).toBeUndefined();
-    expect(fake.register).toHaveBeenCalledTimes(23);
+    expect(fake.register).toHaveBeenCalledTimes(25);
   });
 });
 
@@ -981,10 +981,11 @@ describe('batch 0 iOS R1 constraints', () => {
       expect(result).toBeUndefined();
       for (const spy of timerAndNetworkSpies) expect(spy).not.toHaveBeenCalled();
 
-      expect(fake.register).toHaveBeenCalledTimes(23);
+      expect(fake.register).toHaveBeenCalledTimes(25);
       expect(fake.registeredTools.map((tool) => tool.name).sort()).toEqual([
         'omnara_agent_backlog',
         'omnara_agent_config',
+        'omnara_agent_profiles',
         'omnara_archive_agent',
         'omnara_artifact',
         'omnara_auth_status',
@@ -1002,6 +1003,7 @@ describe('batch 0 iOS R1 constraints', () => {
         'omnara_memory_stores',
         'omnara_read_timeline',
         'omnara_send_message',
+        'omnara_skills',
         'omnara_tokens',
         'omnara_usage',
         'omnara_wait_for_update',

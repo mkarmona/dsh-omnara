@@ -11,6 +11,8 @@ import { registerArtifactTools } from './tools/artifacts.js';
 import { registerMemoryTools } from './tools/memory.js';
 import { registerTokenTool } from './tools/tokens.js';
 import { registerAgentConfigTool } from './tools/agent-config.js';
+import { registerAgentProfileTools } from './tools/agent-profiles.js';
+import { registerSkillTools } from './tools/skills.js';
 import { registerUsageTool } from './tools/usage.js';
 import { registerOmnaraCommand } from './commands.js';
 export { Config };
@@ -49,9 +51,13 @@ export function apply(ctx, config) {
         const disposeAuth = registerAuthTools(ctx, config, service);
         const disposeTokens = registerTokenTool(ctx, config, service);
         const disposeAgentConfig = registerAgentConfigTool(ctx, config, service);
+        const disposeAgentProfiles = registerAgentProfileTools(ctx, config, service);
+        const disposeSkills = registerSkillTools(ctx, config, service);
         const disposeUsage = registerUsageTool(ctx, config, service);
         return () => {
             disposeUsage();
+            disposeSkills();
+            disposeAgentProfiles();
             disposeAgentConfig();
             disposeTokens();
             disposeAuth();
