@@ -3,11 +3,14 @@ import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
 import { clearEphemeralSecrets } from '../src/redact.js';
 import { OmnaraService } from '../src/service.js';
+import { OmnaraInvalidArgumentError } from '../src/tool-helpers.js';
+import { DEFAULT_NOTIFY_EVENTS, NOTIFY_EVENTS } from '../src/wake-bridge.js';
 import { registerAgentTools } from '../src/tools/agents.js';
 import { parseLaunchInitialInput, parseLaunchTools } from '../src/tools/config-mappers.js';
 import {
   ACFG_A,
   AGT_A,
+  AGT_B,
   AGT_SUB,
   AGT_X,
   AGT_Y,
@@ -38,6 +41,8 @@ import {
   validateOutput,
 } from './helpers/omnara-tools.js';
 import type { FetchInit, FetchInput, HarnessOptions } from './helpers/omnara-tools.js';
+import { createFakeClock, createFakeOpenStream } from './helpers/stream.js';
+import { execWithAgent, fakeAgent, modelOutputRaw } from './helpers/wake.js';
 
 const AGENT_DEFAULT_CONFIG = Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A });
 
@@ -2306,5 +2311,562 @@ describe('v0.8.0 launch config, tools, budgets, initial input, and read addition
     expect((initialInputError as Error).message).toMatch(/attachments/);
     expect(spy).not.toHaveBeenCalled();
     expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+});
+
+
+function baselineEventsBody(sequence: number) {
+  return {
+    data: sequence > 0 ? [modelOutputRaw(sequence, { text: `baseline ${sequence}` })] : [],
+    next_after_sequence: sequence,
+    next_before_sequence: null,
+    has_more: false,
+  };
+}
+
+function defaultWatchToolRoute(request: Request, baseline: number): Response | Promise<Response> {
+  const { pathname } = pathAndQuery(request);
+  if (request.method === 'POST' && pathname.endsWith('/inputs')) {
+    return jsonResponse(
+      { agent_input: { ...AGENT_INPUT, delivery_mode: 'queued' } },
+      201,
+    );
+  }
+  if (request.method === 'POST' && pathname.endsWith('/agents')) {
+    return jsonResponse(
+      {
+        agent: AGENT,
+        agent_config: AGENT_CONFIG,
+        machine_bindings: [],
+        agent_input: { ...AGENT_INPUT, input_idempotency_key: 'launch-key' },
+      },
+      201,
+    );
+  }
+  if (request.method === 'GET' && pathname.endsWith('/events')) {
+    return jsonResponse(baselineEventsBody(baseline));
+  }
+  return jsonResponse({ error: 'unexpected test request' }, 500);
+}
+
+const WATCH_TOOL_CASES = [
+  {
+    name: 'omnara_send_message',
+    args: { agentId: AGT_A, message: 'ping' },
+    coreFields: { agentId: AGT_A, inputId: AIN_A, replayed: false },
+    successNoun: 'message',
+    schemaVerb: 'send',
+  },
+  {
+    name: 'omnara_launch_agent',
+    args: { profile: APRF_A, message: 'Hello' },
+    coreFields: { agentId: AGT_A, agentName: 'Builder', replayed: false },
+    successNoun: 'launch',
+    schemaVerb: 'launch',
+  },
+] as const;
+
+function createWatchToolHarness(
+  options: {
+    config?: ReturnType<typeof Config>;
+    baselineSequence?: number;
+    handler?: (request: Request) => Response | Promise<Response>;
+  } = {},
+) {
+  const config = options.config ?? AGENT_DEFAULT_CONFIG;
+  const baselineSequence = options.baselineSequence ?? 42;
+  const fakeStream = createFakeOpenStream();
+  const clock = createFakeClock();
+  const fetchRecorder = createRecordingFetch((request: Request) =>
+    options.handler !== undefined
+      ? options.handler(request)
+      : defaultWatchToolRoute(request, baselineSequence),
+  );
+  const harness = createHarness(registerAgentTools, {
+    config,
+    stored: { value: PAT, source: 'env' },
+    deps: {
+      fetch: fetchRecorder.fetchImpl,
+      openAgentEventStream: fakeStream.open as never,
+      now: clock.now,
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+    },
+  });
+  return { harness, config, fakeStream, clock, fetchRecorder, requests: fetchRecorder.requests };
+}
+
+describe('v0.11.0 E2 opt-in watch on omnara_send_message and omnara_launch_agent', () => {
+  it('omits all watch fields and opens no baseline lookup or stream when watch is omitted', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness, fakeStream, requests } = createWatchToolHarness();
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(toolCase.args, execFor())) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(requests, toolCase.name).toHaveLength(1);
+      expect(fakeStream.open, toolCase.name).not.toHaveBeenCalled();
+      expect(
+        Object.keys(result).filter((key) => key.startsWith('watch')),
+        toolCase.name,
+      ).toEqual([]);
+      expect(result, toolCase.name).toMatchObject(toolCase.coreFields);
+      expect(harness.service.streamHub.status(AGT_A).active).toBe(false);
+      expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
+      expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+      const text = renderText(tool, toolCase.args, result, 4_096);
+      expect(text).not.toContain('Watch started');
+      expect(text).not.toContain('Watch not started');
+      expect(text).not.toContain('Watch already active');
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('starts a passive host watch for notify off after send/launch and resolves the latest saved baseline', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const config = Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        streamDeltas: true,
+      });
+      const { harness, fakeStream, requests } = createWatchToolHarness({
+        config,
+        baselineSequence: 42,
+      });
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'off' } },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: true,
+        watchNotify: 'off',
+        watchBaselineSequence: 42,
+        watchHint: `Call omnara_wait_for_update for agent ${AGT_A}.`,
+      });
+      expect('watchAlreadyActive' in result).toBe(false);
+      expect('watchSkipped' in result).toBe(false);
+      expect(requests, toolCase.name).toHaveLength(2);
+      expect(requests[0]!.method).toBe('POST');
+      expect(requests[1]!.method).toBe('GET');
+      const { pathname, query } = pathAndQuery(requests[1]!);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/events`);
+      expect(query.get('before_sequence')).toBe('0');
+      expect(query.get('limit')).toBe('1');
+      expect(fakeStream.open).toHaveBeenCalledTimes(1);
+      expect(fakeStream.stream().options.query).toEqual({
+        stream_deltas: true,
+        after_sequence: 42,
+      });
+      expect(fakeStream.stream().options.headers).toEqual({ 'Last-Event-ID': 42 });
+      expect(harness.service.streamHub.status(AGT_A).active).toBe(true);
+      expect(harness.service.wakeBridge.status(AGT_A)).toEqual({
+        mode: 'off',
+        paused: false,
+        pending: false,
+        wakesSent: 0,
+      });
+      expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+      const text = renderText(tool, toolCase.args, result, 4_096);
+      expect(text).toContain(
+        'Watch started (notify off, baseline sequence 42); next: omnara_wait_for_update.',
+      );
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('arms followup wake with baseline and acknowledged sequence on both tools', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness, requests } = createWatchToolHarness({ baselineSequence: 42 });
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'followup' } },
+        execWithAgent(fakeAgent()),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: true,
+        watchNotify: 'followup',
+        watchBaselineSequence: 42,
+        watchHint: `Call omnara_wait_for_update for agent ${AGT_A}.`,
+      });
+      expect('watchSkipped' in result).toBe(false);
+      const wake = harness.service.wakeBridge.status(AGT_A);
+      expect(wake, toolCase.name).toMatchObject({
+        mode: 'followup',
+        events: [...DEFAULT_NOTIFY_EVENTS],
+        baselineSequence: 42,
+        acknowledgedSequence: 42,
+        pending: false,
+      });
+      expect(wake.includeIntermediateToolUse).toBeUndefined();
+      expect(requests).toHaveLength(2);
+      expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+      const text = renderText(tool, toolCase.args, result, 4_096);
+      expect(text).toContain(
+        'Watch started (notify followup, baseline sequence 42); next: omnara_wait_for_update.',
+      );
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('arms inject wake with selected notifyEvents and includeIntermediateToolUse on both tools', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness } = createWatchToolHarness({ baselineSequence: 17 });
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(
+        {
+          ...toolCase.args,
+          watch: {
+            notify: 'inject',
+            notifyEvents: ['interaction'],
+            includeIntermediateToolUse: true,
+          },
+        },
+        execWithAgent(fakeAgent()),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: true,
+        watchNotify: 'inject',
+        watchBaselineSequence: 17,
+      });
+      expect(harness.service.wakeBridge.status(AGT_A)).toMatchObject({
+        mode: 'inject',
+        events: ['interaction'],
+        includeIntermediateToolUse: true,
+        baselineSequence: 17,
+        acknowledgedSequence: 17,
+      });
+      const text = renderText(tool, toolCase.args, result, 4_096);
+      expect(text).toContain(
+        'Watch started (notify inject, baseline sequence 17); next: omnara_wait_for_update.',
+      );
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('rejects invalid watch options before credentials, send/launch requests, or streams on both tools', async () => {
+    const invalidWatches: unknown[] = [
+      {},
+      { notify: 'bogus' },
+      { notify: 42 },
+      { notify: null },
+      { notify: 'off', notifyEvents: ['model_output'] },
+      { notify: 'off', includeIntermediateToolUse: true },
+      { notify: 'off', includeIntermediateToolUse: false },
+      { notify: 'followup', notifyEvents: 'model_output' },
+      { notify: 'followup', notifyEvents: [] },
+      { notify: 'followup', notifyEvents: ['bogus'] },
+      { notify: 'followup', notifyEvents: ['turn_error'] },
+      { notify: 'followup', notifyEvents: ['model_output', 'model_output'] },
+      { notify: 'followup', includeIntermediateToolUse: 'yes' },
+      { notify: 'followup', includeIntermediateToolUse: 1 },
+      { notify: 'followup', includeIntermediateToolUse: null },
+      { notify: 'followup', extra: true },
+      [],
+      null,
+      'off',
+    ];
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness, fakeStream, requests } = createWatchToolHarness();
+      const tool = harness.byName.get(toolCase.name)!;
+      for (const watch of invalidWatches) {
+        let caught: unknown;
+        try {
+          await tool.execute(
+            { ...toolCase.args, watch },
+            execWithAgent(fakeAgent()),
+          );
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught, `${toolCase.name} ${JSON.stringify(watch)}`).toBeInstanceOf(
+          OmnaraInvalidArgumentError,
+        );
+        expect((caught as { code?: string }).code).toBe('omnara_invalid_argument');
+        expect((caught as Error).message).toMatch(/watch|notify|includeIntermediateToolUse/i);
+      }
+      expect(requests, toolCase.name).toHaveLength(0);
+      expect(fakeStream.open).not.toHaveBeenCalled();
+      expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+      expect(harness.service.streamHub.status(AGT_A).active).toBe(false);
+      expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('keeps send/launch successful and reports max_active_streams when capacity is full', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const config = Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxActiveStreams: 1,
+      });
+      const { harness, fakeStream, requests } = createWatchToolHarness({ config });
+      harness.service.streamHub.startWatch({
+        client: {} as never,
+        orgId: ORG_A,
+        projectId: PROJ_A,
+        agentId: AGT_B,
+      });
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'off' } },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: false,
+        watchNotify: 'off',
+        watchSkipped: 'max_active_streams',
+        watchHint:
+          'Watch not started: active-stream limit reached; stop an unused watch with omnara_watch_agent action "stop" and retry.',
+      });
+      expect('watchAlreadyActive' in result).toBe(false);
+      expect('watchBaselineSequence' in result).toBe(false);
+      expect(requests).toHaveLength(1);
+      expect(fakeStream.open).toHaveBeenCalledTimes(1);
+      expect(harness.service.streamHub.status(AGT_A).active).toBe(false);
+      expect(harness.service.streamHub.status(AGT_B).active).toBe(true);
+      expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
+      const text = renderText(tool, toolCase.args, result, 4_096);
+      expect(text).toContain(
+        'Watch not started (max_active_streams): Watch not started: active-stream limit reached; stop an unused watch with omnara_watch_agent action "stop" and retry.',
+      );
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('keeps send/launch successful and reports no_agent_context when wake needs an agent', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness, fakeStream, requests } = createWatchToolHarness();
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'followup' } },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: false,
+        watchNotify: 'followup',
+        watchSkipped: 'no_agent_context',
+        watchHint: 'Watch not started: notify wake needs an agent context.',
+      });
+      expect('watchAlreadyActive' in result).toBe(false);
+      expect('watchBaselineSequence' in result).toBe(false);
+      expect(requests).toHaveLength(1);
+      expect(fakeStream.open).not.toHaveBeenCalled();
+      expect(harness.service.streamHub.status(AGT_A).active).toBe(false);
+      expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
+      expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+      const text = renderText(tool, toolCase.args, result, 4_096);
+      expect(text).toContain(
+        'Watch not started (no_agent_context): Watch not started: notify wake needs an agent context.',
+      );
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('keeps send/launch successful and reports watch_error when baseline lookup or stream start fails', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness, requests } = createWatchToolHarness({
+        handler: (request) => {
+          const { pathname } = pathAndQuery(request);
+          if (request.method === 'GET' && pathname.endsWith('/events')) {
+            return jsonResponse({ error: { message: 'baseline boom' } }, 400);
+          }
+          return defaultWatchToolRoute(request, 42);
+        },
+      });
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'followup' } },
+        execWithAgent(fakeAgent()),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: false,
+        watchNotify: 'followup',
+        watchSkipped: 'watch_error',
+        watchHint: `Watch not started: baseline lookup or stream start failed; the ${toolCase.successNoun} succeeded — retry with omnara_watch_agent action "start".`,
+      });
+      expect('watchAlreadyActive' in result).toBe(false);
+      expect('watchBaselineSequence' in result).toBe(false);
+      expect(requests).toHaveLength(2);
+      expect(harness.service.streamHub.status(AGT_A).active).toBe(false);
+      expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
+      const text = renderText(tool, toolCase.args, result, 4_096);
+      expect(text).toContain(
+        `Watch not started (watch_error): Watch not started: baseline lookup or stream start failed; the ${toolCase.successNoun} succeeded — retry with omnara_watch_agent action "start".`,
+      );
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('keeps send/launch successful and cleans up when the stream fails to open', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness, fakeStream } = createWatchToolHarness();
+      fakeStream.open.mockImplementationOnce(() => {
+        throw new Error('stream open boom');
+      });
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'followup' } },
+        execWithAgent(fakeAgent()),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: false,
+        watchNotify: 'followup',
+        watchSkipped: 'watch_error',
+      });
+      expect(harness.service.streamHub.status(AGT_A).active).toBe(false);
+      expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('returns the succeeded send/launch result with watch_error when the signal aborts during watch start', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const controller = new AbortController();
+      const { harness } = createWatchToolHarness({
+        handler: (request) => {
+          const { pathname } = pathAndQuery(request);
+          if (request.method === 'GET' && pathname.endsWith('/events')) {
+            controller.abort();
+            return Promise.reject(
+              Object.assign(new Error('aborted during baseline'), { name: 'AbortError' }),
+            );
+          }
+          return defaultWatchToolRoute(request, 42);
+        },
+      });
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'followup' } },
+        execWithAgent(fakeAgent(), controller.signal),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: false,
+        watchNotify: 'followup',
+        watchSkipped: 'watch_error',
+      });
+      expect(harness.service.streamHub.status(AGT_A).active).toBe(false);
+      expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('leaves an already-active watch and its wake settings untouched', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness, fakeStream, requests } = createWatchToolHarness({
+        baselineSequence: 42,
+      });
+      const tool = harness.byName.get(toolCase.name)!;
+      const first = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'followup' } },
+        execWithAgent(fakeAgent()),
+      )) as Record<string, unknown>;
+      validateOutput(tool, first);
+      expect(first).toMatchObject({
+        watchStarted: true,
+        watchNotify: 'followup',
+        watchBaselineSequence: 42,
+      });
+      expect(requests).toHaveLength(2);
+      const beforeWake = harness.service.wakeBridge.status(AGT_A);
+      const second = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'inject' } },
+        execWithAgent(fakeAgent()),
+      )) as Record<string, unknown>;
+      validateOutput(tool, second);
+      expect(second, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: true,
+        watchNotify: 'inject',
+        watchAlreadyActive: true,
+        watchHint: 'A watch was already active; notify settings were left unchanged.',
+      });
+      expect('watchBaselineSequence' in second).toBe(false);
+      expect('watchSkipped' in second).toBe(false);
+      expect(requests).toHaveLength(3);
+      expect(requests[2]!.method).toBe('POST');
+      expect(fakeStream.open).toHaveBeenCalledTimes(1);
+      expect(harness.service.wakeBridge.status(AGT_A)).toEqual(beforeWake);
+      expect(beforeWake).toMatchObject({
+        mode: 'followup',
+        baselineSequence: 42,
+        acknowledgedSequence: 42,
+      });
+      const text = renderText(tool, toolCase.args, second, 4_096);
+      expect(text).toContain(
+        'Watch already active (notify inject left unchanged); next: omnara_wait_for_update.',
+      );
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
+  it('declares strict watch option/output schemas and rejects unlisted watch output fields', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness } = createWatchToolHarness({ baselineSequence: 42 });
+      const tool = harness.byName.get(toolCase.name)!;
+      const params = (tool.parameters as {
+        properties?: Record<string, Record<string, unknown>>;
+      }).properties!;
+      const watch = params.watch as {
+        additionalProperties?: unknown;
+        description?: string;
+        required?: string[];
+        properties?: Record<string, Record<string, unknown> & { items?: Record<string, unknown> }>;
+      };
+      expect(watch.additionalProperties).toBe(false);
+      expect(watch.description).toContain('Optional opt-in host SSE watch');
+      expect(watch.description).toContain('omitted = no watch');
+      expect(watch.description).toMatch(/never defaults/i);
+      expect(watch.description).toContain(`after the ${toolCase.schemaVerb} succeeds`);
+      expect(watch.description).toContain(`never fails the ${toolCase.schemaVerb}`);
+      expect(watch.properties?.notify?.enum).toEqual(['off', 'followup', 'inject', 'steer']);
+      expect(watch.required).toEqual(['notify']);
+      expect(watch.properties?.notifyEvents?.items?.enum).toEqual([...NOTIFY_EVENTS]);
+      expect(watch.properties?.includeIntermediateToolUse?.type).toBe('boolean');
+
+      const result = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'off' } },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(
+        validateJsonSchemaValue(tool.output.schema, { ...result, watchUnlisted: true }).length,
+      ).toBeGreaterThan(0);
+      expect(
+        validateJsonSchemaValue(tool.output.schema, { ...result, watchNotify: 'bogus' }).length,
+      ).toBeGreaterThan(0);
+      expect(
+        validateJsonSchemaValue(tool.output.schema, { ...result, watchSkipped: 'bogus' }).length,
+      ).toBeGreaterThan(0);
+      harness.service.dispose();
+      harness.dispose();
+    }
   });
 });

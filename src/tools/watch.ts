@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
-import { defineTool } from '@deepseek-ai/dsh-tools';
 import { sdk as omnaraSdk } from '@omnara/sdk';
 import type { OmnaraClient } from '@omnara/sdk';
+import { defineTool } from '@deepseek-ai/dsh-tools';
 import { CONFIG_FALLBACKS, readLiveNumber } from '../config.js';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
@@ -17,7 +17,7 @@ import {
   validateScopeArgs,
 } from '../tool-helpers.js';
 import type { RenderBlock } from '../tool-helpers.js';
-import { MAX_WAIT_TIMEOUT_MS } from '../stream-hub.js';
+import { MAX_WAIT_TIMEOUT_MS, OmnaraStreamLimitError } from '../stream-hub.js';
 import type { AgentStreamStatus, WaitResult } from '../stream-hub.js';
 import {
   DEFAULT_NOTIFY_EVENTS,
@@ -108,25 +108,33 @@ interface WatchPruneOutput {
 
 type WatchToolOutput = WatchOutput | WatchPruneOutput;
 
-function wakeStatusSchema() {
-  return {
-    type: 'object',
-    additionalProperties: false,
-    properties: {
-      mode: { type: 'string', enum: [...NOTIFY_MODES], required: true },
-      paused: { type: 'boolean', required: true },
-      pausedReason: { type: 'string' },
-      events: { type: 'array', items: { type: 'string', enum: [...NOTIFY_EVENTS] } },
-      includeIntermediateToolUse: { type: 'boolean' },
-      baselineSequence: { type: 'integer' },
-      acknowledgedSequence: { type: 'integer' },
-      pending: { type: 'boolean', required: true },
-      wakesSent: { type: 'integer', required: true },
-    },
-  } as const;
+export { DEFAULT_NOTIFY_EVENTS };
+
+const WATCH_OPTION_KEYS = new Set(['notify', 'notifyEvents', 'includeIntermediateToolUse']);
+
+export type WatchSkipReason = 'max_active_streams' | 'no_agent_context' | 'watch_error';
+
+export type WatchStartOutcome =
+  | { kind: 'started'; baselineSequence: number }
+  | { kind: 'already_active' }
+  | { kind: 'skipped'; reason: WatchSkipReason };
+
+export interface WatchOption {
+  notify: NotifyMode;
+  notifyEvents?: NotifyEventKind[];
+  includeIntermediateToolUse?: boolean;
 }
 
-function parseNotify(notify: unknown): NotifyMode {
+export interface WatchResultFields {
+  watchStarted: boolean;
+  watchNotify: NotifyMode;
+  watchAlreadyActive?: boolean;
+  watchSkipped?: WatchSkipReason;
+  watchBaselineSequence?: number;
+  watchHint: string;
+}
+
+export function parseNotify(notify: unknown): NotifyMode {
   if (notify === undefined) return 'off';
   if (typeof notify === 'string' && (NOTIFY_MODES as readonly string[]).includes(notify)) {
     return notify as NotifyMode;
@@ -134,7 +142,7 @@ function parseNotify(notify: unknown): NotifyMode {
   throw invalidArgument('notify must be one of off, inject, followup, or steer.');
 }
 
-function parseNotifyEvents(notifyEvents: unknown): NotifyEventKind[] | undefined {
+export function parseNotifyEvents(notifyEvents: unknown): NotifyEventKind[] | undefined {
   if (notifyEvents === undefined) return undefined;
   const allowed = 'model_output, interaction, tool_result_failed, or stream_error';
   if (!Array.isArray(notifyEvents)) {
@@ -163,7 +171,7 @@ function parseNotifyEvents(notifyEvents: unknown): NotifyEventKind[] | undefined
   return NOTIFY_EVENTS.filter((event) => selected.has(event));
 }
 
-function parseIncludeIntermediateToolUse(value: unknown): boolean | undefined {
+export function parseIncludeIntermediateToolUse(value: unknown): boolean | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'boolean') {
     throw invalidArgument('includeIntermediateToolUse must be a boolean.');
@@ -171,7 +179,51 @@ function parseIncludeIntermediateToolUse(value: unknown): boolean | undefined {
   return value;
 }
 
-async function resolveLatestSavedSequence(params: {
+/**
+ * Strict validation for the opt-in `watch` object on send/launch tools. The
+ * notify mode is required and never defaults; invalid shapes fail closed
+ * before any network mutation.
+ */
+export function parseWatchOption(value: unknown): WatchOption | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw invalidArgument('watch must be an object with a required notify mode.');
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!WATCH_OPTION_KEYS.has(key)) {
+      throw invalidArgument(
+        'watch supports only notify, notifyEvents, and includeIntermediateToolUse.',
+      );
+    }
+  }
+  if (
+    typeof record.notify !== 'string' ||
+    !(NOTIFY_MODES as readonly string[]).includes(record.notify)
+  ) {
+    throw invalidArgument('watch.notify is required and must be one of off, inject, followup, or steer.');
+  }
+  const notify = record.notify as NotifyMode;
+  const notifyEvents = parseNotifyEvents(record.notifyEvents);
+  const includeIntermediateToolUse = parseIncludeIntermediateToolUse(
+    record.includeIntermediateToolUse,
+  );
+  if (notifyEvents !== undefined && notify === 'off') {
+    throw invalidArgument('notifyEvents requires notify "inject", "followup", or "steer".');
+  }
+  if (includeIntermediateToolUse !== undefined && notify === 'off') {
+    throw invalidArgument(
+      'includeIntermediateToolUse requires notify "inject", "followup", or "steer".',
+    );
+  }
+  return {
+    notify,
+    ...(notifyEvents !== undefined ? { notifyEvents } : {}),
+    ...(includeIntermediateToolUse !== undefined ? { includeIntermediateToolUse } : {}),
+  };
+}
+
+export async function resolveLatestSavedSequence(params: {
   client: OmnaraClient;
   orgId: string;
   projectId: string;
@@ -202,13 +254,198 @@ async function resolveLatestSavedSequence(params: {
   return latest;
 }
 
-function requireWakeAgent(agent: unknown, mode: ActiveNotifyMode): WakeAgentTarget {
+export function requireWakeAgent(agent: unknown, mode: ActiveNotifyMode): WakeAgentTarget {
   if (!isWakeAgentTarget(agent)) {
     throw invalidArgument(
       `notify "${mode}" requires a dsh agent context (exec.agent) with wake methods to target; call omnara_watch_agent from an agent turn or use notify "off".`,
     );
   }
   return agent;
+}
+
+export interface StartHostWatchParams {
+  config: Config;
+  service: OmnaraService;
+  client: OmnaraClient;
+  orgId: string;
+  projectId: string;
+  agentId: string;
+  notify: NotifyMode;
+  notifyEvents?: NotifyEventKind[];
+  includeIntermediateToolUse?: boolean;
+  wakeAgent?: WakeAgentTarget;
+  signal?: AbortSignal;
+}
+
+/**
+ * Start the host SSE watch + optional wake arm shared by `omnara_watch_agent`
+ * and the opt-in send/launch `watch` option. Expected skips never throw and
+ * leave no partial watch or wake arm behind.
+ */
+export async function startHostWatchForAgent(
+  params: StartHostWatchParams,
+): Promise<WatchStartOutcome> {
+  const { service, agentId, notify } = params;
+  if (notify !== 'off' && params.wakeAgent === undefined) {
+    return { kind: 'skipped', reason: 'no_agent_context' };
+  }
+  const hub = service.streamHub;
+  if (hub.status(agentId).active) {
+    return { kind: 'already_active' };
+  }
+  try {
+    hub.ensureCapacity(agentId);
+  } catch (error) {
+    return {
+      kind: 'skipped',
+      reason: error instanceof OmnaraStreamLimitError ? 'max_active_streams' : 'watch_error',
+    };
+  }
+  let watchStarted = false;
+  let armAttempted = false;
+  try {
+    const baseline = await resolveLatestSavedSequence({
+      client: params.client,
+      orgId: params.orgId,
+      projectId: params.projectId,
+      agentId,
+      ...(params.signal !== undefined ? { signal: params.signal } : {}),
+    });
+    if (params.signal?.aborted === true) {
+      throw new Error('Watch start aborted before opening the stream.');
+    }
+    const started = hub.startWatch({
+      client: params.client,
+      orgId: params.orgId,
+      projectId: params.projectId,
+      agentId,
+      afterSequence: baseline,
+      explicitAfterSequence: false,
+    });
+    if (started.alreadyActive) {
+      return { kind: 'already_active' };
+    }
+    watchStarted = true;
+    if (notify !== 'off' && params.wakeAgent !== undefined) {
+      armAttempted = true;
+      service.wakeBridge.arm({
+        agentId,
+        mode: notify,
+        events: params.notifyEvents ?? [...DEFAULT_NOTIFY_EVENTS],
+        includeIntermediateToolUse: params.includeIntermediateToolUse === true,
+        baselineSequence: baseline,
+        acknowledgedSequence: baseline,
+        agent: params.wakeAgent,
+      });
+    }
+    return { kind: 'started', baselineSequence: baseline };
+  } catch {
+    if (watchStarted && hub.status(agentId).active) {
+      try {
+        hub.stopWatch(agentId);
+      } catch {
+        // Best-effort cleanup; the send/launch result must not be altered.
+      }
+    }
+    if (armAttempted) {
+      try {
+        service.wakeBridge.disarm(agentId);
+      } catch {
+        // Best-effort cleanup; the send/launch result must not be altered.
+      }
+    }
+    return { kind: 'skipped', reason: 'watch_error' };
+  }
+}
+
+export async function resolveWatchFieldsForTool(params: {
+  option: WatchOption;
+  config: Config;
+  service: OmnaraService;
+  client: OmnaraClient;
+  orgId: string;
+  projectId: string;
+  agentId: string;
+  redactedAgentId: string;
+  execAgent: unknown;
+  signal?: AbortSignal;
+  successNoun: 'message' | 'launch';
+}): Promise<WatchResultFields> {
+  const { option } = params;
+  let wakeAgent: WakeAgentTarget | undefined;
+  if (option.notify !== 'off') {
+    try {
+      wakeAgent = requireWakeAgent(params.execAgent, option.notify);
+    } catch {
+      wakeAgent = undefined;
+    }
+  }
+  let outcome: WatchStartOutcome;
+  try {
+    outcome = await startHostWatchForAgent({
+      config: params.config,
+      service: params.service,
+      client: params.client,
+      orgId: params.orgId,
+      projectId: params.projectId,
+      agentId: params.agentId,
+      notify: option.notify,
+      ...(option.notifyEvents !== undefined ? { notifyEvents: option.notifyEvents } : {}),
+      ...(option.includeIntermediateToolUse !== undefined
+        ? { includeIntermediateToolUse: option.includeIntermediateToolUse }
+        : {}),
+      ...(wakeAgent !== undefined ? { wakeAgent } : {}),
+      ...(params.signal !== undefined ? { signal: params.signal } : {}),
+    });
+  } catch {
+    outcome = { kind: 'skipped', reason: 'watch_error' };
+  }
+  if (outcome.kind === 'started') {
+    return {
+      watchStarted: true,
+      watchNotify: option.notify,
+      watchBaselineSequence: outcome.baselineSequence,
+      watchHint: `Call omnara_wait_for_update for agent ${params.redactedAgentId}.`,
+    };
+  }
+  if (outcome.kind === 'already_active') {
+    return {
+      watchStarted: true,
+      watchNotify: option.notify,
+      watchAlreadyActive: true,
+      watchHint: 'A watch was already active; notify settings were left unchanged.',
+    };
+  }
+  const hint =
+    outcome.reason === 'max_active_streams'
+      ? 'Watch not started: active-stream limit reached; stop an unused watch with omnara_watch_agent action "stop" and retry.'
+      : outcome.reason === 'no_agent_context'
+        ? 'Watch not started: notify wake needs an agent context.'
+        : `Watch not started: baseline lookup or stream start failed; the ${params.successNoun} succeeded — retry with omnara_watch_agent action "start".`;
+  return {
+    watchStarted: false,
+    watchNotify: option.notify,
+    watchSkipped: outcome.reason,
+    watchHint: hint,
+  };
+}
+
+function wakeStatusSchema() {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      mode: { type: 'string', enum: [...NOTIFY_MODES], required: true },
+      paused: { type: 'boolean', required: true },
+      pausedReason: { type: 'string' },
+      events: { type: 'array', items: { type: 'string', enum: [...NOTIFY_EVENTS] } },
+      includeIntermediateToolUse: { type: 'boolean' },
+      baselineSequence: { type: 'integer' },
+      acknowledgedSequence: { type: 'integer' },
+      pending: { type: 'boolean', required: true },
+      wakesSent: { type: 'integer', required: true },
+    },
+  } as const;
 }
 
 function wakeStatusOf(status: WakeStatus): WakeStatus {

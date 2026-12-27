@@ -127,6 +127,22 @@ function wakeNotifyOf(args: unknown): string | undefined {
   return typeof notify === 'string' ? notify : 'invalid';
 }
 
+const WATCH_OPTION_TOOLS = new Set(['omnara_launch_agent', 'omnara_send_message']);
+
+/**
+ * Extract the opt-in `watch.notify` mode on send/launch for wake-cost
+ * explanations. Absent watch stays undefined; malformed/missing notify reads
+ * as `invalid` so the gate fails closed to the generic ask reason.
+ */
+function watchOptionNotifyOf(args: unknown): string | undefined {
+  if (typeof args !== 'object' || args === null || !('watch' in args)) return undefined;
+  const watch = (args as { watch?: unknown }).watch;
+  if (watch === undefined) return undefined;
+  if (typeof watch !== 'object' || watch === null || Array.isArray(watch)) return 'invalid';
+  const notify = (watch as { notify?: unknown }).notify;
+  return typeof notify === 'string' ? notify : 'invalid';
+}
+
 /**
  * Classify one tool call for the configured permission mode. Only omnara
  * tools are policy subjects here; non-omnara tools always read as allowed and
@@ -215,12 +231,25 @@ export function registerPermissionGate(
     });
     if (decision === 'allow') return next();
     const destructive = isDestructiveAction(exec.name, exec.arguments);
-    const wakeNotify =
-      exec.name === 'omnara_watch_agent' && actionOf(exec.arguments) === 'start'
-        ? wakeNotifyOf(exec.arguments)
+    const isWatchAgentStart =
+      exec.name === 'omnara_watch_agent' && actionOf(exec.arguments) === 'start';
+    const isWatchOptionTool = WATCH_OPTION_TOOLS.has(exec.name);
+    const wakeNotify = isWatchAgentStart
+      ? wakeNotifyOf(exec.arguments)
+      : isWatchOptionTool
+        ? watchOptionNotifyOf(exec.arguments)
         : undefined;
     const wakeOptIn = wakeNotify !== undefined && wakeNotify !== 'off';
     if (wakeOptIn && wakeNotify === 'inject') {
+      if (isWatchOptionTool) {
+        return {
+          kind: 'ask',
+          reason: `Omnara tool ${exec.name} requires approval in ${mode} mode. Enabling watch notify "inject" also authorizes a host SSE watch that queues silent model-facing context for the calling dsh agent at its next step; it never wakes an idle driver and may spend model tokens only if the agent is already running.`,
+          displayReason: {
+            en: `Allow ${exec.name} to also start a host watch that queues silent model-facing inject context for this agent? inject never wakes an idle driver and may spend model tokens only while the agent runs.`,
+          },
+        };
+      }
       return {
         kind: 'ask',
         reason: `Omnara tool ${exec.name} requires approval in ${mode} mode. Enabling notify "inject" queues silent model-facing context for the calling dsh agent at its next step; it never wakes an idle driver and may spend model tokens only if the agent is already running.`,
@@ -230,6 +259,15 @@ export function registerPermissionGate(
       };
     }
     if (wakeOptIn && (wakeNotify === 'followup' || wakeNotify === 'steer')) {
+      if (isWatchOptionTool) {
+        return {
+          kind: 'ask',
+          reason: `Omnara tool ${exec.name} requires approval in ${mode} mode. Enabling watch notify "${wakeNotify}" also authorizes a host SSE watch that wakes the calling dsh agent in the background and authorizes background turn wake-ups that may spend model tokens.`,
+          displayReason: {
+            en: `Allow ${exec.name} to also start a host watch that wakes this agent in the background on Omnara events? Background wake-ups may spend model tokens.`,
+          },
+        };
+      }
       return {
         kind: 'ask',
         reason: `Omnara tool ${exec.name} requires approval in ${mode} mode. Enabling notify "${wakeNotify}" wakes the calling dsh agent in the background and authorizes background turn wake-ups that may spend model tokens.`,

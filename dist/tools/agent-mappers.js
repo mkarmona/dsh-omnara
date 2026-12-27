@@ -155,6 +155,25 @@ function watchNextStepLine(agentId) {
     const id = redactSecrets(agentId);
     return `Next: call omnara_watch_agent(action: "start", agentId: "${id}", notify: "followup") to wake on reply, or omnara_wait_for_update if watching — do not sleep/poll with bash.`;
 }
+function watchResultLines(value) {
+    if (value.watchStarted === undefined)
+        return [];
+    if (value.watchStarted === true) {
+        const notify = value.watchNotify ?? 'off';
+        if (value.watchAlreadyActive === true) {
+            return [
+                `Watch already active (notify ${notify} left unchanged); next: omnara_wait_for_update.`,
+            ];
+        }
+        const baseline = value.watchBaselineSequence !== undefined
+            ? `, baseline sequence ${value.watchBaselineSequence}`
+            : '';
+        return [`Watch started (notify ${notify}${baseline}); next: omnara_wait_for_update.`];
+    }
+    const reason = value.watchSkipped ?? 'watch_error';
+    const hint = value.watchHint ?? 'Watch not started.';
+    return [`Watch not started (${reason}): ${hint}`];
+}
 export function renderLaunchAgent(value, maxChars) {
     const lines = [
         `${value.replayed ? 'Replayed' : 'Launched'} agent ${value.agentName} (${value.agentId}) in project ${value.projectId}.`,
@@ -173,6 +192,7 @@ export function renderLaunchAgent(value, maxChars) {
     }
     lines.push(`Retry key: ${value.idempotencyKey}`);
     lines.push(watchNextStepLine(value.agentId));
+    lines.push(...watchResultLines(value));
     return renderTextBlock(lines.join('\n'), maxChars);
 }
 export function renderSendMessage(value, maxChars) {
@@ -184,6 +204,7 @@ export function renderSendMessage(value, maxChars) {
         lines.push(`Scheduled for: ${value.scheduledFor}`);
     lines.push(`Retry key: ${value.idempotencyKey}`);
     lines.push(watchNextStepLine(value.agentId));
+    lines.push(...watchResultLines(value));
     return renderTextBlock(lines.join('\n'), maxChars);
 }
 export function renderCancelAgent(value, maxChars) {

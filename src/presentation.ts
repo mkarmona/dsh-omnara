@@ -278,6 +278,23 @@ function tokensTitle(args: UnknownRecord): { title: string; kind: ToolCallKind }
   return { title: 'List Omnara personal access tokens', kind: 'search' };
 }
 
+function watchRawInput(args: UnknownRecord): UnknownRecord | undefined {
+  const watch = args.watch;
+  if (!isRecord(watch)) return undefined;
+  return compact([
+    ['notify', textOf(watch.notify)],
+    ['notifyEvents', watch.notifyEvents],
+    ['includeIntermediateToolUse', watch.includeIntermediateToolUse],
+  ]);
+}
+
+function watchWakeSuffix(args: UnknownRecord): string {
+  const watch = args.watch;
+  if (!isRecord(watch)) return '';
+  const notify = textOf(watch.notify);
+  return notify !== undefined && notify !== 'off' ? ` (watch: ${notify})` : '';
+}
+
 function describeCall(
   toolName: string,
   args: UnknownRecord,
@@ -314,12 +331,15 @@ function describeCall(
     case 'omnara_launch_agent': {
       const profile = textOf(args.profile);
       return {
-        title: `Launch Omnara agent${profile ? ` from ${profile}` : ''}`,
+        title: `Launch Omnara agent${profile ? ` from ${profile}` : ''}${watchWakeSuffix(args)}`,
         kind: 'execute',
       };
     }
     case 'omnara_send_message':
-      return { title: `Message Omnara agent${agentId ? ` ${agentId}` : ''}`, kind: 'execute' };
+      return {
+        title: `Message Omnara agent${agentId ? ` ${agentId}` : ''}${watchWakeSuffix(args)}`,
+        kind: 'execute',
+      };
     case 'omnara_cancel_agent':
       return {
         title: inputId
@@ -435,6 +455,7 @@ function rawInputFor(toolName: string, args: UnknownRecord): UnknownRecord | und
         ['profile', textOf(args.profile)],
         ['name', textOf(args.name)],
         ['message', textOf(args.message)],
+        ['watch', watchRawInput(args)],
       ]);
     case 'omnara_send_message':
       return compact([
@@ -443,6 +464,7 @@ function rawInputFor(toolName: string, args: UnknownRecord): UnknownRecord | und
         ['message', textOf(args.message)],
         ['scheduledFor', textOf(args.scheduledFor)],
         ['cancelOpenInteractions', args.cancelOpenInteractions],
+        ['watch', watchRawInput(args)],
       ]);
     case 'omnara_cancel_agent':
       return compact([

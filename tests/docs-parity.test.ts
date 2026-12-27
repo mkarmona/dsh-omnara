@@ -16,8 +16,8 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
-const EXPECTED_CHARS = 32_483;
-const EXPECTED_TOTAL_TOKENS = 8_129;
+const EXPECTED_CHARS = 34_839;
+const EXPECTED_TOTAL_TOKENS = 8_718;
 const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
 const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
@@ -4737,7 +4737,7 @@ describe('docs parity', () => {
       'archive keeps the temporary allow-all workaround plus enable-approvals/cordis.patch.yml/revert framing',
       'use marks `projectId` required and shows `Pass either` guidance',
       'status summary includes pending logins',
-      '32,483/8,129 unchanged',
+      '34,839/8,718 unchanged',
       'omnara_watch_agent(action: "start")',
       'omnara_archive_agent',
       'strictly `ask`',
@@ -5606,7 +5606,7 @@ describe('docs parity', () => {
     const tokenTable = findReadmeTable(['Family', 'Tools (estimated tokens)', 'Family total']);
     const expectedFamilies: Record<string, string> = {
       Auth: '259',
-      'Projects & agents': '3,362',
+      'Projects & agents': '3,951',
       'Timeline, watch & wait': '1,481',
       'Interactions & artifact': '918',
       'Backlog & tokens': '609',
@@ -5619,8 +5619,8 @@ describe('docs parity', () => {
       expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
       expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
     }
-    expect(tokenSection).toContain('**Total: 32,483 serialized chars → 8,129 estimated tokens**');
-    expect(tokenSection).toContain('family totals sum to the same 8,129');
+    expect(tokenSection).toContain('**Total: 34,839 serialized chars → 8,718 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 8,718');
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
@@ -6608,7 +6608,7 @@ describe('docs parity', () => {
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
-    expect(readme).toContain('**Total: 32,483 serialized chars → 8,129 estimated tokens**');
+    expect(readme).toContain('**Total: 34,839 serialized chars → 8,718 estimated tokens**');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
@@ -7288,7 +7288,7 @@ describe('docs parity', () => {
       'git describe --tags --exact-match HEAD',
       'git status --porcelain',
       'npm view "dsh-omnara@${VERSION}" version',
-      '**Total: 32,483 serialized chars → 8,129 estimated tokens**',
+      '**Total: 34,839 serialized chars → 8,718 estimated tokens**',
     ]) {
       expect(
         docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
@@ -7368,8 +7368,8 @@ describe('docs parity', () => {
       ts.ScriptKind.TS,
     );
     const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(32_483);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(8_129);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(34_839);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(8_718);
     const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
     expect(
       expectedTools &&
@@ -7487,6 +7487,143 @@ describe('docs parity', () => {
     expect(serviceSrc).toContain('forgetRetainedWatch(agentId: string): boolean');
     expect(serviceSrc).toContain('pruneRetainedWatches(): number');
     expect(serviceSrc).not.toContain('cancelAgent');
+  });
+
+  it('documents v0.11.0 E2 opt-in watch on send/launch with failure isolation, baseline, token, and wake-cost pins', () => {
+    const launchDetail = readmeToolDetail('omnara_launch_agent');
+    const sendDetail = readmeToolDetail('omnara_send_message');
+    for (const [name, detail, verb] of [
+      ['omnara_launch_agent', launchDetail, 'launch'],
+      ['omnara_send_message', sendDetail, 'message'],
+    ] as const) {
+      for (const required of [
+        'watch: { notify, notifyEvents?, includeIntermediateToolUse? }',
+        'omitted = no watch',
+        'never defaults to followup',
+        'reject before credentials/network',
+        `notify: "off"`,
+        'followup',
+        'inject',
+        'steer',
+        'a watch-start failure never fails the ' + verb,
+        'watchStarted',
+        'watchNotify',
+        'watchAlreadyActive',
+        'watchBaselineSequence',
+        'watchSkipped',
+        'watchHint',
+        'max_active_streams',
+        'no_agent_context',
+        'watch_error',
+        'latest saved-event sequence',
+        'one bounded `listEvents` lookup',
+        'history is never replayed',
+        'ask-mutating',
+        'ask-all',
+        'never changes a decision from `ask` to `allow`',
+      ]) {
+        expect(detail, `${name} E2 detail must contain ${required}`).toContain(required);
+      }
+    }
+    const launchRow = readmeRow('omnara_launch_agent');
+    const sendRow = readmeRow('omnara_send_message');
+    expect(launchRow).toContain('optionally starting an opt-in host watch');
+    expect(sendRow).toContain('starting a watch');
+    const permissionSection = readme.slice(
+      readme.indexOf('- **Permission gate:**'),
+      readme.indexOf('### Exhaustive permission matrix'),
+    );
+    for (const required of [
+      '`omnara_launch_agent`/`omnara_send_message` with a non-off `watch.notify` explain the same wake cost in `ask-mutating`/`ask-all`',
+      '`inject` queues silent model-facing context and never wakes an idle driver',
+      '`followup`/`steer` wake the dsh agent in the background and may spend model tokens',
+      'Missing/invalid `watch.notify`',
+      'falls back to the generic `ask` reason',
+      '`watch` never turns `ask` into `allow`',
+    ]) {
+      expect(permissionSection, `README permission E2 must contain ${required}`).toContain(required);
+    }
+    const tokenSection = readme.slice(
+      readme.indexOf('## First-turn prompt token estimate (23 tools)'),
+      readme.indexOf('## Configuration'),
+    );
+    expect(tokenSection).toContain('`omnara_launch_agent` 1009');
+    expect(tokenSection).toContain('`omnara_send_message` 684');
+    expect(tokenSection).toContain('| Projects & agents |');
+    expect(tokenSection).toContain('| 3,951 |');
+    expect(tokenSection).toContain('**Total: 34,839 serialized chars → 8,718 estimated tokens**');
+
+    const watchStartSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
+    for (const required of [
+      'export function parseWatchOption',
+      'export async function startHostWatchForAgent',
+      'export async function resolveLatestSavedSequence',
+      'export { DEFAULT_NOTIFY_EVENTS };',
+      'explicitAfterSequence: false',
+      'no_agent_context',
+      'max_active_streams',
+      'watch_error',
+      'OmnaraStreamLimitError',
+      'baselineSequence: baseline',
+      'acknowledgedSequence: baseline',
+      'watch.notify is required and must be one of off, inject, followup, or steer.',
+      'watch supports only notify, notifyEvents, and includeIntermediateToolUse.',
+      'watch must be an object with a required notify mode.',
+      "if (notify !== 'off' && params.wakeAgent === undefined)",
+      'hub.status(agentId).active',
+      'hub.ensureCapacity(agentId)',
+      'hub.stopWatch(agentId)',
+      'service.wakeBridge.disarm(agentId)',
+    ]) {
+      expect(watchStartSrc, `watch.ts E2 must contain ${required}`).toContain(required);
+    }
+    expect(watchStartSrc).not.toContain('from \'./watch-start.js\'');
+    expect(existsSync(join(repoRoot, 'src/tools/watch-start.ts'))).toBe(false);
+    const lifecycleSrc = readFileSync(join(repoRoot, 'src/tools/agents-lifecycle.ts'), 'utf8');
+    for (const required of [
+      'parseWatchOption(args.watch)',
+      'resolveWatchFieldsForTool',
+      'watchParameterSchema',
+      'WATCH_OUTPUT_PROPERTIES',
+      'watchStarted',
+      'watchNotify',
+      'watchAlreadyActive',
+      'watchSkipped',
+      'watchBaselineSequence',
+      'watchHint',
+      'WATCH_SKIP_REASONS',
+      'WATCH_NOTIFY_OPTIONS',
+      "successNoun: 'launch'",
+      "successNoun: 'message'",
+      'withWatchArgumentErrors',
+      'from \'./watch.js\'',
+    ]) {
+      expect(lifecycleSrc, `agents-lifecycle.ts E2 must contain ${required}`).toContain(required);
+    }
+    const mappersSrc = readFileSync(join(repoRoot, 'src/tools/agent-mappers.ts'), 'utf8');
+    for (const required of [
+      'watchResultLines',
+      'Watch started (notify ${notify}${baseline}); next: omnara_wait_for_update.',
+      'Watch already active (notify ${notify} left unchanged); next: omnara_wait_for_update.',
+      'Watch not started (${reason}): ${hint}',
+      'from \'./watch.js\'',
+    ]) {
+      expect(mappersSrc, `agent-mappers.ts E2 must contain ${required}`).toContain(required);
+    }
+    const permissionsSrc = readFileSync(join(repoRoot, 'src/permissions.ts'), 'utf8');
+    for (const required of [
+      'watchOptionNotifyOf',
+      "const WATCH_OPTION_TOOLS = new Set(['omnara_launch_agent', 'omnara_send_message']);",
+      'also authorizes a host SSE watch',
+      'Enabling watch notify "inject"',
+      'Enabling watch notify "${wakeNotify}"',
+    ]) {
+      expect(permissionsSrc, `permissions.ts E2 must contain ${required}`).toContain(required);
+    }
+    const buildTsconfig = JSON.parse(
+      readFileSync(join(repoRoot, 'tsconfig.build.json'), 'utf8'),
+    ) as { exclude?: string[] };
+    expect(buildTsconfig.exclude).toEqual(['tests']);
   });
 
 });

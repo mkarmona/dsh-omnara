@@ -1,6 +1,8 @@
 import { redactSecrets } from '../redact.js';
 import { moreResultsLine, renderTextBlock } from '../tool-helpers.js';
 import type { RenderBlock } from '../tool-helpers.js';
+import type { NotifyMode } from '../wake-bridge.js';
+import type { WatchSkipReason } from './watch.js';
 
 export type AgentState = 'active' | 'archived';
 export type ActivityState = 'running' | 'idle' | 'waiting_on_interaction' | 'archived';
@@ -104,6 +106,12 @@ export interface LaunchAgentResult {
   budgetIntervals?: string[];
   idempotencyKey: string;
   replayed: boolean;
+  watchStarted?: boolean;
+  watchNotify?: NotifyMode;
+  watchAlreadyActive?: boolean;
+  watchSkipped?: WatchSkipReason;
+  watchBaselineSequence?: number;
+  watchHint?: string;
 }
 
 export interface SendMessageResult {
@@ -117,6 +125,12 @@ export interface SendMessageResult {
   scheduledFor?: string;
   idempotencyKey: string;
   replayed: boolean;
+  watchStarted?: boolean;
+  watchNotify?: NotifyMode;
+  watchAlreadyActive?: boolean;
+  watchSkipped?: WatchSkipReason;
+  watchBaselineSequence?: number;
+  watchHint?: string;
 }
 
 export type CancelAgentResult =
@@ -365,6 +379,35 @@ function watchNextStepLine(agentId: string): string {
   return `Next: call omnara_watch_agent(action: "start", agentId: "${id}", notify: "followup") to wake on reply, or omnara_wait_for_update if watching — do not sleep/poll with bash.`;
 }
 
+interface WatchRenderFields {
+  watchStarted?: boolean;
+  watchNotify?: NotifyMode;
+  watchAlreadyActive?: boolean;
+  watchSkipped?: WatchSkipReason;
+  watchBaselineSequence?: number;
+  watchHint?: string;
+}
+
+function watchResultLines(value: WatchRenderFields): string[] {
+  if (value.watchStarted === undefined) return [];
+  if (value.watchStarted === true) {
+    const notify = value.watchNotify ?? 'off';
+    if (value.watchAlreadyActive === true) {
+      return [
+        `Watch already active (notify ${notify} left unchanged); next: omnara_wait_for_update.`,
+      ];
+    }
+    const baseline =
+      value.watchBaselineSequence !== undefined
+        ? `, baseline sequence ${value.watchBaselineSequence}`
+        : '';
+    return [`Watch started (notify ${notify}${baseline}); next: omnara_wait_for_update.`];
+  }
+  const reason = value.watchSkipped ?? 'watch_error';
+  const hint = value.watchHint ?? 'Watch not started.';
+  return [`Watch not started (${reason}): ${hint}`];
+}
+
 export function renderLaunchAgent(value: LaunchAgentResult, maxChars: number): RenderBlock[] {
   const lines = [
     `${value.replayed ? 'Replayed' : 'Launched'} agent ${value.agentName} (${value.agentId}) in project ${value.projectId}.`,
@@ -384,6 +427,7 @@ export function renderLaunchAgent(value: LaunchAgentResult, maxChars: number): R
   }
   lines.push(`Retry key: ${value.idempotencyKey}`);
   lines.push(watchNextStepLine(value.agentId));
+  lines.push(...watchResultLines(value));
   return renderTextBlock(lines.join('\n'), maxChars);
 }
 
@@ -395,6 +439,7 @@ export function renderSendMessage(value: SendMessageResult, maxChars: number): R
   if (value.scheduledFor !== undefined) lines.push(`Scheduled for: ${value.scheduledFor}`);
   lines.push(`Retry key: ${value.idempotencyKey}`);
   lines.push(watchNextStepLine(value.agentId));
+  lines.push(...watchResultLines(value));
   return renderTextBlock(lines.join('\n'), maxChars);
 }
 
