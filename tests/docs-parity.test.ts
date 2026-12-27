@@ -8295,6 +8295,22 @@ describe('docs parity', () => {
     expect(profilesSrc, 'no getAgentProfileUsage call').not.toContain('getAgentProfileUsage');
     expect(profilesSrc, 'no usage action').not.toContain("'usage'");
 
+    const sdkDriftSrc = readFileSync(join(repoRoot, 'tests/sdk-drift.test.ts'), 'utf8');
+    for (const method of [
+      'listAgentProfiles',
+      'getAgentProfile',
+      'createAgentProfile',
+      'updateAgentProfile',
+      'renameAgentProfile',
+      'deleteAgentProfile',
+      'createAgentConfig',
+    ]) {
+      expect(
+        sdkDriftSrc,
+        `tests/sdk-drift.test.ts must pin SDK method ${method}`,
+      ).toContain(`  '${method}',`);
+    }
+
     const permissionsSrc = readFileSync(join(repoRoot, 'src/permissions.ts'), 'utf8');
     expect(permissionsSrc).toContain('omnara_agent_profiles: {');
     expect(permissionsSrc).toContain("if (toolName === 'omnara_agent_profiles' && actionOf(args) === 'delete') return true;");

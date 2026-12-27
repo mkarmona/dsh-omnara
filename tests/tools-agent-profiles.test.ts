@@ -646,7 +646,15 @@ describe('omnara_agent_profiles tool', () => {
         if (pathname.endsWith('/agent-configs')) {
           return jsonResponse(configBody({ id: ACFG_B }), 201);
         }
-        return jsonResponse({ error: 'conflict', code: 'edit_conflict' }, 409);
+        return jsonResponse(
+          {
+            error: 'conflict',
+            code: 'edit_conflict',
+            current_digest: DIGEST_A,
+            issues: [{ path: '/agents', message: 'bad' }],
+          },
+          409,
+        );
       });
       const harness = createProfileHarness({
         stored: { value: PAT, source: 'env' },
@@ -668,6 +676,13 @@ describe('omnara_agent_profiles tool', () => {
         caught = error;
       }
       expect(requests).toHaveLength(2);
+      expect(caught).toMatchObject({
+        name: 'OmnaraApiError',
+        status: 409,
+        code: 'edit_conflict',
+        currentDigest: DIGEST_A,
+      });
+      expect((caught as { issues?: unknown[] }).issues).toHaveLength(1);
       const message = (caught as Error).message;
       expect(message).toContain(`A config was created first (${ACFG_B})`);
       expect(message).toContain(`reuse configId "${ACFG_B}" with action "update"`);
@@ -993,25 +1008,70 @@ describe('omnara_agent_profiles tool', () => {
       ).rejects.toMatchObject({ name: 'AbortError' });
     }
 
-    const controller = new AbortController();
-    let markStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
-    const hangingFetch = vi.fn(async (_input: FetchInput, _init?: FetchInit) => {
-      markStarted();
-      return await new Promise<Response>(() => {});
-    }) as unknown as typeof fetch;
-    const hanging = createProfileHarness({
-      stored: { value: PAT, source: 'env' },
-      deps: { fetch: hangingFetch },
-    });
-    const pending = hanging.byName
-      .get('omnara_agent_profiles')!
-      .execute({ action: 'list' }, execFor(controller.signal));
-    await started;
-    controller.abort();
-    await expectAborted(pending, 'omnara_agent_profiles list');
+    const abortCases: Array<{ label: string; args: Record<string, unknown> }> = [
+      { label: 'omnara_agent_profiles list', args: { action: 'list' } },
+      { label: 'omnara_agent_profiles get', args: { action: 'get', agentProfileId: APRF_A } },
+      {
+        label: 'omnara_agent_profiles create configId',
+        args: { action: 'create', name: 'x', configId: ACFG_A },
+      },
+      {
+        label: 'omnara_agent_profiles create configSource',
+        args: {
+          action: 'create',
+          name: 'x',
+          configSource: { source: JSON_PROFILE, sourceFormat: 'json' },
+        },
+      },
+      {
+        label: 'omnara_agent_profiles update',
+        args: {
+          action: 'update',
+          agentProfileId: APRF_A,
+          configId: ACFG_B,
+          expectedCurrentConfigId: ACFG_A,
+        },
+      },
+      {
+        label: 'omnara_agent_profiles update configSource',
+        args: {
+          action: 'update',
+          agentProfileId: APRF_A,
+          configSource: { source: JSON_PROFILE, sourceFormat: 'json' },
+          expectedCurrentConfigId: ACFG_A,
+        },
+      },
+      {
+        label: 'omnara_agent_profiles rename',
+        args: { action: 'rename', agentProfileId: APRF_A, name: 'x' },
+      },
+      {
+        label: 'omnara_agent_profiles delete',
+        args: { action: 'delete', agentProfileId: APRF_A },
+      },
+    ];
+    for (const { label, args } of abortCases) {
+      const controller = new AbortController();
+      let markStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      const hangingFetch = vi.fn(async (_input: FetchInput, _init?: FetchInit) => {
+        markStarted();
+        return await new Promise<Response>(() => {});
+      }) as unknown as typeof fetch;
+      const hanging = createProfileHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: hangingFetch },
+      });
+      const pending = hanging.byName
+        .get('omnara_agent_profiles')!
+        .execute(args, execFor(controller.signal));
+      await started;
+      const aborted = expectAborted(pending, label);
+      controller.abort();
+      await aborted;
+    }
 
     await expect(
       tool.execute(
@@ -1060,6 +1120,26 @@ describe('omnara_agent_profiles tool', () => {
       ],
       nextCursor: 'cursor_next',
     });
+  });
+
+  it('bounds rendered output to maxRenderTextChars with a truncation marker', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse(profileListBody({ next_cursor: null })),
+    );
+    const harness = createProfileHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxRenderTextChars: 40,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_agent_profiles')!;
+    const result = await tool.execute({ action: 'list' }, execFor());
+    validateOutput(tool, result);
+    const rendered = renderText(tool, { action: 'list' }, result, 40);
+    expect(rendered).toContain('[truncated]');
   });
 
   it('rejects extra secret-like fields on every output branch', () => {
