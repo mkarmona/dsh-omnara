@@ -149,7 +149,9 @@ function isAbortError(error) {
 /** Append the created-config reuse note to an already-normalized error. */
 function appendCreatedConfigNote(normalized, note) {
     if (normalized instanceof OmnaraApiError) {
-        return new OmnaraApiError(normalized.status, `${normalized.message} ${note}`, normalized.code, normalized.retryAfterMs, normalized.issues, normalized.currentDigest);
+        const suffix = ` ${note}`;
+        const budget = Math.max(1, MAX_ERROR_TEXT_CHARS - suffix.length);
+        return new OmnaraApiError(normalized.status, `${boundErrorText(normalized.message, budget)}${suffix}`, normalized.code, normalized.retryAfterMs, normalized.issues, normalized.currentDigest);
     }
     const suffix = ` ${note}`;
     const budget = Math.max(1, MAX_ERROR_TEXT_CHARS - suffix.length);

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import { MAX_ERROR_TEXT_CHARS } from '../src/client.js';
 import { Config } from '../src/config.js';
 import { clearEphemeralSecrets } from '../src/redact.js';
 import { registerAgentProfileTools } from '../src/tools/agent-profiles.js';
@@ -519,6 +520,96 @@ describe('omnara_agent_profiles tool', () => {
     expect(message).toContain(`reuse configId "${ACFG_B}" with action "create"`);
     expect(message).toContain('server boom Bearer [REDACTED]');
     expect(message).not.toContain(PAT);
+    expect(message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(occurrences(message, 'A config was created first')).toBe(1);
+  });
+
+  it('bounds a huge 422 API error while preserving created-config note and fields on create', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/agent-configs')) {
+        return jsonResponse(configBody({ id: ACFG_B }), 201);
+      }
+      return jsonResponse(
+        {
+          error: `server boom Bearer ${PAT} ${'x'.repeat(6000)}`,
+          code: 'validation_failed',
+          current_digest: DIGEST_A,
+          issues: [{ path: '/model', message: 'bad model', line: 2, column: 1 }],
+        },
+        422,
+      );
+    });
+    const harness = createProfileHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_agent_profiles')!;
+    let caught: unknown;
+    try {
+      await tool.execute(
+        {
+          action: 'create',
+          name: PROFILE_NAME,
+          configSource: { source: JSON_PROFILE, sourceFormat: 'json' },
+        },
+        execFor(),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(requests).toHaveLength(2);
+    expect(caught).toMatchObject({
+      name: 'OmnaraApiError',
+      status: 422,
+      code: 'validation_failed',
+      currentDigest: DIGEST_A,
+    });
+    expect((caught as { issues?: unknown[] }).issues).toHaveLength(1);
+    const message = (caught as Error).message;
+    expect(message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(message).toContain(`A config was created first (${ACFG_B})`);
+    expect(message).toContain(`reuse configId "${ACFG_B}" with action "create"`);
+    expect(message).toContain('[REDACTED]');
+    expect(message).not.toContain(PAT);
+    expect(occurrences(message, 'A config was created first')).toBe(1);
+  });
+
+  it('bounds a huge transport rejection while preserving created-config note on create', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/agent-configs')) {
+        return jsonResponse(configBody({ id: ACFG_B }), 201);
+      }
+      return Promise.reject(
+        new Error(`connect ECONNRESET Bearer ${PAT} ${'y'.repeat(6000)}`),
+      );
+    });
+    const harness = createProfileHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_agent_profiles')!;
+    let caught: unknown;
+    try {
+      await tool.execute(
+        {
+          action: 'create',
+          name: PROFILE_NAME,
+          configSource: { source: JSON_PROFILE, sourceFormat: 'json' },
+        },
+        execFor(),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(requests).toHaveLength(2);
+    expect(caught).toBeInstanceOf(Error);
+    const message = (caught as Error).message;
+    expect(message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(message).toContain(`A config was created first (${ACFG_B})`);
+    expect(message).toContain(`reuse configId "${ACFG_B}" with action "create"`);
+    expect(message).not.toContain(PAT);
     expect(occurrences(message, 'A config was created first')).toBe(1);
   });
 
@@ -688,7 +779,99 @@ describe('omnara_agent_profiles tool', () => {
       expect(message).toContain(`reuse configId "${ACFG_B}" with action "update"`);
       expect(message).toContain('Profile config changed concurrently');
       expect(message).toContain('read it with action "get"');
+      expect(message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
     }
+  });
+
+  it('bounds a huge 409 API error while preserving created-config note and fields on update', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/agent-configs')) {
+        return jsonResponse(configBody({ id: ACFG_B }), 201);
+      }
+      return jsonResponse(
+        {
+          error: `conflict Bearer ${PAT} ${'x'.repeat(6000)}`,
+          code: 'edit_conflict',
+          current_digest: DIGEST_A,
+          issues: [{ path: '/agents', message: 'bad' }],
+        },
+        409,
+      );
+    });
+    const harness = createProfileHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_agent_profiles')!;
+    let caught: unknown;
+    try {
+      await tool.execute(
+        {
+          action: 'update',
+          agentProfileId: APRF_A,
+          configSource: { source: JSON_PROFILE, sourceFormat: 'json' },
+          expectedCurrentConfigId: ACFG_A,
+        },
+        execFor(),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(requests).toHaveLength(2);
+    expect(caught).toMatchObject({
+      name: 'OmnaraApiError',
+      status: 409,
+      code: 'edit_conflict',
+      currentDigest: DIGEST_A,
+    });
+    expect((caught as { issues?: unknown[] }).issues).toHaveLength(1);
+    const message = (caught as Error).message;
+    expect(message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(message).toContain(`A config was created first (${ACFG_B})`);
+    expect(message).toContain(`reuse configId "${ACFG_B}" with action "update"`);
+    expect(message).toContain('[REDACTED]');
+    expect(message).not.toContain(PAT);
+    expect(occurrences(message, 'A config was created first')).toBe(1);
+  });
+
+  it('bounds a huge transport rejection while preserving created-config note on update', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      if (pathname.endsWith('/agent-configs')) {
+        return jsonResponse(configBody({ id: ACFG_B }), 201);
+      }
+      return Promise.reject(
+        new Error(`connect ECONNRESET Bearer ${PAT} ${'y'.repeat(6000)}`),
+      );
+    });
+    const harness = createProfileHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_agent_profiles')!;
+    let caught: unknown;
+    try {
+      await tool.execute(
+        {
+          action: 'update',
+          agentProfileId: APRF_A,
+          configSource: { source: JSON_PROFILE, sourceFormat: 'json' },
+          expectedCurrentConfigId: ACFG_A,
+        },
+        execFor(),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(requests).toHaveLength(2);
+    expect(caught).toBeInstanceOf(Error);
+    const message = (caught as Error).message;
+    expect(message.length).toBeLessThanOrEqual(MAX_ERROR_TEXT_CHARS);
+    expect(message).toContain(`A config was created first (${ACFG_B})`);
+    expect(message).toContain(`reuse configId "${ACFG_B}" with action "update"`);
+    expect(message).not.toContain(PAT);
+    expect(occurrences(message, 'A config was created first')).toBe(1);
   });
 
   it('maps 409 conflict hints with currentDigest/issues and preserves 422 field diagnostics on update', async () => {
