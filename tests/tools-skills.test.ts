@@ -405,6 +405,26 @@ describe('v0.12.0 P2 omnara_skills read-only tool', () => {
     expect(rendered).toContain('direct');
   });
 
+  it('validates ownerProjectId for list_project without serializing it in the wire query', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname, query } = pathAndQuery(request);
+      expect(request.method).toBe('GET');
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/skills`);
+      expect(Array.from(query.keys())).toEqual(['owner_kind']);
+      expect(query.get('owner_kind')).toBe('project');
+      expect(query.get('owner_project_id')).toBeNull();
+      return jsonResponse({ data: [], next_cursor: null });
+    });
+    const harness = createSkillHarness({ deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_skills') as ToolDefinition;
+    const result = await tool.execute(
+      { action: 'list_project', ownerKind: 'project', ownerProjectId: PROJ_B },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+  });
+
   it('resolves org and project for list_project and rejects missing or ambiguous projects with actionable errors', async () => {
     const soleProject = createRecordingFetch((request) => {
       const { pathname } = pathAndQuery(request);
@@ -477,7 +497,12 @@ describe('v0.12.0 P2 omnara_skills read-only tool', () => {
   it('gets one skill with a redacted, byte-bounded skill_md preview and bounded files metadata', async () => {
     const longMd = `${PAT} ${'m'.repeat(400)}`;
     const files = Array.from({ length: 205 }, (_value, index) => ({
-      path: index === 0 ? `${PAT}/${'p'.repeat(600)}` : `file-${index}.md`,
+      path:
+        index === 0
+          ? `${PAT}/${'p'.repeat(600)}`
+          : index === 1
+            ? `${'d'.repeat(600)}/file.md`
+            : `file-${index}.md`,
       size: index + 1,
     }));
     const { fetchImpl, requests } = createRecordingFetch((request) => {
@@ -516,6 +541,10 @@ describe('v0.12.0 P2 omnara_skills read-only tool', () => {
     expect(mappedFiles[0]?.path).toContain('[REDACTED]');
     expect(mappedFiles[0]?.path).not.toContain(PAT);
     expect(mappedFiles[0]?.size).toBe(1);
+    expect(mappedFiles[1]?.path.length).toBeLessThanOrEqual(512);
+    expect(mappedFiles[1]?.path.startsWith('[REDACTED]')).toBe(false);
+    expect(mappedFiles[1]?.path).toBe('d'.repeat(512));
+    expect(mappedFiles[1]?.size).toBe(2);
     expect(mappedFiles[199]?.size).toBe(200);
     const serialized = JSON.stringify(result);
     expect(serialized).not.toContain(PAT);
@@ -524,6 +553,26 @@ describe('v0.12.0 P2 omnara_skills read-only tool', () => {
     const rendered = renderText(tool, { action: 'get' }, result, 4_000);
     expect(rendered).toContain(SKL_A);
     expect(rendered).not.toContain(PAT);
+  });
+
+  it('redacts skill_md before truncating so a partial token prefix cannot leak', async () => {
+    const { fetchImpl, requests } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/skills/${SKL_A}`);
+      return jsonResponse(skillDetailBody({ skill_md: `${PAT} tail` }));
+    });
+    const harness = createSkillHarness({
+      config: Config({ defaultOrgId: ORG_A, maxEventTextBytes: 8 }),
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_skills') as ToolDefinition;
+    const result = await tool.execute({ action: 'get', skillId: SKL_A }, execFor());
+    validateOutput(tool, result);
+    const skill = (result as { skill: Record<string, unknown> }).skill;
+    expect(skill.skillMd).toBe('[REDACTE');
+    expect(skill.skillMd).not.toMatch(/omnara/u);
+    expect(skill.skillMdTruncated).toBe(true);
+    expect(requests).toHaveLength(1);
   });
 
   it('tolerates omitted optional skill fields, maps every owner kind, and normalizes malformed payloads', async () => {
