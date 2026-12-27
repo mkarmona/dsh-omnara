@@ -340,12 +340,24 @@ describe('omnara_list_agents tool', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it('lists direct subagents when parentAgentId is set and rejects incompatible filters', async () => {
+  it('lists direct subagents when parentAgentId is set and accepts includeSubagents: true as a redundant no-op', async () => {
     const { fetchImpl, requests } = createRecordingFetch((request) => {
       const { pathname, query } = pathAndQuery(request);
       expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/subagents`);
+      expect([...query.keys()].sort()).toEqual(['cursor', 'limit']);
       expect(query.get('limit')).toBe('10');
       expect(query.get('cursor')).toBe('sub_cursor');
+      for (const forbidden of [
+        'include_subagents',
+        'name',
+        'agent_profile_id',
+        'include_archived',
+        'activity_state',
+        'sort',
+        'include_usage',
+      ]) {
+        expect(query.get(forbidden), `${forbidden} must not reach subagent wire query`).toBeNull();
+      }
       return jsonResponse({ data: [SUBAGENT_NODE], next_cursor: null });
     });
     const harness = createAgentHarness({
@@ -355,7 +367,7 @@ describe('omnara_list_agents tool', () => {
     const tool = harness.byName.get('omnara_list_agents')!;
 
     const result = await tool.execute(
-      { parentAgentId: AGT_A, cursor: 'sub_cursor', limit: 10 },
+      { parentAgentId: AGT_A, includeSubagents: true, cursor: 'sub_cursor', limit: 10 },
       execFor(),
     );
     validateOutput(tool, result);
@@ -381,14 +393,100 @@ describe('omnara_list_agents tool', () => {
       ],
       nextCursor: null,
     });
+  });
+
+  it('rejects includeSubagents: false with parentAgentId before credentials or network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ data: [SUBAGENT_NODE], next_cursor: null }),
+    );
+    const harness = createAgentHarness({ deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_list_agents')!;
 
     await expect(
-      tool.execute({ parentAgentId: AGT_A, includeArchived: true }, execFor()),
+      tool.execute({ parentAgentId: AGT_A, includeSubagents: false }, execFor()),
     ).rejects.toMatchObject({
       name: 'OmnaraInvalidArgumentError',
       code: 'omnara_invalid_argument',
+      message:
+        "includeSubagents: false contradicts listing a parent agent's subagents; omit includeSubagents or pass true.",
     });
-    expect(requests).toHaveLength(1);
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('rejects non-boolean includeSubagents with parentAgentId before credentials or network without echoing input', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ data: [SUBAGENT_NODE], next_cursor: null }),
+    );
+    const harness = createAgentHarness({ deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    for (const malformed of ['sentinel-includeSubagents-no-echo', 1, null]) {
+      let caught: unknown;
+      try {
+        await tool.execute(
+          { parentAgentId: AGT_A, includeSubagents: malformed } as never,
+          execFor(),
+        );
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, String(malformed)).toBeInstanceOf(Error);
+      expect((caught as Error).name, String(malformed)).toMatch(
+        /OmnaraInvalidArgumentError|ToolArgsError/,
+      );
+      expect((caught as Error).message).not.toContain('sentinel-includeSubagents-no-echo');
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('rejects every other unsupported filter with parentAgentId before credentials or network', async () => {
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ['name', { name: 'Build*' }],
+      ['agentProfileId', { agentProfileId: APRF_A }],
+      ['includeArchived', { includeArchived: true }],
+      ['activityState', { activityState: 'idle' }],
+      ['sort', { sort: '-updated_at' }],
+      ['includeUsage', { includeUsage: true }],
+    ];
+    for (const [filter, args] of cases) {
+      const { fetchImpl, spy } = createRecordingFetch(() =>
+        jsonResponse({ data: [SUBAGENT_NODE], next_cursor: null }),
+      );
+      const harness = createAgentHarness({ deps: { fetch: fetchImpl } });
+      const tool = harness.byName.get('omnara_list_agents')!;
+      await expect(
+        tool.execute({ parentAgentId: AGT_A, ...args } as never, execFor()),
+      ).rejects.toMatchObject({
+        name: 'OmnaraInvalidArgumentError',
+        code: 'omnara_invalid_argument',
+        message: `${filter} cannot be used with parentAgentId; subagent listings support only cursor and limit.`,
+      });
+      expect(spy, `${filter} must not reach network`).not.toHaveBeenCalled();
+      expect(harness.fake.spies.resolve, `${filter} must not resolve credentials`).not.toHaveBeenCalled();
+    }
+  });
+
+  it('passes includeSubagents true and false through as include_subagents without parentAgentId', async () => {
+    for (const value of [true, false]) {
+      const { fetchImpl, requests } = createRecordingFetch((request) => {
+        const { pathname, query } = pathAndQuery(request);
+        expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents`);
+        expect([...query.keys()]).toEqual(['include_subagents']);
+        expect(query.get('include_subagents')).toBe(String(value));
+        return jsonResponse({ data: [], next_cursor: null });
+      });
+      const harness = createAgentHarness({
+        stored: { value: PAT, source: 'env' },
+        deps: { fetch: fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_list_agents')!;
+      const result = await tool.execute({ includeSubagents: value }, execFor());
+      validateOutput(tool, result);
+      expect(requests).toHaveLength(1);
+      expect(result).toMatchObject({ scope: 'agents', agents: [] });
+    }
   });
 
   it('rejects out-of-range page limits before any request', async () => {

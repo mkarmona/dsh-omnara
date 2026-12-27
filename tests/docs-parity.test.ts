@@ -16,8 +16,8 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
-const EXPECTED_CHARS = 34_839;
-const EXPECTED_TOTAL_TOKENS = 8_718;
+const EXPECTED_CHARS = 34_968;
+const EXPECTED_TOTAL_TOKENS = 8_751;
 const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
 const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
@@ -4737,7 +4737,7 @@ describe('docs parity', () => {
       'archive keeps the temporary allow-all workaround plus enable-approvals/cordis.patch.yml/revert framing',
       'use marks `projectId` required and shows `Pass either` guidance',
       'status summary includes pending logins',
-      '34,839/8,718 unchanged',
+      '34,968/8,751 unchanged',
       'omnara_watch_agent(action: "start")',
       'omnara_archive_agent',
       'strictly `ask`',
@@ -5606,7 +5606,7 @@ describe('docs parity', () => {
     const tokenTable = findReadmeTable(['Family', 'Tools (estimated tokens)', 'Family total']);
     const expectedFamilies: Record<string, string> = {
       Auth: '259',
-      'Projects & agents': '3,951',
+      'Projects & agents': '3,984',
       'Timeline, watch & wait': '1,481',
       'Interactions & artifact': '918',
       'Backlog & tokens': '609',
@@ -5619,8 +5619,8 @@ describe('docs parity', () => {
       expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
       expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
     }
-    expect(tokenSection).toContain('**Total: 34,839 serialized chars → 8,718 estimated tokens**');
-    expect(tokenSection).toContain('family totals sum to the same 8,718');
+    expect(tokenSection).toContain('**Total: 34,968 serialized chars → 8,751 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 8,751');
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
@@ -6608,7 +6608,7 @@ describe('docs parity', () => {
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
-    expect(readme).toContain('**Total: 34,839 serialized chars → 8,718 estimated tokens**');
+    expect(readme).toContain('**Total: 34,968 serialized chars → 8,751 estimated tokens**');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
@@ -7288,7 +7288,7 @@ describe('docs parity', () => {
       'git describe --tags --exact-match HEAD',
       'git status --porcelain',
       'npm view "dsh-omnara@${VERSION}" version',
-      '**Total: 34,839 serialized chars → 8,718 estimated tokens**',
+      '**Total: 34,968 serialized chars → 8,751 estimated tokens**',
     ]) {
       expect(
         docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
@@ -7368,8 +7368,8 @@ describe('docs parity', () => {
       ts.ScriptKind.TS,
     );
     const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(34_839);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(8_718);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(34_968);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(8_751);
     const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
     expect(
       expectedTools &&
@@ -7553,8 +7553,8 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('`omnara_launch_agent` 1009');
     expect(tokenSection).toContain('`omnara_send_message` 684');
     expect(tokenSection).toContain('| Projects & agents |');
-    expect(tokenSection).toContain('| 3,951 |');
-    expect(tokenSection).toContain('**Total: 34,839 serialized chars → 8,718 estimated tokens**');
+    expect(tokenSection).toContain('| 3,984 |');
+    expect(tokenSection).toContain('**Total: 34,968 serialized chars → 8,751 estimated tokens**');
 
     const watchStartSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
     for (const required of [
@@ -7644,4 +7644,75 @@ describe('docs parity', () => {
     expect(buildTsconfig.exclude).toEqual(['tests']);
   });
 
+
+  it('documents v0.11.0 E3 includeSubagents no-op with parentAgentId and strict rejection pins', () => {
+    const listAgentsDetail = readmeToolDetail('omnara_list_agents');
+    for (const required of [
+      '`includeSubagents: true` is accepted as a redundant no-op',
+      "subagent listings always return that parent's subagents",
+      'only `cursor`/`limit` reach the wire',
+      '`includeSubagents: false` is rejected',
+      '`name`/`agentProfileId`/`includeArchived`/`activityState`/`sort`/`includeUsage` reject before credentials/network',
+      'Without `parentAgentId`, `includeSubagents` passes through as `include_subagents` unchanged',
+    ]) {
+      expect(listAgentsDetail, `README list_agents E3 detail must contain ${required}`).toContain(required);
+    }
+    const tokenSection = readme.slice(
+      readme.indexOf('## First-turn prompt token estimate (23 tools)'),
+      readme.indexOf('## Configuration'),
+    );
+    expect(tokenSection).toContain('`omnara_list_agents` 455');
+    expect(tokenSection).toContain('| Projects & agents |');
+    expect(tokenSection).toContain('| 3,984 |');
+    expect(tokenSection).toContain('**Total: 34,968 serialized chars → 8,751 estimated tokens**');
+
+    const agentsReadSrc = readFileSync(join(repoRoot, 'src/tools/agents-read.ts'), 'utf8');
+    const unsupported =
+      /const SUBAGENT_UNSUPPORTED_FILTERS = \[([^\]]*)\]/u.exec(agentsReadSrc)?.[1] ?? '';
+    for (const filter of [
+      'name',
+      'agentProfileId',
+      'includeArchived',
+      'activityState',
+      'sort',
+      'includeUsage',
+    ]) {
+      expect(unsupported, `SUBAGENT_UNSUPPORTED_FILTERS must include ${filter}`).toContain(
+        `'${filter}'`,
+      );
+    }
+    expect(
+      unsupported,
+      'SUBAGENT_UNSUPPORTED_FILTERS must not blanket-reject includeSubagents',
+    ).not.toContain("'includeSubagents'");
+    for (const required of [
+      "includeSubagents: false contradicts listing a parent agent's subagents; omit includeSubagents or pass true.",
+      "throw new OmnaraInvalidArgumentError('includeSubagents must be a boolean.');",
+      "true is accepted as a no-op (subagent listings always return that parent's subagents) and false is rejected.",
+      'query: pagination,',
+      '? { include_subagents: args.includeSubagents }',
+    ]) {
+      expect(agentsReadSrc, `agents-read.ts E3 must contain ${required}`).toContain(required);
+    }
+    const validationStart = agentsReadSrc.indexOf('if (parentAgentId !== undefined) {');
+    const resolveClientIndex = agentsReadSrc.indexOf(
+      'const client = await service.resolveClient(ctx);',
+    );
+    const subagentCallIndex = agentsReadSrc.indexOf('query: pagination,');
+    expect(validationStart).toBeGreaterThan(-1);
+    expect(resolveClientIndex).toBeGreaterThan(validationStart);
+    expect(subagentCallIndex).toBeGreaterThan(resolveClientIndex);
+    const parentValidationBlock = agentsReadSrc.slice(validationStart, resolveClientIndex);
+    for (const required of [
+      "typeof args.includeSubagents !== 'boolean'",
+      'includeSubagents must be a boolean.',
+      "includeSubagents: false contradicts listing a parent agent's subagents; omit includeSubagents or pass true.",
+      'SUBAGENT_UNSUPPORTED_FILTERS',
+    ]) {
+      expect(parentValidationBlock, `parent validation block must contain ${required}`).toContain(
+        required,
+      );
+    }
+    expect(parentValidationBlock).not.toContain('include_subagents');
+  });
 });
