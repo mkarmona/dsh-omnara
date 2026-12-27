@@ -594,17 +594,13 @@
                 const errorState = React.useState('');
                 const mutationError = errorState[0];
                 const setMutationError = errorState[1];
-                let snapshotValueKey = '';
-                if (rawState) {
-                    try {
-                        snapshotValueKey = JSON.stringify(rawState.value ?? null) ?? '';
-                    }
-                    catch {
-                        snapshotValueKey = '';
-                    }
-                }
-                const snapshotKey = rawState
-                    ? [status, String(revision), snapshotValueKey].join('|')
+                const normalized = rawState ? initial : undefined;
+                const snapshotKey = rawState && normalized
+                    ? [
+                        status,
+                        String(revision),
+                        JSON.stringify(FIELDS.map((field) => normalized.draft[field.name])),
+                    ].join('|')
                     : '';
                 React.useEffect(() => {
                     if (!rawState)

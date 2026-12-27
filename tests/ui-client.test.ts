@@ -753,6 +753,70 @@ describe('Configure page snapshot hydration lifecycle', () => {
     expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('777');
   });
 
+  it('preserves unsaved edits when a rerender reorders snapshot value keys at the same revision', () => {
+    const value = {
+      allowArchiveWithoutAsk: true,
+      permissionMode: 'ask-mutating',
+      defaultOrgId: 'org_x',
+      defaultProjectId: 'proj_y',
+      streamDeltas: false,
+      maxEventsPerRead: 250,
+      defaultWaitTimeoutMs: 90000,
+      notifyDebounceMs: 0,
+      maxAutoWakesPerHour: 7,
+    };
+    const { view } = mountPage({ value, user: { defaultOrgId: 'org_x' }, revision: 5 });
+    editField(view, 'maxEventsPerRead', '777');
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('777');
+
+    view.rerender(
+      makePageProps({
+        value: {
+          maxAutoWakesPerHour: 7,
+          notifyDebounceMs: 0,
+          defaultWaitTimeoutMs: 90000,
+          maxEventsPerRead: 250,
+          streamDeltas: false,
+          defaultProjectId: 'proj_y',
+          defaultOrgId: 'org_x',
+          permissionMode: 'ask-mutating',
+          allowArchiveWithoutAsk: true,
+        },
+        user: { defaultOrgId: 'org_x' },
+        revision: 5,
+      }),
+    );
+
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('777');
+  });
+
+  it('preserves unsaved edits when a rerender adds a non-UI value key at the same revision', () => {
+    const value = {
+      allowArchiveWithoutAsk: true,
+      permissionMode: 'ask-mutating',
+      defaultOrgId: 'org_x',
+      defaultProjectId: 'proj_y',
+      streamDeltas: false,
+      maxEventsPerRead: 250,
+      defaultWaitTimeoutMs: 90000,
+      notifyDebounceMs: 0,
+      maxAutoWakesPerHour: 7,
+    };
+    const { view } = mountPage({ value, user: { defaultOrgId: 'org_x' }, revision: 5 });
+    editField(view, 'maxEventsPerRead', '777');
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('777');
+
+    view.rerender(
+      makePageProps({
+        value: { ...value, tokenName: 'x' },
+        user: { defaultOrgId: 'org_x' },
+        revision: 5,
+      }),
+    );
+
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('777');
+  });
+
   it('rehydrates when snapshot values change while the revision stays equal', () => {
     const { view } = mountPage({
       value: { streamDeltas: false, maxEventsPerRead: 250 },
