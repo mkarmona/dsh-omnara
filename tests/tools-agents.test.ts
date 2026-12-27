@@ -2787,6 +2787,56 @@ describe('v0.11.0 E2 opt-in watch on omnara_send_message and omnara_launch_agent
     }
   });
 
+  it('keeps send/launch successful and explicitly disarms an armed wake when the hub reports inactive after arm fails', async () => {
+    for (const toolCase of WATCH_TOOL_CASES) {
+      const { harness, fakeStream, requests } = createWatchToolHarness({ baselineSequence: 42 });
+      const realArm = harness.service.wakeBridge.arm.bind(harness.service.wakeBridge);
+      const arm = vi
+        .spyOn(harness.service.wakeBridge, 'arm')
+        .mockImplementationOnce((params) => {
+          realArm(params);
+          throw new Error('arm boom after arming');
+        });
+      const realStatus = harness.service.streamHub.status.bind(harness.service.streamHub);
+      const status = vi
+        .spyOn(harness.service.streamHub, 'status')
+        .mockImplementation((agentId) => ({ ...realStatus(agentId), active: false }));
+      const tool = harness.byName.get(toolCase.name)!;
+      const result = (await tool.execute(
+        { ...toolCase.args, watch: { notify: 'followup' } },
+        execWithAgent(fakeAgent()),
+      )) as Record<string, unknown>;
+      validateOutput(tool, result);
+      expect(result, toolCase.name).toMatchObject({
+        ...toolCase.coreFields,
+        watchStarted: false,
+        watchNotify: 'followup',
+        watchSkipped: 'watch_error',
+        watchHint: `Watch not started: baseline lookup or stream start failed; the ${toolCase.successNoun} succeeded — retry with omnara_watch_agent action "start".`,
+      });
+      expect('watchAlreadyActive' in result).toBe(false);
+      expect('watchBaselineSequence' in result).toBe(false);
+      expect(arm).toHaveBeenCalledTimes(1);
+      expect(status.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(requests).toHaveLength(2);
+      expect(fakeStream.open).toHaveBeenCalledTimes(1);
+      expect(harness.service.wakeBridge.status(AGT_A)).toEqual({
+        mode: 'off',
+        paused: false,
+        pending: false,
+        wakesSent: 0,
+      });
+      const text = renderText(tool, toolCase.args, result, 4_096);
+      expect(text).toContain(
+        `Watch not started (watch_error): Watch not started: baseline lookup or stream start failed; the ${toolCase.successNoun} succeeded — retry with omnara_watch_agent action "start".`,
+      );
+      status.mockRestore();
+      arm.mockRestore();
+      harness.service.dispose();
+      harness.dispose();
+    }
+  });
+
   it('maps a concurrent capacity error from stream start to max_active_streams without leaving a watch or wake', async () => {
     for (const toolCase of WATCH_TOOL_CASES) {
       const { harness, fakeStream, requests } = createWatchToolHarness({ baselineSequence: 42 });
