@@ -521,6 +521,16 @@ describe('docs parity', () => {
       .split(/\r?\n/u)
       .filter((line) => line.startsWith('| `omnara_'));
     expect(toolRows.length).toBe(SHIPPED_TOOLS.length);
+    const toolTable = findReadmeTable([
+      'Tool',
+      'Read-only',
+      'ask-destructive / ask-mutating',
+      'Purpose',
+    ]);
+    expect(toolTable.rows).toHaveLength(25);
+    expect(readme).toContain(
+      `All ${toolTable.rows.length} tools are registered; the permission column shows \`ask-destructive\` / \`ask-mutating\` (the full matrix is below), and detailed behavior follows in [Tool details](#tool-details).`,
+    );
     for (const row of toolRows) {
       expect(row).toMatch(
         /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only|status only) \| [^|]+ \|/,
