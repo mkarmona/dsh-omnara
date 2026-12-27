@@ -1,11 +1,75 @@
-import { defineTool } from '@deepseek-ai/dsh-tools';
+import { ToolArgsError, defineTool } from '@deepseek-ai/dsh-tools';
 import { sdk as omnaraSdk } from '@omnara/sdk';
+import { NOTIFY_EVENTS } from '../wake-bridge.js';
 import { redactSecrets } from '../redact.js';
 import { MUTATION_TIMEOUT_MS, OmnaraInvalidArgumentError, assertNotAborted, explicitId, normalizeToolError, redactDeep, resolveIdempotencyKey, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
 import { renderArchiveAgent, renderCancelAgent, renderLaunchAgent, renderSendMessage, } from './agent-mappers.js';
 import { MAX_CONFIG_TOOL_NAMES, parseConfigSource, parseLaunchBudgets, parseLaunchInitialInput, parseLaunchTools, } from './config-mappers.js';
 import { presentersFor } from '../presentation.js';
+import { parseWatchOption, resolveWatchFieldsForTool } from './watch.js';
 const DELIVERY_MODES = ['queued', 'steering'];
+const WATCH_NOTIFY_OPTIONS = ['off', 'followup', 'inject', 'steer'];
+const WATCH_SKIP_REASONS = ['max_active_streams', 'no_agent_context', 'watch_error'];
+function watchParameterSchema(successNoun) {
+    return {
+        type: 'object',
+        additionalProperties: false,
+        description: `Optional opt-in host SSE watch started ONLY after the ${successNoun} succeeds; omitted = no watch. Requires explicit notify ('off' passive watch, 'followup'|'inject'|'steer' wake); never defaults to followup. Failure to start a watch never fails the ${successNoun} (see watchSkipped).`,
+        properties: {
+            notify: {
+                type: 'string',
+                enum: WATCH_NOTIFY_OPTIONS,
+                required: true,
+                description: "Required explicit mode: off = passive watch (no wake); followup or steer wakes an idle dsh agent and may spend tokens; inject queues silent model-facing context at the next step and never wakes an idle driver.",
+            },
+            notifyEvents: {
+                type: 'array',
+                items: { type: 'string', enum: NOTIFY_EVENTS },
+                description: "Wake kinds: model_output, interaction, tool_result_failed, or stream_error; default model_output, interaction, and stream_error; tool_result_failed is opt-in. Requires non-off notify.",
+            },
+            includeIntermediateToolUse: {
+                type: 'boolean',
+                description: "Also wake on intermediate model_output stop_reason \"tool_use\" steps; default false; requires non-off notify.",
+            },
+        },
+    };
+}
+/**
+ * Convert schema-level argument failures that mention `watch` into the typed
+ * `OmnaraInvalidArgumentError` produced by parseWatchOption, so every invalid
+ * watch shape fails closed with one consistent error before network access.
+ */
+function withWatchArgumentErrors(tool) {
+    const execute = tool.execute;
+    return {
+        ...tool,
+        async execute(args, exec) {
+            try {
+                return await execute(args, exec);
+            }
+            catch (error) {
+                if (error instanceof ToolArgsError) {
+                    const record = args !== null && typeof args === 'object'
+                        ? args
+                        : undefined;
+                    if (record !== undefined && 'watch' in record) {
+                        parseWatchOption(record.watch);
+                    }
+                }
+                throw error;
+            }
+        },
+    };
+}
+const WATCH_OUTPUT_PROPERTIES = {
+    watchStarted: { type: 'boolean' },
+    watchNotify: { type: 'string', enum: WATCH_NOTIFY_OPTIONS },
+    watchArmedNotify: { type: 'string', enum: WATCH_NOTIFY_OPTIONS },
+    watchAlreadyActive: { type: 'boolean' },
+    watchSkipped: { type: 'string', enum: WATCH_SKIP_REASONS },
+    watchBaselineSequence: { type: 'integer' },
+    watchHint: { type: 'string' },
+};
 const MAX_SCHEDULED_FOR_AHEAD_MS = 90 * 24 * 60 * 60 * 1000;
 const ISO_TIMESTAMP_WITH_ZONE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-](\d{2}):(\d{2}))$/u;
 function parseScheduledFor(value, nowMs) {
@@ -61,7 +125,7 @@ function parseCancelOpenInteractions(value) {
 }
 /** Register the Batch 2 agent lifecycle tools and return their combined disposer. */
 export function registerAgentLifecycleTools(ctx, config, service) {
-    const launchAgentTool = defineTool({
+    const launchAgentTool = withWatchArgumentErrors(defineTool({
         name: 'omnara_launch_agent',
         ...presentersFor('omnara_launch_agent', config.maxRenderTextChars),
         description: "Launch an Omnara agent from exactly one of profile, config, or inline configSource, with optional name, message or text initialInput, integration tools, and budgets; returns stable agent/config IDs and replay status; prefer watch/notify + wait over bash sleep/polling.",
@@ -137,6 +201,7 @@ export function registerAgentLifecycleTools(ctx, config, service) {
                 type: 'string',
                 description: "Optional 1-255 char caller key; reuse on retry after disconnect to return the same agent instead of launching another.",
             },
+            watch: watchParameterSchema('launch'),
         },
         timeoutMs: MUTATION_TIMEOUT_MS,
         isConcurrencySafe: () => false,
@@ -164,6 +229,7 @@ export function registerAgentLifecycleTools(ctx, config, service) {
                     budgetIntervals: { type: 'array', items: { type: 'string' } },
                     idempotencyKey: { type: 'string', required: true },
                     replayed: { type: 'boolean', required: true },
+                    ...WATCH_OUTPUT_PROPERTIES,
                 },
             },
             render(_args, value) {
@@ -173,6 +239,7 @@ export function registerAgentLifecycleTools(ctx, config, service) {
         async execute(args, exec) {
             try {
                 assertNotAborted(exec.signal);
+                const watchOption = parseWatchOption(args.watch);
                 validateScopeArgs(args);
                 const profile = explicitId(args.profile, 'profile');
                 const configId = explicitId(args.config, 'config');
@@ -252,14 +319,28 @@ export function registerAgentLifecycleTools(ctx, config, service) {
                     idempotencyKey: redactSecrets(idempotencyKey),
                     replayed: status === 200,
                 };
+                if (watchOption !== undefined) {
+                    Object.assign(result, await resolveWatchFieldsForTool({
+                        option: watchOption,
+                        service,
+                        client,
+                        orgId,
+                        projectId,
+                        agentId: agent.id,
+                        redactedAgentId: result.agentId,
+                        execAgent: exec.agent,
+                        ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
+                        successNoun: 'launch',
+                    }));
+                }
                 return redactDeep(result);
             }
             catch (error) {
                 throw normalizeToolError(error);
             }
         },
-    });
-    const sendMessageTool = defineTool({
+    }));
+    const sendMessageTool = withWatchArgumentErrors(defineTool({
         name: 'omnara_send_message',
         ...presentersFor('omnara_send_message', config.maxRenderTextChars),
         description: "Send a text message to an Omnara agent; returns stable input ID, delivery state, and replay status. Optionally schedule up to 90 days ahead with scheduledFor, or cancel open interactions on steering with cancelOpenInteractions; prefer watch/notify + wait over bash sleep/polling.",
@@ -299,6 +380,7 @@ export function registerAgentLifecycleTools(ctx, config, service) {
                 type: 'string',
                 description: "Optional 1-255 char caller key; reuse on retry after disconnect so the message is not sent twice.",
             },
+            watch: watchParameterSchema('send'),
         },
         timeoutMs: MUTATION_TIMEOUT_MS,
         isConcurrencySafe: () => false,
@@ -325,6 +407,7 @@ export function registerAgentLifecycleTools(ctx, config, service) {
                     scheduledFor: { type: 'string' },
                     idempotencyKey: { type: 'string', required: true },
                     replayed: { type: 'boolean', required: true },
+                    ...WATCH_OUTPUT_PROPERTIES,
                 },
             },
             render(_args, value) {
@@ -334,6 +417,7 @@ export function registerAgentLifecycleTools(ctx, config, service) {
         async execute(args, exec) {
             try {
                 assertNotAborted(exec.signal);
+                const watchOption = parseWatchOption(args.watch);
                 validateScopeArgs(args);
                 const agentId = explicitId(args.agentId, 'agentId') ?? args.agentId;
                 const scheduledFor = parseScheduledFor(args.scheduledFor, Date.now());
@@ -379,13 +463,27 @@ export function registerAgentLifecycleTools(ctx, config, service) {
                     idempotencyKey: redactSecrets(idempotencyKey),
                     replayed: status === 200,
                 };
+                if (watchOption !== undefined) {
+                    Object.assign(result, await resolveWatchFieldsForTool({
+                        option: watchOption,
+                        service,
+                        client,
+                        orgId,
+                        projectId,
+                        agentId: input.agent_id ?? agentId,
+                        redactedAgentId: result.agentId,
+                        execAgent: exec.agent,
+                        ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
+                        successNoun: 'message',
+                    }));
+                }
                 return redactDeep(result);
             }
             catch (error) {
                 throw normalizeToolError(error);
             }
         },
-    });
+    }));
     const cancelAgentTool = defineTool({
         name: 'omnara_cancel_agent',
         ...presentersFor('omnara_cancel_agent', config.maxRenderTextChars),

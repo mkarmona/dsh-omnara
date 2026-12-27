@@ -1,4 +1,6 @@
 import type { RenderBlock } from '../tool-helpers.js';
+import type { NotifyMode } from '../wake-bridge.js';
+import type { WatchSkipReason } from './watch.js';
 export type AgentState = 'active' | 'archived';
 export type ActivityState = 'running' | 'idle' | 'waiting_on_interaction' | 'archived';
 export type InputState = 'scheduled' | 'received' | 'resolved' | 'canceled';
@@ -94,6 +96,13 @@ export interface LaunchAgentResult {
     budgetIntervals?: string[];
     idempotencyKey: string;
     replayed: boolean;
+    watchStarted?: boolean;
+    watchNotify?: NotifyMode;
+    watchArmedNotify?: NotifyMode;
+    watchAlreadyActive?: boolean;
+    watchSkipped?: WatchSkipReason;
+    watchBaselineSequence?: number;
+    watchHint?: string;
 }
 export interface SendMessageResult {
     orgId: string;
@@ -106,6 +115,13 @@ export interface SendMessageResult {
     scheduledFor?: string;
     idempotencyKey: string;
     replayed: boolean;
+    watchStarted?: boolean;
+    watchNotify?: NotifyMode;
+    watchArmedNotify?: NotifyMode;
+    watchAlreadyActive?: boolean;
+    watchSkipped?: WatchSkipReason;
+    watchBaselineSequence?: number;
+    watchHint?: string;
 }
 export type CancelAgentResult = {
     orgId: string;

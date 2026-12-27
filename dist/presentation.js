@@ -267,6 +267,23 @@ function tokensTitle(args) {
     }
     return { title: 'List Omnara personal access tokens', kind: 'search' };
 }
+function watchRawInput(args) {
+    const watch = args.watch;
+    if (!isRecord(watch))
+        return undefined;
+    return compact([
+        ['notify', textOf(watch.notify)],
+        ['notifyEvents', watch.notifyEvents],
+        ['includeIntermediateToolUse', watch.includeIntermediateToolUse],
+    ]);
+}
+function watchWakeSuffix(args) {
+    const watch = args.watch;
+    if (!isRecord(watch))
+        return '';
+    const notify = textOf(watch.notify);
+    return notify !== undefined && notify !== 'off' ? ` (watch: ${notify})` : '';
+}
 function describeCall(toolName, args) {
     const agentId = textOf(args.agentId);
     const inputId = textOf(args.inputId);
@@ -300,12 +317,15 @@ function describeCall(toolName, args) {
         case 'omnara_launch_agent': {
             const profile = textOf(args.profile);
             return {
-                title: `Launch Omnara agent${profile ? ` from ${profile}` : ''}`,
+                title: `Launch Omnara agent${profile ? ` from ${profile}` : ''}${watchWakeSuffix(args)}`,
                 kind: 'execute',
             };
         }
         case 'omnara_send_message':
-            return { title: `Message Omnara agent${agentId ? ` ${agentId}` : ''}`, kind: 'execute' };
+            return {
+                title: `Message Omnara agent${agentId ? ` ${agentId}` : ''}${watchWakeSuffix(args)}`,
+                kind: 'execute',
+            };
         case 'omnara_cancel_agent':
             return {
                 title: inputId
@@ -322,6 +342,9 @@ function describeCall(toolName, args) {
             };
         case 'omnara_watch_agent': {
             const action = textOf(args.action);
+            if (action === 'prune_retained') {
+                return { title: 'Prune Omnara retained watch snapshots', kind: 'execute' };
+            }
             const verb = action === 'start' ? 'Start' : action === 'stop' ? 'Stop' : 'Check';
             const notify = textOf(args.notify);
             const wakeSuffix = action === 'start' && notify !== undefined && notify !== 'off' ? ` (wake: ${notify})` : '';
@@ -417,6 +440,7 @@ function rawInputFor(toolName, args) {
                 ['profile', textOf(args.profile)],
                 ['name', textOf(args.name)],
                 ['message', textOf(args.message)],
+                ['watch', watchRawInput(args)],
             ]);
         case 'omnara_send_message':
             return compact([
@@ -425,6 +449,7 @@ function rawInputFor(toolName, args) {
                 ['message', textOf(args.message)],
                 ['scheduledFor', textOf(args.scheduledFor)],
                 ['cancelOpenInteractions', args.cancelOpenInteractions],
+                ['watch', watchRawInput(args)],
             ]);
         case 'omnara_cancel_agent':
             return compact([
@@ -447,6 +472,7 @@ function rawInputFor(toolName, args) {
             return compact([
                 ['action', textOf(args.action)],
                 ['agentId', textOf(args.agentId)],
+                ['forget', args.forget],
                 ['afterSequence', args.afterSequence],
                 ['notify', textOf(args.notify)],
                 ['notifyEvents', args.notifyEvents],

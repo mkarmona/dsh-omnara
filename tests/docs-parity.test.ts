@@ -16,8 +16,8 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
-const EXPECTED_CHARS = 32_077;
-const EXPECTED_TOTAL_TOKENS = 8_027;
+const EXPECTED_CHARS = 35_030;
+const EXPECTED_TOTAL_TOKENS = 8_766;
 const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
 const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
@@ -67,7 +67,7 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
   omnara_read_timeline: 'allow / allow',
   omnara_send_message: 'allow / ask',
   omnara_wait_for_update: 'allow / allow',
-  omnara_watch_agent: 'status: allow / allow; start/stop/notify: allow / ask',
+  omnara_watch_agent: 'status: allow / allow; start/stop/prune_retained/notify: allow / ask',
   omnara_agent_backlog: 'list: allow / allow; move/promote/demote/cancel: allow / ask',
   omnara_tokens: 'list: allow / allow; revoke: ask / ask',
   omnara_agent_config: 'get: allow / allow; update: allow / ask',
@@ -77,6 +77,7 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
 
 const CURRENT_DSH_RANGE = '^0.2.2-rc.5 || ^0.3.0-rc.4';
 const IMMUTABLE_TAG_SHAS = {
+  'v0.10.0': 'a3c74347',
   'v0.9.2': '3280884',
   'v0.9.1': '7f095a2',
   'v0.9.0': '628f271',
@@ -105,6 +106,7 @@ const KNOWN_DOC_SHAS = new Set<string>([
   'bd8d0bd',
   '7f095a2',
   '3280884',
+  'a3c74347',
 ]);
 
 const B8_GUARDS = {
@@ -117,6 +119,7 @@ const B8_GUARDS = {
 } as const;
 const LIVE_MANUAL_PUBLISH_RUN_ID = '51967483701';
 const KNOWN_TAG_OBJECTS = {
+  'v0.10.0': 'f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8',
   'v0.9.2': '3107978cb24684f2a240122f2330b3968f7a127e',
   'v0.9.1': 'be2af77b6d67c6afd796bc6bdbc996f24e5adce7',
   'v0.9.0': 'bc06ef53e58c8c4528a0e961629936db20652e4b',
@@ -130,6 +133,7 @@ const KNOWN_TAG_OBJECTS = {
   'v0.2.0': '41e2cda7ce66d9c1dd01f4fc708e76c6e3cb2c4a',
 } as const;
 const ALLOWED_NON_TAG_40_HEX = new Set<string>([
+  'a3c7434704800bec28e2c7c57708caf761b0ed76',
   '7f095a20a4d43ae8f8f31d0b559fb23c04e6b42d',
   '628f2710f7f6bb5da3ba9ef7b57d7e0cc9105602',
   'f91aa2c73975f804a138adb78c046688f684e0ab',
@@ -387,7 +391,7 @@ describe('docs parity', () => {
       readme.indexOf('## Install (use in dsh)'),
       readme.indexOf('## Development install'),
     );
-    expect(installSection).toMatch(/\*\*v0\.10\.0\*\*[^\n]*current release/i);
+    expect(installSection).toMatch(/\*\*v0\.11\.0\*\*[^\n]*current release/i);
     expect(installSection).toContain(
       '`v0.9.2` is tagged on `main` at `3280884` and published to npm via maintainer-dispatched OIDC trusted publishing (`npm install dsh-omnara@0.9.2` / latest), with no GitHub Release',
     );
@@ -395,7 +399,9 @@ describe('docs parity', () => {
       '`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)',
     );
     expect(installSection).toContain('`v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0`');
-    expect(installSection).toContain('`0.10.0` has not been published to npm');
+    expect(installSection).toContain('`v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release)');
+    expect(installSection).toContain('`0.11.0` has not been published to npm');
+    expect(installSection).not.toContain('`0.10.0` has not been published to npm');
     expect(installSection).not.toContain('`0.9.2` has not been published to npm');
     expect(installSection).toContain(
       '`v0.9.0` was published manually to npm by the maintainer via `Publish to npm` run `51967483701` with GitHub Release `v0.9.0`',
@@ -455,10 +461,16 @@ describe('docs parity', () => {
 
   it('states the truthful live implementation status and exact 23-tool table in the README', () => {
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.10\.0 — current release on this branch; the annotated `v0\.10\.0` tag is applied on the release commit on `main` post-merge\.$/m,
+      /^\*\*Version:\*\* v0\.11\.0 — current release on this branch; the annotated `v0\.11\.0` tag is applied on the release commit on `main` post-merge\.$/m,
     );
     expect(readme).toContain(
-      'Previous release `v0.9.2` is tagged on `main` at `3280884` (annotated tag object `3107978cb24684f2a240122f2330b3968f7a127e`); `v0.9.1` is tagged on `main` at `7f095a2` (annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`), `v0.9.0` at `628f271` (tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` at `5e4b330`, and earlier immutable tags remain intact.',
+      'Previous release `v0.10.0` is tagged on `main` at `a3c74347` (annotated tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`; unpublished on npm at PR time);',
+    );
+    expect(readme).toContain(
+      '`v0.9.2` is tagged on `main` at `3280884` (annotated tag object `3107978cb24684f2a240122f2330b3968f7a127e`); `v0.9.1` is tagged on `main` at `7f095a2` (annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`),',
+    );
+    expect(readme).toContain(
+      '`v0.9.0` at `628f271` (tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` at `5e4b330`, and earlier immutable tags remain intact.',
     );
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.8\.0 — current release/);
     expect(readme).not.toMatch(/`v0\.9\.0` tag is created on `main` at merge/);
@@ -468,9 +480,10 @@ describe('docs parity', () => {
     expect(readme).toContain('published manually to npm by the maintainer');
     expect(readme).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
     const releaseTable = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']);
-    expect(releaseTable.rows).toHaveLength(15);
+    expect(releaseTable.rows).toHaveLength(16);
     expect(readme).toContain('PR #11–#13');
-    expect(readme).toMatch(/\*\*v0\.10\.0\*\* is the current release/);
+    expect(readme).toMatch(/\*\*v0\.11\.0\*\* is the current release/);
+    expect(readme).not.toMatch(/\*\*v0\.10\.0\*\* is the current release/);
     expect(readme).toContain(
       '**v0.8.0** was released/tagged on `main` at squash merge `5e4b330` (tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`; PR #27)',
     );
@@ -499,7 +512,7 @@ describe('docs parity', () => {
       expect(row).toMatch(
         /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only|status only) \| [^|]+ \|/,
       );
-      expect(row).toMatch(/\| (?:allow \/ allow|allow \/ ask|ask \/ ask|list: allow \/ allow; resolve: allow \/ ask|list\/list_org\/get: allow \/ allow; create\/update: allow \/ ask; delete: ask \/ ask|list\/read: allow \/ allow; write: allow \/ ask; delete: ask \/ ask|status: allow \/ allow; start\/stop\/notify: allow \/ ask|list: allow \/ allow; move\/promote\/demote\/cancel: allow \/ ask|list: allow \/ allow; revoke: ask \/ ask|get: allow \/ allow; update: allow \/ ask) \|/);
+      expect(row).toMatch(/\| (?:allow \/ allow|allow \/ ask|ask \/ ask|list: allow \/ allow; resolve: allow \/ ask|list\/list_org\/get: allow \/ allow; create\/update: allow \/ ask; delete: ask \/ ask|list\/read: allow \/ allow; write: allow \/ ask; delete: ask \/ ask|status: allow \/ allow; start\/stop\/prune_retained\/notify: allow \/ ask|list: allow \/ allow; move\/promote\/demote\/cancel: allow \/ ask|list: allow \/ allow; revoke: ask \/ ask|get: allow \/ allow; update: allow \/ ask) \|/);
     }
     const rowNames = toolRows
       .map((line) => /^\| `(omnara_[a-z_]+)`/.exec(line)?.[1])
@@ -514,7 +527,7 @@ describe('docs parity', () => {
       expect(cells[3], `${name} permission cell`).toBe(EXPECTED_PERMISSION_CELL[name]);
     }
     expect(readmeRow('omnara_watch_agent')).toContain(
-      '| status: allow / allow; start/stop/notify: allow / ask |',
+      '| status: allow / allow; start/stop/prune_retained/notify: allow / ask |',
     );
     expect(readmeToolDetail('omnara_watch_agent')).toMatch(/notify/i);
     expect(readmeToolDetail('omnara_watch_agent')).toMatch(/notifyEvents/i);
@@ -850,18 +863,22 @@ describe('docs parity', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
-    expect(pkg.version).toBe('0.10.0');
+    expect(pkg.version).toBe('0.11.0');
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.10\.0 — current release on this branch; the annotated `v0\.10\.0` tag is applied on the release commit on `main` post-merge\.$/m,
+      /^\*\*Version:\*\* v0\.11\.0 — current release on this branch; the annotated `v0\.11\.0` tag is applied on the release commit on `main` post-merge\.$/m,
     );
     expect(readme).toContain(
-      'Previous release `v0.9.2` is tagged on `main` at `3280884` (annotated tag object `3107978cb24684f2a240122f2330b3968f7a127e`); `v0.9.1` is tagged on `main` at `7f095a2` (annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`), `v0.9.0` at `628f271` (tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` at `5e4b330`, and earlier immutable tags remain intact.',
+      'Previous release `v0.10.0` is tagged on `main` at `a3c74347` (annotated tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`; unpublished on npm at PR time);',
+    );
+    expect(readme).toContain(
+      '`v0.9.2` is tagged on `main` at `3280884` (annotated tag object `3107978cb24684f2a240122f2330b3968f7a127e`); `v0.9.1` is tagged on `main` at `7f095a2` (annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`),',
     );
     expect(readme).toMatch(/`v0\.8\.0` (?:is tagged )?at `5e4b330`/);
     expect(readme).not.toContain('tag is created on `main` at merge');
-    expect(readme).toMatch(/\*\*Version:\*\* v0\.10\.0 — current release/);
+    expect(readme).toMatch(/\*\*Version:\*\* v0\.11\.0 — current release/);
+    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.10\.0 — current release/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.9\.2 — current release/);
-    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.10\.0 — current release \(tagged on `main`\)/);
+    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.11\.0 — current release \(tagged on `main`\)/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.8\.0 — current release/);
     expect(readme).toContain('[`CHANGELOG.md`](CHANGELOG.md)');
     expect(readme).toContain('[`VERSIONING.md`](VERSIONING.md)');
@@ -895,10 +912,12 @@ describe('docs parity', () => {
     expect(highlight('v0.7.0')).toMatch(/Backlog\/tokens/);
     expect(highlight('v0.8.0')).toMatch(/config\/usage\/trace\/slash-commands minor release/);
     expect(highlight('v0.9.0')).toMatch(/Minor release: B1/);
-    expect(highlight('v0.10.0')).toMatch(/Current minor release/);
+    expect(highlight('v0.11.0')).toMatch(/Current minor release/);
+    expect(highlight('v0.10.0')).toMatch(/Previous minor release/);
     expect(highlight('v0.9.2')).toMatch(/Previous patch release/);
     expect(highlight('v0.9.1')).toMatch(/Patch release: three dogfooding bug fixes/);
-    expect(readme).toMatch(/\*\*v0\.10\.0\*\* is the current release/);
+    expect(readme).toMatch(/\*\*v0\.11\.0\*\* is the current release/);
+    expect(readme).not.toMatch(/\*\*v0\.10\.0\*\* is the current release/);
     expect(readme).not.toMatch(/\*\*v0\.9\.2\*\* is the current release/);
     expect(readme).not.toMatch(/\*\*v0\.9\.1\*\* is the current release/);
     expect(readme).not.toMatch(/\*\*v0\.9\.0\*\* is the current release/);
@@ -937,7 +956,7 @@ describe('docs parity', () => {
         }
       >;
     };
-    expect(pkg.version).toBe('0.10.0');
+    expect(pkg.version).toBe('0.11.0');
     expect(lock.version).toBe(pkg.version);
     const root = lock.packages?.[''] ?? {};
     expect(root.version).toBe(pkg.version);
@@ -1039,7 +1058,7 @@ describe('docs parity', () => {
     expect(pkg.engines?.dsh).toBe('^0.2.2-rc.5 || ^0.3.0-rc.4');
   });
 
-  it('records the released 0.10.0, 0.9.2, 0.9.1, 0.9.0, 0.8.0, 0.7.0, 0.6.0, 0.5.1, 0.5.0, 0.4.0, 0.3.0, 0.2.2, 0.2.1, 0.2.0, and 0.1.0 entries in CHANGELOG.md', () => {
+  it('records the released 0.11.0, 0.10.0, 0.9.2, 0.9.1, 0.9.0, 0.8.0, 0.7.0, 0.6.0, 0.5.1, 0.5.0, 0.4.0, 0.3.0, 0.2.2, 0.2.1, 0.2.0, and 0.1.0 entries in CHANGELOG.md', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
@@ -1049,39 +1068,42 @@ describe('docs parity', () => {
     expect(changelog).toContain('## [Unreleased]');
     const releasedHeading = /^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - (\d{4}-\d{2}-\d{2})$/gm;
     const released = [...changelog.matchAll(releasedHeading)];
-    expect(released.length).toBe(15);
+    expect(released.length).toBe(16);
     expect(released[0]?.[1]).toBe(pkg.version);
-    expect(released[0]?.[1]).toBe('0.10.0');
+    expect(released[0]?.[1]).toBe('0.11.0');
     expect(released[0]?.[2]).toBe('2026-12-27');
-    expect(released[1]?.[1]).toBe('0.9.2');
-    expect(released[1]?.[2]).toBe('2026-12-26');
-    expect(released[2]?.[1]).toBe('0.9.1');
+    expect(released[1]?.[1]).toBe('0.10.0');
+    expect(released[1]?.[2]).toBe('2026-12-27');
+    expect(released[2]?.[1]).toBe('0.9.2');
     expect(released[2]?.[2]).toBe('2026-12-26');
-    expect(released[3]?.[1]).toBe('0.9.0');
+    expect(released[3]?.[1]).toBe('0.9.1');
     expect(released[3]?.[2]).toBe('2026-12-26');
-    expect(released[4]?.[1]).toBe('0.8.0');
+    expect(released[4]?.[1]).toBe('0.9.0');
     expect(released[4]?.[2]).toBe('2026-12-26');
-    expect(released[5]?.[1]).toBe('0.7.0');
-    expect(released[5]?.[2]).toBe('2026-12-25');
-    expect(released[6]?.[1]).toBe('0.6.0');
+    expect(released[5]?.[1]).toBe('0.8.0');
+    expect(released[5]?.[2]).toBe('2026-12-26');
+    expect(released[6]?.[1]).toBe('0.7.0');
     expect(released[6]?.[2]).toBe('2026-12-25');
-    expect(released[7]?.[1]).toBe('0.5.1');
+    expect(released[7]?.[1]).toBe('0.6.0');
     expect(released[7]?.[2]).toBe('2026-12-25');
-    expect(released[8]?.[1]).toBe('0.5.0');
+    expect(released[8]?.[1]).toBe('0.5.1');
     expect(released[8]?.[2]).toBe('2026-12-25');
-    expect(released[9]?.[1]).toBe('0.4.0');
+    expect(released[9]?.[1]).toBe('0.5.0');
     expect(released[9]?.[2]).toBe('2026-12-25');
-    expect(released[10]?.[1]).toBe('0.3.0');
+    expect(released[10]?.[1]).toBe('0.4.0');
     expect(released[10]?.[2]).toBe('2026-12-25');
-    expect(released[11]?.[1]).toBe('0.2.2');
+    expect(released[11]?.[1]).toBe('0.3.0');
     expect(released[11]?.[2]).toBe('2026-12-25');
-    expect(released[12]?.[1]).toBe('0.2.1');
+    expect(released[12]?.[1]).toBe('0.2.2');
     expect(released[12]?.[2]).toBe('2026-12-25');
-    expect(released[13]?.[1]).toBe('0.2.0');
+    expect(released[13]?.[1]).toBe('0.2.1');
     expect(released[13]?.[2]).toBe('2026-12-25');
-    expect(released[14]?.[1]).toBe('0.1.0');
+    expect(released[14]?.[1]).toBe('0.2.0');
     expect(released[14]?.[2]).toBe('2026-12-25');
+    expect(released[15]?.[1]).toBe('0.1.0');
+    expect(released[15]?.[2]).toBe('2026-12-25');
     const unreleasedStart = changelog.indexOf('## [Unreleased]');
+    const v0110Start = changelog.indexOf('## [0.11.0]');
     const v0100Start = changelog.indexOf('## [0.10.0]');
     const v092Start = changelog.indexOf('## [0.9.2]');
     const v091Start = changelog.indexOf('## [0.9.1]');
@@ -1098,7 +1120,8 @@ describe('docs parity', () => {
     const v020Start = changelog.indexOf('## [0.2.0]');
     const v010Start = changelog.indexOf('## [0.1.0]');
     expect(unreleasedStart).toBeGreaterThan(0);
-    expect(v0100Start).toBeGreaterThan(unreleasedStart);
+    expect(v0110Start).toBeGreaterThan(unreleasedStart);
+    expect(v0100Start).toBeGreaterThan(v0110Start);
     expect(v092Start).toBeGreaterThan(v0100Start);
     expect(v091Start).toBeGreaterThan(v092Start);
     expect(v090Start).toBeGreaterThan(v091Start);
@@ -1114,9 +1137,10 @@ describe('docs parity', () => {
     expect(v020Start).toBeGreaterThan(v021Start);
     expect(v010Start).toBeGreaterThan(v020Start);
 
-    const unreleased = changelog.slice(unreleasedStart, v0100Start);
+    const unreleased = changelog.slice(unreleasedStart, v0110Start);
     expect(unreleased).toMatch(/future/i);
-    expect(unreleased).toMatch(/v0\.10\.0[^\n]*current release/);
+    expect(unreleased).toMatch(/v0\.11\.0[^\n]*current release/);
+    expect(unreleased).not.toMatch(/v0\.10\.0[^\n]*current release/);
     expect(unreleased).not.toMatch(/v0\.9\.2[^\n]*current release/);
     expect(unreleased).not.toMatch(/v0\.9\.1[^\n]*current release/);
     expect(unreleased).not.toMatch(/v0\.9\.0[^\n]*current release/);
@@ -1129,6 +1153,84 @@ describe('docs parity', () => {
     expect(unreleased).not.toMatch(/^## \[0\.2\.0\]/m);
 
 
+
+    const v0110 = changelog.slice(v0110Start, v0100Start);
+    for (const required of [
+      '0.11.0',
+      'VERSIONING.md',
+      'Minor release',
+      '0.10.1',
+      '1.0.0',
+      'unwatch <agentId> [--forget]',
+      'watches [--prune]',
+      'forget?: boolean',
+      'prune_retained',
+      '`allow` under `ask-destructive`',
+      '`ask` under `ask-mutating`/`ask-all`',
+      'omnara_send_message',
+      'omnara_launch_agent',
+      'omitted = no watch',
+      'never defaults `notify`',
+      'watchSkipped',
+      'max_active_streams',
+      'no_agent_context',
+      'watch_error',
+      'latest saved-event sequence',
+      'no replay',
+      'watchArmedNotify',
+      'already-active',
+      'includeSubagents',
+      'parentAgentId',
+      'no new',
+      '23 tools',
+      '272/272',
+      '9\n`.volatile()`',
+      'allowArchiveWithoutAsk',
+      'user-only',
+      'local retained',
+      'server history is untouched',
+      'active and live errored',
+      'never call `cancelAgent`',
+      'future\n  implicit-baseline watch starts from the latest saved event',
+      '35,030',
+      '8,766',
+      'forgetRetainedWatch',
+      'pruneRetainedWatches',
+      'a3c7434704800bec28e2c7c57708caf761b0ed76',
+      'f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8',
+      'unpublished on npm at PR time',
+      'dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published',
+      '2026-12-26T21:46:19Z',
+      '2026-12-26T18:53:03Z',
+      '51967483701',
+      'latest` remains `0.9.2`',
+      '["0.0.0-stage","0.9.0","0.9.1","0.9.2"]',
+      'GitHub Releases exist only for `v0.9.0`',
+      'no `v0.11.0` tag on this release branch',
+      'post-merge',
+      'unpublished with no\n  GitHub Release at PR time',
+      '`workflow_dispatch`-only',
+      'zero `.github/**` edits',
+      'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+      '1.0.0` still waits',
+      '1064 tests across 33 files',
+      '163eba282cf03b1fa74333b37d5d5d19c96fa174',
+      '155 files',
+      'dsh-omnara-0.11.0.tgz',
+      '144 tracked LF files',
+      '4,031 chars / 65-char headroom',
+      'detailed views max line 96',
+      'UNVERIFIED',
+    ]) {
+      expect(v0110, `0.11.0 entry must mention ${required}`).toContain(required);
+    }
+    expect(v0110).toMatch(/### Added/);
+    expect(v0110).toMatch(/### Changed/);
+    expect(v0110).toMatch(/### Release facts/);
+    expect(v0110).toMatch(/### Verification/);
+    expect(v0110).toContain('this is **`0.11.0`**');
+    expect(v0110).not.toContain('this is **`0.10.1`**');
+    expect(v0110).not.toContain('not yet published to npm');
 
     const v0100 = changelog.slice(v0100Start, v092Start);
     for (const required of [
@@ -1239,7 +1341,8 @@ describe('docs parity', () => {
       'pre-#38 workflow',
       '0.0.0-stage',
       'earlier releases remain unpublished',
-      'no `v0.10.0` tag on this release branch',
+      'The v0.10.0 release branch created no tag of its own',
+      'immutable annotated `v0.10.0` tag was applied on the release commit on `main` post-merge (commit `a3c74347`, tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`)',
       'no npm publish or GitHub Release has been created for `0.10.0`',
       'PR #38 (`bd8d0bd`)',
       'UNVERIFIED',
@@ -3032,8 +3135,8 @@ describe('docs parity', () => {
       'no fs/child_process',
       'suspended/resumed',
       'tokenizer',
-      '32,077',
-      '8,027',
+      '35,030',
+      '8,766',
       'CI/pnpm peer',
       'pnpm peers check',
       'No peer dependency issues found',
@@ -3056,11 +3159,12 @@ describe('docs parity', () => {
       .split(/\r?\n/u)
       .filter((line) => line.includes('tests/sdk-drift.test.ts') && line.includes('B4_MEDIA_REF_GATE'));
     expect(checklist, 'LIVE-CHECKLIST current verify step must pin packed file count').toContain(
-      '`npm pack --dry-run`: 155 files, `dsh-omnara-0.10.0.tgz`, no checklist/scripts',
+      '`npm pack --dry-run`: 155 files, `dsh-omnara-0.11.0.tgz`, no checklist/scripts',
     );
     expect(checklist, 'LIVE-CHECKLIST release-gate step must pin packed file count').toContain(
-      'inspect `npm pack --dry-run` (155 files, `dsh-omnara-0.10.0.tgz`',
+      'inspect `npm pack --dry-run` (155 files, `dsh-omnara-0.11.0.tgz`',
     );
+    expect(checklist).not.toContain('dsh-omnara-0.10.0.tgz');
     expect(pointerLines, 'exactly one SDK gate pointer line').toHaveLength(1);
     expect(pointerLines[0]).toMatch(/single source of truth/i);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g)?.length ?? 0).toBe(1);
@@ -3085,6 +3189,26 @@ describe('docs parity', () => {
       'do not duplicate SDK blocker capability details in LIVE-CHECKLIST',
     ).not.toMatch(/media_ref|artifact_id|listArtifacts|uploadArtifact|deleteArtifact|blocked on @omnara/);
     for (const required of [
+      'Gate 1 v0.11.0 local retained cleanup',
+      '`/omnara unwatch <agentId> --forget`',
+      '`/omnara watches --prune`',
+      '`omnara_watch_agent` `stop` `forget: true`',
+      "`action: 'prune_retained'`",
+      'active/errored untouched',
+      'server history untouched',
+      'future implicit-baseline watch starts from latest',
+      'Gate 1 v0.11.0 opt-in `watch` on `omnara_send_message`/`omnara_launch_agent`',
+      'passive/followup/inject/steer',
+      'omitted = no watch',
+      '`watchSkipped` failure isolation',
+      'max_active_streams',
+      'no_agent_context',
+      'watch_error',
+      'baseline latest saved sequence/no replay',
+      'already-active untouched with `watchArmedNotify`',
+      'Gate 1 v0.11.0 `omnara_list_agents` `parentAgentId` + `includeSubagents: true` no-op',
+      '`false`/other filters rejected',
+      'wire query cursor/limit only',
       'v0.9.0 release surface',
       '/omnara help [command]',
       '/omnara agents --subagents --archived --state <running|idle|waiting_on_interaction|archived> --name <glob> --cursor <c>',
@@ -3130,22 +3254,32 @@ describe('docs parity', () => {
   });
 
   it('records the completed v0.1.0 and v0.2.0 batches and reserves [Unreleased] for future work', () => {
-    const statusLine =
-      readme
-        .split(/\r?\n/u)
-        .find((line) => line.startsWith('**Status (live on `main`):**')) ?? '';
-    expect(statusLine, 'status line must exist').not.toBe('');
-    expect(statusLine).toContain('all planned v0.1.0 batches (0–6) and v0.2.0 batches (7–9) are complete');
-    expect(statusLine).toContain('**v0.10.0** is the current release');
-    expect(statusLine).not.toContain('**v0.9.2** is the current release');
-    expect(statusLine).not.toContain('**v0.9.1** is the current release');
-    expect(statusLine).not.toContain('**v0.9.0** is the current release');
-    expect(statusLine).toContain('`v0.9.1` is tagged at `7f095a2`');
-    expect(statusLine).toContain('`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)');
-    expect(statusLine).toContain('`v0.9.2` tagged `3280884` published via OIDC (no GitHub Release)');
-    expect(statusLine).not.toContain('unpublished');
-    expect(statusLine).toContain('`v0.9.0` remains released/tagged on `main` at `628f271`');
-    expect(statusLine).not.toContain('at or below `acknowledgedSequence`');
+    const readmeLinesForStatus = readme.split(/\r?\n/u);
+    const statusStart = readmeLinesForStatus.findIndex((line) =>
+      line.startsWith('**Status (live on `main`):**'),
+    );
+    expect(statusStart, 'status line must exist').toBeGreaterThan(-1);
+    const statusLine = [readmeLinesForStatus[statusStart] ?? ''];
+    for (let i = statusStart + 1; i < readmeLinesForStatus.length; i += 1) {
+      const next = readmeLinesForStatus[i] ?? '';
+      if (next.trim() === '' || next.startsWith('**') || next.startsWith('- ')) break;
+      statusLine.push(next);
+    }
+    const statusBlock = statusLine.join(' ');
+    expect(statusBlock, 'status line must exist').not.toBe('');
+    expect(statusBlock).toContain('all planned v0.1.0 batches (0–6) and v0.2.0 batches (7–9) are complete');
+    expect(statusBlock).toContain('**v0.11.0** is the current release');
+    expect(statusBlock).not.toContain('**v0.10.0** is the current release');
+    expect(statusBlock).toContain('`v0.10.0` tagged `a3c74347` is the previous release (unpublished on npm at PR time)');
+    expect(statusBlock).not.toContain('**v0.9.2** is the current release');
+    expect(statusBlock).not.toContain('**v0.9.1** is the current release');
+    expect(statusBlock).not.toContain('**v0.9.0** is the current release');
+    expect(statusBlock).toContain('`v0.9.1` is tagged at `7f095a2`');
+    expect(statusBlock).toContain('`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)');
+    expect(statusBlock).toContain('`v0.9.2` tagged `3280884` published via OIDC (no GitHub Release)');
+    expect(statusBlock).not.toContain('`0.9.2` has not been published');
+    expect(statusBlock).toContain('`v0.9.0` remains released/tagged on `main` at `628f271`');
+    expect(statusBlock).not.toContain('at or below `acknowledgedSequence`');
     const releaseRows = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows;
     const v020 = releaseRows.find((row) => row[0]?.includes('v0.2.0'))?.[2] ?? '';
     expect(v020).toContain('/omnara');
@@ -3294,7 +3428,8 @@ describe('docs parity', () => {
     expect(v022Log).toContain('semver range membership');
 
     const roadmap = plan.slice(plan.indexOf('## v0.2.0 Roadmap'), plan.indexOf('## Verified Deltas'));
-    expect(roadmap).toContain('**v0.10.0** is the current release');
+    expect(roadmap).toContain('**v0.11.0** is the current release');
+    expect(roadmap).not.toContain('**v0.10.0** is the current release');
     expect(roadmap).not.toContain('**v0.9.2** is the current release');
     expect(roadmap).not.toContain('**v0.9.1** is the current release');
     expect(roadmap).toContain('**v0.9.1** is tagged on `main` at `7f095a2`');
@@ -3321,7 +3456,7 @@ describe('docs parity', () => {
     );
     expect(roadmap).toMatch(/^\| \*\*Batch 9\*\* .*merged on `main` in PR #13 \(`a4b76c7`\); tagged `v0\.2\.0`\*\* \|$/m);
 
-    expect(readme).toMatch(/dsh compatibility \(v0\.10\.0\)/i);
+    expect(readme).toMatch(/dsh compatibility \(v0\.11\.0\)/i);
     expect(readme).toMatch(/semver-verified in tests/i);
     expect(readme).toContain('**Actual verification:**');
     expect(readme).toMatch(/peer-clean/i);
@@ -3565,8 +3700,8 @@ describe('docs parity', () => {
     };
     const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
-    expect(pkg.version).toBe('0.10.0');
-    expect(lock.version).toBe('0.10.0');
+    expect(pkg.version).toBe('0.11.0');
+    expect(lock.version).toBe('0.11.0');
 
     // README copy-paste cordis.patch.yml snippet, scope precedence, sole config file, fallback, permission default.
     for (const snippet of [
@@ -4094,7 +4229,7 @@ describe('docs parity', () => {
   it('documents v0.8.0 config/usage/trace/slash additions, permissions matrix, media_ref SDK limitation, and out-of-scope boundary', () => {
     const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
-    expect(readme).toMatch(/\*\*Version:\*\* v0\.10\.0 — current release/);
+    expect(readme).toMatch(/\*\*Version:\*\* v0\.11\.0 — current release/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.9\.2 — current release/);
     expect(readme).toContain('## Shipped tools (23 of the planned 23)');
     expect(readme).toContain('**v0.8.0** was released/tagged on `main` at squash merge `5e4b330` (tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`; PR #27)');
@@ -4243,7 +4378,7 @@ describe('docs parity', () => {
     expect(v080Log).toMatch(/\d+\/\d+ killed, 0 survivors/);
     expect(v080Log).not.toMatch(/__[A-Z_]+__/);
     expect(v080Log).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/);
-    expect(plan).toContain('**v0.10.0** is the current release');
+    expect(plan).toContain('**v0.11.0** is the current release');
     expect(plan).toContain('**v0.8.0** was released/tagged on `main` at squash merge `5e4b3302377a6b8a066c0deea0cd3d5f5e6e4fe1`');
     expect(plan).toContain('**v0.7.0** was released/tagged on `main` at squash merge `fccf2a7da94173267ce37f5b1dfff238f26f45ae`');
     expect(plan).not.toContain('v0.7.0 tag pending controller post-merge');
@@ -4355,7 +4490,8 @@ describe('docs parity', () => {
       expect(readmeSection, `README /omnara section must contain ${required}`).toContain(required);
     }
     expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.2'))?.[2]).toContain('Previous patch release');
-    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.10.0'))?.[2]).toContain('Current minor release');
+    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.11.0'))?.[2]).toContain('Current minor release');
+    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.10.0'))?.[2]).toContain('Previous minor release');
     expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.1'))?.[2]).toContain('Patch release');
     expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.0'))?.[2]).toContain('B2a');
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
@@ -4577,7 +4713,7 @@ describe('docs parity', () => {
       'No ${options.state} interactions on this page; more pages may remain — see the cursor note above.',
       'More interactions may be available on later pages; the next_cursor was redacted and cannot be reused;',
       'Stopped the host-side SSE watch and disarmed the auto-wake for',
-      'usage: \'unwatch <agentId>\'',
+      'usage: \'unwatch <agentId> [--forget]\'',
     ]) {
       expect(commandsSrc, `commands.ts must contain ${required}`).toContain(required);
     }
@@ -4684,7 +4820,7 @@ describe('docs parity', () => {
     for (const required of [
       'OMNARA_SUBCOMMANDS',
       '/omnara help <command>',
-      'help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches | unwatch <agentId> | logout',
+      'help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches [--prune] | unwatch <agentId> [--forget] | logout',
       'English-only in v0.9.0',
       'zero ANSI',
       'phone-friendly short lines',
@@ -4737,7 +4873,7 @@ describe('docs parity', () => {
       'archive keeps the temporary allow-all workaround plus enable-approvals/cordis.patch.yml/revert framing',
       'use marks `projectId` required and shows `Pass either` guidance',
       'status summary includes pending logins',
-      '32,077/8,027 unchanged',
+      '35,030/8,766 unchanged',
       'omnara_watch_agent(action: "start")',
       'omnara_archive_agent',
       'strictly `ask`',
@@ -4991,9 +5127,9 @@ describe('docs parity', () => {
       version?: string;
       packages?: Record<string, { version?: string }>;
     };
-    expect(pkg.version).toBe('0.10.0');
-    expect(lock.version).toBe('0.10.0');
-    expect(lock.packages?.['']?.version).toBe('0.10.0');
+    expect(pkg.version).toBe('0.11.0');
+    expect(lock.version).toBe('0.11.0');
+    expect(lock.packages?.['']?.version).toBe('0.11.0');
     const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
     expect(changelog).toContain('## [0.9.2] - 2026-12-26');
     expect(changelog).toContain('## [0.9.1] - 2026-12-26');
@@ -5086,11 +5222,12 @@ describe('docs parity', () => {
     expect(b5Log).not.toContain('(live Omnara API)');
     expect(b5Log).not.toContain('(rendered `/omnara` command cards)');
 
-    expect(readme).toContain('**v0.10.0** is the current release');
+    expect(readme).toContain('**v0.11.0** is the current release');
+    expect(readme).not.toContain('**v0.10.0** is the current release');
     expect(readme).not.toContain('**v0.9.2** is the current release');
     expect(readme).not.toContain('**v0.9.1** is the current release');
     expect(readme).not.toContain('**v0.9.0** is the current release');
-    expect(readme).toContain('`package.json` is at `0.10.0`, the current minor release');
+    expect(readme).toContain('`package.json` is at `0.11.0`, the current minor release');
     expect(readme).toMatch(/`v0\.9\.0`[^\n]*released\/tagged (?:on `main` )?at `628f271`/);
     expect(readme).not.toContain('Only the `v0.9.0` release has been published to npm');
     expect(readme).not.toContain('`0.9.1`/`0.9.2` have not been published to npm');
@@ -5098,6 +5235,7 @@ describe('docs parity', () => {
     expect(readme).toContain('**v0.8.0** was released/tagged on `main` at squash merge `5e4b330`');
     expect(readme).toContain('v0.8.0 was the config/usage/trace/slash-commands minor release');
     expect(readme).not.toContain('v0.8.0 is the config/usage/trace/slash-commands minor release');
+    expect(readme).toContain('1064 tests across 33 files');
     expect(readme).toContain('1018 tests across 33 files');
     expect(readme).toContain('970 tests across 31 files');
     expect(readme).toContain('963 tests across 31 files');
@@ -5107,6 +5245,7 @@ describe('docs parity', () => {
     expect(readme).toContain('dsh-omnara-0.9.1.tgz');
     expect(readme).toContain('dsh-omnara-0.9.2.tgz');
     expect(readme).toContain('dsh-omnara-0.10.0.tgz');
+    expect(readme).toContain('dsh-omnara-0.11.0.tgz');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('v0.9.0 release consolidation (UNVERIFIED live)');
     expect(readme).toContain('v0.9.1 dogfooding fixes (UNVERIFIED live)');
@@ -5125,6 +5264,7 @@ describe('docs parity', () => {
     expect(readme).toContain('workflow_dispatch');
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
     expect(versioning).toContain('Likewise `0.10.0` is a **minor** release (not `0.9.3`/`1.0.0`)');
+    expect(versioning).toContain('Likewise `0.11.0` is a **minor** release (not `0.10.1`/`1.0.0`)');
     expect(versioning).toContain('Likewise `0.9.0` is a **minor** release (not `0.8.1`)');
     expect(versioning).toContain('Likewise `0.9.1` is a **patch** release (not `0.9.2`/`0.10.0`)');
     expect(versioning).toContain('Likewise `0.9.2` is a **patch** release (not `0.9.3`/`0.10.0`)');
@@ -5142,7 +5282,8 @@ describe('docs parity', () => {
     expect(versioning).toContain('a9a755a');
     expect(versioning).toContain('publish.yml');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
-    expect(checklist).toContain('dsh-omnara-0.10.0.tgz');
+    expect(checklist).toContain('dsh-omnara-0.11.0.tgz');
+    expect(checklist).not.toContain('dsh-omnara-0.10.0.tgz');
     expect(checklist).not.toContain('dsh-omnara-0.9.2.tgz');
     expect(checklist).not.toContain('dsh-omnara-0.9.1.tgz');
     expect(checklist).not.toContain('dsh-omnara-0.9.0.tgz');
@@ -5291,7 +5432,8 @@ describe('docs parity', () => {
   it('documents the B8 compact README structure, tools, commands, config, tokens, limits, and post-tag release facts', () => {
     const releaseTable = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']);
     const expectedReleases: Record<string, string> = {
-      'v0.10.0': 'post-merge (`main`)',
+      'v0.11.0': 'post-merge (`main`)',
+      'v0.10.0': 'a3c74347',
       'v0.9.2': '3280884',
       'v0.9.1': '7f095a2',
       'v0.9.0': '628f271',
@@ -5307,39 +5449,48 @@ describe('docs parity', () => {
       'v0.2.0': 'a4b76c7',
       'v0.1.0': '4b00de5',
     };
-    expect(releaseTable.rows).toHaveLength(15);
+    expect(releaseTable.rows).toHaveLength(16);
     const releaseVersions = releaseTable.rows.map((row) => row[0]?.replace(/`/gu, ''));
     expect(releaseVersions).toEqual(Object.keys(expectedReleases));
     for (const row of releaseTable.rows) {
       const version = row[0]?.replace(/`/gu, '') ?? '';
       expect(row[1], `${version} tag/SHA cell`).toContain(expectedReleases[version] ?? '__missing__');
       expect(row[1], `${version} tag cell`).toContain(version);
-      if (version === 'v0.10.0') {
-        expect(row[1], 'v0.10.0 tag cell marks post-merge').toContain('post-merge');
-        expect(row[2], 'v0.10.0 highlight cell').toContain('Current minor release');
+      if (version === 'v0.11.0') {
+        expect(row[1], `${version} tag cell marks post-merge`).toContain('post-merge');
+        expect(row[2], `${version} highlight cell`).toContain('Current minor release');
       } else {
         expect(row[1], `${version} immutable SHA cell`).toContain(expectedReleases[version] ?? '__missing__');
+        expect(row[1], `${version} tag cell is immutable`).not.toContain('post-merge');
+        if (version === 'v0.10.0') {
+          expect(row[2], `${version} highlight cell`).toContain('Previous minor release');
+        }
       }
       expect((row[2]?.length ?? 0), `${version} highlight cell`).toBeGreaterThan(10);
     }
     assertTagObjectPairings('README.md', readme, Object.keys(KNOWN_TAG_OBJECTS));
-    expect(readme).toContain('**v0.10.0** is the current release');
+    expect(readme).toContain('**v0.11.0** is the current release');
+    expect(readme).not.toContain('**v0.10.0** is the current release');
     expect(readme).not.toContain('**v0.9.2** is the current release');
     expect(readme).not.toContain('**v0.9.1** is the current release');
     expect(readme).not.toContain('**v0.9.0** is the current release');
-    expect(readme).toContain('`package.json` is at `0.10.0`, the current minor release');
-    expect(readme).toContain('`v0.10.0` is the current release on this branch');
+    expect(readme).toContain('`package.json` is at `0.11.0`, the current minor release');
+    expect(readme).toContain('`v0.11.0` is the current release on this branch');
+    expect(readme).toContain('**1064 tests across 33 files**');
     expect(readme).toContain('**1018 tests across 33 files**');
     expect(readme).toContain('**970 tests across 31 files**');
     expect(readme).toContain('**963 tests across 31 files**');
     expect(readme).toContain('dsh-omnara-0.9.1.tgz');
     expect(readme).toContain('dsh-omnara-0.9.2.tgz');
     expect(readme).toContain('dsh-omnara-0.10.0.tgz');
+    expect(readme).toContain('dsh-omnara-0.11.0.tgz');
     expect(readme).toContain('**144 tracked LF files**');
+    expect(readme).toContain('`0.11.0` has not been published to npm');
     expect(readme).toContain('`0.10.0` has not been published to npm');
     expect(readme).not.toContain('`0.9.2` has not been published to npm');
     expect(readme).toContain('published to npm via maintainer-dispatched OIDC trusted publishing');
     expect(readme).toContain('no GitHub Release');
+    expect(readme).toContain('v0.11.0 publish status');
     expect(readme).toContain('v0.10.0 publish status');
     expect(readme).toContain('v0.9.2 OIDC publish status');
     expect(readme).toContain('v0.9.1 OIDC publish status');
@@ -5498,7 +5649,7 @@ describe('docs parity', () => {
     const omnaraSection = readmeSection('## `/omnara` command (optional, UI-only)', '## Opt-in reactive wake bridge');
     for (const required of [
       'OMNARA_SUBCOMMANDS',
-      'help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches | unwatch <agentId> | logout',
+      'help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches [--prune] | unwatch <agentId> [--forget] | logout',
       'English-only in v0.9.0',
       'zero ANSI',
       'phone-friendly short lines',
@@ -5606,8 +5757,8 @@ describe('docs parity', () => {
     const tokenTable = findReadmeTable(['Family', 'Tools (estimated tokens)', 'Family total']);
     const expectedFamilies: Record<string, string> = {
       Auth: '259',
-      'Projects & agents': '3,362',
-      'Timeline, watch & wait': '1,379',
+      'Projects & agents': '3,999',
+      'Timeline, watch & wait': '1,481',
       'Interactions & artifact': '918',
       'Backlog & tokens': '609',
       Memory: '806',
@@ -5619,8 +5770,8 @@ describe('docs parity', () => {
       expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
       expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
     }
-    expect(tokenSection).toContain('**Total: 32,077 serialized chars → 8,027 estimated tokens**');
-    expect(tokenSection).toContain('family totals sum to the same 8,027');
+    expect(tokenSection).toContain('**Total: 35,030 serialized chars → 8,766 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 8,766');
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
@@ -5642,7 +5793,11 @@ describe('docs parity', () => {
       '`0.0.0-stage` placeholder stub',
       '`dist-tags.latest = "0.9.2"`',
       '`0.10.0` has not been published to npm at PR time',
-      'no GitHub Release exists for `0.9.1`/`0.9.2`/`0.10.0`',
+      'no GitHub Release exists for `0.9.1`/`0.9.2`/`0.10.0`/`0.11.0`',
+      '`0.11.0` has not been published to npm at PR time and has no GitHub Release',
+      '`v0.10.0` is the previous release, tagged on `main` at `a3c74347`',
+      'unpublished on npm at PR time',
+      '[\"0.0.0-stage\",\"0.9.0\",\"0.9.1\",\"0.9.2\"]',
       'published manually to npm by the maintainer',
       'live `dsh` host verification',
       'Plugin Manager UI/icon/detail',
@@ -5670,12 +5825,15 @@ describe('docs parity', () => {
       'v0.9.0 B7 declarative `/omnara` subcommand registry and `/omnara help [command]` (UNVERIFIED live)',
       'v0.9.0 B6 localized Plugin Manager metadata (UNVERIFIED live)',
       'v0.9.0 release consolidation (UNVERIFIED live)',
-      'v0.10.0` is the current release on this branch',
+      'v0.11.0` is the current release on this branch',
+      'v0.10.0` is the previous release, tagged on `main` at `a3c74347`',
+      'v0.11.0 local retained cleanup, opt-in watch, and includeSubagents no-op (UNVERIFIED live)',
       'v0.9.2 retained-status/watch polish (UNVERIFIED live)',
       'v0.9.1 dogfooding fixes (UNVERIFIED live)',
       'dsh-omnara-0.9.1.tgz',
       'dsh-omnara-0.9.2.tgz',
       'dsh-omnara-0.10.0.tgz',
+      'dsh-omnara-0.11.0.tgz',
       'v0.10.0 live config and `dsh-web` Configure UI (UNVERIFIED live)',
       '`dist/ui/client.js`',
       '`dist/client.js` remains the Host Omnara API client (`src/client.ts`)',
@@ -5715,11 +5873,11 @@ describe('docs parity', () => {
     expect(readme).not.toContain('`0.9.1`/`0.9.2` have not been published to npm');
     expect(readme).not.toContain('`0.9.1` is also unpublished');
     const toolRowMax = Math.max(...toolTable.rowLines.map((line) => line.length));
-    expect(toolRowMax, 'longest shipped-tool table row').toBe(180);
+    expect(toolRowMax, 'longest shipped-tool table row').toBe(233);
     const allTableRowLines = readme
       .split(/\r?\n/u)
       .filter((line) => line.startsWith('|'));
-    expect(Math.max(...allTableRowLines.map((line) => line.length)), 'longest table row').toBe(274);
+    expect(Math.max(...allTableRowLines.map((line) => line.length)), 'longest table row').toBe(305);
   });
 
   it('syncs VERSIONING, README, and docs/ci with the hardened manual-dispatch publish policy', () => {
@@ -5851,8 +6009,22 @@ describe('docs parity', () => {
         `README OIDC publish line must state no repository secret or no GitHub Release: ${line.slice(0, 120)}`,
       ).toMatch(/no repository secret|no GitHub Release/);
     }
-    const readmeLiveStatusLine = readmeLine('- **Current live status:**');
-    expect(readmeLiveStatusLine).toContain('**v0.10.0** is the current release on this branch');
+    const readmeBlock = (prefix: string): string => {
+      const index = readmeLines.findIndex((line) => line.startsWith(prefix));
+      if (index === -1) return '';
+      const block = [readmeLines[index] ?? ''];
+      for (let i = index + 1; i < readmeLines.length; i += 1) {
+        const next = readmeLines[i] ?? '';
+        if (next.trim() === '' || next.startsWith('- ') || next.startsWith('**')) break;
+        block.push(next);
+      }
+      return block.join(' ');
+    };
+    const readmeLiveStatusLine = readmeBlock('- **Current live status:**');
+    expect(readmeLiveStatusLine).toContain('**v0.11.0** is the current release on this branch');
+    expect(readmeLiveStatusLine).toContain(
+      '`v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release)',
+    );
     expect(readmeLiveStatusLine).toContain(
       '`v0.9.2` is tagged at `3280884` and published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (no GitHub Release)',
     );
@@ -5860,7 +6032,7 @@ describe('docs parity', () => {
       '`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)',
     );
     expect(readmeLiveStatusLine).toContain(
-      '`0.10.0` has not been published to npm and has no GitHub Release yet',
+      '`0.11.0` has not been published to npm and has no GitHub Release yet',
     );
     expect(readmeLiveStatusLine).not.toContain('`0.9.2` has not been published to npm');
     expect(readmeLiveStatusLine).not.toContain('`v0.9.1` is tagged at `7f095a2` (no npm publish');
@@ -5902,7 +6074,7 @@ describe('docs parity', () => {
     );
     expect(readmeKnownNoPublishLine).toContain('`0.0.0-stage` placeholder stub');
     expect(readmeKnownNoPublishLine).toContain('dsh-omnara@0.9.2` is npm `latest`');
-    expect(readmeKnownNoPublishLine).toContain('`0.10.0` has not been published to npm');
+    expect(readmeKnownNoPublishLine).toContain('`0.10.0`/`0.11.0` have not been published to npm');
     expect(readmeKnownNoPublishLine).toContain('no GitHub Release');
     const readmeOidcLine = readmeLine('- **OIDC trusted publishing (current workflow):**');
     expect(readmeOidcLine).toContain('id-token: write # Publish to npm via OIDC trusted publishing');
@@ -5911,19 +6083,20 @@ describe('docs parity', () => {
     expect(readmeOidcLine).toContain('no repository secret');
     expect(readmeOidcLine).toContain('npm publish --access public --provenance');
     const readmeInstallLine =
-      readmeLines.find((line) => line.startsWith('This is **v0.10.0**, ')) ?? '';
+      readmeLines.find((line) => line.startsWith('This is **v0.11.0**, ')) ?? '';
+    expect(readmeInstallLine).toContain('`v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release)');
     expect(readmeInstallLine).toContain('`v0.9.2` is tagged on `main` at `3280884`');
     expect(readmeInstallLine).toContain('published to npm via maintainer-dispatched OIDC trusted publishing');
     expect(readmeInstallLine).toContain('`npm install dsh-omnara@0.9.2` / latest');
     expect(readmeInstallLine).toContain('with no GitHub Release');
-    expect(readmeInstallLine).not.toContain('`0.10.0` has not been published to npm');
+    expect(readmeInstallLine).not.toContain('`0.11.0` has not been published to npm');
     expect(readmeInstallLine).not.toContain('unpublished, no GitHub Release');
     const readmeInstallV010PendingLine =
       readmeLines.find((line) => line.startsWith('`v0.9.1` is tagged at `7f095a2`')) ?? '';
     expect(readmeInstallV010PendingLine).toContain('`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)');
     expect(readmeInstallV010PendingLine).toContain('`v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0`');
-    expect(readmeInstallV010PendingLine).toContain('`0.10.0` has not been published to npm');
-    expect(readmeInstallV010PendingLine).toContain('install `0.10.0` from git or a local checkout/tarball, or `0.9.2` from npm');
+    expect(readmeInstallV010PendingLine).toContain('`0.11.0` has not been published to npm');
+    expect(readmeInstallV010PendingLine).toContain('install `0.11.0` from git or a local checkout/tarball, or `0.9.2` from npm');
     const readmeInstallV090Line =
       readmeLines.find((line) => line.startsWith('- `v0.9.0` was published manually')) ?? '';
     expect(readmeInstallV090Line).toContain('published manually to npm by the maintainer');
@@ -5938,6 +6111,15 @@ describe('docs parity', () => {
     expect(readmeV010PublishLine).toContain('npm lists `0.9.0`, `0.9.1`, `0.9.2`, and `0.0.0-stage`');
     expect(readmeV010PublishLine).toContain('OIDC trusted publishing');
     expect(readmeV010PublishLine).toContain('no repository secret');
+    const readmeV011PublishLine = readmeBlock('- **v0.11.0 publish status:**');
+    expect(readmeV011PublishLine).toContain('`0.11.0` has not been published to npm at PR time and has no GitHub Release');
+    expect(readmeV011PublishLine).toContain('`0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time');
+    expect(readmeV011PublishLine).toContain('dsh-omnara@0.9.2` remains npm `latest`');
+    expect(readmeV011PublishLine).toContain('gitHead `3280884`, 151 files');
+    expect(readmeV011PublishLine).toContain('["0.0.0-stage","0.9.0","0.9.1","0.9.2"]');
+    expect(readmeV011PublishLine).toContain('GitHub Releases exist only for `v0.9.0`');
+    expect(readmeV011PublishLine).toContain('OIDC trusted publishing');
+    expect(readmeV011PublishLine).toContain('no repository secret');
     const readmeV092PublishLine = readmeLine('- **v0.9.2 OIDC publish status:**');
     expect(readmeV092PublishLine).toContain('`dsh-omnara@0.9.2` (gitHead `3280884`, 151 files)');
     expect(readmeV092PublishLine).toContain('2026-12-26T21:46:19Z');
@@ -5970,10 +6152,22 @@ describe('docs parity', () => {
     const readmePublicationV010Line =
       readmeLines.find((line) => line.startsWith('- `0.10.0` has not been published to npm at PR time')) ?? '';
     expect(readmePublicationV010Line).toContain('`0.10.0` has not been published to npm at PR time');
-    expect(readmePublicationV010Line).toContain('no GitHub Release exists for `0.9.1`/`0.9.2`/`0.10.0`');
+    expect(readmePublicationV010Line).toContain('no GitHub Release exists for `0.9.1`/`0.9.2`/`0.10.0`/`0.11.0`');
     expect(readmePublicationV010Line).toContain('`v0.9.1` is tagged on `main` at `7f095a2`');
     expect(readmePublicationV010Line).toContain('`v0.9.2` is tagged on `main` at `3280884`');
-    expect(readmePublicationV010Line).toContain('the `v0.10.0` tag is applied post-merge');
+    expect(readmePublicationV010Line).toContain('`v0.10.0` is tagged on `main` at `a3c74347`');
+    expect(readmePublicationV010Line).toContain('f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8');
+    expect(readmePublicationV010Line).toContain('only the `v0.11.0` tag is applied post-merge');
+    expect(readmePublicationV010Line).not.toContain('the `v0.10.0` tag is applied post-merge');
+    const readmePublicationV011Line =
+      readmeLines.find((line) => line.startsWith('- `0.11.0` has not been published to npm at PR time')) ?? '';
+    expect(readmePublicationV011Line).toContain('`0.11.0` has not been published to npm at PR time and has no GitHub Release');
+    expect(readmePublicationV011Line).toContain('`v0.10.0` is tagged on `main` at `a3c74347`');
+    expect(readmePublicationV011Line).toContain('f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8');
+    expect(readmePublicationV011Line).toContain('`v0.11.0` has no tag on this branch');
+    expect(readmePublicationV011Line).toContain('the `v0.11.0` tag is applied post-merge');
+    expect(readmePublicationV011Line).toContain('["0.0.0-stage","0.9.0","0.9.1","0.9.2"]');
+    expect(readmePublicationV011Line).toContain('dist-tags.latest = "0.9.2"');
 
     const versioningLines = versioning.split(/\r?\n/u);
     const versioningLine = (prefix: string): string =>
@@ -6042,9 +6236,10 @@ describe('docs parity', () => {
     expect(versioningManualRecordLine).toContain('0.0.0-stage');
     expect(versioningManualRecordLine).toContain('pre-#38 workflow');
     expect(versioningManualRecordLine).toContain('OIDC trusted publishing with no repository secret');
-    expect(versioningManualRecordLine).toContain('`0.10.0` has not been published to npm and has no GitHub Release at PR time');
+    expect(versioningManualRecordLine).toContain('`0.10.0` and `0.11.0` have not been published to npm and have no GitHub Release at PR time');
     expect(versioningManualRecordLine).toContain('GitHub Releases exist only for `v0.9.0`');
-    expect(versioningManualRecordLine).toContain('the `v0.10.0` tag is applied post-merge');
+    expect(versioningManualRecordLine).toContain('`v0.10.0` is tagged on `main` at `a3c74347`');
+    expect(versioningManualRecordLine).toContain('the `v0.11.0` tag is applied post-merge');
     expect(versioningManualRecordLine).not.toContain('`0.9.1` and `0.9.2` have not been published to npm');
     const ciPublishBullet = ciDocsNormalized.slice(
       ciDocsNormalized.indexOf('- **OIDC trusted publishing and publish command (current workflow):**'),
@@ -6064,7 +6259,7 @@ describe('docs parity', () => {
     expect(ciPublishBullet).toContain('`dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published');
     expect(ciPublishBullet).toContain('2026-12-26T21:46:19Z');
     expect(ciPublishBullet).toContain('maintainer-dispatched OIDC trusted publishing with no GitHub Release');
-    expect(ciPublishBullet).toContain('`0.10.0` is unpublished at PR time');
+    expect(ciPublishBullet).toContain('`0.10.0` and `0.11.0` are unpublished at PR time');
     expect(ciPublishBullet).not.toContain('`0.9.2` is unpublished at PR time');
     for (const [label, text] of [
       ['README.md', readme],
@@ -6573,11 +6768,14 @@ describe('docs parity', () => {
       version?: string;
       packages?: Record<string, { version?: string }>;
     };
-    expect(pkg.version).toBe('0.10.0');
-    expect(lock.version).toBe('0.10.0');
-    expect(lock.packages?.['']?.version).toBe('0.10.0');
+    expect(pkg.version).toBe('0.11.0');
+    expect(lock.version).toBe('0.11.0');
+    expect(lock.packages?.['']?.version).toBe('0.11.0');
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
     assertTagObjectPairings('VERSIONING.md', versioning);
+    expect(versioning).toContain('`v0.10.0` stays at `a3c74347`');
+    expect(versioning).toContain('f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8');
+    expect(versioning).toContain('Likewise `0.11.0` is a **minor** release (not `0.10.1`/`1.0.0`)');
     expect(versioning).toContain('`v0.9.2` stays at `3280884`');
     expect(versioning).toContain('3107978cb24684f2a240122f2330b3968f7a127e');
     expect(versioning).toContain('`v0.9.1` stays at `7f095a2`');
@@ -6592,45 +6790,76 @@ describe('docs parity', () => {
     expect(versioning).not.toContain('applied on the release commit on `main` by the controller after the release PR merges');
     expect(readme).not.toContain('applied on `main` by the controller post-merge');
     expect(readme).not.toContain('not on this branch');
-    expect(readme).toContain('**v0.10.0** is the current release');
+    expect(readme).toContain('**v0.11.0** is the current release');
+    expect(readme).not.toContain('**v0.10.0** is the current release');
     expect(readme).not.toContain('**v0.9.2** is the current release');
     expect(readme).toContain('151 files');
     expect(readme).toContain('dsh-omnara-0.9.0.tgz');
     expect(readme).toContain('dsh-omnara-0.9.1.tgz');
     expect(readme).toContain('dsh-omnara-0.9.2.tgz');
     expect(readme).toContain('dsh-omnara-0.10.0.tgz');
+    expect(readme).toContain('dsh-omnara-0.11.0.tgz');
     expect(readme).toContain('907 tests across 31 files');
     expect(readme).toContain('963 tests across 31 files');
     expect(readme).toContain('970 tests across 31 files');
     expect(readme).toContain('1018 tests across 33 files');
+    expect(readme).toContain('1064 tests across 33 files');
     expect(readme).toContain('published to npm 2026-12-26T18:53:03Z via maintainer-dispatched OIDC trusted publishing');
     expect(readme).toContain('published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing');
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
-    expect(readme).toContain('**Total: 32,077 serialized chars → 8,027 estimated tokens**');
+    expect(readme).toContain('**Total: 35,030 serialized chars → 8,766 estimated tokens**');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
   });
 
 
-  it('pins the current v0.10.0 release bullet and truthful live npm publish facts', () => {
+  it('pins the current v0.11.0 release bullet, previous v0.10.0 bullet, and truthful live npm publish facts', () => {
     const lines = readme.split(/\r?\n/u);
-    const currentLine =
-      lines.find((line) => line.startsWith('- `v0.10.0` is the current release on this branch')) ?? '';
-    expect(currentLine, 'current v0.10.0 release bullet').not.toBe('');
+    const releaseBlock = (prefix: string): string => {
+      const index = lines.findIndex((line) => line.startsWith(prefix));
+      if (index === -1) return '';
+      const block = [lines[index] ?? ''];
+      for (let i = index + 1; i < lines.length; i += 1) {
+        const next = lines[i] ?? '';
+        if (next.trim() === '' || next.startsWith('- ') || next.startsWith('**')) break;
+        block.push(next);
+      }
+      return block.join(' ');
+    };
+    const currentLine = releaseBlock('- `v0.11.0` is the current release on this branch');
+    expect(currentLine, 'current v0.11.0 release bullet').not.toBe('');
     expect(currentLine).toContain('**155 files**');
-    expect(currentLine).toContain('`dsh-omnara-0.10.0.tgz`');
-    expect(currentLine).toContain('**1018 tests across 33 files**');
+    expect(currentLine).toContain('`dsh-omnara-0.11.0.tgz`');
+    expect(currentLine).toContain('**1064 tests across 33 files**');
     expect(currentLine).toContain('**144 tracked LF files**');
     expect(currentLine).toContain('**272/272** descriptions');
-    expect(currentLine).toContain('allowArchiveWithoutAsk');
-    expect(currentLine).toContain('.volatile()');
-    expect(currentLine).toContain('dist/ui/client.js');
+    expect(currentLine).toContain('**35,030 / 8,766** prompt tokens');
+    expect(currentLine).toContain('--forget');
+    expect(currentLine).toContain('--prune');
+    expect(currentLine).toContain('forget`/`prune_retained');
+    expect(currentLine).toContain('opt-in `watch`');
+    expect(currentLine).toContain('includeSubagents: true');
+    expect(currentLine).not.toContain('dsh-omnara-0.10.0.tgz');
     expect(currentLine).not.toContain('dsh-omnara-0.9.2.tgz');
     expect(currentLine).not.toContain('dsh-omnara-0.9.1.tgz');
     expect(currentLine).not.toContain('dsh-omnara-0.9.0.tgz');
+    const v010PreviousLine = releaseBlock('- `v0.10.0` is the previous release, tagged on `main` at `a3c74347`');
+    expect(v010PreviousLine, 'v0.10.0 previous release bullet').not.toBe('');
+    expect(v010PreviousLine).toContain('f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8');
+    expect(v010PreviousLine).toContain('unpublished on npm at PR time');
+    expect(v010PreviousLine).toContain('**1018 tests across 33 files**');
+    expect(v010PreviousLine).toContain('**155 files**');
+    expect(v010PreviousLine).toContain('`dsh-omnara-0.10.0.tgz`');
+    expect(v010PreviousLine).toContain('**144 tracked LF files**');
+    expect(v010PreviousLine).toContain('allowArchiveWithoutAsk');
+    expect(v010PreviousLine).toContain('.volatile()');
+    expect(v010PreviousLine).toContain('dist/ui/client.js');
+    expect(v010PreviousLine).not.toContain('dsh-omnara-0.9.2.tgz');
+    expect(v010PreviousLine).not.toContain('dsh-omnara-0.9.1.tgz');
+    expect(v010PreviousLine).not.toContain('dsh-omnara-0.9.0.tgz');
     const v092PreviousLine =
       lines.find((line) => line.startsWith('- `v0.9.2` is the previous release, tagged on `main` at `3280884`')) ?? '';
     expect(v092PreviousLine, 'v0.9.2 previous release bullet').not.toBe('');
@@ -6644,8 +6873,9 @@ describe('docs parity', () => {
       lines.find((line) => line.startsWith('- `v0.2.0`/`v0.2.1`')) ?? '';
     expect(packBulletLine).toContain('`v0.9.2` packs 151 files in `dsh-omnara-0.9.2.tgz`');
     expect(packBulletLine).toContain('`v0.10.0` packs 155 files in `dsh-omnara-0.10.0.tgz`');
+    expect(packBulletLine).toContain('`v0.11.0` packs 155 files in `dsh-omnara-0.11.0.tgz`');
     const watchesDetailLine =
-      lines.find((line) => line.startsWith('- `/omnara watches` — header')) ?? '';
+      lines.find((line) => line.startsWith('- `/omnara watches [--prune]` —')) ?? '';
     expect(watchesDetailLine).toContain('appends `, <E> errored` only when errored watches exist');
 
     const v091KnownLine =
@@ -6661,6 +6891,14 @@ describe('docs parity', () => {
     expect(v010PublishLine).toContain('latest');
     expect(v010PublishLine).toContain('OIDC trusted publishing');
     expect(v010PublishLine).toContain('no repository secret');
+    const v011PublishLine = releaseBlock('- **v0.11.0 publish status:**');
+    expect(v011PublishLine).toContain('`0.11.0` has not been published to npm at PR time and has no GitHub Release');
+    expect(v011PublishLine).toContain('`0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time');
+    expect(v011PublishLine).toContain('dsh-omnara@0.9.2` remains npm `latest`');
+    expect(v011PublishLine).toContain('["0.0.0-stage","0.9.0","0.9.1","0.9.2"]');
+    expect(v011PublishLine).toContain('GitHub Releases exist only for `v0.9.0`');
+    expect(v011PublishLine).toContain('OIDC trusted publishing');
+    expect(v011PublishLine).toContain('no repository secret');
 
     const v092PublishLine = lines.find((line) => line.startsWith('- **v0.9.2 OIDC publish status:**')) ?? '';
     expect(v092PublishLine).toContain('`dsh-omnara@0.9.2` (gitHead `3280884`, 151 files)');
@@ -6699,8 +6937,10 @@ describe('docs parity', () => {
     );
     expect(versioningRecord).toContain('with no GitHub Release');
     expect(versioningRecord).toContain(
-      '`0.10.0` has not been published to npm and has no GitHub Release at PR time',
+      '`0.10.0` and `0.11.0` have not been published to npm and have no GitHub Release at PR time',
     );
+    expect(versioningRecord).toContain('`v0.10.0` is tagged on `main` at `a3c74347`');
+    expect(versioningRecord).toContain('the `v0.11.0` tag is applied post-merge');
     for (const staleRecord of [
       '`npm view dsh-omnara versions` reports `["0.0.0-stage","0.9.0","0.9.1"]`',
       '`dist-tags.latest = "0.9.1"`',
@@ -6787,7 +7027,13 @@ describe('docs parity', () => {
     expect(readme).not.toContain('\nnpm install dsh-omnara@0.9.0\n');
     expect(readme).not.toContain('\nnpm install dsh-omnara@0.9.1\n');
     const versioningCurrentLine =
-      versioning.split(/\r?\n/u).find((line) => line.startsWith('- The current release is `0.10.0`')) ?? '';
+      versioning.split(/\r?\n/u).find((line) => line.startsWith('- The current release is `0.11.0`')) ?? '';
+    expect(versioningCurrentLine).toContain(
+      '`v0.10.0` is the previous release, tagged on `main` at `a3c7434704800bec28e2c7c57708caf761b0ed76`',
+    );
+    expect(versioningCurrentLine).toContain('f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8');
+    expect(versioningCurrentLine).toContain('`0.10.0` is unpublished on npm at PR time');
+    expect(versioningCurrentLine).toContain('`0.11.0` is unpublished with no GitHub Release at PR time');
     expect(versioningCurrentLine).toContain(
       '`v0.9.2` is tagged on `main` at `3280884`',
     );
@@ -6799,8 +7045,8 @@ describe('docs parity', () => {
     );
     expect(versioningCurrentLine).not.toContain('and not published to npm');
     const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
-    expect(commandsSrc).toContain('List host-side watch states.');
-    expect(commandsSrc).toContain("summary: 'List host-side watch states.'");
+    expect(commandsSrc).toContain('List watch states or prune local retained snapshots.');
+    expect(commandsSrc).toContain("summary: 'List watch states or prune local retained snapshots.'");
     expect(commandsSrc).toContain('Errored watches (no open stream; last stream errored):');
     expect(commandsSrc).toContain('Omnara watches (');
     expect(v092).toContain('Omnara watches (0 active, 1 retained, 1 errored):');
@@ -7288,7 +7534,7 @@ describe('docs parity', () => {
       'git describe --tags --exact-match HEAD',
       'git status --porcelain',
       'npm view "dsh-omnara@${VERSION}" version',
-      '**Total: 32,077 serialized chars → 8,027 estimated tokens**',
+      '**Total: 35,030 serialized chars → 8,766 estimated tokens**',
     ]) {
       expect(
         docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
@@ -7311,7 +7557,7 @@ describe('docs parity', () => {
       '`dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files)',
       'Errored watches (no open stream; last stream errored):',
       'Omnara watches (0 active, 1 retained, 1 errored):',
-      'List host-side watch states.',
+      'List watch states or prune local retained snapshots.',
       'Publish to npm',
       '# Publish to npm via OIDC trusted publishing',
       'id-token: write # Publish to npm via OIDC trusted publishing',
@@ -7368,8 +7614,8 @@ describe('docs parity', () => {
       ts.ScriptKind.TS,
     );
     const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(32_077);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(8_027);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(35_030);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(8_766);
     const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
     expect(
       expectedTools &&
@@ -7398,4 +7644,570 @@ describe('docs parity', () => {
     );
   });
 
+
+  it('documents v0.11.0 E1 local retained forget/prune surfaces and honesty without server history mutation', () => {
+    const omnaraReadmeSection = readme.slice(
+      readme.indexOf('## `/omnara` command (optional, UI-only)'),
+      readme.indexOf('## Opt-in reactive wake bridge'),
+    );
+    for (const required of [
+      'unwatch <agentId> [--forget]',
+      'watches [--prune]',
+      '--forget',
+      '--prune',
+      'Removed the local retained cursor/buffer snapshot for <agentId>',
+      'No active host-side watch and no local retained snapshot for <agentId>.',
+      'Nothing was stopped or removed',
+      'No retained snapshots to prune.',
+      'Pruned N retained snapshots (active and errored watches unchanged; server history untouched).',
+      'server history is untouched',
+      'future implicit-baseline watch starts from the latest saved event',
+      'local retained cursor/buffer',
+      'OmnaraService.forgetRetainedWatch',
+    ]) {
+      expect(omnaraReadmeSection, `README /omnara E1 docs must contain ${required}`).toContain(required);
+    }
+    const commandTable = findReadmeTable(['Command', 'Flags / Args', 'Scope & Notes']);
+    const watchesRow = commandTable.rows.find((row) => (row[0] ?? '').includes('/omnara watches')) ?? [];
+    expect(watchesRow[1]).toContain('--prune');
+    const unwatchRow = commandTable.rows.find((row) => (row[0] ?? '').includes('/omnara unwatch')) ?? [];
+    expect(unwatchRow[1]).toContain('--forget');
+    expect(unwatchRow[2]).toContain('server history untouched');
+    expect(unwatchRow[2]).toContain('future implicit-baseline watch starts from latest');
+    const watchDetail = readmeToolDetail('omnara_watch_agent');
+    for (const required of [
+      'forget: true',
+      'prune_retained',
+      'local retained snapshots',
+      'server history is untouched',
+      'future implicit-baseline watch starts from the latest saved event',
+      'active and live errored watch states stay untouched',
+    ]) {
+      expect(watchDetail, `README watch detail E1 must contain ${required}`).toContain(required);
+    }
+    expect(readme).toContain('status: allow / allow; start/stop/prune_retained/notify: allow / ask');
+    expect(readme).toContain('| `omnara_watch_agent` start/stop/prune_retained/notify | allow | ask | ask | allow |');
+    const tokenSection = readme.slice(readme.indexOf('## First-turn prompt token estimate (23 tools)'), readme.indexOf('## Configuration'));
+    expect(tokenSection).toContain('`omnara_watch_agent` 774');
+    expect(tokenSection).toContain('| Timeline, watch & wait |');
+    expect(tokenSection).toContain('| 1,481 |');
+
+    const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
+    for (const required of [
+      'parseUnwatchArgs',
+      'parseWatchesArgs',
+      'service.forgetRetainedWatch',
+      'service.pruneRetainedWatches',
+      "usage: 'unwatch <agentId> [--forget]'",
+      "usage: 'watches [--prune]'",
+      'Removed the local retained cursor/buffer snapshot for',
+      'No active host-side watch and no local retained snapshot for',
+      'A future implicit-baseline watch starts from the latest saved event',
+      'Pruned ${pruned} retained snapshots (active and errored watches unchanged; server history untouched).',
+      'No retained snapshots to prune.',
+      'server history untouched',
+      '--forget',
+      '--prune',
+    ]) {
+      expect(commandsSrc, `commands.ts E1 must contain ${required}`).toContain(required);
+    }
+    expect(commandsSrc).not.toContain('cancelAgent');
+    const watchSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
+    for (const required of [
+      "prune_retained",
+      'retainedForgotten',
+      'activeWatchesUnchanged',
+      'erroredWatchesUnchanged',
+      'serverHistoryUntouched',
+      'Local retained snapshot removed; server history untouched.',
+      'No retained snapshots to prune.',
+      'forget is only supported with action "stop".',
+    ]) {
+      expect(watchSrc, `watch tool E1 must contain ${required}`).toContain(required);
+    }
+    expect(watchSrc).not.toContain('cancelAgent');
+    const hubSrc = readFileSync(join(repoRoot, 'src/stream-hub.ts'), 'utf8');
+    expect(hubSrc).toContain('forgetRetained(agentId: string): boolean');
+    expect(hubSrc).toContain('pruneRetained(): number');
+    const serviceSrc = readFileSync(join(repoRoot, 'src/service.ts'), 'utf8');
+    expect(serviceSrc).toContain('forgetRetainedWatch(agentId: string): boolean');
+    expect(serviceSrc).toContain('pruneRetainedWatches(): number');
+    expect(serviceSrc).not.toContain('cancelAgent');
+  });
+
+  it('documents v0.11.0 E2 opt-in watch on send/launch with failure isolation, baseline, token, and wake-cost pins', () => {
+    const launchDetail = readmeToolDetail('omnara_launch_agent');
+    const sendDetail = readmeToolDetail('omnara_send_message');
+    for (const [name, detail, verb] of [
+      ['omnara_launch_agent', launchDetail, 'launch'],
+      ['omnara_send_message', sendDetail, 'message'],
+    ] as const) {
+      for (const required of [
+        'watch: { notify, notifyEvents?, includeIntermediateToolUse? }',
+        'omitted = no watch',
+        'never defaults to followup',
+        'reject before credentials/network',
+        `notify: "off"`,
+        'followup',
+        'inject',
+        'steer',
+        'a watch-start failure never fails the ' + verb,
+        'watchStarted',
+        'watchNotify',
+        'watchArmedNotify',
+        'watchAlreadyActive',
+        'watchBaselineSequence',
+        'watchSkipped',
+        'watchHint',
+        'actually armed mode',
+        'Watch already active (armed notify <armed>, requested <requested> not applied); next: omnara_wait_for_update.',
+        'max_active_streams',
+        'no_agent_context',
+        'watch_error',
+        'latest saved-event sequence',
+        'one bounded `listEvents` lookup',
+        'history is never replayed',
+        'ask-mutating',
+        'ask-all',
+        'never changes a decision from `ask` to `allow`',
+      ]) {
+        expect(detail, `${name} E2 detail must contain ${required}`).toContain(required);
+      }
+    }
+    const launchRow = readmeRow('omnara_launch_agent');
+    const sendRow = readmeRow('omnara_send_message');
+    expect(launchRow).toContain('optionally starting an opt-in host watch');
+    expect(sendRow).toContain('starting a watch');
+    const permissionSection = readme.slice(
+      readme.indexOf('- **Permission gate:**'),
+      readme.indexOf('### Exhaustive permission matrix'),
+    );
+    for (const required of [
+      '`omnara_launch_agent`/`omnara_send_message` with a non-off `watch.notify` explain the same wake cost in `ask-mutating`/`ask-all`',
+      '`inject` queues silent model-facing context and never wakes an idle driver',
+      '`followup`/`steer` wake the dsh agent in the background and may spend model tokens',
+      'Missing/invalid `watch.notify`',
+      'falls back to the generic `ask` reason',
+      '`watch` never turns `ask` into `allow`',
+    ]) {
+      expect(permissionSection, `README permission E2 must contain ${required}`).toContain(required);
+    }
+    const tokenSection = readme.slice(
+      readme.indexOf('## First-turn prompt token estimate (23 tools)'),
+      readme.indexOf('## Configuration'),
+    );
+    expect(tokenSection).toContain('`omnara_launch_agent` 1009');
+    expect(tokenSection).toContain('`omnara_send_message` 684');
+    expect(tokenSection).toContain('| Projects & agents |');
+    expect(tokenSection).toContain('| 3,999 |');
+    expect(tokenSection).toContain('**Total: 35,030 serialized chars → 8,766 estimated tokens**');
+
+    const watchStartSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
+    for (const required of [
+      'export function parseWatchOption',
+      'export async function startHostWatchForAgent',
+      'export async function resolveLatestSavedSequence',
+      'explicitAfterSequence: false',
+      'no_agent_context',
+      'max_active_streams',
+      'watch_error',
+      'OmnaraStreamLimitError',
+      'baselineSequence: baseline',
+      'acknowledgedSequence: baseline',
+      'watch.notify is required and must be one of off, inject, followup, or steer.',
+      'watch supports only notify, notifyEvents, and includeIntermediateToolUse.',
+      'watch must be an object with a required notify mode.',
+      "if (notify !== 'off' && params.wakeAgent === undefined)",
+      'hub.status(agentId).active',
+      'hub.ensureCapacity(agentId)',
+      'hub.stopWatch(agentId)',
+      'service.wakeBridge.disarm(agentId)',
+      'const armed = params.service.wakeBridge.status(params.agentId).mode;',
+      'A watch was already active with notify ${armed}; requested notify ${option.notify} was not applied (left unchanged).',
+      "error instanceof OmnaraStreamLimitError ? 'max_active_streams' : 'watch_error'",
+    ]) {
+      expect(watchStartSrc, `watch.ts E2 must contain ${required}`).toContain(required);
+    }
+    expect(watchStartSrc, 'watch.ts must not re-export DEFAULT_NOTIFY_EVENTS').not.toContain(
+      'export { DEFAULT_NOTIFY_EVENTS };',
+    );
+    expect(watchStartSrc).not.toContain('from \'./watch-start.js\'');
+    expect(watchStartSrc).not.toContain('config: params.config');
+    expect(watchStartSrc).not.toMatch(
+      /export interface StartHostWatchParams \{\n\s+config: Config;/u,
+    );
+    expect(watchStartSrc).not.toMatch(
+      /resolveWatchFieldsForTool\(params: \{\n\s+option: WatchOption;\n\s+config: Config;/u,
+    );
+    expect(existsSync(join(repoRoot, 'src/tools/watch-start.ts'))).toBe(false);
+    const lifecycleSrc = readFileSync(join(repoRoot, 'src/tools/agents-lifecycle.ts'), 'utf8');
+    for (const required of [
+      'parseWatchOption(args.watch)',
+      'resolveWatchFieldsForTool',
+      'watchParameterSchema',
+      'WATCH_OUTPUT_PROPERTIES',
+      'watchStarted',
+      'watchNotify',
+      'watchArmedNotify',
+      'watchAlreadyActive',
+      'watchSkipped',
+      'watchBaselineSequence',
+      'watchHint',
+      'WATCH_SKIP_REASONS',
+      'WATCH_NOTIFY_OPTIONS',
+      "successNoun: 'launch'",
+      "successNoun: 'message'",
+      'withWatchArgumentErrors',
+      'from \'./watch.js\'',
+    ]) {
+      expect(lifecycleSrc, `agents-lifecycle.ts E2 must contain ${required}`).toContain(required);
+    }
+    expect(lifecycleSrc).not.toMatch(
+      /resolveWatchFieldsForTool\(\{\n\s+option: watchOption,\n\s+config,/u,
+    );
+    const mappersSrc = readFileSync(join(repoRoot, 'src/tools/agent-mappers.ts'), 'utf8');
+    for (const required of [
+      'watchResultLines',
+      'Watch started (notify ${notify}${baseline}); next: omnara_wait_for_update.',
+      'Watch already active (armed notify ${armed}, requested ${notify} not applied); next: omnara_wait_for_update.',
+      'const armed = value.watchArmedNotify ?? notify;',
+      'Watch not started (${reason}): ${hint}',
+      'from \'./watch.js\'',
+    ]) {
+      expect(mappersSrc, `agent-mappers.ts E2 must contain ${required}`).toContain(required);
+    }
+    const permissionsSrc = readFileSync(join(repoRoot, 'src/permissions.ts'), 'utf8');
+    for (const required of [
+      'watchOptionNotifyOf',
+      "const WATCH_OPTION_TOOLS = new Set(['omnara_launch_agent', 'omnara_send_message']);",
+      'also authorizes a host SSE watch',
+      'Enabling watch notify "inject"',
+      'Enabling watch notify "${wakeNotify}"',
+    ]) {
+      expect(permissionsSrc, `permissions.ts E2 must contain ${required}`).toContain(required);
+    }
+    const buildTsconfig = JSON.parse(
+      readFileSync(join(repoRoot, 'tsconfig.build.json'), 'utf8'),
+    ) as { exclude?: string[] };
+    expect(buildTsconfig.exclude).toEqual(['tests']);
+  });
+
+
+  it('documents v0.11.0 E3 includeSubagents no-op with parentAgentId and strict rejection pins', () => {
+    const listAgentsDetail = readmeToolDetail('omnara_list_agents');
+    for (const required of [
+      '`includeSubagents: true` is accepted as a redundant no-op',
+      "subagent listings always return that parent's subagents",
+      'only `cursor`/`limit` reach the wire',
+      '`includeSubagents: false` is rejected',
+      '`name`/`agentProfileId`/`includeArchived`/`activityState`/`sort`/`includeUsage` reject before credentials/network',
+      'The `parentAgentId` parameter description states only `cursor` and `limit` apply (`includeSubagents: true` is accepted as a no-op); other filters reject.',
+      'Without `parentAgentId`, `includeSubagents` passes through as `include_subagents` unchanged',
+    ]) {
+      expect(listAgentsDetail, `README list_agents E3 detail must contain ${required}`).toContain(required);
+    }
+    const tokenSection = readme.slice(
+      readme.indexOf('## First-turn prompt token estimate (23 tools)'),
+      readme.indexOf('## Configuration'),
+    );
+    expect(tokenSection).toContain('`omnara_list_agents` 470');
+    expect(tokenSection).toContain('| Projects & agents |');
+    expect(tokenSection).toContain('| 3,999 |');
+    expect(tokenSection).toContain('**Total: 35,030 serialized chars → 8,766 estimated tokens**');
+
+    const agentsReadSrc = readFileSync(join(repoRoot, 'src/tools/agents-read.ts'), 'utf8');
+    const unsupported =
+      /const SUBAGENT_UNSUPPORTED_FILTERS = \[([^\]]*)\]/u.exec(agentsReadSrc)?.[1] ?? '';
+    for (const filter of [
+      'name',
+      'agentProfileId',
+      'includeArchived',
+      'activityState',
+      'sort',
+      'includeUsage',
+    ]) {
+      expect(unsupported, `SUBAGENT_UNSUPPORTED_FILTERS must include ${filter}`).toContain(
+        `'${filter}'`,
+      );
+    }
+    expect(
+      unsupported,
+      'SUBAGENT_UNSUPPORTED_FILTERS must not blanket-reject includeSubagents',
+    ).not.toContain("'includeSubagents'");
+    for (const required of [
+      "List direct subagents instead of top-level agents; only cursor and limit apply (includeSubagents: true is accepted as a no-op); other filters reject.",
+      "includeSubagents: false contradicts listing a parent agent's subagents; omit includeSubagents or pass true.",
+      "throw new OmnaraInvalidArgumentError('includeSubagents must be a boolean.');",
+      "true is accepted as a no-op (subagent listings always return that parent's subagents) and false is rejected.",
+      'query: pagination,',
+      '? { include_subagents: args.includeSubagents }',
+    ]) {
+      expect(agentsReadSrc, `agents-read.ts E3 must contain ${required}`).toContain(required);
+    }
+    const validationStart = agentsReadSrc.indexOf('if (parentAgentId !== undefined) {');
+    const resolveClientIndex = agentsReadSrc.indexOf(
+      'const client = await service.resolveClient(ctx);',
+    );
+    const subagentCallIndex = agentsReadSrc.indexOf('query: pagination,');
+    expect(validationStart).toBeGreaterThan(-1);
+    expect(resolveClientIndex).toBeGreaterThan(validationStart);
+    expect(subagentCallIndex).toBeGreaterThan(resolveClientIndex);
+    const parentValidationBlock = agentsReadSrc.slice(validationStart, resolveClientIndex);
+    for (const required of [
+      "typeof args.includeSubagents !== 'boolean'",
+      'includeSubagents must be a boolean.',
+      "includeSubagents: false contradicts listing a parent agent's subagents; omit includeSubagents or pass true.",
+      'SUBAGENT_UNSUPPORTED_FILTERS',
+    ]) {
+      expect(parentValidationBlock, `parent validation block must contain ${required}`).toContain(
+        required,
+      );
+    }
+    expect(parentValidationBlock).not.toContain('include_subagents');
+    expect(agentsReadSrc).not.toContain('only cursor and limit may accompany');
+    expect(parentValidationBlock).not.toContain('include_subagents');
+
+    // --- E4 v0.11.0 release bump, consolidated docs, and final proof pins ---
+    const e4Pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    const e4Lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
+      version?: string;
+      packages?: Record<string, { version?: string }>;
+    };
+    expect(e4Pkg.version).toBe('0.11.0');
+    expect(e4Lock.version).toBe('0.11.0');
+    expect(e4Lock.packages?.['']?.version).toBe('0.11.0');
+
+    const e4Changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
+    expect(e4Changelog).toMatch(/Future work is tracked here; `v0\.11\.0` is the current release\./);
+    expect(e4Changelog).toContain('## [0.11.0] - 2026-12-27');
+    expect(e4Changelog).toContain('## [0.10.0] - 2026-12-27');
+    const e4ChangelogEntry = e4Changelog.slice(
+      e4Changelog.indexOf('## [0.11.0] - 2026-12-27'),
+      e4Changelog.indexOf('## [0.10.0] - 2026-12-27'),
+    );
+    const readmeBodyForE4 = readme.endsWith('\n') ? readme.slice(0, -1) : readme;
+    const readmeMetricForE4 = `${readmeBodyForE4.length.toLocaleString('en-US')} chars / ${readmeBodyForE4
+      .split(/\r?\n/u)
+      .length.toLocaleString('en-US')} lines`;
+    for (const required of [
+      'Minor release',
+      'unwatch <agentId> [--forget]',
+      'watches [--prune]',
+      'forget?: boolean',
+      'prune_retained',
+      '`allow` under `ask-destructive`',
+      '`ask` under `ask-mutating`/`ask-all`',
+      'watchSkipped',
+      'max_active_streams',
+      'no_agent_context',
+      'watch_error',
+      'latest saved-event sequence',
+      'watchArmedNotify',
+      'includeSubagents',
+      'parentAgentId',
+      'no new',
+      '23 tools',
+      '272/272',
+      '9\n`.volatile()` live config fields',
+      'allowArchiveWithoutAsk',
+      'user-only',
+      'server history is untouched',
+      'active and live errored watch',
+      'never call `cancelAgent`',
+      'a3c7434704800bec28e2c7c57708caf761b0ed76',
+      'f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8',
+      'dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published',
+      '2026-12-26T21:46:19Z',
+      '2026-12-26T18:53:03Z',
+      '51967483701',
+      'latest` remains `0.9.2`',
+      '["0.0.0-stage","0.9.0","0.9.1","0.9.2"]',
+      'GitHub Releases exist only for `v0.9.0`',
+      'no `v0.11.0` tag on this release branch',
+      'unpublished with no\n  GitHub Release at PR time',
+      '`workflow_dispatch`-only',
+      'zero `.github/**` edits',
+      'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+      '1.0.0` still waits',
+      '1064 tests across 33 files',
+      '163eba282cf03b1fa74333b37d5d5d19c96fa174',
+      '155 files',
+      'dsh-omnara-0.11.0.tgz',
+      '144 tracked LF files',
+      '4,031 chars / 65-char headroom',
+      'detailed views max line 96',
+      `README metric at this E4 bump: \`${readmeMetricForE4}\``,
+    ]) {
+      expect(e4ChangelogEntry, `0.11.0 CHANGELOG must contain ${required}`).toContain(required);
+    }
+    expect(e4ChangelogEntry).not.toContain('not yet published to npm');
+    expect(e4Changelog).not.toMatch(/^\[[^\]]+\]:\s/m);
+
+    const e4Versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    for (const required of [
+      'Likewise `0.11.0` is a **minor** release (not `0.10.1`/`1.0.0`)',
+      '`v0.10.0` stays at `a3c74347`',
+      'f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8',
+      '- The current release is `0.11.0`',
+      '`v0.11.0` tag is not created on this release branch',
+      '`0.11.0` is unpublished with no GitHub Release at PR time',
+      '`v0.10.0` is the previous release, tagged on `main` at `a3c7434704800bec28e2c7c57708caf761b0ed76`',
+      '`0.10.0` is unpublished on npm at PR time',
+      '`dist-tags.latest = "0.9.2"`',
+      '`["0.0.0-stage","0.9.0","0.9.1","0.9.2"]`',
+      '`0.10.0` and `0.11.0` have not been published to npm and have no GitHub Release at PR time',
+      'for `0.10.0`/`0.11.0`; `0.10.0` and `0.11.0` have not been published to npm at PR time',
+    ]) {
+      expect(e4Versioning, `VERSIONING must contain ${required}`).toContain(required);
+    }
+
+    for (const required of [
+      '**Version:** v0.11.0 — current release on this branch',
+      '**v0.11.0** is the current release',
+      '`package.json` is at `0.11.0`, the current minor release',
+      'v0.10.0` is tagged on `main` at `a3c74347`',
+      'f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8',
+      'unpublished on npm at PR time',
+      '**1064 tests across 33 files**',
+      '**155 files** `dsh-omnara-0.11.0.tgz`',
+      '**144 tracked LF files**',
+      '**35,030 / 8,766** prompt tokens',
+      '**Total: 35,030 serialized chars → 8,766 estimated tokens**',
+      '`omnara_list_agents` 470',
+      '| 3,999 |',
+      'full help 4,031 chars, 65-char headroom, longest rendered line 93 chars; detailed views max line 96 chars',
+      '**272/272** descriptions',
+      '`1.0.0` waits on the live checks',
+      'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+      'GitHub Releases exist only for `v0.9.0`',
+      '["0.0.0-stage","0.9.0","0.9.1","0.9.2"]',
+      '`v0.11.0` tag is applied post-merge',
+    ]) {
+      expect(readme, `README E4 release facts must contain ${required}`).toContain(required);
+    }
+    expect(readme).not.toContain('**v0.10.0** is the current release');
+    expect(readme).not.toContain('`0.11.0` has been published to npm');
+    const e4ReleaseRows = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows;
+    const e4V011Row = e4ReleaseRows.find((row) => row[0]?.includes('v0.11.0')) ?? [];
+    expect(e4V011Row[1], 'v0.11.0 table tag cell').toContain('post-merge (`main`)');
+    expect(e4V011Row[2], 'v0.11.0 table highlight').toContain('Current minor release');
+    expect(e4V011Row[2], 'v0.11.0 table highlight').toContain('--forget');
+    expect(e4V011Row[2], 'v0.11.0 table highlight').toContain('--prune');
+    expect(e4V011Row[2], 'v0.11.0 table highlight').toContain('prune_retained');
+    expect(e4V011Row[2], 'v0.11.0 table highlight').toContain('opt-in `watch`');
+    expect(e4V011Row[2], 'v0.11.0 table highlight').toContain('includeSubagents: true');
+    const e4V010Row = e4ReleaseRows.find((row) => row[0]?.includes('v0.10.0')) ?? [];
+    expect(e4V010Row[2], 'v0.10.0 table highlight').toContain('Previous minor release');
+
+    const e4Checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
+    for (const required of [
+      '`npm pack --dry-run`: 155 files, `dsh-omnara-0.11.0.tgz`, no checklist/scripts',
+      'dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.11.0.tgz',
+      'inspect `npm pack --dry-run` (155 files, `dsh-omnara-0.11.0.tgz`',
+      '- [ ] Gate 1 v0.11.0 local retained cleanup (`/omnara unwatch <agentId> --forget`, `/omnara watches --prune`, `omnara_watch_agent` `stop` `forget: true` / `action: \'prune_retained\'`; local retained only, active/errored untouched, server history untouched, future implicit-baseline watch starts from latest) UNVERIFIED',
+      '- [ ] Gate 1 v0.11.0 opt-in `watch` on `omnara_send_message`/`omnara_launch_agent` (passive/followup/inject/steer; omitted = no watch; `watchSkipped` failure isolation `max_active_streams`/`no_agent_context`/`watch_error`; baseline latest saved sequence/no replay; already-active untouched with `watchArmedNotify`) UNVERIFIED',
+      '- [ ] Gate 1 v0.11.0 `omnara_list_agents` `parentAgentId` + `includeSubagents: true` no-op (`false`/other filters rejected; wire query cursor/limit only) UNVERIFIED',
+      'Confirm the three installed workflows are byte-identical to their templates:',
+      '35,030',
+      '8,766',
+    ]) {
+      expect(e4Checklist, `LIVE-CHECKLIST E4 must contain ${required}`).toContain(required);
+    }
+    expect(e4Checklist).not.toContain('dsh-omnara-0.10.0.tgz');
+    expect(e4Checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
+    expect(e4Checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
+    expect(e4Checklist).not.toContain('0.1.67');
+    expect(e4Checklist).not.toMatch(/@omnara\/sdk@/i);
+    expect(e4Checklist).not.toMatch(/^\s*- \[[xX]\]/m);
+    expect(e4Checklist).not.toContain('no version bump in B3');
+
+    const e4CiDocsNormalized = readFileSync(join(repoRoot, 'docs/ci/README.md'), 'utf8').replace(
+      /\s+/gu,
+      ' ',
+    );
+    for (const required of [
+      '`dsh-omnara@0.9.2` (gitHead `3280884`, 151 files)',
+      '2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing with no GitHub Release',
+      '`0.10.0` and `0.11.0` are unpublished at PR time',
+      'No npm publish has been executed by automation or the bot in B8',
+    ]) {
+      expect(e4CiDocsNormalized, `docs/ci README E4 must contain ${required}`).toContain(required);
+    }
+
+    expect(plan).toContain(
+      '### v0.11.0 Ergonomics Release — local retained forget/prune, opt-in watch on send/launch, includeSubagents no-op (branch feat/v0.11.0-ergonomics; base v0.10.0 merge a3c74347; no tag/push/PR/publish)',
+    );
+    const e4PlanStart = plan.indexOf('### v0.11.0 Ergonomics Release — ');
+    expect(e4PlanStart, 'v0.11.0 plan log heading').toBeGreaterThan(0);
+    const e4PlanLog = plan.slice(e4PlanStart);
+    for (const required of [
+      'feat/v0.11.0-ergonomics',
+      'base v0.10.0 merge a3c74347',
+      'a3c7434704800bec28e2c7c57708caf761b0ed76',
+      'f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8',
+      'no tag/push/PR/publish',
+      'af4f3a8a',
+      '148bdb15',
+      '1039 tests across 33 files',
+      '21 new tests',
+      'review findings `[]`',
+      '19/19 killed, 0 survivors',
+      '4,031 chars / 65-char headroom / longest line 93 / detailed max line 96',
+      '168,573 chars / 1,091 lines',
+      '09511e51',
+      'ca347845',
+      '68e9e93f',
+      '1059 tests across 33 files',
+      '34,839',
+      '8,718',
+      '172,353 chars / 1,101 lines',
+      '163eba28',
+      '1064 tests across 33 files',
+      '34,968',
+      '8,751',
+      '172,801 chars / 1,103 lines',
+      'review `[]` after E4',
+      '0.10.0` → `0.11.0`',
+      '35,030',
+      '8,766',
+      '`omnara_list_agents` 470',
+      '`Projects & agents` 3,999',
+      `current README metric after v0.11.0 edits: \`${readmeMetricForE4}\``,
+      '144 tracked LF files',
+      '155 files',
+      'dsh-omnara-0.11.0.tgz',
+      'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+      'npm run verify',
+      'pnpm-without-npm proofs',
+      '/tmp/e4-nonpm-bin',
+      'npm: NOT FOUND',
+      'tsc: NOT FOUND',
+      'installed=dsh-omnara@0.11.0',
+      'lifecycle `[]`',
+      '["Config","apply","inject","name"]',
+      'exports["."]',
+      './dist/index.js',
+      'exports["./client"]',
+      './dist/ui/client.js',
+      'rc25',
+      'rc30',
+      'rc4',
+      'No peer dependency issues found',
+      'killed, 0 survivors',
+      'workflow_dispatch',
+      'OIDC trusted publishing',
+      'no `.github/**` edits',
+      'npm `latest` remains `0.9.2`',
+      '["0.0.0-stage","0.9.0","0.9.1","0.9.2"]',
+      'GitHub Releases exist only for `v0.9.0`',
+      'UNVERIFIED',
+    ]) {
+      expect(e4PlanLog, `v0.11.0 plan log must contain ${required}`).toContain(required);
+    }
+    expect(e4PlanLog).not.toMatch(/__[A-Z_]+__/u);
+    expect(e4PlanLog).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
+    expect(e4PlanLog).not.toContain('PENDING_PROBE_LEDGER');
+  });
 });

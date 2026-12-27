@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
-import { defineTool } from '@deepseek-ai/dsh-tools';
 import { sdk as omnaraSdk } from '@omnara/sdk';
 import type { OmnaraClient } from '@omnara/sdk';
+import { defineTool } from '@deepseek-ai/dsh-tools';
 import { CONFIG_FALLBACKS, readLiveNumber } from '../config.js';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
@@ -17,7 +17,7 @@ import {
   validateScopeArgs,
 } from '../tool-helpers.js';
 import type { RenderBlock } from '../tool-helpers.js';
-import { MAX_WAIT_TIMEOUT_MS } from '../stream-hub.js';
+import { MAX_WAIT_TIMEOUT_MS, OmnaraStreamLimitError } from '../stream-hub.js';
 import type { AgentStreamStatus, WaitResult } from '../stream-hub.js';
 import {
   DEFAULT_NOTIFY_EVENTS,
@@ -43,7 +43,7 @@ import {
 } from './timeline.js';
 import { presentersFor } from '../presentation.js';
 
-const WATCH_ACTIONS = ['start', 'status', 'stop'] as const;
+const WATCH_ACTIONS = ['start', 'status', 'stop', 'prune_retained'] as const;
 const WATCH_STATUSES = [
   'started',
   'already_active',
@@ -74,11 +74,12 @@ const WAIT_REASONS = [
 const WAIT_TIMEOUT_OVERHEAD_MS = 5_000;
 
 type WatchAction = (typeof WATCH_ACTIONS)[number];
+type WatchOutputAction = Exclude<WatchAction, 'prune_retained'>;
 type WatchStatus = (typeof WATCH_STATUSES)[number];
 type WaitOutput = WaitResult & { wake: WakeStatus };
 
 interface WatchOutput {
-  action: WatchAction;
+  action: WatchOutputAction;
   agentId: string;
   status: WatchStatus;
   active: boolean;
@@ -94,27 +95,45 @@ interface WatchOutput {
   lastActivityAt?: string;
   lastError?: string;
   wake: WakeStatus;
+  retainedForgotten?: boolean;
 }
 
-function wakeStatusSchema() {
-  return {
-    type: 'object',
-    additionalProperties: false,
-    properties: {
-      mode: { type: 'string', enum: [...NOTIFY_MODES], required: true },
-      paused: { type: 'boolean', required: true },
-      pausedReason: { type: 'string' },
-      events: { type: 'array', items: { type: 'string', enum: [...NOTIFY_EVENTS] } },
-      includeIntermediateToolUse: { type: 'boolean' },
-      baselineSequence: { type: 'integer' },
-      acknowledgedSequence: { type: 'integer' },
-      pending: { type: 'boolean', required: true },
-      wakesSent: { type: 'integer', required: true },
-    },
-  } as const;
+interface WatchPruneOutput {
+  action: 'prune_retained';
+  pruned: number;
+  activeWatchesUnchanged: boolean;
+  erroredWatchesUnchanged: boolean;
+  serverHistoryUntouched: boolean;
 }
 
-function parseNotify(notify: unknown): NotifyMode {
+type WatchToolOutput = WatchOutput | WatchPruneOutput;
+
+const WATCH_OPTION_KEYS = new Set(['notify', 'notifyEvents', 'includeIntermediateToolUse']);
+
+export type WatchSkipReason = 'max_active_streams' | 'no_agent_context' | 'watch_error';
+
+export type WatchStartOutcome =
+  | { kind: 'started'; baselineSequence: number }
+  | { kind: 'already_active' }
+  | { kind: 'skipped'; reason: WatchSkipReason };
+
+export interface WatchOption {
+  notify: NotifyMode;
+  notifyEvents?: NotifyEventKind[];
+  includeIntermediateToolUse?: boolean;
+}
+
+export interface WatchResultFields {
+  watchStarted: boolean;
+  watchNotify: NotifyMode;
+  watchArmedNotify?: NotifyMode;
+  watchAlreadyActive?: boolean;
+  watchSkipped?: WatchSkipReason;
+  watchBaselineSequence?: number;
+  watchHint: string;
+}
+
+export function parseNotify(notify: unknown): NotifyMode {
   if (notify === undefined) return 'off';
   if (typeof notify === 'string' && (NOTIFY_MODES as readonly string[]).includes(notify)) {
     return notify as NotifyMode;
@@ -122,7 +141,7 @@ function parseNotify(notify: unknown): NotifyMode {
   throw invalidArgument('notify must be one of off, inject, followup, or steer.');
 }
 
-function parseNotifyEvents(notifyEvents: unknown): NotifyEventKind[] | undefined {
+export function parseNotifyEvents(notifyEvents: unknown): NotifyEventKind[] | undefined {
   if (notifyEvents === undefined) return undefined;
   const allowed = 'model_output, interaction, tool_result_failed, or stream_error';
   if (!Array.isArray(notifyEvents)) {
@@ -151,7 +170,7 @@ function parseNotifyEvents(notifyEvents: unknown): NotifyEventKind[] | undefined
   return NOTIFY_EVENTS.filter((event) => selected.has(event));
 }
 
-function parseIncludeIntermediateToolUse(value: unknown): boolean | undefined {
+export function parseIncludeIntermediateToolUse(value: unknown): boolean | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'boolean') {
     throw invalidArgument('includeIntermediateToolUse must be a boolean.');
@@ -159,7 +178,51 @@ function parseIncludeIntermediateToolUse(value: unknown): boolean | undefined {
   return value;
 }
 
-async function resolveLatestSavedSequence(params: {
+/**
+ * Strict validation for the opt-in `watch` object on send/launch tools. The
+ * notify mode is required and never defaults; invalid shapes fail closed
+ * before any network mutation.
+ */
+export function parseWatchOption(value: unknown): WatchOption | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw invalidArgument('watch must be an object with a required notify mode.');
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!WATCH_OPTION_KEYS.has(key)) {
+      throw invalidArgument(
+        'watch supports only notify, notifyEvents, and includeIntermediateToolUse.',
+      );
+    }
+  }
+  if (
+    typeof record.notify !== 'string' ||
+    !(NOTIFY_MODES as readonly string[]).includes(record.notify)
+  ) {
+    throw invalidArgument('watch.notify is required and must be one of off, inject, followup, or steer.');
+  }
+  const notify = record.notify as NotifyMode;
+  const notifyEvents = parseNotifyEvents(record.notifyEvents);
+  const includeIntermediateToolUse = parseIncludeIntermediateToolUse(
+    record.includeIntermediateToolUse,
+  );
+  if (notifyEvents !== undefined && notify === 'off') {
+    throw invalidArgument('notifyEvents requires notify "inject", "followup", or "steer".');
+  }
+  if (includeIntermediateToolUse !== undefined && notify === 'off') {
+    throw invalidArgument(
+      'includeIntermediateToolUse requires notify "inject", "followup", or "steer".',
+    );
+  }
+  return {
+    notify,
+    ...(notifyEvents !== undefined ? { notifyEvents } : {}),
+    ...(includeIntermediateToolUse !== undefined ? { includeIntermediateToolUse } : {}),
+  };
+}
+
+export async function resolveLatestSavedSequence(params: {
   client: OmnaraClient;
   orgId: string;
   projectId: string;
@@ -190,13 +253,205 @@ async function resolveLatestSavedSequence(params: {
   return latest;
 }
 
-function requireWakeAgent(agent: unknown, mode: ActiveNotifyMode): WakeAgentTarget {
+export function requireWakeAgent(agent: unknown, mode: ActiveNotifyMode): WakeAgentTarget {
   if (!isWakeAgentTarget(agent)) {
     throw invalidArgument(
       `notify "${mode}" requires a dsh agent context (exec.agent) with wake methods to target; call omnara_watch_agent from an agent turn or use notify "off".`,
     );
   }
   return agent;
+}
+
+export interface StartHostWatchParams {
+  service: OmnaraService;
+  client: OmnaraClient;
+  orgId: string;
+  projectId: string;
+  agentId: string;
+  notify: NotifyMode;
+  notifyEvents?: NotifyEventKind[];
+  includeIntermediateToolUse?: boolean;
+  wakeAgent?: WakeAgentTarget;
+  signal?: AbortSignal;
+}
+
+/**
+ * Start the host SSE watch + optional wake arm shared by `omnara_watch_agent`
+ * and the opt-in send/launch `watch` option. Expected skips never throw and
+ * leave no partial watch or wake arm behind.
+ */
+export async function startHostWatchForAgent(
+  params: StartHostWatchParams,
+): Promise<WatchStartOutcome> {
+  const { service, agentId, notify } = params;
+  if (notify !== 'off' && params.wakeAgent === undefined) {
+    return { kind: 'skipped', reason: 'no_agent_context' };
+  }
+  const hub = service.streamHub;
+  if (hub.status(agentId).active) {
+    return { kind: 'already_active' };
+  }
+  try {
+    hub.ensureCapacity(agentId);
+  } catch (error) {
+    return {
+      kind: 'skipped',
+      reason: error instanceof OmnaraStreamLimitError ? 'max_active_streams' : 'watch_error',
+    };
+  }
+  let watchStarted = false;
+  let armAttempted = false;
+  try {
+    const baseline = await resolveLatestSavedSequence({
+      client: params.client,
+      orgId: params.orgId,
+      projectId: params.projectId,
+      agentId,
+      ...(params.signal !== undefined ? { signal: params.signal } : {}),
+    });
+    if (params.signal?.aborted === true) {
+      throw new Error('Watch start aborted before opening the stream.');
+    }
+    const started = hub.startWatch({
+      client: params.client,
+      orgId: params.orgId,
+      projectId: params.projectId,
+      agentId,
+      afterSequence: baseline,
+      explicitAfterSequence: false,
+    });
+    if (started.alreadyActive) {
+      return { kind: 'already_active' };
+    }
+    watchStarted = true;
+    if (notify !== 'off' && params.wakeAgent !== undefined) {
+      armAttempted = true;
+      service.wakeBridge.arm({
+        agentId,
+        mode: notify,
+        events: params.notifyEvents ?? [...DEFAULT_NOTIFY_EVENTS],
+        includeIntermediateToolUse: params.includeIntermediateToolUse === true,
+        baselineSequence: baseline,
+        acknowledgedSequence: baseline,
+        agent: params.wakeAgent,
+      });
+    }
+    return { kind: 'started', baselineSequence: baseline };
+  } catch (error) {
+    if (watchStarted && hub.status(agentId).active) {
+      try {
+        hub.stopWatch(agentId);
+      } catch {
+        // Best-effort cleanup; the send/launch result must not be altered.
+      }
+      try {
+        hub.forgetRetained(agentId);
+      } catch {
+        // Best-effort cleanup; the send/launch result must not be altered.
+      }
+    }
+    if (armAttempted) {
+      try {
+        service.wakeBridge.disarm(agentId);
+      } catch {
+        // Best-effort cleanup; the send/launch result must not be altered.
+      }
+    }
+    return {
+      kind: 'skipped',
+      reason: error instanceof OmnaraStreamLimitError ? 'max_active_streams' : 'watch_error',
+    };
+  }
+}
+
+export async function resolveWatchFieldsForTool(params: {
+  option: WatchOption;
+  service: OmnaraService;
+  client: OmnaraClient;
+  orgId: string;
+  projectId: string;
+  agentId: string;
+  redactedAgentId: string;
+  execAgent: unknown;
+  signal?: AbortSignal;
+  successNoun: 'message' | 'launch';
+}): Promise<WatchResultFields> {
+  const { option } = params;
+  let wakeAgent: WakeAgentTarget | undefined;
+  if (option.notify !== 'off') {
+    try {
+      wakeAgent = requireWakeAgent(params.execAgent, option.notify);
+    } catch {
+      wakeAgent = undefined;
+    }
+  }
+  let outcome: WatchStartOutcome;
+  try {
+    outcome = await startHostWatchForAgent({
+      service: params.service,
+      client: params.client,
+      orgId: params.orgId,
+      projectId: params.projectId,
+      agentId: params.agentId,
+      notify: option.notify,
+      ...(option.notifyEvents !== undefined ? { notifyEvents: option.notifyEvents } : {}),
+      ...(option.includeIntermediateToolUse !== undefined
+        ? { includeIntermediateToolUse: option.includeIntermediateToolUse }
+        : {}),
+      ...(wakeAgent !== undefined ? { wakeAgent } : {}),
+      ...(params.signal !== undefined ? { signal: params.signal } : {}),
+    });
+  } catch {
+    outcome = { kind: 'skipped', reason: 'watch_error' };
+  }
+  if (outcome.kind === 'started') {
+    return {
+      watchStarted: true,
+      watchNotify: option.notify,
+      watchBaselineSequence: outcome.baselineSequence,
+      watchHint: `Call omnara_wait_for_update for agent ${params.redactedAgentId}.`,
+    };
+  }
+  if (outcome.kind === 'already_active') {
+    const armed = params.service.wakeBridge.status(params.agentId).mode;
+    return {
+      watchStarted: true,
+      watchNotify: option.notify,
+      watchArmedNotify: armed,
+      watchAlreadyActive: true,
+      watchHint: `A watch was already active with notify ${armed}; requested notify ${option.notify} was not applied (left unchanged).`,
+    };
+  }
+  const hint =
+    outcome.reason === 'max_active_streams'
+      ? 'Watch not started: active-stream limit reached; stop an unused watch with omnara_watch_agent action "stop" and retry.'
+      : outcome.reason === 'no_agent_context'
+        ? 'Watch not started: notify wake needs an agent context.'
+        : `Watch not started: baseline lookup or stream start failed; the ${params.successNoun} succeeded — retry with omnara_watch_agent action "start".`;
+  return {
+    watchStarted: false,
+    watchNotify: option.notify,
+    watchSkipped: outcome.reason,
+    watchHint: hint,
+  };
+}
+
+function wakeStatusSchema() {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      mode: { type: 'string', enum: [...NOTIFY_MODES], required: true },
+      paused: { type: 'boolean', required: true },
+      pausedReason: { type: 'string' },
+      events: { type: 'array', items: { type: 'string', enum: [...NOTIFY_EVENTS] } },
+      includeIntermediateToolUse: { type: 'boolean' },
+      baselineSequence: { type: 'integer' },
+      acknowledgedSequence: { type: 'integer' },
+      pending: { type: 'boolean', required: true },
+      wakesSent: { type: 'integer', required: true },
+    },
+  } as const;
 }
 
 function wakeStatusOf(status: WakeStatus): WakeStatus {
@@ -298,7 +553,15 @@ function parseWatchAction(action: unknown): WatchAction {
   if (typeof action === 'string' && (WATCH_ACTIONS as readonly string[]).includes(action)) {
     return action as WatchAction;
   }
-  throw invalidArgument('action must be one of start, status, or stop.');
+  throw invalidArgument('action must be one of start, status, stop, or prune_retained.');
+}
+
+function parseForget(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') {
+    throw invalidArgument('forget must be a boolean.');
+  }
+  return value;
 }
 
 function inactiveWatchSuffix(
@@ -309,6 +572,14 @@ function inactiveWatchSuffix(
     return ' (stopped snapshot retained; no open stream or auto-wake)';
   }
   return '';
+}
+
+function renderPrune(value: WatchPruneOutput, maxChars: number): RenderBlock[] {
+  const text =
+    value.pruned === 0
+      ? 'No retained snapshots to prune.'
+      : `Pruned ${value.pruned} retained snapshot(s) (active and errored watches unchanged; server history untouched).`;
+  return renderTextBlock(text, maxChars);
 }
 
 function renderWatch(value: WatchOutput, maxChars: number): RenderBlock[] {
@@ -332,8 +603,15 @@ function renderWatch(value: WatchOutput, maxChars: number): RenderBlock[] {
     lines.push(
       value.status === 'stopped'
         ? `Watch stopped for agent ${value.agentId}.`
-        : `No active watch for agent ${value.agentId}${inactiveWatchSuffix(value.connectionState)}.`,
+        : value.retainedForgotten === true
+          ? `No active watch for agent ${value.agentId}.`
+          : `No active watch for agent ${value.agentId}${inactiveWatchSuffix(value.connectionState)}.`,
     );
+  }
+  if (value.retainedForgotten === true) {
+    lines.push('Local retained snapshot removed; server history untouched.');
+  } else if (value.retainedForgotten === false) {
+    lines.push('No local retained snapshot existed; server history untouched.');
   }
   lines.push(
     `Saved sequence: ${value.lastSavedSequence}; buffered events: ${value.bufferedEvents}; delta previews: ${value.deltaPreviewCount}.`,
@@ -462,11 +740,12 @@ function appendWaitWakeLines(lines: string[], wake: WakeStatus): void {
 }
 
 function toWatchOutput(
-  action: WatchAction,
+  action: WatchOutputAction,
   agentId: string,
   status: AgentStreamStatus,
   watchStatus: WatchStatus,
   wake: WakeStatus,
+  retainedForgotten?: boolean,
 ): WatchOutput {
   return {
     action,
@@ -485,6 +764,7 @@ function toWatchOutput(
     ...(status.lastActivityAt !== undefined ? { lastActivityAt: status.lastActivityAt } : {}),
     ...(status.lastError !== undefined ? { lastError: redactSecrets(status.lastError) } : {}),
     wake: wakeStatusOf(wake),
+    ...(retainedForgotten !== undefined ? { retainedForgotten } : {}),
   };
 }
 
@@ -498,18 +778,23 @@ export function registerWatchAgentTool(
     name: 'omnara_watch_agent',
     ...presentersFor('omnara_watch_agent', config.maxRenderTextChars),
     description:
-      "Start, inspect, or stop a host-side live watch for one agent; updates go to omnara_wait_for_update and stay within active-stream/idle limits. Start can notify the calling dsh agent in-process: followup or steer wakes an idle agent, while inject only queues silent context for a running agent and never wakes an idle driver. By default notify wakes only on terminal model_output answers, interactions, and stream errors; intermediate tool_use steps and recovered tool failures do not wake unless opted in with includeIntermediateToolUse or notifyEvents: [\"tool_result_failed\"].",
+      "Start, inspect, or stop a host-side live watch for one agent (stop with forget: true also drops its local retained snapshot); prune_retained clears all local retained stopped snapshots. Updates go to omnara_wait_for_update and stay within active-stream/idle limits. Start can notify the calling dsh agent in-process: followup or steer wakes an idle agent, while inject only queues silent context for a running agent and never wakes an idle driver. By default notify wakes only on terminal model_output answers, interactions, and stream errors; intermediate tool_use steps and recovered tool failures do not wake unless opted in with includeIntermediateToolUse or notifyEvents: [\"tool_result_failed\"].",
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: WATCH_ACTIONS,
-        description: "start opens a watch, status inspects, stop closes.",
+        description:
+          "start opens a watch, status inspects, stop closes; prune_retained removes all local retained stopped snapshots.",
       },
       agentId: {
         type: 'string',
-        required: true,
-        description: "Agent ID (agt_...) to watch.",
+        description: "Agent ID (agt_...); required for start/status/stop; omit for prune_retained.",
+      },
+      forget: {
+        type: 'boolean',
+        description:
+          "stop only: also drop the local retained cursor/buffer snapshot; server history untouched; starts from latest saved event.",
       },
       orgId: {
         type: 'string',
@@ -548,41 +833,97 @@ export function registerWatchAgentTool(
     isConcurrencySafe: () => false,
     output: {
       schema: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          action: { type: 'string', enum: WATCH_ACTIONS, required: true },
-          agentId: { type: 'string', required: true },
-          status: { type: 'string', enum: WATCH_STATUSES, required: true },
-          active: { type: 'boolean', required: true },
-          connectionState: {
-            type: 'string',
-            enum: CONNECTION_STATES,
-            required: true,
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              action: { type: 'string', enum: ['start', 'status', 'stop'], required: true },
+              agentId: { type: 'string', required: true },
+              status: { type: 'string', enum: WATCH_STATUSES, required: true },
+              active: { type: 'boolean', required: true },
+              connectionState: {
+                type: 'string',
+                enum: CONNECTION_STATES,
+                required: true,
+              },
+              lastSavedSequence: { type: 'integer', required: true },
+              bufferedEvents: { type: 'integer', required: true },
+              deltaPreviewCount: { type: 'integer', required: true },
+              needsAuthoritativeRefresh: { type: 'boolean', required: true },
+              pendingInteraction: { type: 'boolean', required: true },
+              activeStreams: { type: 'integer', required: true },
+              maxActiveStreams: { type: 'integer', required: true },
+              idleTtlMs: { type: 'integer', required: true },
+              lastActivityAt: { type: 'string' },
+              lastError: { type: 'string' },
+              retainedForgotten: { type: 'boolean' },
+              wake: { ...wakeStatusSchema(), required: true },
+            },
           },
-          lastSavedSequence: { type: 'integer', required: true },
-          bufferedEvents: { type: 'integer', required: true },
-          deltaPreviewCount: { type: 'integer', required: true },
-          needsAuthoritativeRefresh: { type: 'boolean', required: true },
-          pendingInteraction: { type: 'boolean', required: true },
-          activeStreams: { type: 'integer', required: true },
-          maxActiveStreams: { type: 'integer', required: true },
-          idleTtlMs: { type: 'integer', required: true },
-          lastActivityAt: { type: 'string' },
-          lastError: { type: 'string' },
-          wake: { ...wakeStatusSchema(), required: true },
-        },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              action: { type: 'string', const: 'prune_retained', required: true },
+              pruned: { type: 'integer', required: true },
+              activeWatchesUnchanged: { type: 'boolean', required: true },
+              erroredWatchesUnchanged: { type: 'boolean', required: true },
+              serverHistoryUntouched: { type: 'boolean', required: true },
+            },
+          },
+        ],
       },
       render(_args, value) {
-        return renderWatch(value as WatchOutput, config.maxRenderTextChars);
+        const output = value as WatchToolOutput;
+        return output.action === 'prune_retained'
+          ? renderPrune(output, config.maxRenderTextChars)
+          : renderWatch(output, config.maxRenderTextChars);
       },
     },
     async execute(args, exec) {
       try {
         assertNotAborted(exec.signal);
+        const action = parseWatchAction(args.action);
+        const forget = parseForget(args.forget);
+        if (action === 'prune_retained') {
+          if (args.agentId !== undefined) {
+            throw invalidArgument('agentId is not supported with action "prune_retained".');
+          }
+          if (forget !== undefined) {
+            throw invalidArgument('forget is only supported with action "stop".');
+          }
+          if (args.orgId !== undefined) {
+            throw invalidArgument('orgId is only supported with action "start".');
+          }
+          if (args.projectId !== undefined) {
+            throw invalidArgument('projectId is only supported with action "start".');
+          }
+          if (args.afterSequence !== undefined) {
+            throw invalidArgument('afterSequence is only supported with action "start".');
+          }
+          if (args.notify !== undefined) {
+            throw invalidArgument('notify is only supported with action "start".');
+          }
+          if (args.notifyEvents !== undefined) {
+            throw invalidArgument('notifyEvents is only supported with action "start".');
+          }
+          if (args.includeIntermediateToolUse !== undefined) {
+            throw invalidArgument(
+              'includeIntermediateToolUse is only supported with action "start".',
+            );
+          }
+          const pruned = service.pruneRetainedWatches();
+          return redactDeep({
+            action: 'prune_retained',
+            pruned,
+            activeWatchesUnchanged: true,
+            erroredWatchesUnchanged: true,
+            serverHistoryUntouched: true,
+          });
+        }
         validateScopeArgs(args);
         const agentId = requireId(args.agentId, 'agentId');
-        const action = parseWatchAction(args.action);
         const afterSequence = parseNonNegativeSequence(args.afterSequence, 'afterSequence');
         if (action !== 'start' && afterSequence !== undefined) {
           throw invalidArgument('afterSequence is only supported with action "start".');
@@ -597,6 +938,9 @@ export function registerWatchAgentTool(
           throw invalidArgument(
             'includeIntermediateToolUse is only supported with action "start".',
           );
+        }
+        if (action !== 'stop' && forget !== undefined) {
+          throw invalidArgument('forget is only supported with action "stop".');
         }
         const hub = service.streamHub;
         if (action === 'status') {
@@ -613,13 +957,17 @@ export function registerWatchAgentTool(
         }
         if (action === 'stop') {
           const stopped = hub.stopWatch(agentId);
+          const retainedForgotten =
+            forget === true ? service.forgetRetainedWatch(agentId) : undefined;
+          const status = retainedForgotten === true ? hub.status(agentId) : stopped.status;
           return redactDeep(
             toWatchOutput(
               'stop',
               agentId,
-              stopped.status,
+              status,
               stopped.stopped ? 'stopped' : 'not_active',
               service.wakeBridge.status(agentId),
+              retainedForgotten,
             ),
           );
         }

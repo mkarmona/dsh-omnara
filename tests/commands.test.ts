@@ -169,7 +169,7 @@ describe('optional /omnara command registration', () => {
     for (const word of ['ctx.', 'sdk.', 'CommandRuntime', 'dsh-commands']) {
       expect(definition.description).not.toContain(word);
     }
-    expect(definition.input?.hint).toBe('help [command] | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] | archive <agentId> | interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] | watches | unwatch <agentId> | logout');
+    expect(definition.input?.hint).toBe('help [command] | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] | archive <agentId> | interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] | watches [--prune] | unwatch <agentId> [--forget] | logout');
     expect(definition.input?.hint).toMatch(/status/);
     expect(definition.input?.hint).toMatch(/login/);
     expect(definition.input?.hint).toMatch(/poll \[loginSessionId\]/);
@@ -194,7 +194,7 @@ describe('optional /omnara command registration', () => {
     expect(register).toHaveBeenCalledTimes(1);
     const definition = register.mock.calls[0]?.[0];
     expect(definition?.name).toBe('omnara');
-    expect(definition?.input?.hint).toBe('help [command] | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] | archive <agentId> | interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] | watches | unwatch <agentId> | logout');
+    expect(definition?.input?.hint).toBe('help [command] | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] | archive <agentId> | interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] | watches [--prune] | unwatch <agentId> [--forget] | logout');
     dispose();
     expect(unregister).toHaveBeenCalledTimes(1);
   });
@@ -3821,7 +3821,7 @@ describe('/omnara agents and archive commands (v0.8.0)', () => {
       'duplicates',
       'rejected; no network call',
       '/omnara agents --cursor <nextCursor>',
-      'active flags are carried in order',
+      'active flags carried',
       'Redacted or invalid/unusable next_cursor: non-copyable note points to',
       'omnara_list_agents, not an unusable command.',
       '--cursor takes one opaque token (no spaces, quotes, control chars);',
@@ -4943,7 +4943,7 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     'logout',
   ] as const;
   const EXPECTED_INPUT_HINT =
-    'help [command] | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] | archive <agentId> | interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] | watches | unwatch <agentId> | logout';
+    'help [command] | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents [--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>] | archive <agentId> | interactions [agentId] [--state <open|resolved|canceled>] [--cursor <c>] | watches [--prune] | unwatch <agentId> [--forget] | logout';
   const MAX_HELP_LINE_CHARS = 96;
   const commandsSrc = () => readFileSync(join(import.meta.dirname, '..', 'src', 'commands.ts'), 'utf8');
   const specFor = (name: string) => {
@@ -5401,5 +5401,372 @@ describe('/omnara declarative subcommand registry (v0.9.0 B7)', () => {
     expect(classifyPermission('omnara_archive_agent', { agentId: AGT_A }, 'ask-destructive')).toBe(
       'ask',
     );
+  });
+});
+
+
+describe('/omnara unwatch --forget and watches --prune (v0.11.0 E1)', () => {
+  it('unwatch --forget stops an active watch, disarms wake, and forgets the local retained snapshot with zero network', async () => {
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const { fetchImpl, spy: fetchSpy } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const harness = createCommandHarness({
+      config: Config({ notifyDebounceMs: 0, maxAutoWakesPerHour: 30 }),
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+        fetch: fetchImpl,
+      },
+    });
+    const hub = harness.service.streamHub;
+    hub.startWatch({ client: {} as never, orgId: ORG_A, projectId: PROJ_A, agentId: AGT_A });
+    await flush();
+    fakeStream.stream(0).push(inputEvent(5));
+    await flush();
+    harness.service.wakeBridge.arm({ agentId: AGT_A, mode: 'inject', agent: fakeAgent('dsh_agent_1') });
+
+    const result = await harness.invoke(`unwatch ${AGT_A} --forget`);
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain(`Stopped the host-side SSE watch and disarmed the auto-wake for ${AGT_A}.`);
+    expect(text).toContain(
+      `Removed the local retained cursor/buffer snapshot for ${AGT_A}; server history is untouched.`,
+    );
+    expect(text).toContain('A future implicit-baseline watch starts from the latest saved event.');
+    expect(text).toContain('agent execution on Omnara continues unaffected.');
+    expect(text).toContain('No server-side watch unsubscribe or agent cancel is sent.');
+    expect(text).not.toContain('[truncated]');
+    expect(text).not.toContain(PAT);
+    expect(fakeStream.stream(0).aborted).toBe(true);
+    expect(harness.service.wakeBridge.status(AGT_A).mode).toBe('off');
+    expect(hub.status(AGT_A)).toMatchObject({ active: false, connectionState: 'not_started' });
+    expect(harness.service.listWatches()).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    expect(clock.pending()).toBe(0);
+    harness.service.dispose();
+  });
+
+  it('unwatch --forget removes a retained-only snapshot and prints distinct honest output', async () => {
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const fetchSpy = vi.fn();
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+        fetch: fetchSpy as never,
+      },
+    });
+    const hub = harness.service.streamHub;
+    hub.startWatch({ client: {} as never, orgId: ORG_A, projectId: PROJ_A, agentId: AGT_A });
+    await flush();
+    hub.stopWatch(AGT_A);
+    expect(hub.status(AGT_A)).toMatchObject({ active: false, connectionState: 'stopped' });
+
+    const result = await harness.invoke(`unwatch ${AGT_A} --forget`);
+    expect(result.kind).toBe('success');
+    const text = result.text ?? '';
+    expect(text).toContain(
+      `Removed the local retained cursor/buffer snapshot for ${AGT_A} (no active host-side watch or auto-wake existed)`,
+    );
+    expect(text).toContain('server history is untouched');
+    expect(text).toContain(
+      'A future implicit-baseline watch starts from the latest saved event',
+    );
+    expect(text).toContain('agent execution on Omnara continues unaffected.');
+    expect(text).not.toContain('Stopped the host-side SSE watch');
+    expect(text).not.toContain('Disarmed the orphan');
+    expect(hub.status(AGT_A)).toMatchObject({ active: false, connectionState: 'not_started' });
+    expect(harness.service.listWatches()).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    harness.service.dispose();
+  });
+
+  it('unwatch --forget with nothing active or retained is an honest no-op and accepts flag-first order', async () => {
+    const fetchSpy = vi.fn();
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchSpy as never },
+    });
+    for (const raw of [`unwatch ${AGT_A} --forget`, `unwatch --forget ${AGT_A}`]) {
+      const result = await harness.invoke(raw);
+      expect(result.kind, raw).toBe('success');
+      const text = result.text ?? '';
+      expect(text, raw).toContain(
+        `No active host-side watch and no local retained snapshot for ${AGT_A}.`,
+      );
+      expect(text, raw).toContain('Nothing was stopped or removed');
+      expect(text, raw).toContain('server history is untouched');
+      expect(text, raw).not.toContain('Stopped the host-side SSE watch');
+      expect(text, raw).not.toContain('Disarmed the orphan');
+      expect(text, raw).toContain('agent execution on Omnara continues unaffected.');
+      expect(text, raw).not.toContain(PAT);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    harness.service.dispose();
+  });
+
+  it('unwatch --forget validates flags strictly without echo and rejects malformed agents pre-network', async () => {
+    const { fetchImpl, spy } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const harness = createCommandHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const sentinelFlag = `--bogus_${PAT}`;
+    const plainSentinel = 'bogus_sentinel_9f3k';
+    const plainFlag = `--${plainSentinel}`;
+    const unknownFlagMessage =
+      'Unknown /omnara unwatch flag. Pass one agentId and optional --forget. Usage: /omnara unwatch <agentId> [--forget].';
+    const oneAgentIdMessage =
+      'Pass exactly one agentId. Usage: /omnara unwatch <agentId>. Unwatch stops only the host-side SSE watch / auto-wake; agent execution on Omnara continues unaffected.';
+    const cases: Array<{ raw: string; expected: string; absent: string[] }> = [
+      {
+        raw: `unwatch ${AGT_A} --forget --forget`,
+        expected:
+          'Duplicate --forget flag; pass it at most once. Usage: /omnara unwatch <agentId> [--forget].',
+        absent: [],
+      },
+      {
+        raw: `unwatch ${AGT_A} ${plainFlag}`,
+        expected: unknownFlagMessage,
+        absent: [plainFlag, plainSentinel],
+      },
+      {
+        raw: `unwatch ${AGT_A} ${sentinelFlag}`,
+        expected: unknownFlagMessage,
+        absent: [sentinelFlag],
+      },
+      {
+        raw: `unwatch ${AGT_A} --forget extra`,
+        expected: oneAgentIdMessage,
+        absent: ['extra'],
+      },
+      {
+        raw: `unwatch ${AGT_A} ${plainSentinel}`,
+        expected: oneAgentIdMessage,
+        absent: [plainSentinel],
+      },
+      {
+        raw: `unwatch ${AGT_A} --forget=1`,
+        expected: unknownFlagMessage,
+        absent: ['--forget=1'],
+      },
+    ];
+    for (const { raw, expected, absent } of cases) {
+      const result = await harness.invoke(raw);
+      expect(result.kind, raw).toBe('error');
+      expect(result.text, raw).toBe(expected);
+      expect(result.text, raw).not.toContain(PAT);
+      for (const value of absent) {
+        expect(result.text, raw).not.toContain(value);
+      }
+    }
+    for (const candidate of [
+      'agt_bad',
+      'agt_bogus_sentinel_9f3k',
+      'agt_AAAAAAAAAAAAAAAAAAAAAAAAAA',
+      `agt_${PAT}`,
+    ]) {
+      const result = await harness.invoke(`unwatch ${candidate} --forget`);
+      expect(result.kind, candidate).toBe('error');
+      expect(result.text, candidate).toBe(
+        'Invalid agentId format. Pass an agent ID like agt_... shown by /omnara agents or omnara_list_agents; malformed values are not echoed. Usage: /omnara unwatch <agentId>.',
+      );
+      expect(result.text, candidate).not.toContain(candidate);
+      expect(result.text, candidate).not.toContain(plainSentinel);
+      expect(result.text, candidate).not.toContain(PAT);
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    harness.service.dispose();
+  });
+
+  it('watches --prune removes only retained snapshots, prints the exact count, and leaves active/errored watches untouched', async () => {
+    const fakeStream = createFakeOpenStream();
+    const clock = createFakeClock();
+    const { fetchImpl, spy: fetchSpy } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: {
+        openAgentEventStream: fakeStream.open as never,
+        now: clock.now,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+        fetch: fetchImpl,
+      },
+    });
+    const hub = harness.service.streamHub;
+    for (const id of [AGT_A, AGT_B, AGT_X]) {
+      hub.startWatch({ client: {} as never, orgId: ORG_A, projectId: PROJ_A, agentId: id });
+    }
+    await flush();
+    fakeStream.stream(0).push(inputEvent(1));
+    fakeStream.stream(1).push(inputEvent(2));
+    await flush();
+    hub.stopWatch(AGT_B);
+    fakeStream.stream(2).fail(new Error('stream failed'));
+    await flush();
+    await flush();
+    expect(hub.status(AGT_A).active).toBe(true);
+    expect(hub.status(AGT_B)).toMatchObject({ active: false, connectionState: 'stopped' });
+    expect(hub.status(AGT_X)).toMatchObject({ active: false, connectionState: 'error' });
+
+    const result = await harness.invoke('watches --prune');
+    expect(result.kind).toBe('success');
+    expect(result.text).toBe(
+      'Pruned 1 retained snapshots (active and errored watches unchanged; server history untouched).',
+    );
+    expect(hub.status(AGT_B)).toMatchObject({ active: false, connectionState: 'not_started' });
+    expect(hub.status(AGT_A)).toMatchObject({ active: true, connectionState: 'connecting' });
+    expect(hub.status(AGT_X)).toMatchObject({ active: false, connectionState: 'error' });
+    const remaining = harness.service.listWatches();
+    expect(remaining.map((entry) => entry.agentId).sort()).toEqual([AGT_A, AGT_X].sort());
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+
+    const again = await harness.invoke('watches --prune');
+    expect(again.kind).toBe('success');
+    expect(again.text).toBe('No retained snapshots to prune.');
+    expect(hub.status(AGT_A).active).toBe(true);
+    expect(hub.status(AGT_X)).toMatchObject({ active: false, connectionState: 'error' });
+    harness.service.dispose();
+  });
+
+  it('watches --prune prints the exact empty message and rejects flags/trailing args pre-network', async () => {
+    const fetchSpy = vi.fn();
+    const harness = createCommandHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchSpy as never },
+    });
+    const empty = await harness.invoke('watches --prune');
+    expect(empty.kind).toBe('success');
+    expect(empty.text).toBe('No retained snapshots to prune.');
+
+    const sentinel = `secret_${PAT}`;
+    const plainSentinel = 'bogus_sentinel_9f3k';
+    const plainFlag = `--${plainSentinel}`;
+    const unknownFlagMessage = 'Unknown /omnara watches flag. Usage: /omnara watches [--prune].';
+    const duplicateMessage =
+      'Duplicate --prune flag; pass it at most once. Usage: /omnara watches [--prune].';
+    const unexpectedMessage = 'Unexpected argument. Usage: /omnara watches [--prune].';
+    const cases: Array<{ raw: string; expected: string; absent: string[] }> = [
+      { raw: `watches --prune ${sentinel}`, expected: unexpectedMessage, absent: [sentinel] },
+      {
+        raw: 'watches --prune --prune',
+        expected: duplicateMessage,
+        absent: ['--prune --prune'],
+      },
+      {
+        raw: `watches --bogus_${PAT}`,
+        expected: unknownFlagMessage,
+        absent: [`--bogus_${PAT}`],
+      },
+      {
+        raw: `watches ${plainFlag}`,
+        expected: unknownFlagMessage,
+        absent: [plainFlag, plainSentinel],
+      },
+      { raw: 'watches --prune=1', expected: unknownFlagMessage, absent: ['--prune=1'] },
+      { raw: 'watches extra', expected: unexpectedMessage, absent: ['watches extra'] },
+      {
+        raw: `watches --prune ${plainSentinel}`,
+        expected: unexpectedMessage,
+        absent: [plainSentinel],
+      },
+    ];
+    for (const { raw, expected, absent } of cases) {
+      const result = await harness.invoke(raw);
+      expect(result.kind, raw).toBe('error');
+      expect(result.text, raw).toBe(expected);
+      expect(result.text, raw).not.toContain(PAT);
+      for (const value of absent) {
+        expect(result.text, raw).not.toContain(value);
+      }
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    harness.service.dispose();
+  });
+
+  it('keeps the watches/unwatch registry specs, help, and detailed help in sync for the new flags', async () => {
+    const harness = createCommandHarness();
+    const watchesSpec = OMNARA_SUBCOMMANDS.find((spec) => spec.name === 'watches');
+    const unwatchSpec = OMNARA_SUBCOMMANDS.find((spec) => spec.name === 'unwatch');
+    expect(watchesSpec?.usage).toBe('watches [--prune]');
+    expect(unwatchSpec?.usage).toBe('unwatch <agentId> [--forget]');
+    expect(watchesSpec?.summary).toMatch(/prune/i);
+    expect(unwatchSpec?.summary).toMatch(/forget/i);
+    const pruneParam = watchesSpec?.params.find((param) => param.name === '--prune');
+    expect(pruneParam).toMatchObject({
+      kind: 'flag',
+      type: 'boolean',
+      takesValue: false,
+      required: false,
+    });
+    expect(pruneParam?.description).toMatch(/active and errored watches untouched/i);
+    expect(pruneParam?.description).toMatch(/server history untouched/i);
+    const forgetParam = unwatchSpec?.params.find((param) => param.name === '--forget');
+    expect(forgetParam).toMatchObject({
+      kind: 'flag',
+      type: 'boolean',
+      takesValue: false,
+      required: false,
+    });
+    expect(forgetParam?.description).toMatch(/local retained cursor\/buffer/i);
+    expect(forgetParam?.description).toMatch(/server history untouched/i);
+    expect(forgetParam?.description).toMatch(/starts from latest/i);
+    expect(watchesSpec?.note ?? '').toContain('--prune');
+    expect(watchesSpec?.note ?? '').toContain('server history untouched');
+    expect(unwatchSpec?.note ?? '').toContain('--forget');
+    expect(unwatchSpec?.note ?? '').toContain('server history untouched');
+    expect(unwatchSpec?.note ?? '').toContain('starts from latest');
+
+    const fullHelp = (await harness.invoke('help')).text ?? '';
+    expect(fullHelp).toContain('watches [--prune]');
+    expect(fullHelp).toContain('unwatch <agentId> [--forget]');
+    expect(fullHelp).toContain('--prune');
+    expect(fullHelp).toContain('--forget');
+    expect(fullHelp).toContain('server history untouched');
+    const watchesDetail = (await harness.invoke('help watches')).text ?? '';
+    expect(watchesDetail).toContain('--prune');
+    expect(watchesDetail).toContain('active and errored watches untouched');
+    expect(watchesDetail).toContain('server history untouched');
+    const unwatchDetail = (await harness.invoke('help unwatch')).text ?? '';
+    expect(unwatchDetail).toContain('--forget');
+    expect(unwatchDetail).toContain('local retained cursor/buffer');
+    expect(unwatchDetail).toContain('server history untouched');
+    expect(unwatchDetail).toContain('starts from latest');
+    expect(unwatchDetail).toContain('agent execution on Omnara continues unaffected');
+    expect(fullHelp).not.toMatch(/\/omnara watch\b/u);
+    harness.service.dispose();
+  });
+
+  it('never calls cancelAgent or any server-side watch endpoint from the new local forget/prune paths', () => {
+    const commandsSrc = readFileSync(join(import.meta.dirname, '..', 'src', 'commands.ts'), 'utf8');
+    const serviceSrc = readFileSync(join(import.meta.dirname, '..', 'src', 'service.ts'), 'utf8');
+    const hubSrc = readFileSync(join(import.meta.dirname, '..', 'src', 'stream-hub.ts'), 'utf8');
+    expect(commandsSrc).not.toContain('cancelAgent');
+    expect(serviceSrc).not.toContain('cancelAgent');
+    expect(hubSrc).not.toContain('cancelAgent');
+    expect(serviceSrc).toContain('forgetRetainedWatch');
+    expect(serviceSrc).toContain('pruneRetainedWatches');
+    expect(hubSrc).toContain('forgetRetained(');
+    expect(hubSrc).toContain('pruneRetained(');
   });
 });

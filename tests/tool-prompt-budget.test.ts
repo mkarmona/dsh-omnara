@@ -17,8 +17,8 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     omnara_cancel_agent: { tokens: 197, chars: 785 },
     omnara_get_agent: { tokens: 335, chars: 1_340 },
     omnara_interactions: { tokens: 533, chars: 2_130 },
-    omnara_launch_agent: { tokens: 714, chars: 2_856 },
-    omnara_list_agents: { tokens: 422, chars: 1_688 },
+    omnara_launch_agent: { tokens: 1_009, chars: 4_036 },
+    omnara_list_agents: { tokens: 470, chars: 1_879 },
     omnara_list_projects: { tokens: 129, chars: 514 },
     omnara_list_resources: { tokens: 633, chars: 2_531 },
     omnara_login_poll: { tokens: 98, chars: 389 },
@@ -27,16 +27,16 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     omnara_memory_files: { tokens: 419, chars: 1_674 },
     omnara_memory_stores: { tokens: 387, chars: 1_548 },
     omnara_read_timeline: { tokens: 527, chars: 2_107 },
-    omnara_send_message: { tokens: 390, chars: 1_560 },
+    omnara_send_message: { tokens: 684, chars: 2_736 },
     omnara_tokens: { tokens: 183, chars: 730 },
     omnara_usage: { tokens: 694, chars: 2_774 },
     omnara_wait_for_update: { tokens: 180, chars: 718 },
-    omnara_watch_agent: { tokens: 672, chars: 2_688 },
+    omnara_watch_agent: { tokens: 774, chars: 3_094 },
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
     Auth: 259,
-    'Projects & agents': 3_362,
-    'Timeline, watch & wait': 1_379,
+    'Projects & agents': 3_999,
+    'Timeline, watch & wait': 1_481,
     'Interactions & artifact': 918,
     'Backlog & tokens': 609,
     Memory: 806,
@@ -65,8 +65,8 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     Memory: ['omnara_memory_stores', 'omnara_memory_files'],
     Usage: ['omnara_usage'],
   };
-  const EXPECTED_CHARS = 32_077;
-  const EXPECTED_TOTAL_TOKENS = 8_027;
+  const EXPECTED_CHARS = 35_030;
+  const EXPECTED_TOTAL_TOKENS = 8_766;
   const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
   const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
   const EXPECTED_TOTAL_SENTENCE = `**Total: ${EXPECTED_CHARS_LABEL} serialized chars → ${EXPECTED_TOKENS_LABEL} estimated tokens**`;
@@ -125,10 +125,17 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     // chars/tokens value in any one location fails without global-absence
     // assertions that would false-positive on historical totals.
     const readmeLines = readme.split(/\r?\n/u);
-    const statusLine = readmeLines.find((line) =>
+    const statusIndex = readmeLines.findIndex((line) =>
       line.startsWith('**Status (live on `main`):**'),
     );
-    expect(statusLine, 'README status line').toBeDefined();
+    expect(statusIndex, 'README status line').toBeGreaterThan(-1);
+    const statusParts = [readmeLines[statusIndex] ?? ''];
+    for (let i = statusIndex + 1; i < readmeLines.length; i += 1) {
+      const next = readmeLines[i] ?? '';
+      if (next.trim() === '' || next.startsWith('**') || next.startsWith('- ')) break;
+      statusParts.push(next);
+    }
+    const statusLine = statusParts.join(' ');
     expect(statusLine, 'README status line token total').toContain(
       `and first-turn tool prompt tokens stay at ${EXPECTED_CHARS_LABEL} chars / ${EXPECTED_TOKENS_LABEL} estimated tokens.`,
     );
@@ -149,7 +156,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     );
     expect(readme).toContain(`family totals sum to the same ${EXPECTED_TOKENS_LABEL}`);
     expect(readme).toContain(
-      `lowering totals from 36,578/9,154 to ${EXPECTED_CHARS_LABEL}/${EXPECTED_TOKENS_LABEL}`,
+      'lowering totals from 36,578/9,154 to 32,077/8,027',
     );
 
     const plan = readFileSync(
@@ -215,7 +222,7 @@ describe('Batch 5 first-turn prompt token measurement for the 23-tool surface', 
     const v080Log = plan.slice(v080LogStart, b1LogStart);
     expect(v080Log).toContain(V080_TOTAL_SENTENCE);
     const b1Log = plan.slice(b1LogStart);
-    expect(b1Log).toContain(EXPECTED_TOTAL_SENTENCE);
+    expect(b1Log).toContain('**Total: 32,077 serialized chars → 8,027 estimated tokens**');
     const v040Totals = v040Log.match(totalSentencePattern) ?? [];
     expect(v040Totals.length).toBeGreaterThan(0);
     for (const sentence of v040Totals) {

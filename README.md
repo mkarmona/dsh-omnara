@@ -5,13 +5,17 @@ and in-memory memory store/file management.
 
 The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a client of `dsh` (Safari/PWA or a companion app): no code from this plugin runs on iOS, and nothing here installs a daemon, listening socket, webhook ingress, or child process.
 
-**Version:** v0.10.0 — current release on this branch; the annotated `v0.10.0` tag is applied on the release commit on `main` post-merge.
-Previous release `v0.9.2` is tagged on `main` at `3280884` (annotated tag object `3107978cb24684f2a240122f2330b3968f7a127e`); `v0.9.1` is tagged on `main` at `7f095a2` (annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`), `v0.9.0` at `628f271` (tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` at `5e4b330`, and earlier immutable tags remain intact.
+**Version:** v0.11.0 — current release on this branch; the annotated `v0.11.0` tag is applied on the release commit on `main` post-merge.
+Previous release `v0.10.0` is tagged on `main` at `a3c74347` (annotated tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`; unpublished on npm at PR time);
+`v0.9.2` is tagged on `main` at `3280884` (annotated tag object `3107978cb24684f2a240122f2330b3968f7a127e`); `v0.9.1` is tagged on `main` at `7f095a2` (annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`),
+`v0.9.0` at `628f271` (tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` at `5e4b330`, and earlier immutable tags remain intact.
 
-**Status (live on `main`):** all planned v0.1.0 batches (0–6) and v0.2.0 batches (7–9) are complete; **v0.10.0** is the current release (minor; tag post-merge), `v0.9.2` tagged `3280884` published via OIDC (no GitHub Release), `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release), `v0.9.0` remains released/tagged on `main` at `628f271`, and first-turn tool prompt tokens stay at 32,077 chars / 8,027 estimated tokens.
+**Status (live on `main`):** all planned v0.1.0 batches (0–6) and v0.2.0 batches (7–9) are complete; **v0.11.0** is the current release (minor; tag post-merge), `v0.10.0` tagged `a3c74347` is the previous release (unpublished on npm at PR time),
+`v0.9.2` tagged `3280884` published via OIDC (no GitHub Release), `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release), `v0.9.0` remains released/tagged on `main` at `628f271`,
+and first-turn tool prompt tokens stay at 35,030 chars / 8,766 estimated tokens.
 B4 remains blocked on `@omnara/sdk@0.1.67`.
 
-**Versioning and roadmap:** `package.json` is at `0.10.0`, the current minor release; `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) is reserved for future work, and `1.0.0` waits on the live checks in [`VERSIONING.md`](VERSIONING.md).
+**Versioning and roadmap:** `package.json` is at `0.11.0`, the current minor release; `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) is reserved for future work, and `1.0.0` waits on the live checks in [`VERSIONING.md`](VERSIONING.md).
 
 - Design spec: [`docs/superpowers/specs/2026-12-24-dsh-omnara-design.md`](docs/superpowers/specs/2026-12-24-dsh-omnara-design.md)
 - Batched TDD plan: [`docs/superpowers/plans/2026-12-24-dsh-omnara.md`](docs/superpowers/plans/2026-12-24-dsh-omnara.md)
@@ -25,7 +29,8 @@ Release highlights point to [`CHANGELOG.md`](CHANGELOG.md) and [`VERSIONING.md`]
 
 | Version | Tag / SHA | Highlights |
 |---|---|---|
-| `v0.10.0` | `v0.10.0` @ post-merge (`main`) | Current minor release: opt-in `allowArchiveWithoutAsk`, 9 `.volatile()` live config fields, `dsh-web` Configure UI (`dist/ui/client.js`), updated `/omnara archive` help/README; B4 blocked on `@omnara/sdk@0.1.67`. |
+| `v0.11.0` | `v0.11.0` @ post-merge (`main`) | Current minor release: `--forget`/`--prune` local retained cleanup + `omnara_watch_agent` `forget`/`prune_retained`, opt-in `watch` on send/launch, `includeSubagents: true` no-op with `parentAgentId`; B4 blocked on `@omnara/sdk@0.1.67`. |
+| `v0.10.0` | `v0.10.0` @ `a3c74347` | Previous minor release: opt-in `allowArchiveWithoutAsk`, 9 `.volatile()` live config fields, `dsh-web` Configure UI (`dist/ui/client.js`), updated `/omnara archive` help/README; B4 blocked on `@omnara/sdk@0.1.67`. |
 | `v0.9.2` | `v0.9.2` @ `3280884` | Previous patch release: retained-snapshot `connectionState` honesty (`stopped`, not `not_started`) and `/omnara watches` active/retained/errored grouping; B4 blocked on `@omnara/sdk@0.1.67`. |
 | `v0.9.1` | `v0.9.1` @ `7f095a2` | Patch release: three dogfooding bug fixes (stale `pendingInteraction` clears, stall `stream_error` wake with buffered-tail hint, boundary-trimmed wake previews); B4 blocked on `@omnara/sdk@0.1.67`. |
 | `v0.9.0` | `v0.9.0` @ `628f271` | Minor release: B1 lowering totals from 36,578/9,154 to 32,077/8,027, B3 live-smoke/checklist/B4 gate, B2a/B2b/B7 `/omnara`, B6 es/zh metadata; B4 blocked on `@omnara/sdk@0.1.67`. |
@@ -41,7 +46,8 @@ Release highlights point to [`CHANGELOG.md`](CHANGELOG.md) and [`VERSIONING.md`]
 | `v0.2.0` | `v0.2.0` @ `a4b76c7` | Optional `/omnara` command; PR #11–#13; see `CHANGELOG.md`. |
 | `v0.1.0` | `v0.1.0` @ `4b00de5` | Initial release: 19 tools, auth, SSE hub, interactions/artifacts/memory, wake bridge. |
 
-- **Current live status:** **v0.10.0** is the current release on this branch (annotated `v0.10.0` tag post-merge; not created); `v0.9.2` is tagged at `3280884` and published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (no GitHub Release); `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release); `0.10.0` has not been published to npm and has no GitHub Release yet.
+- **Current live status:** **v0.11.0** is the current release on this branch (annotated `v0.11.0` tag post-merge; not created); `v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release);
+`v0.9.2` is tagged at `3280884` and published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (no GitHub Release); `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release); `0.11.0` has not been published to npm and has no GitHub Release yet.
 - **v0.9.0 live publish:** `v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0` and `dsh-omnara@0.9.0` published manually to npm by the maintainer via `Publish to npm` run `51967483701`.
 - **B4 SDK limitation:** `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`; see [`tests/sdk-drift.test.ts`](tests/sdk-drift.test.ts) `B4_MEDIA_REF_GATE` (single source of truth). `media_ref`/artifact write endpoints remain unavailable; `omnara_artifact` only exposes `getArtifact`/`getArtifactContent`.
 - **Immutable earlier tags:** **v0.7.0** at `fccf2a7`, **v0.6.0** at `37a7394`, **v0.5.1** at `26e8b90`, **v0.5.0** at `e9ef0d4`, **v0.4.0** at `1a97fdb`, **v0.3.0** at `1c8ba53`, **v0.2.2** at `efe0d9f`, **v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags.
@@ -60,10 +66,12 @@ Release highlights point to [`CHANGELOG.md`](CHANGELOG.md) and [`VERSIONING.md`]
 - **Manual v0.9.0 publish:** v0.9.0 was published manually to npm by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow (`workflow_dispatch`, `environment: npm` gate, secret **name** `DSH_OMNARA_NPMJS` only; never any secret value).
 - **Manual v0.9.2 OIDC publish:** `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, `workflow_dispatch`, no repository secret); no GitHub Release exists for `v0.9.2`.
 - **Manual v0.9.1 OIDC publish:** `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, `workflow_dispatch`, no repository secret); no GitHub Release exists for `v0.9.1`.
-- **Post-#38 history:** PR #38 (`bd8d0bd`) later switched `publish.yml` to OIDC trusted publishing with no repository secret. No npm publish has been executed by automation or the bot in B8; v0.9.1 and v0.9.2 were published via maintainer-dispatched OIDC trusted publishing (gitHead `7f095a2`/`3280884`, no repository secret, no GitHub Release) and 0.10.0 has not been published at PR time; push-tag auto-publish remains disabled.
+- **Post-#38 history:** PR #38 (`bd8d0bd`) later switched `publish.yml` to OIDC trusted publishing with no repository secret. No npm publish has been executed by automation or the bot in B8; v0.9.1 and v0.9.2 were published via maintainer-dispatched OIDC trusted publishing (gitHead `7f095a2`/`3280884`, no repository secret, no GitHub Release) and `0.10.0`/`0.11.0` have not been published at PR time; push-tag auto-publish remains disabled.
 - **v0.10.0 publish status:** `0.10.0` has not been published to npm at PR time and has no GitHub Release; `dsh-omnara@0.9.2` is npm `latest` (published 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing, gitHead `3280884`, 151 files) and npm lists `0.9.0`, `0.9.1`, `0.9.2`, and `0.0.0-stage`; future publishes remain manual `workflow_dispatch` OIDC trusted publishing (`environment: npm`, no repository secret).
+- **v0.11.0 publish status:** `0.11.0` has not been published to npm at PR time and has no GitHub Release; `0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time;
+`dsh-omnara@0.9.2` remains npm `latest` (gitHead `3280884`, 151 files) and registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]`; GitHub Releases exist only for `v0.9.0`; future publishes remain manual `workflow_dispatch` OIDC trusted publishing (`environment: npm`, no repository secret).
 - **v0.9.2 OIDC publish status:** `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret) with no GitHub Release.
-- **v0.9.1 OIDC publish status:** `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret) with no GitHub Release; `dsh-omnara@0.9.0` was published manually via run `51967483701` with GitHub Release `v0.9.0`; GitHub Releases exist only for `v0.9.0` and no GitHub Release exists for `0.9.1`/`0.9.2`/`0.10.0` at PR time.
+- **v0.9.1 OIDC publish status:** `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret) with no GitHub Release; `dsh-omnara@0.9.0` was published manually via run `51967483701` with GitHub Release `v0.9.0`; GitHub Releases exist only for `v0.9.0` and no GitHub Release exists for `0.9.1`/`0.9.2`/`0.10.0`/`0.11.0` at PR time.
 - **Staged templates:** maintainer-installed `.github/workflows/ci.yml` and `.github/workflows/release.yml` are **byte-identical** to `docs/ci/proposed-ci.yml` and `docs/ci/proposed-release.yml`; installed `publish.yml` (blob `f91aa2c73975f804a138adb78c046688f684e0ab`, sha256 `b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5`) is byte-identical to `docs/ci/proposed-publish.yml`; `docs/ci/` is repo-only and never packed.
 - **Refresh commands:** `mkdir -p .github/workflows`; `cp docs/ci/proposed-ci.yml .github/workflows/ci.yml`; `cp docs/ci/proposed-release.yml .github/workflows/release.yml`; `cp docs/ci/proposed-publish.yml .github/workflows/publish.yml`.
 
@@ -81,13 +89,13 @@ All 23 tools are registered; the permission column shows `ask-destructive` / `as
 | `omnara_list_resources` | yes | allow / allow | Lists profiles, pools, or machines; gets one; checks pool connectivity. |
 | `omnara_list_agents` | yes | allow / allow | Lists project or subagent rows with filters, usage, and pagination. |
 | `omnara_get_agent` | yes | allow / allow | Reads one agent with activity, counts, ancestors, and optional usage. |
-| `omnara_launch_agent` | no | allow / ask | Launches an agent from profile, config, or inline config source. |
-| `omnara_send_message` | no | allow / ask | Sends queued or steering text, optionally scheduled or canceling interactions. |
+| `omnara_launch_agent` | no | allow / ask | Launches an agent from profile, config, or inline source, optionally starting an opt-in host watch. |
+| `omnara_send_message` | no | allow / ask | Sends queued or steering text, optionally scheduled, canceling interactions, or starting a watch. |
 | `omnara_cancel_agent` | no | allow / ask | Cancels an agent or one queued or scheduled input. |
 | `omnara_archive_agent` | no | ask / ask | Archives an agent. |
 | `omnara_agent_config` | reads only | get: allow / allow; update: allow / ask | Gets one config or replaces an active agent config. |
 | `omnara_read_timeline` | yes | allow / allow | Reads events, turns, turn events, one durable event, or one turn trace. |
-| `omnara_watch_agent` | status only | status: allow / allow; start/stop/notify: allow / ask | Starts, inspects, or stops a host-side SSE watch with optional wake bridge. |
+| `omnara_watch_agent` | status only | status: allow / allow; start/stop/prune_retained/notify: allow / ask | Starts, inspects, or stops a host-side SSE watch with optional wake bridge; can forget or prune local retained snapshots. |
 | `omnara_wait_for_update` | yes | allow / allow | Waits for a new event or interaction update without stopping the watch. |
 | `omnara_interactions` | list only | list: allow / allow; resolve: allow / ask | Lists interactions or resolves one open interaction. |
 | `omnara_artifact` | yes | allow / allow | Reads artifact metadata or bounded text; scans timeline-derived references. |
@@ -140,6 +148,9 @@ Batch 6 adds no new tool: the opt-in wake bridge extends `omnara_watch_agent` (d
 #### `omnara_list_agents`
 
 - Lists project agents (filters for name/profile/activity/archived/subagents/sort, plus optional `includeUsage` mapped to `include_usage` for bounded per-agent usage totals) or direct subagents via `parentAgentId`, with `nextCursor` pagination.
+- With `parentAgentId`, `includeSubagents: true` is accepted as a redundant no-op (subagent listings always return that parent's subagents) and only `cursor`/`limit` reach the wire; `includeSubagents: false` is rejected, and `name`/`agentProfileId`/`includeArchived`/`activityState`/`sort`/`includeUsage` reject before credentials/network.
+- The `parentAgentId` parameter description states only `cursor` and `limit` apply (`includeSubagents: true` is accepted as a no-op); other filters reject.
+- Without `parentAgentId`, `includeSubagents` passes through as `include_subagents` unchanged (true/false).
 
 #### `omnara_get_agent`
 
@@ -153,12 +164,20 @@ Batch 6 adds no new tool: the opt-in wake bridge extends `omnara_watch_agent` (d
 - and `budgets` (`{ interval: day|week|month|lifetime, amountUsd }`, one per interval, positive decimal, mapped to `amount_usd`).
 - Sends a per-call `Idempotency-Key` (caller-supplied verbatim or generated) and returns the stable `agentId`, optional `agentConfigId`/`currentConfigId`/`configSourceFormat`/`toolCount`/`toolNames`/`omittedTools`/`budgetCount`/`budgetIntervals`, `inputId` when present, and `replayed`; server 422 config diagnostics flow through `ApiError.issues`;
 - the description and render guide the caller to `Next: call omnara_watch_agent(action: "start", agentId: "<id>", notify: "followup") to wake on reply, or omnara_wait_for_update if watching — do not sleep/poll with bash.`
+- optional opt-in `watch: { notify, notifyEvents?, includeIntermediateToolUse? }` starts a host SSE watch only after the launch succeeds: omitted = no watch, `notify` is required and never defaults to followup, and unknown keys or invalid `notify`/`notifyEvents`/`includeIntermediateToolUse` reject before credentials/network; `notify: "off"` is a passive watch while `followup`/`inject`/`steer` arm the wake bridge.
+- a watch-start failure never fails the launch: outputs add `watchStarted`/`watchNotify` plus optional `watchAlreadyActive`/`watchArmedNotify`/`watchBaselineSequence`/`watchSkipped`/`watchHint` (`watchSkipped` is `max_active_streams`, `no_agent_context`, or `watch_error`); the baseline resolves the latest saved-event sequence with one bounded `listEvents` lookup so history is never replayed.
+- an already-active watch after a launch and its existing wake arm are left unchanged: `watchAlreadyActive: true` adds `watchArmedNotify` with the actually armed mode while `watchNotify` echoes the requested mode, the hint states that the requested notify was not applied, and the renderer prints `Watch already active (armed notify <armed>, requested <requested> not applied); next: omnara_wait_for_update.`
+- under `ask-mutating`/`ask-all` a non-off `watch.notify` adds the same wake-cost approval wording as `omnara_watch_agent` start (background wake/token spend for `followup`/`steer`, silent model-facing context that never wakes an idle driver for `inject`); missing/invalid `watch.notify` uses the generic `ask` reason and `watch` never changes a decision from `ask` to `allow` for `omnara_launch_agent`.
 
 #### `omnara_send_message`
 
 - Sends a text message (`queued` or `steering`) to an agent,
 - optionally scheduling future delivery with `scheduledFor` (strict ISO 8601 timestamp with timezone, must be in the future and at most 90 days ahead, mapped to `scheduled_for`) or atomically canceling open interactions tied to unfinished tool calls with `cancelOpenInteractions` (boolean, only valid with `deliveryMode: "steering"` and when `scheduledFor` is omitted; validated before any API call).
 - Sends a per-call `Idempotency-Key` and returns stable `inputId`, `inputState`, `deliveryMode`, `queuedAt`, optional `scheduledFor`, and `replayed`; the description and render guide the caller to `Next: call omnara_watch_agent(action: "start", agentId: "<id>", notify: "followup") to wake on reply, or omnara_wait_for_update if watching — do not sleep/poll with bash.`
+- optional opt-in `watch: { notify, notifyEvents?, includeIntermediateToolUse? }` starts a host SSE watch only after the message succeeds: omitted = no watch, `notify` is required and never defaults to followup, and unknown keys or invalid `notify`/`notifyEvents`/`includeIntermediateToolUse` reject before credentials/network; `notify: "off"` is a passive watch while `followup`/`inject`/`steer` arm the wake bridge.
+- a watch-start failure never fails the message: outputs add `watchStarted`/`watchNotify` plus optional `watchAlreadyActive`/`watchArmedNotify`/`watchBaselineSequence`/`watchSkipped`/`watchHint` (`watchSkipped` is `max_active_streams`, `no_agent_context`, or `watch_error`); the baseline resolves the latest saved-event sequence with one bounded `listEvents` lookup so history is never replayed.
+- an already-active watch after a message and its existing wake arm are left unchanged: `watchAlreadyActive: true` adds `watchArmedNotify` with the actually armed mode while `watchNotify` echoes the requested mode, the hint states that the requested notify was not applied, and the renderer prints `Watch already active (armed notify <armed>, requested <requested> not applied); next: omnara_wait_for_update.`
+- under `ask-mutating`/`ask-all` a non-off `watch.notify` adds the same wake-cost approval wording as `omnara_watch_agent` start (background wake/token spend for `followup`/`steer`, silent model-facing context that never wakes an idle driver for `inject`); missing/invalid `watch.notify` uses the generic `ask` reason and `watch` never changes a decision from `ask` to `allow` for `omnara_send_message`.
 
 #### `omnara_cancel_agent`
 
@@ -188,13 +207,15 @@ Batch 6 adds no new tool: the opt-in wake bridge extends `omnara_watch_agent` (d
 #### `omnara_watch_agent`
 
 - Starts, inspects,
-- or stops a host-side live event watch for one agent (`status` is allowed in `ask-mutating` and all watch actions/notify are allowed in the default `ask-destructive`; in `ask-mutating`, `start`/`stop` ask for approval and opting into `notify` also asks: `followup`/`steer` authorize background turn wake-ups that may spend model tokens, while `inject` only queues silent model-facing context and
+- stops, or prunes local retained snapshots of a host-side live event watch for one agent (`status` is allowed in `ask-mutating` and all watch actions/notify are allowed in the default `ask-destructive`; in `ask-mutating`, `start`/`stop`/`prune_retained` ask for approval and `stop` keeps that classification with or without `forget`;
+- opting into `notify` also asks: `followup`/`steer` authorize background turn wake-ups that may spend model tokens, while `inject` only queues silent model-facing context and
 - never wakes an idle driver).
 - `start` resolves scope and opens one stream with an optional `afterSequence` resume cursor: omitting it runs one bounded `listEvents` lookup (`before_sequence: 0`, `limit: 1`) for the current latest saved-event sequence and starts both the stream and wake baseline there so starting a watch never replays historical events (if the lookup fails, start fails closed before opening a stream or arming);
 - passing an explicit value to override starts from that cursor and can deliberately replay.
 - `start` is rejected with an actionable stop hint when `maxActiveStreams` is reached.
 - Inactive errored watch states are retained only within `2 * maxActiveStreams` state entries; evicting the oldest inactive errored state frees its ring buffer/delta previews and disarms its wake arm.
 - Retained stopped snapshots (from explicit stop, idle eviction, or a failed restart restoring its prior snapshot) report `active: false` and `connectionState: "stopped"` in `omnara_watch_agent` status/stop, `omnara_wait_for_update`, and `/omnara watches`; `not_started` is reserved for an agent present in neither live nor retained state, and live errored states keep `connectionState: "error"` until stopped.
+- Local retained snapshots (cursor/buffer only) can be dropped with `omnara_watch_agent(action: "stop", forget: true)` or all at once with `action: "prune_retained"` (and via `/omnara unwatch <agentId> --forget` / `/omnara watches --prune`); active and live errored watch states stay untouched, server history is untouched, and a future implicit-baseline watch starts from the latest saved event.
 - Optional `notify` (`off` default, `inject`, `followup`, `steer`), `notifyEvents`, and `includeIntermediateToolUse` opt into the [reactive wake bridge](#opt-in-reactive-wake-bridge); these args are rejected on `status`/`stop`, and `notify` other than `off` requires a `dsh` agent context.
 - By default notify wakes only on terminal `model_output` answers (`end_turn`, `refusal`, `content_filter`, `error`), `interaction` updates, and `stream_error`;
 - intermediate `tool_use` steps and recovered tool failures do not wake unless opted in with `includeIntermediateToolUse: true` (re-enables intermediate `model_output` `stop_reason: "tool_use"` wakes only) or `notifyEvents: ["tool_result_failed"]` (wakes only for `tool_result` outcomes `failed`, `denied`, or `canceled`).
@@ -263,14 +284,14 @@ Batch 6 adds no new tool: the opt-in wake bridge extends `omnara_watch_agent` (d
 | Family | Tools (estimated tokens) | Family total |
 |---|---|---|
 | Auth | `omnara_auth_status` 62, `omnara_login_start` 51, `omnara_login_poll` 98, `omnara_logout` 48 | 259 |
-| Projects & agents | `omnara_list_projects` 129, `omnara_list_resources` 633, `omnara_list_agents` 422, `omnara_get_agent` 335, `omnara_launch_agent` 714, `omnara_send_message` 390, `omnara_cancel_agent` 197, `omnara_archive_agent` 151, `omnara_agent_config` 391 | 3,362 |
-| Timeline, watch & wait | `omnara_read_timeline` 527, `omnara_watch_agent` 672, `omnara_wait_for_update` 180 | 1,379 |
+| Projects & agents | `omnara_list_projects` 129, `omnara_list_resources` 633, `omnara_list_agents` 470, `omnara_get_agent` 335, `omnara_launch_agent` 1009, `omnara_send_message` 684, `omnara_cancel_agent` 197, `omnara_archive_agent` 151, `omnara_agent_config` 391 | 3,999 |
+| Timeline, watch & wait | `omnara_read_timeline` 527, `omnara_watch_agent` 774, `omnara_wait_for_update` 180 | 1,481 |
 | Interactions & artifact | `omnara_interactions` 533, `omnara_artifact` 385 | 918 |
 | Backlog & tokens | `omnara_agent_backlog` 426, `omnara_tokens` 183 | 609 |
 | Memory | `omnara_memory_stores` 387, `omnara_memory_files` 419 | 806 |
 | Usage | `omnara_usage` 694 | 694 |
 
-**Total: 32,077 serialized chars → 8,027 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 8,027.
+**Total: 35,030 serialized chars → 8,766 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 8,766.
 
 Method: each tool's model-facing schema is projected with `projectToolSchema(tool, true)` from `@deepseek-ai/dsh-tools` (only `name`, `description`, and `parameters`; execution, output schemas, renderers, and presenters are excluded), serialized as `{ name, description, parameters }` JSON, and estimated as `Math.ceil(chars / 4)` using the UTF-16 code-unit length.
 
@@ -430,11 +451,13 @@ Rendered Plugin Manager UI translations and live `dsh` locale selection remain U
 - including `omnara_logout`, `omnara_login_start`, `omnara_login_poll`, `omnara_launch_agent` (including new `config`/`configSource`/`tools`/`budgets`/`initialInput` options), `omnara_agent_config` (`get`/`update`), `omnara_send_message`, `omnara_cancel_agent`, `omnara_watch_agent` (status/start/stop and `notify !== "off"`), `omnara_interactions` list/resolve, `omnara_artifact`, memory `create`/`update`/`write`,
 - `omnara_agent_backlog` list/move/promote/demote/cancel, `omnara_tokens(action: "list")`, `omnara_usage`, `omnara_list_resources` (`list`/`get`/`check_connection`), and all reads — is allowed so normal collaboration runs smoothly in approvals-disabled chat clients.
 - `ask-mutating` preserves the stricter existing matrix and adds `omnara_agent_backlog` mutations ask with list allow, `omnara_tokens` revoke ask with list allow,
-- and `omnara_agent_config` update ask with get allow (read-only tools including `omnara_usage` and the new list_resources get/check_connection actions allowed; auth/mutating tools, `watch` start/stop/notify, interactions resolve, memory create/update/write/delete ask); `ask-all` asks for every Omnara tool; `allow-all` allows all; non-Omnara tools always pass through.
+- and `omnara_agent_config` update ask with get allow (read-only tools including `omnara_usage` and the new list_resources get/check_connection actions allowed; auth/mutating tools, `watch` start/stop/prune_retained/notify, interactions resolve, memory create/update/write/delete ask); `ask-all` asks for every Omnara tool; `allow-all` allows all; non-Omnara tools always pass through.
 - Missing approval support in `dsh` turns `ask` into denial (fail-closed).
 - Archive/delete/token-revoke approvals include an explicit destructive warning and actionable guidance: approvals-disabled chat apps such as Fish Pocket have no interactive approval prompt UI, so archive/delete/token revoke fail closed unless approvals are enabled or `permissionMode: allow-all` is temporarily set in `cordis.patch.yml` (never silently bypass; revert after);
 - the default `ask-destructive` asks only for archive, permanent delete, and token revoke.
 - In `ask-mutating`, `watch` `start` with `notify: "followup"`/`"steer"` explains that it authorizes background turn wake-ups that may spend model tokens, while `notify: "inject"` explains silent model-facing context that never wakes an idle driver; unknown/non-string actions fail closed to `ask`.
+- `omnara_launch_agent`/`omnara_send_message` with a non-off `watch.notify` explain the same wake cost in `ask-mutating`/`ask-all`: `inject` queues silent model-facing context and never wakes an idle driver, while `followup`/`steer` wake the dsh agent in the background and may spend model tokens.
+- Missing/invalid `watch.notify` on those tools falls back to the generic `ask` reason, and `watch` never turns `ask` into `allow` (`ask-destructive`/`allow-all` unchanged).
 - The LLM `omnara_archive_agent` tool remains strictly `ask` under `ask-destructive` by default (`allowArchiveWithoutAsk: false`); only the UI-only `/omnara archive <agentId>` command bypasses the model-tool approval gate because it is human-initiated in the command plane.
 - With `allowArchiveWithoutAsk: true` (valid under `ask-destructive` only) the archive tool alone is allowed (archive is one-way; `@omnara/sdk@0.1.67` has no unarchive API), while `omnara_memory_stores(action: "delete")`, `omnara_memory_files(action: "delete")`, `omnara_tokens(action: "revoke")`, and unknown/unlisted tools or actions remain `ask`; `ask-mutating`/`ask-all` still ask.
 - `allowArchiveWithoutAsk` and `permissionMode` are user-only configuration: no LLM tool or `/omnara` command can flip either setting.
@@ -463,7 +486,7 @@ The exhaustive matrix below shows defaults with `allowArchiveWithoutAsk: false`;
 | `omnara_agent_config` update | allow | ask | ask | allow |
 | `omnara_read_timeline` (including trace) | allow | allow | ask | allow |
 | `omnara_watch_agent` status | allow | allow | ask | allow |
-| `omnara_watch_agent` start/stop/notify | allow | ask | ask | allow |
+| `omnara_watch_agent` start/stop/prune_retained/notify | allow | ask | ask | allow |
 | `omnara_wait_for_update` | allow | allow | ask | allow |
 | `omnara_interactions` list | allow | allow | ask | allow |
 | `omnara_interactions` resolve | allow | ask | ask | allow |
@@ -549,7 +572,7 @@ When the host composes `@deepseek-ai/dsh-commands` (exposing `ctx.commands`), th
 
 It is optional: the plugin does not add `commands` to its required `inject` list, and headless or ACP profiles without a command surface skip registration gracefully.
 
-The command runs in the host UI command plane with log-only `command/run`/`command/done` session events, never reaches the model, and adds zero model tokens (the model-facing surface is still the same 23 tools, measured at 32,077 serialized chars / 8,027 estimated tokens).
+The command runs in the host UI command plane with log-only `command/run`/`command/done` session events, never reaches the model, and adds zero model tokens (the model-facing surface is still the same 23 tools, measured at 35,030 serialized chars / 8,766 estimated tokens).
 
 Registration is effect-owned by the plugin fiber and is disposed on unload or when the commands service disappears.
 
@@ -569,13 +592,13 @@ Help output is bounded plain text (zero ANSI, phone-friendly short lines, no wid
 | `/omnara agents` | `[--subagents] [--archived] [--state <enum>] [--name <glob>] [--cursor <c>]` | Lists agents with limit 50; copyable next-page hints; zero model tokens. |
 | `/omnara archive` | `<agentId>` | Server-side one-way idempotent archive (no unarchive); LLM asks by default; `allowArchiveWithoutAsk: true` (`ask-destructive`) allows archive alone; `dsh-web` Configure page toggle; memory delete/token revoke still ask. |
 | `/omnara interactions` | `[agentId] [--state <open\|resolved\|canceled>] [--cursor <c>]` | Lists interactions; project scope open-only, resolved/canceled agent-scope only; read-only. |
-| `/omnara watches` | — | Lists active, retained stopped, and errored host-side watches grouped as `<N active, M retained>` (appending `, <E> errored` when nonzero) with retained no-open-stream/no-auto-wake and last-stream-errored headings; no network call and no secrets. |
-| `/omnara unwatch` | `<agentId>` | Host-side SSE watch / auto-wake teardown only; never cancels agent execution; `agent execution on Omnara continues unaffected.` |
+| `/omnara watches` | `[--prune]` | Lists active, retained stopped, and errored host-side watches grouped as `<N active, M retained>` (appending `, <E> errored` when nonzero) with retained no-open-stream/no-auto-wake and last-stream-errored headings; no network call and no secrets. |
+| `/omnara unwatch` | `<agentId> [--forget]` | Host-side SSE watch / auto-wake teardown only; `--forget` also drops the local retained snapshot (server history untouched; future implicit-baseline watch starts from latest); never cancels agent execution; `agent execution on Omnara continues unaffected.` |
 | `/omnara logout` | — | Removes local credential, clears pending logins and session scope; dashboard revocation remains manual. |
 
 ### `/omnara` command details
 
-- `/omnara`, `/omnara help`, or `/omnara help <command>` — `/omnara` (empty) and `/omnara help` render the registry-driven usage for all 12 subcommands `help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches | unwatch <agentId> | logout`, including scope precedence, sole-config-file policy,
+- `/omnara`, `/omnara help`, or `/omnara help <command>` — `/omnara` (empty) and `/omnara help` render the registry-driven usage for all 12 subcommands `help | status | login | poll [loginSessionId] | projects | use <projectId> [orgId] | use clear | agents | archive <agentId> | interactions | watches [--prune] | unwatch <agentId> [--forget] | logout`, including scope precedence, sole-config-file policy,
 - approvals-disabled and CLI-login hints, the `/omnara agents` flag/glob/default/nextCursor rules, the `/omnara interactions` syntax/defaults/scope rules, and the host-side `/omnara unwatch <agentId>` caveat (never cancels the agent; agent execution on Omnara continues unaffected).
 - `/omnara help <command>` shows one registry spec in detail: name, usage/summary, params with types/enums/defaults, and honesty notes; notes are concise user-facing complete sentences (≤96 rendered chars), and `unwatch` output examples are labeled with `when ... it prints` lead-ins rather than raw templates.
 - Unknown or malformed topics return a compact budget-safe non-echoing error listing the valid subcommand names and pointing to `/omnara help` (zero network/credentials), and unknown top-level subcommands use the same compact registry-driven list instead of prepending full help;
@@ -635,18 +658,25 @@ Help output is bounded plain text (zero ANSI, phone-friendly short lines, no wid
 - with `No open interactions on this page; more pages may remain — see the cursor note above.` for zero-row pages; a truly empty page prints `No open interactions found.`, and a matching page truncated within the page still prints its rows and the truncated pagination note.
 - Auth/scope/403 errors are bounded/redacted and abort signals are honored.
 - This human UI command never resolves interactions or bypasses LLM permissions (the model-facing `omnara_archive_agent` tool asks by default and is allowed only with `allowArchiveWithoutAsk: true` under `ask-destructive`).
-- `/omnara unwatch <agentId>` —
-- validates exactly one `agentId` against `^agt_[a-z2-7]{26}$` (malformed or unmatched IDs are never echoed) and calls host-only `OmnaraService.stopWatch(agentId)`: it captures `const wakeWasArmed = wakeBridge.status(agentId).mode !== 'off'` **before** `StreamHub.stopWatch` (SSE stream abort, idle timer clear, retained `'stopped'` snapshot, waiters woken with `'watch_stopped'`, active entry removed),
+- `/omnara unwatch <agentId> [--forget]` —
+- validates exactly one `agentId` against `^agt_[a-z2-7]{26}$` (malformed or unmatched IDs are never echoed) plus optional `--forget` (order-independent; duplicate/unknown flags and trailing arguments rejected pre-network without echo) and calls host-only `OmnaraService.stopWatch(agentId)`:
+- it captures `const wakeWasArmed = wakeBridge.status(agentId).mode !== 'off'` **before** `StreamHub.stopWatch` (SSE stream abort, idle timer clear, retained `'stopped'` snapshot, waiters woken with `'watch_stopped'`, active entry removed),
 - then disarms any still-armed wake arm (`wakeBridge.status(agentId).mode !== 'off'` → `wakeBridge.disarm(agentId)`) and reports `wakeDisarmed: true` whenever a wake arm was armed before teardown (including when `onWatchStopped` already disarmed it), so an active watch with an armed wake arm prints the combined `Stopped the host-side SSE watch and disarmed the auto-wake for <agentId>.`;
 - an active watch without a wake arm prints `Stopped the host-side SSE watch for <agentId> (auto-wake disarmed if armed).`, and an orphan wake arm prints `Disarmed the orphan host-side auto-wake for <agentId> (no active watch).`.
 - It sends **zero network requests**, calls **no server-side watch/unwatch endpoint** (`@omnara/sdk@0.1.67` has none), and **never calls `cancelAgent`**.
 - Every affirmative confirmation says it stopped only the **host-side SSE watch / auto-wake** and states explicitly **“agent execution on Omnara continues unaffected.”** plus that no server-side watch unsubscribe or agent cancel is sent;
 - when neither an active watch nor a wake arm exists (including retained-only `'stopped'` snapshots or a repeated unwatch) it prints honestly `No active host-side watch for <agentId>.` and never fakes success.
+- With `--forget`, after the same host-side stop/disarm it forgets the local retained cursor/buffer snapshot for that agent (`OmnaraService.forgetRetainedWatch`), printing distinct honest output for active watches (`... Removed the local retained cursor/buffer snapshot for <agentId>; server history is untouched. A future implicit-baseline watch starts from the latest saved event.`),
+- retained-only snapshots (`Removed the local retained cursor/buffer snapshot for <agentId> (no active host-side watch or auto-wake existed); ...`), and a true no-op (`No active host-side watch and no local retained snapshot for <agentId>.` / `Nothing was stopped or removed`).
+- Server history is untouched and a future implicit-baseline watch starts from the latest saved event; without `--forget` behavior and output are unchanged.
 - Watches are started via the LLM tool `omnara_watch_agent(action: "start")`; `/omnara watches` and `/omnara unwatch` are host-side only.
 - Zero fs I/O, zero timers, zero ask-gate calls, zero model tokens; abort signals are honored.
 - `/omnara logout` — removes the locally stored credential, clears pending logins, clears the in-memory session scope, and notes that dashboard/API revocation remains manual.
-- `/omnara watches` — header `Omnara watches (<N active, <M retained>):` (empty `Omnara watches (0):`; appends `, <E> errored` only when errored watches exist), groups `Active:`, `Retained snapshots (no open stream or auto-wake):`, `Errored watches (no open stream; last stream errored):`, labels `active`/`retained`/`errored`, `connection: error` included, cursor/buffered/pending/wake fields; no network call and no secrets.
-- Watches are started with the LLM tool `omnara_watch_agent(action: "start")`; `/omnara watches` and `/omnara unwatch <agentId>` are host-side only, and unwatch never cancels agent execution on Omnara.
+- `/omnara watches [--prune]` — without `--prune`, header `Omnara watches (<N active, <M retained>):` (empty `Omnara watches (0):`; appends `, <E> errored` only when errored watches exist), groups `Active:`, `Retained snapshots (no open stream or auto-wake):`, `Errored watches (no open stream; last stream errored):`, labels `active`/`retained`/`errored`,
+- `connection: error` included, cursor/buffered/pending/wake fields; no network call and no secrets.
+- With `--prune` it removes all local retained stopped snapshots only and prints exactly `Pruned N retained snapshots (active and errored watches unchanged; server history untouched).` (or `No retained snapshots to prune.` when zero);
+- active and live errored watches stay untouched, server history is untouched, duplicate/unknown flags and trailing arguments are rejected pre-network, and it uses zero network/fs/credential reads/model tokens.
+- Watches are started with the LLM tool `omnara_watch_agent(action: "start")`; `/omnara watches` and `/omnara unwatch <agentId> [--forget]` are host-side only, and unwatch never cancels agent execution on Omnara.
 
 Copy-friendly `/omnara agents` examples:
 
@@ -667,6 +697,8 @@ Copy-friendly `/omnara interactions` and `/omnara unwatch` examples:
 /omnara interactions <agentId>
 /omnara interactions <agentId> --state canceled --cursor <nextCursor>
 /omnara unwatch <agentId>
+/omnara unwatch <agentId> --forget
+/omnara watches --prune
 ```
 
 Copy-friendly `/omnara` help examples (plain text, no ANSI, phone-friendly):
@@ -676,6 +708,7 @@ Copy-friendly `/omnara` help examples (plain text, no ANSI, phone-friendly):
 /omnara help
 /omnara help agents
 /omnara help interactions
+/omnara help watches
 /omnara help unwatch
 ```
 
@@ -756,8 +789,8 @@ while `inject` queues silent model-facing context that a running agent claims at
 
 ## Install (use in dsh)
 
-This is **v0.10.0**, current release on this branch (annotated tag post-merge; not created); `v0.9.2` is tagged on `main` at `3280884` and published to npm via maintainer-dispatched OIDC trusted publishing (`npm install dsh-omnara@0.9.2` / latest), with no GitHub Release.
-`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release); `v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0`; `0.10.0` has not been published to npm — install `0.10.0` from git or a local checkout/tarball, or `0.9.2` from npm:
+This is **v0.11.0**, current release on this branch (annotated tag post-merge; not created); `v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release); `v0.9.2` is tagged on `main` at `3280884` and published to npm via maintainer-dispatched OIDC trusted publishing (`npm install dsh-omnara@0.9.2` / latest), with no GitHub Release.
+`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release); `v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0`; `0.11.0` has not been published to npm — install `0.11.0` from git or a local checkout/tarball, or `0.9.2` from npm:
 - `v0.9.0` was published manually to npm by the maintainer via `Publish to npm` run `51967483701` with GitHub Release `v0.9.0`; earlier releases remain unpublished.
 
 - `v0.8.0` remains an immutable earlier release (annotated tag `v0.8.0` at `5e4b330`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`; PR #27); `v0.7.0` remains an immutable earlier release (annotated tag `v0.7.0` at `fccf2a7`, tag object `d10ae15c768e0bab1c14022a972e7b845452547c`).
@@ -767,7 +800,7 @@ This is **v0.10.0**, current release on this branch (annotated tag post-merge; n
 
 As of v0.2.1, git and local installs ship the built `dist/` output committed in the repository and run **no npm or build step** during install (`prepack` was removed); this works on hosts that have `pnpm` and `node` but no `npm`.
 
-**dsh compatibility (v0.10.0):** the package supports the dsh `0.2.2-rc.5` and `0.3.0` lines through `engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`) and host peer ranges (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`, `@deepseek-ai/schemastery` `^3.19.0`).
+**dsh compatibility (v0.11.0):** the package supports the dsh `0.2.2-rc.5` and `0.3.0` lines through `engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`) and host peer ranges (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`, `@deepseek-ai/schemastery` `^3.19.0`).
 The range accepts `0.2.2-rc.5`/`0.2.2`/later `0.2.x` and `0.3.0-rc.4`/`0.3.0-rc.5`/`0.3.0`/later `0.3.x` (semver-verified in tests).
 **Actual verification:** isolated install/typecheck/test runs against `dsh-*@0.2.2-rc.5` (cordis 4.1.0/schemastery 3.19.0; earlier evidence) and `dsh-*@0.3.0-rc.5` (cordis 4.2.1/schemastery 3.20.1; new B1 evidence).
 pnpm-without-npm proof consumers `rc25` (`0.2.2-rc.5`, cordis 4.1.0, schemastery 3.19.0), `rc30` (`0.3.0-rc.5`, cordis 4.2.1, schemastery 3.20.1), and `rc4` (`0.3.0-rc.4`, cordis 4.2.1, schemastery 3.20.1), all peer-clean.
@@ -777,11 +810,11 @@ Development pins stay on the tested `0.3.0-rc.5` line (`@deepseek-ai/cordis` `~4
 A read-only probe against `dsh-*@0.4.0-alpha.2` is recorded as UNVERIFIED/not supported (the 0.4 line requires different `@deepseek-ai/cordis` `~4.2.2-alpha.4` and `@deepseek-ai/schemastery` `~3.20.2-alpha.4`); `engines.dsh` and peers are NOT widened to `0.4.x`.
 
 ```sh
-# git spec (supported; v0.9.2 is npm latest, v0.10.0 pending)
+# git spec (supported; v0.9.2 is npm latest, v0.11.0 pending)
 dsh plugin --profile web add github:mkarmona/dsh-omnara
 # or a local checkout path
 dsh plugin --profile web add /path/to/dsh-omnara
-# npm install (v0.9.2 published via maintainer-dispatched OIDC; v0.10.0 pending)
+# npm install (v0.9.2 published via maintainer-dispatched OIDC; v0.11.0 pending)
 npm install dsh-omnara@0.9.2
 dsh plugin --profile web add dsh-omnara
 ```
@@ -907,12 +940,16 @@ OMNARA_API_KEY=... node scripts/live-smoke.mjs --live --allow-mutations  # opt-i
 - `v0.8.0` remains an immutable annotated earlier tag at `5e4b330` (tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`, PR #27; config/usage/trace/slash-command additions and the verified SDK `media_ref` limitation; test recordings below; live endpoints/UI remain UNVERIFIED);
 - `v0.9.0` remains released/tagged on `main` at `628f271` (annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`; B1/B3/B2a/B2b/B7/B6 shipped; B4 blocked on `@omnara/sdk@0.1.67`; **907 tests across 31 files** at release; **151 files** `dsh-omnara-0.9.0.tgz`; live endpoints/UI/rendered command cards remain UNVERIFIED).
 - `v0.9.1` is tagged on `main` at `7f095a2` (annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`; three dogfooding bug fixes restoring pending/stall-wake/preview behavior; B4 blocked on `@omnara/sdk@0.1.67`; **963 tests across 31 files** at release; **151 files** `dsh-omnara-0.9.1.tgz`; published to npm 2026-12-26T18:53:03Z via maintainer-dispatched OIDC trusted publishing, no GitHub Release).
-- `v0.10.0` is the current release on this branch (annotated tag applied post-merge; minor: opt-in `allowArchiveWithoutAsk`, 9 `.volatile()` live config fields, `dsh-web` Configure UI `dist/ui/client.js`; B4 blocked on `@omnara/sdk@0.1.67`; **1018 tests across 33 files**; **155 files** `dsh-omnara-0.10.0.tgz`; **144 tracked LF files** in `dist/**`; **272/272** descriptions; rendered live Configure UI/endpoints/UI/cards remain UNVERIFIED).
+- `v0.11.0` is the current release on this branch (annotated tag applied post-merge; minor: local retained `--forget`/`--prune` and `forget`/`prune_retained` cleanup, opt-in `watch` on `omnara_send_message`/`omnara_launch_agent`,
+relaxed `includeSubagents: true` no-op with `parentAgentId`; B4 blocked on `@omnara/sdk@0.1.67`; **1064 tests across 33 files**; **155 files** `dsh-omnara-0.11.0.tgz`; **144 tracked LF files** in `dist/**`; **272/272** descriptions; **35,030 / 8,766** prompt tokens; rendered live endpoints/UI/cards remain UNVERIFIED).
+- `v0.10.0` is the previous release, tagged on `main` at `a3c74347` (annotated tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`; unpublished on npm at PR time; minor: opt-in `allowArchiveWithoutAsk`, 9 `.volatile()` live config fields, `dsh-web` Configure UI `dist/ui/client.js`;
+B4 blocked on `@omnara/sdk@0.1.67`; **1018 tests across 33 files**; **155 files** `dsh-omnara-0.10.0.tgz`; **144 tracked LF files** in `dist/**`; **272/272** descriptions; rendered live Configure UI/endpoints/UI/cards remain UNVERIFIED).
 - `v0.9.2` is the previous release, tagged on `main` at `3280884` (annotated tag object `3107978cb24684f2a240122f2330b3968f7a127e`; **970 tests across 31 files**; **151 files** `dsh-omnara-0.9.2.tgz`; **140 tracked LF files** in `dist/**`; published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing, no GitHub Release).
 - **npm publication status:** `dsh-omnara@0.9.2` is npm `latest` (published 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing, gitHead `3280884`, 151 files, no GitHub Release); `dsh-omnara@0.9.1` was published 2026-12-26T18:53:03Z the same way (gitHead `7f095a2`, 151 files, no GitHub Release).
 - npm also lists `dsh-omnara@0.9.0` (manual publish by the maintainer via run `51967483701`, GitHub Release `v0.9.0`) and the `0.0.0-stage` placeholder stub (`dist-tags.latest = "0.9.2"`); earlier releases remain unpublished.
-- `0.10.0` has not been published to npm at PR time; no GitHub Release exists for `0.9.1`/`0.9.2`/`0.10.0`; `v0.9.1` is tagged on `main` at `7f095a2`, `v0.9.2` is tagged on `main` at `3280884`, and the `v0.10.0` tag is applied post-merge.
-- No npm registry-install verification has been run, and the v0.2.1/v0.2.2/v0.3.0/v0.4.0/v0.5.0/v0.5.1/v0.6.0/v0.7.0/v0.8.0/v0.9.0/v0.9.1/v0.9.2/v0.10.0 git/local/tarball install path was verified with `pnpm` on a host `PATH` without `npm` (install runs no npm, tsc, or build step).
+- `0.10.0` has not been published to npm at PR time; no GitHub Release exists for `0.9.1`/`0.9.2`/`0.10.0`/`0.11.0`; `v0.9.1` is tagged on `main` at `7f095a2`, `v0.9.2` is tagged on `main` at `3280884`, and `v0.10.0` is tagged on `main` at `a3c74347` (tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`); only the `v0.11.0` tag is applied post-merge (no `v0.11.0` tag on this branch).
+- `0.11.0` has not been published to npm at PR time and has no GitHub Release; `v0.10.0` is tagged on `main` at `a3c74347` (tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`, unpublished on npm at PR time) and `v0.11.0` has no tag on this branch (the `v0.11.0` tag is applied post-merge); npm registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]` with `dist-tags.latest = "0.9.2"`.
+- No npm registry-install verification has been run, and the v0.2.1/v0.2.2/v0.3.0/v0.4.0/v0.5.0/v0.5.1/v0.6.0/v0.7.0/v0.8.0/v0.9.0/v0.9.1/v0.9.2/v0.10.0/v0.11.0 git/local/tarball install path was verified with `pnpm` on a host `PATH` without `npm` (install runs no npm, tsc, or build step).
 
 ### Live observations and compatibility evidence
 
@@ -947,13 +984,13 @@ OMNARA_API_KEY=... node scripts/live-smoke.mjs --live --allow-mutations  # opt-i
 - the remaining live `dsh` host flow beyond the maintainer's v0.2.2 install/login start and Fish Pocket v0.3.0 login→poll/notes store read/live pan timeline read (Plugin Manager UI/icon/detail, rendered `/omnara projects`/`use`/`poll` cards), remaining live Omnara API/OAuth/SSE endpoint behavior, and real provider tokenizer counts are not visually or live verified.
 - Asset bytes, SVG structure, manifest exports/files,
 - and the packed file list are verified structurally (`npm pack --dry-run`, 155 files: runtime/metadata (including all three locale files `locale/en.json`, `locale/es.json`, `locale/zh.json`), `CHANGELOG.md`, `dist/commands.*`, and the web-only Configure UI bundle `dist/ui/client.js` (classic script); tests, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; the `v0.1.0` tag packed 124 files,
-- `v0.2.0`/`v0.2.1`/`v0.2.2`/`v0.3.0`/`v0.4.0`/`v0.5.0`/`v0.5.1`/`v0.6.0` pack 129 files, `v0.7.0` packs 137 files, `v0.8.0` packs 149 files, `v0.9.0` packs 151 files in `dsh-omnara-0.9.0.tgz`, `v0.9.1` packs 151 files in `dsh-omnara-0.9.1.tgz`, `v0.9.2` packs 151 files in `dsh-omnara-0.9.2.tgz`, and `v0.10.0` packs 155 files in `dsh-omnara-0.10.0.tgz`).
+- `v0.2.0`/`v0.2.1`/`v0.2.2`/`v0.3.0`/`v0.4.0`/`v0.5.0`/`v0.5.1`/`v0.6.0` pack 129 files, `v0.7.0` packs 137 files, `v0.8.0` packs 149 files, `v0.9.0` packs 151 files in `dsh-omnara-0.9.0.tgz`, `v0.9.1` packs 151 files in `dsh-omnara-0.9.1.tgz`, `v0.9.2` packs 151 files in `dsh-omnara-0.9.2.tgz`, `v0.10.0` packs 155 files in `dsh-omnara-0.10.0.tgz`, and `v0.11.0` packs 155 files in `dsh-omnara-0.11.0.tgz`).
 
-- **Optional `/omnara` command UI is only partially live-verified:** tested via direct handler tests and fake-commands Cordis mounting; the maintainer ran `/omnara login` start live on dsh 0.2.2-rc.5 / Fish Pocket v0.3.0 where the bare URL did not linkify (still 23 tools; 32,077 serialized chars / 8,027 estimated tokens).
+- **Optional `/omnara` command UI is only partially live-verified:** tested via direct handler tests and fake-commands Cordis mounting; the maintainer ran `/omnara login` start live on dsh 0.2.2-rc.5 / Fish Pocket v0.3.0 where the bare URL did not linkify (still 23 tools; 35,030 serialized chars / 8,766 estimated tokens).
 - Observed live: `/omnara login` start (device code + `loginSessionId`), bare URI/code lines (that bare URL still did not linkify), and `/omnara login` → `/omnara poll` plus memory `notes` store and live `pan` timeline reads on Fish Pocket (dsh 0.2.2-rc.5, v0.3.0).
 - Still UNVERIFIED: live `dsh` command discovery/rendering, `/omnara projects`/`use`/`poll`/`agents`/`archive`/`interactions`/`unwatch` live dispatch/rendering, adapter dispatch, rendered `command/run`/`command/done` cards,
 - Fish Pocket Markdown-link rendering of the new `[Approve Omnara login](...)` line, and other mobile/device/iPhone/UI checks remain UNVERIFIED (no `dsh` CLI here).
-- The command registers no model tool and adds zero model tokens (still 23 tools; 32,077 serialized chars / 8,027 estimated tokens).
+- The command registers no model tool and adds zero model tokens (still 23 tools; 35,030 serialized chars / 8,766 estimated tokens).
 
 - **Wake bridge is opt-in and host-local:** Batch 6 is merged on `main` in PR #8 and covered by `tests/wake-bridge.test.ts` (direct API/lifecycle, 34), `tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 62), `tests/wake-bridge-apply.test.ts` (apply `agent/disposed` adapter, 1),
 - and `tests/permissions.test.ts` (notify gating).
@@ -1034,7 +1071,7 @@ OMNARA_API_KEY=... node scripts/live-smoke.mjs --live --allow-mutations  # opt-i
 - **v0.9.0 B7 declarative `/omnara` subcommand registry and `/omnara help [command]` (UNVERIFIED live):** `src/commands.ts` exports the single `OMNARA_SUBCOMMANDS` descriptor table (12 specs: `help`, `status`, `login`, `poll`, `projects`, `use`, `agents`, `archive`, `interactions`, `watches`, `unwatch`, `logout`) with `name`, `usage`, `summary`,
 - typed `params` (positional/flag, type, enum values, default, required/takesValue), optional honesty `note`, and `handler`; it drives dispatch lookup (replacing the flat `if` chain), `COMMAND_INPUT_HINT`, `/omnara help` / empty `/omnara` via `renderOmnaraHelp`, and detailed `/omnara help <command>` via `renderOmnaraSubcommandHelp`.
 - Full help and every detailed view stay below the default 4,096-char render budget with headroom and never truncate (full help 4,031 chars with 65-char headroom; longest rendered line 93 chars; detailed views max line 96 chars), and unknown top-level/help topics return compact non-echoing valid-name lists instead of prepending full help.
-- `agents`/`interactions` spec params/defaults are derived from the existing `OMNARA_AGENTS_PARAMS`/`OMNARA_INTERACTIONS_PARAMS` parser metadata (default `--state open`) with zero drift, unknown help topics return a non-echoing error listing valid subcommand names, and help performs zero network/credential/fs/timer work and zero model tokens (32,077/8,027 unchanged).
+- `agents`/`interactions` spec params/defaults are derived from the existing `OMNARA_AGENTS_PARAMS`/`OMNARA_INTERACTIONS_PARAMS` parser metadata (default `--state open`) with zero drift, unknown help topics return a non-echoing error listing valid subcommand names, and help performs zero network/credential/fs/timer work and zero model tokens (35,030/8,766 unchanged).
 - Help is bounded plain text with no ANSI or wide `| ... | ... |` tables, phone-friendly short lines, and English-only in v0.9.0;
 - notes are concise user-facing complete sentences ≤96 rendered chars (agents includes full-sentence archived/glob/cursor guidance, unwatch labels its example outputs with lead-ins, archive keeps the temporary allow-all workaround plus enable-approvals/cordis.patch.yml/revert framing, use marks `projectId` required and shows `Pass either` guidance, and status summary includes pending logins);
 - honesty notes remain inline (unwatch host-side SSE watch/auto-wake only, agent execution on Omnara continues unaffected, never cancels the agent; watches started via LLM tool `omnara_watch_agent(action: "start")`; archive server-side one-way with LLM `omnara_archive_agent` strictly `ask` by default and archive-only `allowArchiveWithoutAsk` opt-in plus `dsh-web` Configure page;
@@ -1056,10 +1093,15 @@ OMNARA_API_KEY=... node scripts/live-smoke.mjs --live --allow-mutations  # opt-i
 
 - **Publish live status:** v0.9.2 was published to npm 2026-12-26T21:46:19Z and v0.9.1 was published 2026-12-26T18:53:03Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret; gitHead `3280884`/`7f095a2`, 151 files each, no GitHub Release).
 - v0.9.0 was published manually to npm by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow (`workflow_dispatch`, `environment: npm` gate, secret **name** `DSH_OMNARA_NPMJS` only); the bot has not published.
-- No npm publish has been executed by automation or the bot in B8; the registry also lists the `0.0.0-stage` placeholder stub, earlier releases remain unpublished, `dsh-omnara@0.9.2` is npm `latest`, and `0.10.0` has not been published to npm with no GitHub Release at PR time.
+- No npm publish has been executed by automation or the bot in B8; the registry also lists the `0.0.0-stage` placeholder stub, earlier releases remain unpublished, `dsh-omnara@0.9.2` is npm `latest`, and `0.10.0`/`0.11.0` have not been published to npm with no GitHub Release at PR time.
 - **v0.9.2 retained-status/watch polish (UNVERIFIED live):** `StreamHub.status()`/wait results report `connectionState: "stopped"` for retained snapshots (from explicit stop, idle eviction, or failed restart restoring a prior snapshot) while reserving `not_started` for agents in neither live nor retained state; live errored states stay `error` until stopped.
 - `/omnara watches` groups active, retained stopped, and errored snapshots under `Omnara watches (<N active, <M retained>):` (appending `, <E> errored` when nonzero) with explicit no-open-stream/no-auto-wake and last-stream-errored headings and copy-friendly fields; watch status/stop/wait renders show stopped-snapshot/errored suffixes; `/omnara help watches` notes both retained and errored semantics.
 - No tool input/output schema, permission, config, or wire changes for v0.9.2; live `dsh`/Fish Pocket rendering remains UNVERIFIED.
+- **v0.11.0 local retained cleanup, opt-in watch, and includeSubagents no-op (UNVERIFIED live):** `/omnara unwatch <agentId> --forget`, `/omnara watches --prune`, `omnara_watch_agent` `stop` `forget: true` and `action: 'prune_retained'` remove ONLY local retained stopped snapshots/cursor/buffer;
+active and live errored watch states stay untouched, server history is untouched, never `cancelAgent`/server unsubscribe, and a future implicit-baseline watch starts from the latest saved event.
+- Opt-in `watch: { notify, notifyEvents?, includeIntermediateToolUse? }` on `omnara_send_message`/`omnara_launch_agent` is omitted by default (no watch; never defaults `notify`), starts after the message/launch succeeds, uses the latest saved-event baseline with no replay,
+isolates watch failures (`watchSkipped: 'max_active_streams' | 'no_agent_context' | 'watch_error'`) without failing the send/launch, and leaves an already-active watch untouched with `watchArmedNotify`; wake-cost approval wording applies in `ask-mutating`/`ask-all`, and `watch` never turns `ask` into `allow`.
+- `omnara_list_agents` accepts `includeSubagents: true` as a no-op with `parentAgentId` (wire query cursor/limit only), still rejects `includeSubagents: false` and other filters before credentials/network, and passes `include_subagents` through without `parentAgentId`; live `dsh`/Omnara rendering and API behavior remain UNVERIFIED.
 - **v0.10.0 live config and `dsh-web` Configure UI (UNVERIFIED live):** `allowArchiveWithoutAsk` (archive-only opt-in under `ask-destructive`; one-way archive — `@omnara/sdk@0.1.67` has no unarchive API) and the `.volatile()` live config split are covered by tests with injected fakes,
 - but rendered live Configure page behavior remains UNVERIFIED here (no browser was launched): 9 controls, `es`/`zh` copy, 390px/coarse-pointer responsive layout, and stale-revision reload guidance are structurally tested only.
 - `dist/ui/client.js` is a web-only classic script bundle (never loaded by CLI, headless, or Fish Pocket profiles), while `dist/client.js` remains the Host Omnara API client (`src/client.ts`), distinct from the browser Configure bundle.

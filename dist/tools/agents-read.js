@@ -8,7 +8,6 @@ const ACTIVITY_STATES = ['running', 'idle', 'waiting_on_interaction', 'archived'
 const SUBAGENT_UNSUPPORTED_FILTERS = [
     'name',
     'agentProfileId',
-    'includeSubagents',
     'includeArchived',
     'activityState',
     'sort',
@@ -32,7 +31,7 @@ export function registerAgentReadTools(ctx, config, service) {
             },
             parentAgentId: {
                 type: 'string',
-                description: "List direct subagents instead of top-level agents; only cursor and limit may accompany.",
+                description: "List direct subagents instead of top-level agents; only cursor and limit apply (includeSubagents: true is accepted as a no-op); other filters reject.",
             },
             cursor: {
                 type: 'string',
@@ -52,7 +51,7 @@ export function registerAgentReadTools(ctx, config, service) {
             },
             includeSubagents: {
                 type: 'boolean',
-                description: 'Include subagents alongside top-level agents.',
+                description: "Include subagents alongside top-level agents; with parentAgentId, true is accepted as a no-op (subagent listings always return that parent's subagents) and false is rejected.",
             },
             includeArchived: {
                 type: 'boolean',
@@ -132,16 +131,26 @@ export function registerAgentReadTools(ctx, config, service) {
                 }
                 const cursor = parseCursor(args.cursor);
                 const limit = parsePageLimit(args.limit);
-                const client = await service.resolveClient(ctx);
-                const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
-                const signal = exec.signal !== undefined ? { signal: exec.signal } : {};
-                const pagination = paginationQuery(cursor, limit);
                 if (parentAgentId !== undefined) {
+                    if (args.includeSubagents !== undefined) {
+                        if (typeof args.includeSubagents !== 'boolean') {
+                            throw new OmnaraInvalidArgumentError('includeSubagents must be a boolean.');
+                        }
+                        if (!args.includeSubagents) {
+                            throw new OmnaraInvalidArgumentError("includeSubagents: false contradicts listing a parent agent's subagents; omit includeSubagents or pass true.");
+                        }
+                    }
                     for (const filter of SUBAGENT_UNSUPPORTED_FILTERS) {
                         if (args[filter] !== undefined) {
                             throw new OmnaraInvalidArgumentError(`${filter} cannot be used with parentAgentId; subagent listings support only cursor and limit.`);
                         }
                     }
+                }
+                const client = await service.resolveClient(ctx);
+                const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
+                const signal = exec.signal !== undefined ? { signal: exec.signal } : {};
+                const pagination = paginationQuery(cursor, limit);
+                if (parentAgentId !== undefined) {
                     const response = await omnaraSdk.listAgentSubagents({
                         client,
                         path: { orgID: orgId, projectID: projectId, agentID: parentAgentId },

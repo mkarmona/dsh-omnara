@@ -209,6 +209,22 @@ export class OmnaraService {
     };
   }
 
+  /**
+   * Forget the local retained cursor/buffer snapshot for one agent without
+   * touching an active watch or server history. Returns true iff removed.
+   */
+  forgetRetainedWatch(agentId: string): boolean {
+    return this.streamHub.forgetRetained(agentId);
+  }
+
+  /**
+   * Remove all local retained stopped snapshots, leaving active and live
+   * errored watch states untouched. Returns the number removed.
+   */
+  pruneRetainedWatches(): number {
+    return this.streamHub.pruneRetained();
+  }
+
   /** Generate a per-call idempotency key (never configured on the client). */
   nextIdempotencyKey(): string {
     if (this.deps.generateIdempotencyKey !== undefined) return this.deps.generateIdempotencyKey();

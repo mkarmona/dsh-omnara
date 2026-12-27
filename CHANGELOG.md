@@ -8,7 +8,101 @@ for the release, tagging, and publish policy.
 
 ## [Unreleased]
 
-No unreleased changes yet. Future work is tracked here; `v0.10.0` is the current release.
+No unreleased changes yet. Future work is tracked here; `v0.11.0` is the current release.
+
+## [0.11.0] - 2026-12-27
+
+Minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules: it adds new `/omnara` flags
+(`unwatch <agentId> [--forget]`, `watches [--prune]`), a new `omnara_watch_agent` parameter
+(`forget?: boolean` on `stop`) and new action (`prune_retained`; `allow` under `ask-destructive`,
+`ask` under `ask-mutating`/`ask-all`), a new opt-in `watch` parameter on `omnara_send_message` and
+`omnara_launch_agent` (omitted = no watch; never defaults `notify`; failure isolation via
+`watchSkipped: 'max_active_streams' | 'no_agent_context' | 'watch_error'`; baseline latest saved
+sequence with no replay; already-active watches untouched with `watchArmedNotify`), and relaxes the
+`omnara_list_agents` `includeSubagents` rule (`true` is a no-op with `parentAgentId`; `false` and
+unsupported filters are still rejected; wire query remains `cursor`/`limit` only). It adds **no new
+tool** (still **23 tools**), keeps `locale/**` descriptions at **272/272**, keeps the **9
+`.volatile()` live config fields** and `allowArchiveWithoutAsk` unchanged from `v0.10.0`, and keeps
+the user-only config boundary intact. First-turn prompt tokens move to **35,030 serialized chars /
+8,766 estimated tokens** (`omnara_list_agents` 470, `Projects & agents` 3,999) because the
+`parentAgentId` description now matches the no-op rule; `README.md` token tables/status/known-limits
+are updated. Package and lockfile versions move in a single version bump `0.10.0` → `0.11.0`
+(`package.json` and `package-lock.json` root/package version only) with no engines/peers/dev/dependency
+drift, and `dist/**` is rebuilt LF (**144 tracked LF files**). Because it adds options/actions/flags
+and relaxes parameter validation, under the pre-1.0 rules this is **`0.11.0`** (not `0.10.1` and not
+`1.0.0`; `1.0.0` still waits on the full live checklist).
+
+### Added
+
+- **Local-only retained cleanup (E1):** `/omnara unwatch <agentId> [--forget]` and `/omnara watches
+  [--prune]` plus `omnara_watch_agent` `stop` `forget?: boolean` and action `prune_retained`
+  (`OmnaraService.forgetRetainedWatch`/`pruneRetainedWatches` over `StreamHub.forgetRetained`/
+  `pruneRetained`). `--forget`/`--prune`/`forget`/`prune_retained` remove ONLY local retained
+  stopped snapshots/cursor/buffer — server history is untouched, active and live errored watch
+  states stay untouched, and they never call `cancelAgent` or a server unsubscribe; a future
+  implicit-baseline watch starts from the latest saved event.
+- **Opt-in `watch` on send/launch (E2):** `omnara_send_message` and `omnara_launch_agent` accept
+  `watch: { notify, notifyEvents?, includeIntermediateToolUse? }`; omitted = no watch, `notify` is
+  required and never defaults to `followup`, and `notify: "off"` is passive while
+  `followup`/`inject`/`steer` arm the wake bridge. A watch-start failure never fails the
+  send/launch (`watchStarted`, `watchNotify`, `watchArmedNotify`, `watchAlreadyActive`,
+  `watchBaselineSequence`, `watchSkipped`, `watchHint`); the baseline resolves the latest saved-event sequence
+  with one bounded `listEvents` lookup and history is never replayed; an already-active
+  watch and its wake arm stay unchanged with `watchArmedNotify` reporting the actually armed mode.
+  Under `ask-mutating`/`ask-all` a non-off `watch.notify` adds the same wake-cost approval wording as
+  `omnara_watch_agent` start and never changes an `ask` decision to `allow`.
+- **Relaxed `omnara_list_agents` `parentAgentId` rule (E3):** `includeSubagents: true` is accepted as
+  a redundant no-op with `parentAgentId`, `false` and the unsupported filters still reject before
+  credentials/network, and the `parentAgentId` parameter description matches the same no-op rule
+  (E3 review F1 fix folded into E4); without `parentAgentId`, `includeSubagents` still passes through
+  as `include_subagents`. Still 23 tools, no new tool, and `locale/**` unchanged (272/272).
+
+### Changed
+
+- **Docs, help, and release consolidation:** `README.md` documents all v0.11.0 surfaces, the
+  local-only retained cleanup honesty, opt-in `watch` semantics, and the `includeSubagents` no-op
+  rule; `/omnara help` remains bounded unchanged at **4,031 chars / 65-char headroom / longest line
+  93 / detailed views max line 96**; descriptions remain **272/272**; README metric at this E4 bump: `176,825 chars / 1,121 lines`; full test
+  suite **1064 tests
+  across 33 files** at E3 head `163eba282cf03b1fa74333b37d5d5d19c96fa174` and **1064 tests across 33
+  files** at this E4 bump (no test-count change); `npm pack --dry-run` **155 files**
+  `dsh-omnara-0.11.0.tgz`; committed `dist/**` **144 tracked LF files** (0 CRLF); all gates in
+  `docs/LIVE-CHECKLIST.md` remain unchecked with new v0.11.0 Gate 1 items; `1.0.0` still waits on the
+  live checklist; B4 remains blocked on `@omnara/sdk@0.1.67` (`B4 media_ref gate: blocked on
+  @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`).
+
+### Release facts
+
+- **Previous immutable release record:** `v0.10.0` is an immutable annotated tag on `main` at commit
+  `a3c7434704800bec28e2c7c57708caf761b0ed76` (tag object
+  `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`); `0.10.0` is unpublished on npm at PR time. `v0.9.2`
+  stays at `3280884` (tag object `3107978cb24684f2a240122f2330b3968f7a127e`); earlier tags remain
+  immutable. There is no `v0.11.0` tag on this release branch — the controller applies the annotated
+  `v0.11.0` tag on the release commit on `main` post-merge — and `0.11.0` is unpublished with no
+  GitHub Release at PR time.
+- **Live npm truth:** `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published
+  2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing with no GitHub Release;
+  `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z the same way;
+  `dsh-omnara@0.9.0` was published manually by the maintainer via `Publish to npm` run `51967483701`.
+  npm `latest` remains `0.9.2`; registry versions are
+  `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]`; GitHub Releases exist only for `v0.9.0`. No automation
+  or bot publish occurs: `.github/workflows/publish.yml` stays manual `workflow_dispatch`-only OIDC
+  trusted publishing, zero `.github/**` edits are made this release, and the protected paths
+  (`docs/ci/proposed-*.yml`, `docs/superpowers/specs/**`, `locale/**`) are untouched.
+
+### Verification
+
+- **B4 mandatory gate check:** `npm view @omnara/sdk version` → `0.1.67`; `npx vitest run
+  tests/sdk-drift.test.ts` → exact status line
+  `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`.
+  B4 stays blocked; no SDK bump.
+- **Tests and proofs:** `rm -rf dist && npm run verify` green (typecheck main + scripts clean, build
+  clean, **1064/1064 tests across 33 files**, `npm pack --dry-run` **155 files**
+  `dsh-omnara-0.11.0.tgz`); committed `dist/**` **144 tracked LF files**; pnpm-without-npm proofs for
+  `rc25`/`rc30`/`rc4` green (`pnpm peers check` → `No peer dependency issues found`); mutation probes
+  killed with 0 survivors (ledger in the plan log); rendered live `dsh` host/Plugin Manager/live
+  Omnara API/OAuth/SSE/rendered command cards/configured UI remain UNVERIFIED
+  (`docs/LIVE-CHECKLIST.md` all gates unchecked).
 
 ## [0.10.0] - 2026-12-27
 
@@ -30,8 +124,8 @@ tagged on `main` at `3280884fd05fb6aee9ee1480a5832735ecef67d8` (annotated tag ob
 maintainer-dispatched OIDC trusted publishing (gitHead `3280884`, 151 files, no GitHub Release);
 earlier tags `v0.9.1` (`7f095a2`, tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`), `v0.9.0`
 (`628f271`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` (`5e4b330`), and all
-earlier release tags remain immutable. There is no `v0.10.0` tag on this release branch (the
-controller applies the annotated `v0.10.0` tag on the release commit on `main` post-merge), and no npm publish or GitHub Release has been created for `0.10.0` at PR time. Live npm truth: `npm view
+earlier release tags remain immutable. The v0.10.0 release branch created no tag of its own; the
+immutable annotated `v0.10.0` tag was applied on the release commit on `main` post-merge (commit `a3c74347`, tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`), and no npm publish or GitHub Release has been created for `0.10.0` at PR time. Live npm truth: `npm view
 dsh-omnara versions` reports `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]` with `dist-tags.latest = "0.9.2"`; `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published 2026-12-26T21:46:19Z via
 maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret) with no GitHub Release; `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z the same
 way; `dsh-omnara@0.9.0` was published manually by the maintainer via `Publish to npm` run

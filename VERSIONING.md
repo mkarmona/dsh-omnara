@@ -114,6 +114,17 @@ While the major version is `0`, the public surface is still settling:
   no tool input/output schema or wire-protocol changes, and no prompt-token change (`32,077`/`8,027`);
   `1.0.0` still waits on the full live checks listed below, and B4 remains blocked on
   `@omnara/sdk@0.1.67` (missing `media_ref` and list/upload/delete artifact endpoints).
+  Likewise `0.11.0` is a **minor** release (not `0.10.1`/`1.0.0`) because it adds new tool parameters/actions
+  (`omnara_watch_agent` `forget?: boolean` on `stop` and new `prune_retained`; opt-in `watch` on
+  `omnara_send_message`/`omnara_launch_agent`), new `/omnara` flags (`unwatch <agentId> [--forget]`,
+  `watches [--prune]`), and relaxes parameter validation (`includeSubagents: true` accepted as a no-op
+  with `parentAgentId`), while adding **no new tools** (still 23) and changing tool input/output
+  schemas/additive fields (`forget`, `prune_retained`, `watch`, `watchStarted`/`watchNotify`/
+  `watchArmedNotify`/`watchAlreadyActive`/`watchBaselineSequence`/`watchSkipped`/`watchHint`); the
+  local retained cleanup removes only local snapshots (server history untouched), the 9 `.volatile()`
+  live config fields and `allowArchiveWithoutAsk` are unchanged from `0.10.0`, and the user-only
+  boundary stays intact. `1.0.0` still waits on the full live checks listed below, and B4 remains
+  blocked on `@omnara/sdk@0.1.67`.
 - `package.json` and `package-lock.json` move together; dependency pins only change when verified.
 
 ## Tags are immutable annotated tags
@@ -129,12 +140,13 @@ While the major version is `0`, the public surface is still settling:
   `v0.5.1` release merge on `main`, tag object `ae37d3ec094d9c928bc47dc871a772f7b96868d8`), `v0.6.0` stays at `37a7394` (the
   `v0.6.0` release merge on `main`, tag object `dc586fff3ff410853fedd5f9b7fdf265eedd7b6e`), `v0.7.0` stays at `fccf2a7` (the
   `v0.7.0` release merge on `main`, tag object `d10ae15c768e0bab1c14022a972e7b845452547c`), `v0.8.0` stays at `5e4b330` (the
-  `v0.8.0` release merge on `main`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`), `v0.9.2` stays at `3280884` (the
+  `v0.8.0` release merge on `main`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`), `v0.10.0` stays at `a3c74347` (the
+  `v0.10.0` release commit on `main`, tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`), `v0.9.2` stays at `3280884` (the
   `v0.9.2` release commit on `main`, tag object `3107978cb24684f2a240122f2330b3968f7a127e`), `v0.9.1` stays at `7f095a2` (the
   `v0.9.1` release merge on `main`, tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`), and `v0.9.0` stays at `628f271` (the
   `v0.9.0` release merge on `main`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`). Tags are never moved,
   deleted, retagged, or rewritten — a fix ships as a new version with a new tag.
-- The current release is `0.10.0`; the `v0.10.0` tag is not created on this release branch (the controller applies the annotated `v0.10.0` tag on the release commit on `main` post-merge). `v0.9.2` is tagged on `main` at `3280884` (release commit `3280884fd05fb6aee9ee1480a5832735ecef67d8`), annotated tag object `3107978cb24684f2a240122f2330b3968f7a127e`, and published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret; gitHead `3280884`, 151 files) with no GitHub Release; `v0.9.1` is tagged on `main` at `7f095a2` (merge commit `7f095a20a4d43ae8f8f31d0b559fb23c04e6b42d`), annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`, and published to npm 2026-12-26T18:53:03Z the same way (gitHead `7f095a2`, 151 files, no GitHub Release); `0.10.0` has not been published to npm at PR time and has no GitHub Release; `v0.9.0` is released/tagged on `main` at `628f271` (merge commit `628f2710f7f6bb5da3ba9ef7b57d7e0cc9105602`), annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`; tags are never moved, deleted, re-tagged, or rewritten.
+- The current release is `0.11.0`; the `v0.11.0` tag is not created on this release branch (the controller applies the annotated `v0.11.0` tag on the release commit on `main` post-merge), and `0.11.0` is unpublished with no GitHub Release at PR time. `v0.10.0` is the previous release, tagged on `main` at `a3c7434704800bec28e2c7c57708caf761b0ed76` (tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`), and `0.10.0` is unpublished on npm at PR time. `v0.9.2` is tagged on `main` at `3280884` (release commit `3280884fd05fb6aee9ee1480a5832735ecef67d8`), annotated tag object `3107978cb24684f2a240122f2330b3968f7a127e`, and published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret; gitHead `3280884`, 151 files) with no GitHub Release; `v0.9.1` is tagged on `main` at `7f095a2` (merge commit `7f095a20a4d43ae8f8f31d0b559fb23c04e6b42d`), annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`, and published to npm 2026-12-26T18:53:03Z the same way (gitHead `7f095a2`, 151 files, no GitHub Release); `v0.9.0` is released/tagged on `main` at `628f271` (merge commit `628f2710f7f6bb5da3ba9ef7b57d7e0cc9105602`), annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`; tags are never moved, deleted, re-tagged, or rewritten.
 - Do not force-push or rewrite history that a tag points at.
 
 ## `engines.dsh` rules
@@ -187,7 +199,7 @@ keeps listing what is unverified.
 
 ## npm publish policy
 
-- **Never publish to npm without explicit maintainer sign-off.** No automation, agent, or external caller triggers a publish; the bot has not published. **v0.9.0 was published manually by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow** (`workflow_dispatch`, `environment: npm` gate, secret name `DSH_OMNARA_NPMJS` only; never any secret value); **v0.9.1 was published 2026-12-26T18:53:03Z and `v0.9.2` was published 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing** (`Publish to npm`, `workflow_dispatch`, no repository secret; gitHead `7f095a2`/`3280884`, 151 files each, no GitHub Release); future publishes remain manual maintainer dispatch plus explicit maintainer sign-off. No npm publish has been executed by automation or the bot in B8 or for `0.10.0`; `0.10.0` has not been published to npm at PR time.
+- **Never publish to npm without explicit maintainer sign-off.** No automation, agent, or external caller triggers a publish; the bot has not published. **v0.9.0 was published manually by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow** (`workflow_dispatch`, `environment: npm` gate, secret name `DSH_OMNARA_NPMJS` only; never any secret value); **v0.9.1 was published 2026-12-26T18:53:03Z and `v0.9.2` was published 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing** (`Publish to npm`, `workflow_dispatch`, no repository secret; gitHead `7f095a2`/`3280884`, 151 files each, no GitHub Release); future publishes remain manual maintainer dispatch plus explicit maintainer sign-off. No npm publish has been executed by automation or the bot in B8 or for `0.10.0`/`0.11.0`; `0.10.0` and `0.11.0` have not been published to npm at PR time.
 - **Manual publish workflow (`.github/workflows/publish.yml`, hardened in PR #35 `99857af`, switched
   to OIDC trusted publishing in PR #38 `bd8d0bd`, blob
   `f91aa2c73975f804a138adb78c046688f684e0ab`, sha256
@@ -205,7 +217,7 @@ keeps listing what is unverified.
   `id-token: write # Publish to npm via OIDC trusted publishing` and uses **no `NODE_AUTH_TOKEN` env**,
   **no `registry-url`**, and **no repository secret**. Never claim a publish occurred without verified
   maintainer evidence.
-- **Manual publish record:** `npm view dsh-omnara versions` reports `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]` and `dist-tags.latest = "0.9.2"`; `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret), with no GitHub Release; `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z the same way with no GitHub Release; `dsh-omnara@0.9.0` was published manually by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow with `workflow_dispatch`, `environment: npm`, and secret name `DSH_OMNARA_NPMJS` only (never any secret value); PR #38 (`bd8d0bd`) later switched `publish.yml` to OIDC trusted publishing with no repository secret. No automation, agent, or external caller triggered a publish, and the bot has not published. The `0.0.0-stage` placeholder stub is also listed; earlier releases remain unpublished and GitHub Releases exist only for `v0.9.0` at `628f271`; `0.10.0` has not been published to npm and has no GitHub Release at PR time (the `v0.10.0` tag is applied post-merge; OIDC trusted publishing makes future publishes manual `workflow_dispatch` only).
+- **Manual publish record:** `npm view dsh-omnara versions` reports `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]` and `dist-tags.latest = "0.9.2"`; `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret), with no GitHub Release; `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z the same way with no GitHub Release; `dsh-omnara@0.9.0` was published manually by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow with `workflow_dispatch`, `environment: npm`, and secret name `DSH_OMNARA_NPMJS` only (never any secret value); PR #38 (`bd8d0bd`) later switched `publish.yml` to OIDC trusted publishing with no repository secret. No automation, agent, or external caller triggered a publish, and the bot has not published. The `0.0.0-stage` placeholder stub is also listed; earlier releases remain unpublished and GitHub Releases exist only for `v0.9.0` at `628f271`; `0.10.0` and `0.11.0` have not been published to npm and have no GitHub Release at PR time (`v0.10.0` is tagged on `main` at `a3c74347` with tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`; the `v0.11.0` tag is applied post-merge; OIDC trusted publishing makes future publishes manual `workflow_dispatch` only).
 - Before publishing, run `npm run verify` (typecheck + build + tests + `npm pack --dry-run`) and inspect the
   pack list. The `files` whitelist in `package.json` must pack only runtime/metadata files: no tests, no
   helpers, no `docs/superpowers/`, no `docs/ci/`, no secrets, and no repo-only policy docs such as
@@ -247,7 +259,7 @@ keeps listing what is unverified.
   explicit maintainer sign-off (the bot has not published; the maintainer manually published
   `dsh-omnara@0.9.0` via `Publish to npm` run `51967483701` using the pre-#38 workflow, and
   published `dsh-omnara@0.9.1` and `dsh-omnara@0.9.2` via maintainer-dispatched OIDC trusted publishing with no
-  repository secret and no GitHub Release; `0.10.0` is unpublished at PR time).
+  repository secret and no GitHub Release; `0.10.0` and `0.11.0` are unpublished at PR time).
 - The local `npm run verify` gate remains the branch evidence source; the live GitHub Actions CI run on
   Node 22 + 24 passed 672/673 tests with the sole failure the obsolete `.github/workflows` absent
   assertion fixed in v0.5.0. Both the installed and staged CI/release workflows use Node-24 action majors

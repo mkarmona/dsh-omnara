@@ -133,6 +133,17 @@ export declare class StreamHub {
         explicitAfterSequence?: boolean;
     }): StartWatchResult;
     stopWatch(agentId: string): StopWatchResult;
+    /**
+     * Delete only the local retained snapshot for an agent. Active watches and
+     * live errored states in `states` are never touched; returns true iff a
+     * retained entry existed and was removed. No network access.
+     */
+    forgetRetained(agentId: string): boolean;
+    /**
+     * Remove every local retained snapshot. Active watches and live errored
+     * states in `states` are untouched; returns the number of snapshots removed.
+     */
+    pruneRetained(): number;
     /** Current pending-interaction mutation revision for an agent's live watch (undefined when absent). */
     pendingRevision(agentId: string): number | undefined;
     /**

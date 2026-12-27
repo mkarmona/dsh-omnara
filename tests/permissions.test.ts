@@ -71,6 +71,8 @@ const MUTATING_NAMES: Array<[string, Record<string, unknown>]> = [
   ['omnara_interactions', { action: 'resolve' }],
   ['omnara_watch_agent', { action: 'start', agentId: 'agt_123' }],
   ['omnara_watch_agent', { action: 'stop', agentId: 'agt_123' }],
+  ['omnara_watch_agent', { action: 'stop', agentId: 'agt_123', forget: true }],
+  ['omnara_watch_agent', { action: 'prune_retained' }],
   ['omnara_memory_stores', { action: 'create', name: 'notes' }],
   ['omnara_memory_stores', { action: 'update', memoryStoreId: 'mst_123' }],
   ['omnara_memory_stores', { action: 'delete', memoryStoreId: 'mst_123' }],
@@ -476,6 +478,9 @@ const EXHAUSTIVE_MATRIX: MatrixCase[] = [
   { tool: 'omnara_watch_agent', args: { action: 'start', agentId: 'agt_123', notify: 'followup' }, askDestructive: 'allow', askMutating: 'ask' },
   { tool: 'omnara_watch_agent', args: { action: 'start', agentId: 'agt_123', notify: 'steer' }, askDestructive: 'allow', askMutating: 'ask' },
   { tool: 'omnara_watch_agent', args: { action: 'stop', agentId: 'agt_123' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_watch_agent', args: { action: 'stop', agentId: 'agt_123', forget: true }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_watch_agent', args: { action: 'stop', agentId: 'agt_123', forget: false }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_watch_agent', args: { action: 'prune_retained' }, askDestructive: 'allow', askMutating: 'ask' },
   { tool: 'omnara_wait_for_update', args: { agentId: 'agt_123' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_interactions', args: { action: 'list' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_interactions', args: { action: 'resolve' }, askDestructive: 'allow', askMutating: 'ask' },
@@ -842,5 +847,205 @@ describe('v0.10.0 allowArchiveWithoutAsk opt-in', () => {
     const fourth = await listener(exec('omnara_archive_agent', archiveArgs), fourthNext);
     expect(fourth.kind).toBe('ask');
     expect(fourthNext).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('v0.11.0 E1 local forget/prune classification', () => {
+  it('classifies watch prune_retained like stop under both approval modes and fails closed for unknown actions', () => {
+    expect(classifyPermission('omnara_watch_agent', { action: 'prune_retained' }, 'ask-destructive')).toBe('allow');
+    expect(classifyPermission('omnara_watch_agent', { action: 'prune_retained' }, 'ask-mutating')).toBe('ask');
+    expect(classifyPermission('omnara_watch_agent', { action: 'prune_retained' }, 'ask-all')).toBe('ask');
+    expect(classifyPermission('omnara_watch_agent', { action: 'prune_retained' }, 'allow-all')).toBe('allow');
+    for (const args of [
+      { action: 'stop', agentId: 'agt_123', forget: true },
+      { action: 'stop', agentId: 'agt_123', forget: false },
+    ]) {
+      expect(classifyPermission('omnara_watch_agent', args, 'ask-destructive')).toBe('allow');
+      expect(classifyPermission('omnara_watch_agent', args, 'ask-mutating')).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', args, 'ask-all')).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', args, 'allow-all')).toBe('allow');
+    }
+    for (const action of ['bogus', 'prune_retained_extra', 'prune', 'forget', '']) {
+      expect(classifyPermission('omnara_watch_agent', { action }, 'ask-destructive')).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', { action }, 'ask-mutating')).toBe('ask');
+      expect(classifyPermission('omnara_watch_agent', { action }, 'ask-all')).toBe('ask');
+    }
+  });
+
+  it('keeps allowArchiveWithoutAsk archive-only so prune_retained still allows only under ask-destructive defaults', () => {
+    for (const allowArchiveWithoutAsk of [false, true]) {
+      expect(
+        classifyPermission(
+          'omnara_watch_agent',
+          { action: 'prune_retained' },
+          'ask-destructive',
+          { allowArchiveWithoutAsk },
+        ),
+      ).toBe('allow');
+      expect(
+        classifyPermission(
+          'omnara_watch_agent',
+          { action: 'prune_retained' },
+          'ask-mutating',
+          { allowArchiveWithoutAsk },
+        ),
+      ).toBe('ask');
+      expect(
+        classifyPermission(
+          'omnara_archive_agent',
+          { agentId: 'agt_123' },
+          'ask-destructive',
+          { allowArchiveWithoutAsk },
+        ),
+      ).toBe(allowArchiveWithoutAsk ? 'allow' : 'ask');
+    }
+  });
+});
+
+
+describe('v0.11.0 E2 watch opt-in wake-cost approvals', () => {
+  const WATCH_OPTION_TOOLS = [
+    ['omnara_launch_agent', { profile: 'aprf_123' }],
+    ['omnara_send_message', { agentId: 'agt_123', message: 'hi' }],
+  ] as const;
+
+  it('keeps send/launch classifications unchanged by watch and never turns ask into allow', () => {
+    for (const [name, baseArgs] of WATCH_OPTION_TOOLS) {
+      for (const watch of [
+        undefined,
+        { notify: 'off' },
+        { notify: 'inject' },
+        { notify: 'followup' },
+        { notify: 'steer' },
+        {},
+      ]) {
+        const args = { ...baseArgs, ...(watch !== undefined ? { watch } : {}) };
+        expect(classifyPermission(name, args, 'ask-destructive'), name).toBe('allow');
+        expect(classifyPermission(name, args, 'ask-mutating'), name).toBe('ask');
+        expect(classifyPermission(name, args, 'ask-all'), name).toBe('ask');
+        expect(classifyPermission(name, args, 'allow-all'), name).toBe('allow');
+      }
+    }
+  });
+
+  it('adds wake-cost reasons for non-off watch.notify on send/launch in ask modes', async () => {
+    for (const [name, baseArgs] of WATCH_OPTION_TOOLS) {
+      for (const notify of ['followup', 'steer']) {
+        const { listener, next, exec } = setupGate('ask-mutating');
+        const result = await listener(
+          exec(name, {
+            ...baseArgs,
+            watch: { notify, secretLookingArg: 'ShouldNotAppearInPrompt' },
+          }),
+          next,
+        );
+        expect(result.kind, `${name} ${notify}`).toBe('ask');
+        expect(next).not.toHaveBeenCalled();
+        if (result.kind === 'ask') {
+          expect(result.reason, name).toContain(name);
+          expect(result.reason).toMatch(/watch/i);
+          expect(result.reason).toMatch(/background/i);
+          expect(result.reason).toMatch(/wake/i);
+          expect(result.reason).toMatch(/token/i);
+          expect(result.reason).toContain(notify);
+          expect(result.reason).not.toContain('ShouldNotAppearInPrompt');
+          expect(result.displayReason?.en).toMatch(/watch/i);
+          expect(result.displayReason?.en).toMatch(/background wake-ups|token spend/i);
+          expect(result.displayReason?.en).not.toContain('ShouldNotAppearInPrompt');
+        }
+      }
+      const injectGate = setupGate('ask-mutating');
+      const injectResult = await injectGate.listener(
+        injectGate.exec(name, {
+          ...baseArgs,
+          watch: { notify: 'inject', secretLookingArg: 'ShouldNotAppearInPrompt' },
+        }),
+        injectGate.next,
+      );
+      expect(injectResult.kind, `${name} inject`).toBe('ask');
+      if (injectResult.kind === 'ask') {
+        expect(injectResult.reason).toContain(name);
+        expect(injectResult.reason).toMatch(/watch/i);
+        expect(injectResult.reason).toMatch(/inject/i);
+        expect(injectResult.reason).toMatch(/silent model-facing context/i);
+        expect(injectResult.reason).toMatch(/never wakes an idle driver/i);
+        expect(injectResult.reason).toMatch(/token/i);
+        expect(injectResult.reason).not.toMatch(/background turn wake-ups|background wake-ups/i);
+        expect(injectResult.reason).not.toContain('ShouldNotAppearInPrompt');
+        expect(injectResult.displayReason?.en).toMatch(/watch/i);
+        expect(injectResult.displayReason?.en).toMatch(/never wakes an idle driver/i);
+        expect(injectResult.displayReason?.en).not.toMatch(/background wake-ups/i);
+        expect(injectResult.displayReason?.en).not.toContain('ShouldNotAppearInPrompt');
+      }
+      const askAllGate = setupGate('ask-all');
+      const askAllResult = await askAllGate.listener(
+        askAllGate.exec(name, { ...baseArgs, watch: { notify: 'followup' } }),
+        askAllGate.next,
+      );
+      expect(askAllResult.kind, `${name} ask-all`).toBe('ask');
+      if (askAllResult.kind === 'ask') {
+        expect(askAllResult.reason).toMatch(/background/i);
+        expect(askAllResult.reason).toMatch(/token/i);
+      }
+    }
+  });
+
+  it('uses the generic ask reason for off, absent, or invalid watch notify values', async () => {
+    for (const [name, baseArgs] of WATCH_OPTION_TOOLS) {
+      const cases: Array<{ watch?: unknown; hasWatch: boolean }> = [
+        { hasWatch: false },
+        { hasWatch: true, watch: { notify: 'off' } },
+        { hasWatch: true, watch: {} },
+        { hasWatch: true, watch: { notify: 'bogus' } },
+        { hasWatch: true, watch: { notify: 42 } },
+        { hasWatch: true, watch: { notify: null } },
+        { hasWatch: true, watch: null },
+        { hasWatch: true, watch: [] },
+        { hasWatch: true, watch: 'off' },
+      ];
+      for (const entry of cases) {
+        const { listener, next, exec } = setupGate('ask-mutating');
+        const args = {
+          ...baseArgs,
+          ...(entry.hasWatch ? { watch: entry.watch } : {}),
+          secretLookingArg: 'ShouldNotAppearInPrompt',
+        };
+        const result = await listener(exec(name, args), next);
+        expect(result.kind, `${name} ${JSON.stringify(entry.watch)}`).toBe('ask');
+        expect(next).not.toHaveBeenCalled();
+        if (result.kind === 'ask') {
+          expect(result.reason, name).toBe(`Omnara tool ${name} requires approval in ask-mutating mode.`);
+          expect(result.displayReason?.en).toBe(`Allow Omnara to run ${name}?`);
+          expect(result.reason).not.toMatch(/background|token|inject|silent|never wakes/i);
+          expect(result.reason).not.toContain('ShouldNotAppearInPrompt');
+          expect(result.reason).not.toContain('42');
+          expect(result.reason).not.toContain('bogus');
+        }
+      }
+    }
+  });
+
+  it('keeps ask-destructive and allow-all unchanged for watch opt-ins on send/launch', async () => {
+    for (const [name, baseArgs] of WATCH_OPTION_TOOLS) {
+      for (const notify of ['off', 'inject', 'followup', 'steer']) {
+        const destructive = setupGate('ask-destructive');
+        const customNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+        const destructiveResult = await destructive.listener(
+          destructive.exec(name, { ...baseArgs, watch: { notify } }),
+          customNext,
+        );
+        expect(destructiveResult, `${name} ask-destructive ${notify}`).toEqual({ kind: 'allow' });
+        expect(customNext).toHaveBeenCalledTimes(1);
+        const allowAll = setupGate('allow-all');
+        const allowNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+        const allowResult = await allowAll.listener(
+          allowAll.exec(name, { ...baseArgs, watch: { notify } }),
+          allowNext,
+        );
+        expect(allowResult, `${name} allow-all ${notify}`).toEqual({ kind: 'allow' });
+        expect(allowNext).toHaveBeenCalledTimes(1);
+      }
+    }
   });
 });
