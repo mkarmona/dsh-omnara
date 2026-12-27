@@ -64,7 +64,7 @@ engines/peers/dev/dependency drift, and `dist/**` is rebuilt LF (**152 tracked L
   captain-approved narrow admin-boundary override record, peer-messaging semantics, and the read-only
   skills surface honestly; `/omnara help` remains **4,031 chars / 65-char headroom / longest line 93 /
   detailed views max line 96**; descriptions remain **272/272**; README metric at this v0.12.0 bump: `188,541 chars / 1,173 lines`; full test suite **1106 tests across 35 files** at P2 head
-  `9568a6cb3afdb19e964ec3b1583afefa4a13c307` and at this P3 bump; `npm pack --dry-run` **163 files**
+  `9568a6cb3afdb19e964ec3b1583afefa4a13c307` and **1110 tests across 35 files** after the final partial-failure error-bound fix (`dec157b9`, +4 tests); `npm pack --dry-run` **163 files**
   `dsh-omnara-0.12.0.tgz`; committed `dist/**` **152 tracked LF files** (0 CRLF); all gates in
   `docs/LIVE-CHECKLIST.md` remain unchecked with new v0.12.0 Gate 1 items; `1.0.0` still waits on the
   live checklist; B4 remains blocked on `@omnara/sdk@0.1.67` (`B4 media_ref gate: blocked on
@@ -97,7 +97,7 @@ engines/peers/dev/dependency drift, and `dist/**` is rebuilt LF (**152 tracked L
   `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`.
   B4 stays blocked; no SDK bump.
 - **Tests and proofs:** `rm -rf dist && npm run verify` green (typecheck main + scripts clean, build
-  clean, **1106/1106 tests across 35 files**, `npm pack --dry-run` **163 files**
+  clean, **1110/1110 tests across 35 files** (`1106` at P2 head + 4 partial-failure error-bound tests in `dec157b9`), `npm pack --dry-run` **163 files**
   `dsh-omnara-0.12.0.tgz`); committed `dist/**` **152 tracked LF files**; pnpm-without-npm proofs for
   `rc25`/`rc30`/`rc4` green (`pnpm peers check` → `No peer dependency issues found`); mutation probes
   killed with 0 survivors (ledger in the plan log); rendered live `dsh` host/Plugin Manager/live

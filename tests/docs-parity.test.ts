@@ -1247,6 +1247,10 @@ describe('docs parity', () => {
       '0.11.0` → `0.12.0`',
       'README metric at this v0.12.0 bump:',
       '1106 tests across 35 files',
+      '1110 tests across 35 files',
+      '1110/1110 tests across 35 files',
+      'dec157b9',
+      '4 partial-failure error-bound tests',
       '9568a6cb3afdb19e964ec3b1583afefa4a13c307',
       '163 files',
       'dsh-omnara-0.12.0.tgz',
@@ -5382,7 +5386,7 @@ describe('docs parity', () => {
     expect(readme).toContain('**v0.8.0** was released/tagged on `main` at squash merge `5e4b330`');
     expect(readme).toContain('v0.8.0 was the config/usage/trace/slash-commands minor release');
     expect(readme).not.toContain('v0.8.0 is the config/usage/trace/slash-commands minor release');
-    expect(readme).toContain('1106 tests across 35 files');
+    expect(readme).toContain('1110 tests across 35 files');
     expect(readme).toContain('1064 tests across 33 files');
     expect(readme).toContain('1018 tests across 33 files');
     expect(readme).toContain('970 tests across 31 files');
@@ -5630,7 +5634,7 @@ describe('docs parity', () => {
     expect(readme).not.toContain('**v0.9.0** is the current release');
     expect(readme).toContain('`package.json` is at `0.12.0`, the current minor release');
     expect(readme).toContain('`v0.12.0` is the current release on this branch');
-    expect(readme).toContain('**1106 tests across 35 files**');
+    expect(readme).toContain('**1110 tests across 35 files**');
     expect(readme).toContain('**1064 tests across 33 files**');
     expect(readme).toContain('**1018 tests across 33 files**');
     expect(readme).toContain('**970 tests across 31 files**');
@@ -7029,7 +7033,7 @@ describe('docs parity', () => {
     expect(currentLine, 'current v0.12.0 release bullet').not.toBe('');
     expect(currentLine).toContain('**163 files**');
     expect(currentLine).toContain('`dsh-omnara-0.12.0.tgz`');
-    expect(currentLine).toContain('**1106 tests across 35 files**');
+    expect(currentLine).toContain('**1110 tests across 35 files**');
     expect(currentLine).toContain('**152 tracked LF files**');
     expect(currentLine).toContain('**272/272** descriptions');
     expect(currentLine).toContain('**40,241 / 10,069** prompt tokens');
@@ -8312,7 +8316,7 @@ describe('docs parity', () => {
       'v0.10.0` is tagged on `main` at `a3c74347`',
       'f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8',
       'unpublished on npm at PR time',
-      '**1106 tests across 35 files**',
+      '**1110 tests across 35 files**',
       '**163 files** `dsh-omnara-0.12.0.tgz`',
       '**152 tracked LF files**',
       '**40,241 / 10,069** prompt tokens',
@@ -8800,7 +8804,7 @@ describe('docs parity', () => {
       'v0.11.0` is tagged on `main` at `82a6ef81`',
       'd3d82ebf883ceca69144a187890451324c6cd4f3',
       'unpublished on npm at PR time',
-      '**1106 tests across 35 files**',
+      '**1110 tests across 35 files**',
       '**163 files** `dsh-omnara-0.12.0.tgz`',
       '**152 tracked LF files**',
       '**40,241 / 10,069** prompt tokens',
@@ -8942,6 +8946,11 @@ describe('docs parity', () => {
       '9568a6cb',
       '1087 → 1088 tests',
       '1104 → 1106 tests',
+      'dec157b9',
+      '4 partial-failure error-bound tests',
+      '1106 → 1110 tests across 35 files',
+      '4258 → ≤4096',
+      '1110 tests across 35 files',
       '159 files',
       '148 tracked LF files',
       '163 files',
