@@ -402,7 +402,7 @@ describe('docs parity', () => {
     );
     expect(installSection).toMatch(/\*\*v0\.12\.1\*\*[^\n]*current release/i);
     expect(installSection).toContain(
-      '`v0.9.2` is tagged on `main` at `3280884` and published to npm via maintainer-dispatched OIDC trusted publishing (`npm install dsh-omnara@0.9.2` / latest), with no GitHub Release',
+      '`v0.9.2` is tagged on `main` at `3280884` and published to npm via maintainer-dispatched OIDC trusted publishing (`npm install dsh-omnara@0.9.2`; `0.12.0` is npm latest), with no GitHub Release',
     );
     expect(installSection).toContain(
       '`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)',
@@ -416,6 +416,8 @@ describe('docs parity', () => {
     expect(installSection).toContain('# git spec (supported; v0.12.0 is npm latest, v0.12.1 pending)');
     expect(installSection).toContain('# npm install (v0.12.0 published via maintainer-dispatched OIDC; v0.12.1 pending)');
     expect(installSection).toContain('\nnpm install dsh-omnara@0.12.0\n');
+    expect(installSection).not.toContain('`npm install dsh-omnara@0.9.2` / latest');
+    expect(installSection).not.toMatch(/`npm install dsh-omnara@0\.9\.\d+`\s*\/\s*latest/u);
     expect(installSection).not.toContain('`0.11.0` has not been published to npm');
     expect(installSection).not.toContain('`0.10.0` has not been published to npm');
     expect(installSection).not.toContain('`0.9.2` has not been published to npm');
@@ -1225,7 +1227,8 @@ describe('docs parity', () => {
       'RowConfigPage',
       'ctx.configForms.get(\'dsh-omnara\')',
       'unsubscribes on unmount',
-      'never calling `.dispose()`',
+      "never calling the shared controller's `.dispose()`",
+      'on unmount it only invokes the subscription disposer returned by `subscribe`, a function or `{ dispose() }` object',
       'dsh.client.immediately',
       'dsh-client-modules@0.3.0-rc.5',
       'script isolation',
@@ -1245,7 +1248,7 @@ describe('docs parity', () => {
       'package.json',
       'package-lock.json',
       'README metric at this v0.12.1 bump:',
-      '1133 tests across 35 files',
+      '1136 tests across 35 files',
       '163 files',
       'dsh-omnara-0.12.1.tgz',
       '152 tracked LF files',
@@ -6396,7 +6399,8 @@ describe('docs parity', () => {
     expect(readmeInstallBlock).toContain('`v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release)');
     expect(readmeInstallBlock).toContain('`v0.9.2` is tagged on `main` at `3280884`');
     expect(readmeInstallBlock).toContain('published to npm via maintainer-dispatched OIDC trusted publishing');
-    expect(readmeInstallBlock).toContain('`npm install dsh-omnara@0.9.2` / latest');
+    expect(readmeInstallBlock).toContain('`npm install dsh-omnara@0.9.2`; `0.12.0` is npm latest');
+    expect(readmeInstallBlock).not.toContain('`npm install dsh-omnara@0.9.2` / latest');
     expect(readmeInstallBlock).toContain('with no GitHub Release');
     expect(readmeInstallLine).not.toContain('`0.12.1` has not been published to npm');
     expect(readmeInstallLine).not.toContain('unpublished, no GitHub Release');
@@ -7192,7 +7196,7 @@ describe('docs parity', () => {
     expect(currentLine, 'current v0.12.1 release bullet').not.toBe('');
     expect(currentLine).toContain('**163 files**');
     expect(currentLine).toContain('`dsh-omnara-0.12.1.tgz`');
-    expect(currentLine).toContain('**1133 tests across 35 files**');
+    expect(currentLine).toContain('**1136 tests across 35 files**');
     expect(currentLine).toContain('**152 tracked LF files**');
     expect(currentLine).toContain('**272/272** descriptions');
     expect(currentLine).toContain('**40,241 / 10,069** prompt tokens');
@@ -7562,7 +7566,7 @@ describe('docs parity', () => {
       '`ctx.locale.register`',
       '`dsh-omnara` namespace',
       '`ctx.configForms.get(\'dsh-omnara\')`',
-      're-renders on store updates, unsubscribes on unmount, and **never** calls `.dispose()`',
+      "re-renders on store updates, unsubscribes on unmount, and **never** calls the shared controller's `.dispose()` (on unmount it only invokes the subscription disposer returned by `subscribe`, a function or `{ dispose() }` object)",
       'inline on `Plugins → dsh-omnara`',
       '`<section data-plugin-config>`',
       'row detail view reached via the clickable row title / `›` chevron under **Parts**',
@@ -8541,7 +8545,7 @@ describe('docs parity', () => {
       'f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8',
       'unpublished on npm at PR time',
       '**1110 tests across 35 files**',
-      '**1133 tests across 35 files**',
+      '**1136 tests across 35 files**',
       '**163 files** `dsh-omnara-0.12.0.tgz`',
       '**163 files** `dsh-omnara-0.12.1.tgz`',
       '**152 tracked LF files**',
@@ -9059,7 +9063,7 @@ describe('docs parity', () => {
       'd3d82ebf883ceca69144a187890451324c6cd4f3',
       'unpublished on npm at PR time',
       '**1110 tests across 35 files**',
-      '**1133 tests across 35 files**',
+      '**1136 tests across 35 files**',
       '**163 files** `dsh-omnara-0.12.0.tgz`',
       '**163 files** `dsh-omnara-0.12.1.tgz`',
       '**152 tracked LF files**',
@@ -9365,12 +9369,39 @@ describe('docs parity', () => {
       'bf94398f0e226846d003747e33b0f6115e1ed69c',
       'f9dc7b9f',
       '6c22075f',
+      '0bf61b9',
+      'e8c06b6',
       'C3 docs+bump commit',
+      'docs-sync commit for C1 fix 2 counts/trail',
       '25/25 killed, 0 survivors',
-      'spec review findings `[]`',
-      '1 WARNING + 4 code/test SUGGESTIONs',
+      'for C1 at `6c22075f`',
+      'spec review `[]` at `f9dc7b9f`',
+      '1 WARNING + 5 SUGGESTIONs',
+      'controller resolved once in lazy `useState`',
       'README SUGGESTION was deferred to C3',
-      'quality review round 2 findings `[]`',
+      'handled in `0bf61b9`',
+      'quality **1 SUGGESTION**',
+      'synthesized `mutate` masked a missing/disposed controller as a false conflict',
+      'round 3 at `e8c06b6`',
+      'stale `/ latest` annotation on `0.9.2` in the live Install paragraph',
+      'Reset stays enabled without a callable `mutate`',
+      'qualify the `.dispose()` wording',
+      'all fixed in this final fix commit',
+      'final round at the final fix commit: spec `[]`, quality `[]`',
+      'final re-review returned `[]`',
+      "never calls the shared controller's `.dispose()`",
+      'subscription disposer returned by `subscribe`, a function or `{ dispose() }` object',
+      '1136 tests across 35 files',
+      'no new probe counts were run for `e8c06b6`',
+      '2 new TDD tests',
+      'no-`mutate`',
+      'non-function-`mutate`',
+      'Save-disabled',
+      'src/config.ts',
+      'src/permissions.ts',
+      'src/commands.ts',
+      'src/tools/**',
+      'dist/client.js',
       'rc25',
       'rc4',
       'rc30',
