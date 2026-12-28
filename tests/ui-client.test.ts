@@ -2548,6 +2548,26 @@ describe('namespace diagnostics', () => {
     }
   });
 
+  it('does not render schemaDecodeFailed or namespaceMismatch outside the loading state', () => {
+    for (const status of ['unavailable', 'ready']) {
+      const harness = makeFakeController(makeSnapshot({ status, value: {}, user: {} }));
+      const { bundle } = applyWithConfigForms({
+        ...describeCtx([{ ns: 'dsh-omnara' }]),
+        get: vi.fn(() => harness.controller),
+      });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      expect(diagnostics(asElement(view.tree)), status).toHaveLength(0);
+    }
+    {
+      const { bundle } = applyWithConfigForms({
+        ...describeCtx([{ ns: 'dsh-omnara' }]),
+        get: vi.fn(() => undefined),
+      });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      expect(diagnostics(asElement(view.tree))).toHaveLength(0);
+    }
+  });
+
   it('never throws and renders the normal page when describe is absent, garbage, or throws', () => {
     const makeReady = (): any => makeFakeController(makeSnapshot()).controller;
     const cases: Array<{ label: string; configForms: any }> = [
