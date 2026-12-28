@@ -519,7 +519,11 @@
       }
 
       function hasOwn(object: Record<string, unknown>, key: string): boolean {
-        return Object.prototype.hasOwnProperty.call(object, key);
+        try {
+          return Object.prototype.hasOwnProperty.call(object, key);
+        } catch {
+          return false;
+        }
       }
 
       function translate(
@@ -571,7 +575,7 @@
         for (let index = 0; index < FIELDS.length; index += 1) {
           const field = FIELDS[index];
           if (!field) continue;
-          const raw = values[field.name];
+          const raw = safeProperty(values, field.name);
           if (field.kind === 'boolean') {
             draft[field.name] = typeof raw === 'boolean' ? raw : field.defaultValue === true;
           } else if (field.kind === 'select') {
@@ -720,13 +724,25 @@
         if (!isObject(mirrorView)) return undefined;
         const rawNamespaces = safeProperty(mirrorView, 'namespaces');
         if (!Array.isArray(rawNamespaces)) return undefined;
+        let namespaceCount = 0;
+        try {
+          namespaceCount = rawNamespaces.length;
+        } catch {
+          return undefined;
+        }
         const namespaces: string[] = [];
-        for (let index = 0; index < rawNamespaces.length; index += 1) {
-          const entry: unknown = rawNamespaces[index];
+        for (let index = 0; index < namespaceCount; index += 1) {
+          let entry: unknown;
+          try {
+            entry = rawNamespaces[index];
+          } catch {
+            continue;
+          }
           if (typeof entry === 'string') {
             namespaces.push(entry);
-          } else if (isObject(entry) && typeof entry.ns === 'string') {
-            namespaces.push(entry.ns);
+          } else if (isObject(entry)) {
+            const entryNs = safeProperty(entry, 'ns');
+            if (typeof entryNs === 'string') namespaces.push(entryNs);
           }
         }
         if (namespaces.indexOf(expectedNs) !== -1) {
@@ -809,14 +825,30 @@
         const revision = typeof rawRevision === 'number' ? rawRevision : undefined;
         const rawWritable = safeProperty(rawState, 'writable');
         const writable = !(rawWritable === false);
+        const mutateFn = safeProperty(form, 'mutate');
+        const canMutate = typeof mutateFn === 'function';
 
-        const initial = normalizeDraftFromSnapshot(rawState);
+        const nextNormalized = rawState
+          ? normalizeDraftFromSnapshot(rawState)
+          : undefined;
+        const initial = nextNormalized ?? normalizeDraftFromSnapshot(undefined);
+        const snapshotKey =
+          rawState && nextNormalized
+            ? [
+                status,
+                String(revision),
+                JSON.stringify(FIELDS.map((field) => nextNormalized.draft[field.name])),
+              ].join('|')
+            : '';
         const draftState = React.useState<Draft>(initial.draft);
         const draft = draftState[0];
         const setDraft = draftState[1];
         const baselineState = React.useState<Draft>(initial.baseline);
         const baseline = baselineState[0];
         const setBaseline = baselineState[1];
+        const hydratedKeyState = React.useState<string>(snapshotKey);
+        const hydratedKey = hydratedKeyState[0];
+        const setHydratedKey = hydratedKeyState[1];
         const savingState = React.useState<boolean>(false);
         const saving = savingState[0];
         const setSaving = savingState[1];
@@ -827,21 +859,18 @@
         const mutationError = errorState[0];
         const setMutationError = errorState[1];
 
-        const normalized = rawState ? initial : undefined;
-        const snapshotKey =
-          rawState && normalized
-            ? [
-                status,
-                String(revision),
-                JSON.stringify(FIELDS.map((field) => normalized.draft[field.name])),
-              ].join('|')
-            : '';
+        const hydrationPending = !!rawState && snapshotKey !== hydratedKey;
+        const effectiveDraft =
+          hydrationPending && nextNormalized ? nextNormalized.draft : draft;
+        const effectiveBaseline =
+          hydrationPending && nextNormalized ? nextNormalized.baseline : baseline;
 
         React.useEffect(() => {
           if (!rawState) return;
           const next = normalizeDraftFromSnapshot(rawState);
           setDraft((previous) => (sameDraft(previous, next.draft) ? previous : next.draft));
           setBaseline((previous) => (sameDraft(previous, next.baseline) ? previous : next.baseline));
+          setHydratedKey(snapshotKey);
         }, [snapshotKey]);
 
         function makeRoot(children: unknown[]): unknown {
@@ -901,14 +930,13 @@
         for (let index = 0; index < FIELDS.length; index += 1) {
           const field = FIELDS[index];
           if (!field) continue;
-          const issue = integerIssue(field, draft[field.name]);
+          const issue = integerIssue(field, effectiveDraft[field.name]);
           if (issue) {
             invalidIssues[field.name] = issue;
             hasInvalid = true;
           }
         }
-        const dirtyOps = hasInvalid ? [] : buildDirtyOps(draft, baseline);
-        const canMutate = !!(form && typeof form.mutate === 'function');
+        const dirtyOps = hasInvalid ? [] : buildDirtyOps(effectiveDraft, effectiveBaseline);
         const canSave =
           !readOnly && !saving && !hasInvalid && dirtyOps.length > 0 && canMutate;
 
@@ -916,7 +944,7 @@
           ops: SettingsPathOp[],
           onAccepted: () => void,
         ): Promise<void> {
-          if (!canMutate || !form || typeof form.mutate !== 'function') {
+          if (!canMutate || !form) {
             return Promise.resolve();
           }
           setSaving(true);
@@ -924,8 +952,14 @@
           setMutationError('');
           return (async () => {
             try {
+              const mutateCallable = mutateFn as (
+                nextOps: SettingsPathOp[],
+                expectedRevision?: number,
+              ) => Promise<boolean>;
               const result =
-                revision === undefined ? form.mutate!(ops) : form.mutate!(ops, revision);
+                revision === undefined
+                  ? mutateCallable.call(form, ops)
+                  : mutateCallable.call(form, ops, revision);
               const accepted = await result;
               if (accepted === true) {
                 onAccepted();
@@ -950,7 +984,7 @@
 
         function handleSwitch(field: FieldMeta): void {
           if (readOnly || saving) return;
-          const current = draft[field.name] === true;
+          const current = effectiveDraft[field.name] === true;
           setField(field, !current);
         }
 
@@ -960,10 +994,10 @@
 
         function handleSave(): Promise<void> {
           if (!canSave) return Promise.resolve();
-          const ops = buildDirtyOps(draft, baseline);
+          const ops = buildDirtyOps(effectiveDraft, effectiveBaseline);
           if (ops.length === 0) return Promise.resolve();
           return mutateForm(ops, () => {
-            const accepted = applyAcceptedValues(draft, ops);
+            const accepted = applyAcceptedValues(effectiveDraft, ops);
             setDraft(accepted);
             setBaseline(accepted);
           });
@@ -984,7 +1018,7 @@
           const hintText = translate(t, 'field.' + field.name + '.hint');
           const issue = invalidIssues[field.name];
           const disabled = readOnly || saving;
-          const value = draft[field.name];
+          const value = effectiveDraft[field.name];
           let control: unknown;
           if (field.kind === 'boolean') {
             const checked = value === true;
@@ -1210,15 +1244,23 @@
         const suppliedForm = safeProps.form ? safeProps.form : undefined;
         const wantController = !suppliedForm && safeProps.view !== 'summary';
         const controller = wantController ? resolveConfigFormController() : undefined;
-        const snapshotState = React.useState<ConfigFormSnapshot | undefined>(() =>
-          readControllerSnapshot(controller),
-        );
-        const snapshot = snapshotState[0];
-        const setSnapshot = snapshotState[1];
+        const storedState = React.useState<{
+          controller: ConfigFormController | undefined;
+          snapshot: ConfigFormSnapshot | undefined;
+        }>(() => ({
+          controller,
+          snapshot: readControllerSnapshot(controller),
+        }));
+        const stored = storedState[0];
+        const setStored = storedState[1];
+        const effectiveSnapshot =
+          stored.controller === controller
+            ? stored.snapshot
+            : readControllerSnapshot(controller);
 
         React.useEffect(() => {
           if (!controller) return undefined;
-          setSnapshot(readControllerSnapshot(controller));
+          setStored({ controller, snapshot: readControllerSnapshot(controller) });
           const subscribe = safeProperty(controller, 'subscribe');
           if (typeof subscribe !== 'function') return undefined;
           let unsubscribe: unknown;
@@ -1226,7 +1268,7 @@
             unsubscribe = (subscribe as (listener: () => void) => unknown).call(
               controller,
               () => {
-                setSnapshot(readControllerSnapshot(controller));
+                setStored({ controller, snapshot: readControllerSnapshot(controller) });
               },
             );
           } catch {
@@ -1241,7 +1283,7 @@
           };
         }, [controller]);
 
-        const rawSnapshotStatus = safeProperty(snapshot, 'status');
+        const rawSnapshotStatus = safeProperty(effectiveSnapshot, 'status');
         const snapshotStatus =
           typeof rawSnapshotStatus === 'string' ? rawSnapshotStatus : undefined;
         const diagnostic = inspectNamespaceDiagnostic(
@@ -1253,19 +1295,19 @@
         let form: ConfigFormHandle | undefined;
         if (suppliedForm) {
           form = suppliedForm;
-        } else if (controller && snapshot) {
+        } else if (controller && effectiveSnapshot) {
           const target = controller;
           const callable = safeProperty(target, 'mutate');
           if (typeof callable === 'function') {
             form = {
-              state: snapshot,
+              state: effectiveSnapshot,
               mutate: (ops: SettingsPathOp[], expectedRevision?: number) =>
                 expectedRevision === undefined
                   ? callable.call(target, ops)
                   : callable.call(target, ops, expectedRevision),
             };
           } else {
-            form = { state: snapshot };
+            form = { state: effectiveSnapshot };
           }
         }
 

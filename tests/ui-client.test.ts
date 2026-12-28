@@ -31,8 +31,15 @@ type FakeElement = {
 
 interface MiniMount {
   readonly tree: FakeElement | string;
-  render: (props?: Record<string, any>) => FakeElement | string;
-  rerender: (props?: Record<string, any>) => FakeElement | string;
+  render: (
+    props?: Record<string, any>,
+    options?: { flush?: boolean },
+  ) => FakeElement | string;
+  rerender: (
+    props?: Record<string, any>,
+    options?: { flush?: boolean },
+  ) => FakeElement | string;
+  flushEffects: () => void;
   unmount: () => void;
 }
 
@@ -49,10 +56,11 @@ function createMiniReact() {
     cursor: number;
     props: Record<string, any>;
     tree: FakeElement | string;
+    pendingEffects: Array<() => void>;
+    needsRerender: boolean;
+    deferEffects: boolean;
   };
   let active: MountState | null = null;
-  let pendingEffects: Array<() => void> = [];
-  let needsRerender = false;
 
   function createElement(
     type: unknown,
@@ -97,7 +105,7 @@ function createMiniReact() {
         typeof next === 'function' ? (next as (prev: T) => T)(stateSlot.value as T) : next;
       if (!Object.is(stateSlot.value, value)) {
         stateSlot.value = value;
-        needsRerender = true;
+        mount.needsRerender = true;
       }
     };
     return [stateSlot.value as T, setState];
@@ -124,7 +132,7 @@ function createMiniReact() {
     if (!changed) return;
     const slot: HookSlot = { kind: 'effect', deps, cleanup: prev?.cleanup };
     mount.hooks[index] = slot;
-    pendingEffects.push(() => {
+    mount.pendingEffects.push(() => {
       if (typeof slot.cleanup === 'function') (slot.cleanup as () => void)();
       const cleanup = effect();
       slot.cleanup = cleanup;
@@ -134,34 +142,62 @@ function createMiniReact() {
   function mount(
     component: (props: Record<string, any>) => FakeElement | string,
     initialProps: Record<string, any>,
+    mountOptions?: { deferEffects?: boolean },
   ): MiniMount {
     const state: MountState = {
       hooks: [],
       cursor: 0,
       props: initialProps,
       tree: '',
+      pendingEffects: [],
+      needsRerender: false,
+      deferEffects: mountOptions?.deferEffects === true,
     };
-    const render = (nextProps?: Record<string, any>): FakeElement | string => {
+    const renderOnce = (): FakeElement | string => {
+      state.needsRerender = false;
+      active = state;
+      state.cursor = 0;
+      state.tree = component(state.props);
+      if (state.hooks.length > 0 && state.cursor !== state.hooks.length) {
+        throw new Error(
+          `hook count changed: consumed ${state.cursor}, expected ${state.hooks.length}`,
+        );
+      }
+      return state.tree;
+    };
+    const drainEffects = (): void => {
+      const effects = state.pendingEffects;
+      state.pendingEffects = [];
+      for (const runEffect of effects) runEffect();
+    };
+    const render = (
+      nextProps?: Record<string, any>,
+      options?: { flush?: boolean },
+    ): FakeElement | string => {
       if (nextProps !== undefined) state.props = nextProps;
+      const shouldFlush = options?.flush !== undefined ? options.flush : !state.deferEffects;
       let guard = 0;
       do {
-        needsRerender = false;
-        active = state;
-        state.cursor = 0;
-        state.tree = component(state.props);
-        if (state.hooks.length > 0 && state.cursor !== state.hooks.length) {
-          throw new Error(
-            `hook count changed: consumed ${state.cursor}, expected ${state.hooks.length}`,
-          );
-        }
-        const effects = pendingEffects;
-        pendingEffects = [];
-        for (const runEffect of effects) runEffect();
+        renderOnce();
+        if (shouldFlush) drainEffects();
         guard += 1;
         if (guard > 50) throw new Error('render loop detected');
-      } while (needsRerender);
+      } while (state.needsRerender);
       active = null;
       return state.tree;
+    };
+    const flushEffects = (): void => {
+      let guard = 0;
+      active = state;
+      do {
+        const effects = state.pendingEffects;
+        state.pendingEffects = [];
+        for (const runEffect of effects) runEffect();
+        if (state.needsRerender) renderOnce();
+        guard += 1;
+        if (guard > 50) throw new Error('effect loop detected');
+      } while (state.pendingEffects.length > 0 || state.needsRerender);
+      active = null;
     };
     render();
     return {
@@ -170,7 +206,9 @@ function createMiniReact() {
       },
       render,
       rerender: render,
+      flushEffects,
       unmount() {
+        state.pendingEffects = [];
         active = state;
         for (const hook of state.hooks) {
           if (hook?.kind === 'effect' && typeof hook.cleanup === 'function') {
@@ -324,6 +362,16 @@ function makePageProps(options: PageOptions): Record<string, any> {
   if (options.includeRevision !== false) state.revision = options.revision ?? 12;
   const form = options.omitState ? { mutate } : { state, mutate };
   return { view: 'page', form, t: options.t };
+}
+
+function makeThrowingMutateForm(state: Record<string, any>): Record<string, any> {
+  const form: Record<string, any> = { state };
+  Object.defineProperty(form, 'mutate', {
+    get() {
+      throw new Error('host mutate getter boom');
+    },
+  });
+  return form;
 }
 
 let miniReact!: MiniReact;
@@ -916,6 +964,48 @@ describe('Configure page snapshot hydration lifecycle', () => {
 
     expect(controlFor(view.tree, 'streamDeltas').props['aria-checked']).toBe(true);
   });
+
+  it('renders the new snapshot values on the first commit after a snapshot change before deferred effects run', () => {
+    const view = miniReact.mount(
+      capturedComponent,
+      makePageProps({
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a' },
+        user: { defaultOrgId: 'org_a' },
+        revision: 7,
+      }),
+      { deferEffects: true },
+    );
+    view.flushEffects();
+    editField(view, 'maxEventsPerRead', '777');
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('777');
+
+    view.rerender(
+      makePageProps({
+        value: {
+          ...FULL_SNAPSHOT_VALUE,
+          defaultOrgId: 'org_b',
+          streamDeltas: true,
+          maxEventsPerRead: 250,
+        },
+        user: { defaultOrgId: 'org_b' },
+        revision: 11,
+      }),
+      { flush: false },
+    );
+
+    const root = asElement(view.tree);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_b');
+    expect(controlFor(root, 'streamDeltas').props['aria-checked']).toBe(true);
+    expect(controlFor(root, 'maxEventsPerRead').props.value).toBe('250');
+    expect(saveButton(view).props.disabled).toBe(true);
+
+    view.flushEffects();
+    const flushedRoot = asElement(view.tree);
+    expect(controlFor(flushedRoot, 'defaultOrgId').props.value).toBe('org_b');
+    expect(controlFor(flushedRoot, 'streamDeltas').props['aria-checked']).toBe(true);
+    expect(controlFor(flushedRoot, 'maxEventsPerRead').props.value).toBe('250');
+    expect(saveButton(view).props.disabled).toBe(true);
+  });
 });
 
 describe('Configure page editing, validation, and mutation', () => {
@@ -1274,6 +1364,169 @@ describe('Configure page defensive and read-only states', () => {
     if (saveResult && typeof saveResult.then === 'function') void saveResult;
     expect(mutate).not.toHaveBeenCalled();
   });
+
+  it('renders without throwing and keeps Save and Reset disabled when a host form mutate getter throws on the row page', async () => {
+    const form = makeThrowingMutateForm(makeSnapshot());
+    let view!: MiniMount;
+    expect(() => {
+      view = miniReact.mount(capturedComponent, { view: 'page', form });
+    }).not.toThrow();
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    toggleSwitch(view, 'streamDeltas');
+    const save = saveButton(view);
+    expect(save.props.disabled).toBe(true);
+    const reset = firstElement(resetButtons(view, 'defaultOrgId'), 'reset button');
+    expect(reset.props.disabled).toBe(true);
+
+    let saveResult: unknown;
+    expect(() => {
+      saveResult = save.props.onClick({ preventDefault() {} });
+    }).not.toThrow();
+    if (saveResult && typeof (saveResult as Promise<void>).then === 'function') {
+      await saveResult;
+    }
+    let resetResult: unknown;
+    expect(() => {
+      resetResult = reset.props.onClick({ preventDefault() {} });
+    }).not.toThrow();
+    if (resetResult && typeof (resetResult as Promise<void>).then === 'function') {
+      await resetResult;
+    }
+    view.render();
+    expect(findAll(view.tree, (el) => el.props.role === 'alert')).toHaveLength(0);
+  });
+
+  it('renders without throwing and keeps Save and Reset disabled when a host form mutate getter throws on the bundle page', async () => {
+    const configForms = { get: vi.fn(() => makeFakeController(makeSnapshot()).controller) };
+    const { bundle } = applyWithConfigForms(configForms);
+    const form = makeThrowingMutateForm(makeSnapshot());
+    let view!: MiniMount;
+    expect(() => {
+      view = miniReact.mount(bundle, { view: 'page', form });
+    }).not.toThrow();
+    expect(configForms.get).not.toHaveBeenCalled();
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    toggleSwitch(view, 'streamDeltas');
+    const save = saveButton(view);
+    expect(save.props.disabled).toBe(true);
+    const reset = firstElement(resetButtons(view, 'defaultOrgId'), 'reset button');
+    expect(reset.props.disabled).toBe(true);
+
+    let saveResult: unknown;
+    expect(() => {
+      saveResult = save.props.onClick({ preventDefault() {} });
+    }).not.toThrow();
+    if (saveResult && typeof (saveResult as Promise<void>).then === 'function') {
+      await saveResult;
+    }
+    let resetResult: unknown;
+    expect(() => {
+      resetResult = reset.props.onClick({ preventDefault() {} });
+    }).not.toThrow();
+    if (resetResult && typeof (resetResult as Promise<void>).then === 'function') {
+      await resetResult;
+    }
+    view.render();
+    expect(findAll(view.tree, (el) => el.props.role === 'alert')).toHaveLength(0);
+  });
+
+  it('degrades to schema defaults without throwing when snapshot value getters throw', () => {
+    const value: Record<string, any> = { maxEventsPerRead: 250 };
+    Object.defineProperty(value, 'defaultOrgId', {
+      get() {
+        throw new Error('value field getter boom');
+      },
+    });
+    let view!: MiniMount;
+    expect(() => {
+      view = mountPage({ value, user: {}, revision: 3 }).view;
+    }).not.toThrow();
+    const root = asElement(view.tree);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('');
+    expect(controlFor(root, 'maxEventsPerRead').props.value).toBe('250');
+    expect(controlFor(root, 'streamDeltas').props['aria-checked']).toBe(false);
+
+    const snapshot = makeSnapshot();
+    Object.defineProperty(snapshot, 'value', {
+      get() {
+        throw new Error('value container getter boom');
+      },
+    });
+    let snapshotView!: MiniMount;
+    expect(() => {
+      snapshotView = miniReact.mount(capturedComponent, {
+        view: 'page',
+        form: { state: snapshot, mutate: vi.fn((..._args: any[]) => Promise.resolve(true)) },
+      });
+    }).not.toThrow();
+    const snapshotRoot = asElement(snapshotView.tree);
+    expect(controlFor(snapshotRoot, 'defaultOrgId').props.value).toBe('');
+    expect(controlFor(snapshotRoot, 'maxEventsPerRead').props.value).toBe('50');
+  });
+
+  it('renders without throwing or diagnostic when namespace entries or arrays throw on access', () => {
+    const throwingEntry: Record<string, any> = {};
+    Object.defineProperty(throwingEntry, 'ns', {
+      get() {
+        throw new Error('ns getter boom');
+      },
+    });
+    const throwingIndex = new Proxy([{ ns: 'omnara-x' }] as unknown[], {
+      get(target, property, receiver) {
+        if (property === '0') throw new Error('index getter boom');
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    const throwingLength = new Proxy([{ ns: 'omnara-x' }] as unknown[], {
+      get(target, property, receiver) {
+        if (property === 'length') throw new Error('length getter boom');
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    const cases: Array<{ label: string; namespaces: unknown }> = [
+      { label: 'throwing entry ns getter', namespaces: [throwingEntry] },
+      { label: 'throwing array index getter', namespaces: throwingIndex },
+      { label: 'throwing array length getter', namespaces: throwingLength },
+    ];
+    for (const testCase of cases) {
+      const harness = makeFakeController(
+        makeSnapshot({ status: 'loading', value: {}, user: {} }),
+      );
+      const { bundle } = applyWithConfigForms({
+        describe: () => ({ getSnapshot: () => ({ view: { namespaces: testCase.namespaces } }) }),
+        get: vi.fn(() => harness.controller),
+      });
+      let view!: MiniMount;
+      expect(() => {
+        view = miniReact.mount(bundle, { view: 'page' });
+      }, testCase.label).not.toThrow();
+      const root = asElement(view.tree);
+      expect(textOf(root), testCase.label).toMatch(/loading/i);
+      expect(diagnostics(root), testCase.label).toHaveLength(0);
+    }
+  });
+
+  it('renders without throwing when the snapshot user object throws on own-property checks', () => {
+    const user = new Proxy(
+      {},
+      {
+        getOwnPropertyDescriptor() {
+          throw new Error('user trap boom');
+        },
+      },
+    );
+    let view!: MiniMount;
+    expect(() => {
+      view = mountPage({ value: {}, user, revision: 3 }).view;
+    }).not.toThrow();
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(resetButtons(view, 'defaultOrgId')).toHaveLength(0);
+  });
 });
 
 const FULL_SNAPSHOT_VALUE = {
@@ -1604,6 +1857,73 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     expect(harnessB.controller.mutate).toHaveBeenCalledTimes(1);
     expect(harnessB.controller.mutate.mock.calls[0]?.[1]).toBe(11);
     expect(harnessA.controller.mutate).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('renders the new controller snapshot on the first commit after a configForms swap before deferred effects run', () => {
+    const harnessA = makeFakeController(
+      makeSnapshot({
+        revision: 7,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a', maxEventsPerRead: 50 },
+      }),
+    );
+    const harnessB = makeFakeController(
+      makeSnapshot({
+        revision: 11,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_b', maxEventsPerRead: 250 },
+      }),
+    );
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => harnessA.controller) });
+    const view = miniReact.mount(bundle, { view: 'page' }, { deferEffects: true });
+    view.flushEffects();
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_a');
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('50');
+
+    applyWithConfigForms({ get: vi.fn(() => harnessB.controller) });
+    view.rerender({ view: 'page' }, { flush: false });
+
+    const root = asElement(view.tree);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_b');
+    expect(controlFor(root, 'maxEventsPerRead').props.value).toBe('250');
+    expect(controlFor(root, 'defaultOrgId').props.value).not.toBe('org_a');
+  });
+
+  it('moves subscriptions from the old controller to the new controller only when deferred effects flush after a swap', () => {
+    const harnessA = makeFakeController(
+      makeSnapshot({
+        revision: 7,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a' },
+      }),
+    );
+    const harnessB = makeFakeController(
+      makeSnapshot({
+        revision: 11,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_b' },
+      }),
+    );
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => harnessA.controller) });
+    const view = miniReact.mount(bundle, { view: 'page' }, { deferEffects: true });
+    view.flushEffects();
+    expect(harnessA.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.unsubscribe).not.toHaveBeenCalled();
+
+    applyWithConfigForms({ get: vi.fn(() => harnessB.controller) });
+    view.rerender({ view: 'page' }, { flush: false });
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_b');
+    expect(harnessA.unsubscribe).not.toHaveBeenCalled();
+    expect(harnessB.controller.subscribe).not.toHaveBeenCalled();
+
+    view.flushEffects();
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_b');
 
     view.unmount();
     expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
