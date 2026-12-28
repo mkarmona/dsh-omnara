@@ -1248,7 +1248,7 @@ describe('docs parity', () => {
       'package.json',
       'package-lock.json',
       'README metric at this v0.12.1 bump:',
-      '1143 tests across 35 files',
+      '1151 tests across 35 files',
       '163 files',
       'dsh-omnara-0.12.1.tgz',
       '152 tracked LF files',
@@ -7196,7 +7196,7 @@ describe('docs parity', () => {
     expect(currentLine, 'current v0.12.1 release bullet').not.toBe('');
     expect(currentLine).toContain('**163 files**');
     expect(currentLine).toContain('`dsh-omnara-0.12.1.tgz`');
-    expect(currentLine).toContain('**1143 tests across 35 files**');
+    expect(currentLine).toContain('**1151 tests across 35 files**');
     expect(currentLine).toContain('**152 tracked LF files**');
     expect(currentLine).toContain('**272/272** descriptions');
     expect(currentLine).toContain('**40,241 / 10,069** prompt tokens');
@@ -8545,7 +8545,7 @@ describe('docs parity', () => {
       'f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8',
       'unpublished on npm at PR time',
       '**1110 tests across 35 files**',
-      '**1143 tests across 35 files**',
+      '**1151 tests across 35 files**',
       '**163 files** `dsh-omnara-0.12.0.tgz`',
       '**163 files** `dsh-omnara-0.12.1.tgz`',
       '**152 tracked LF files**',
@@ -9063,7 +9063,7 @@ describe('docs parity', () => {
       'd3d82ebf883ceca69144a187890451324c6cd4f3',
       'unpublished on npm at PR time',
       '**1110 tests across 35 files**',
-      '**1143 tests across 35 files**',
+      '**1151 tests across 35 files**',
       '**163 files** `dsh-omnara-0.12.0.tgz`',
       '**163 files** `dsh-omnara-0.12.1.tgz`',
       '**152 tracked LF files**',
@@ -9375,9 +9375,22 @@ describe('docs parity', () => {
       '49862b3f',
       '3377809',
       '3649563',
+      '41b252bd',
+      '26362b6',
       'the final docs-sync commit carrying this record as the branch tip (no self-referential SHA)',
       'C1 fix 3',
       'C1 fix 4',
+      'C1 fix 5',
+      'guard host-supplied `props.form.mutate` reads',
+      'render the post-swap snapshot/draft on the first commit before passive effects flush',
+      'guard nested host-data reads such as namespace entries and `value` fields',
+      'round 5 at `26362b6`',
+      'host-supplied `props.form.mutate` read unguarded',
+      'same host-form `mutate` crash',
+      'previous service snapshot/draft rendered on the first commit after a swap with real deferred effects',
+      'nested host-data getters unguarded',
+      'all fixed in `41b252bd`',
+      'final round at `41b252bd`: spec `[]`, quality `[]`',
       '25/25 killed, 0 survivors',
       'for C1 at `6c22075f`',
       'spec review `[]` at `f9dc7b9f`',
@@ -9405,11 +9418,12 @@ describe('docs parity', () => {
       'final re-review returned `[]`',
       "never calls the shared controller's `.dispose()`",
       'subscription disposer returned by `subscribe`, a function or `{ dispose() }` object',
-      '1143 tests across 35 files',
+      '1151 tests across 35 files',
       'no new probe counts were run for `e8c06b6`',
       '2 new TDD tests',
       '1 new TDD test',
       '7 new TDD tests',
+      '8 new TDD tests',
       'WeakMap-cached stable controller identity per `configForms` service instance',
       'scoped `activeCtx` cleanup on bundle-slot disposal',
       'non-definitive loading hint',
