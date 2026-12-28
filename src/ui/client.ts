@@ -40,10 +40,20 @@
         state?: ConfigFormSnapshot | null;
         mutate?: (ops: SettingsPathOp[], expectedRevision?: number) => Promise<boolean>;
       };
+      type ConfigFormController = {
+        getSnapshot?: () => ConfigFormSnapshot | undefined;
+        subscribe?: (listener: () => void) => unknown;
+        mutate?: (ops: SettingsPathOp[], expectedRevision?: number) => Promise<boolean>;
+        dispose?: () => void;
+      };
+      type NamespaceDiagnostic =
+        | { kind: 'schemaDecodeFailed'; ns: string }
+        | { kind: 'namespaceMismatch'; expected: string; found: string };
       type ConfigProps = {
         view?: string;
         form?: ConfigFormHandle | null;
         t?: (key: string) => unknown;
+        diagnostic?: NamespaceDiagnostic;
       };
       type SettingsPathOp =
         | { op: 'set'; path: string[]; value: unknown }
@@ -68,11 +78,16 @@
           inject?: (name: string, invoke: () => unknown) => unknown;
           register?: (options: Record<string, unknown>, component: (props: ConfigProps) => unknown) => unknown;
         };
+        configForms?: {
+          describe?: () => unknown;
+          get?: (namespace: string) => ConfigFormController | undefined;
+        };
       };
 
       const React = require('react') as ReactLike;
       const h = React.createElement;
       const NS = 'dsh-omnara';
+      let activeCtx: Ctx | undefined;
       // Concatenated so the shipped browser bundle contains no raw '@omnara' + '/sdk' package specifier (imports are separately proven to be a single require of react only).
       const SDK_TAG = '@omnara' + '/sdk@0.1.67';
       const PERMISSION_MODES = ['ask-destructive', 'ask-mutating', 'ask-all', 'allow-all'];
@@ -180,6 +195,10 @@
         'error.conflict':
           'The configuration changed before saving. Reload the form and try again.',
         'error.saveFailed': 'Saving failed. Check the connection and try again.',
+        'diagnostic.namespaceMismatch':
+          'Expected settings namespace {expected}, but found {found}. Check the entry id in cordis.patch.yml.',
+        'diagnostic.schemaDecodeFailed':
+          'Configuration for {ns} is still loading. If this persists, check host @deepseek-ai/schemastery compatibility.',
       };
 
       const ES: Dictionary = {
@@ -236,6 +255,10 @@
         'error.conflict':
           'La configuración cambió antes de guardar. Recarga el formulario e inténtalo de nuevo.',
         'error.saveFailed': 'No se pudo guardar. Revisa la conexión e inténtalo de nuevo.',
+        'diagnostic.namespaceMismatch':
+          'Se esperaba el espacio de nombres de configuración {expected}, pero se encontró {found}. Revisa el id de la entrada en cordis.patch.yml.',
+        'diagnostic.schemaDecodeFailed':
+          'La configuración de {ns} sigue cargando. Si el problema persiste, revisa la compatibilidad del host con @deepseek-ai/schemastery.',
       };
 
       const ZH: Dictionary = {
@@ -284,6 +307,10 @@
         'error.integer': '{label} 必须是 {min} 到 {max} 之间的整数。',
         'error.conflict': '保存前配置已发生变化。请重新加载表单后再试。',
         'error.saveFailed': '保存失败。请检查连接后重试。',
+        'diagnostic.namespaceMismatch':
+          '期望的配置命名空间为 {expected}，但发现的是 {found}。请检查 cordis.patch.yml 中的条目 id。',
+        'diagnostic.schemaDecodeFailed':
+          '{ns} 的配置仍在加载中。如果持续如此，请检查宿主的 @deepseek-ai/schemastery 兼容性。',
       };
 
       const DICTIONARIES: Record<string, Dictionary> = { en: EN, es: ES, zh: ZH };
@@ -478,12 +505,25 @@
         return value !== null && typeof value === 'object' && !Array.isArray(value);
       }
 
+      function safeProperty(target: unknown, key: string): unknown {
+        if (!isObject(target)) return undefined;
+        try {
+          return (target as Record<string, unknown>)[key];
+        } catch {
+          return undefined;
+        }
+      }
+
       function readObject(value: unknown): Record<string, unknown> {
         return isObject(value) ? value : {};
       }
 
       function hasOwn(object: Record<string, unknown>, key: string): boolean {
-        return Object.prototype.hasOwnProperty.call(object, key);
+        try {
+          return Object.prototype.hasOwnProperty.call(object, key);
+        } catch {
+          return false;
+        }
       }
 
       function translate(
@@ -530,12 +570,12 @@
         draft: Draft;
         baseline: Draft;
       } {
-        const values = readObject(snapshot ? snapshot.value : undefined);
+        const values = readObject(safeProperty(snapshot, 'value'));
         const draft: Draft = {};
         for (let index = 0; index < FIELDS.length; index += 1) {
           const field = FIELDS[index];
           if (!field) continue;
-          const raw = values[field.name];
+          const raw = safeProperty(values, field.name);
           if (field.kind === 'boolean') {
             draft[field.name] = typeof raw === 'boolean' ? raw : field.defaultValue === true;
           } else if (field.kind === 'select') {
@@ -659,25 +699,156 @@
         return '';
       }
 
+      const DIAGNOSTIC_CANDIDATE_LIMIT = 5;
+      const DIAGNOSTIC_CANDIDATE_MAX_CHARS = 80;
+
+      function inspectNamespaceDiagnostic(
+        configForms: unknown,
+        expectedNs: string = NS,
+        status?: string,
+      ): NamespaceDiagnostic | undefined {
+        let mirrorView: unknown;
+        try {
+          const describe = safeProperty(configForms, 'describe');
+          if (typeof describe !== 'function') return undefined;
+          const mirror = (describe as () => unknown).call(configForms);
+          if (!isObject(mirror)) return undefined;
+          const getSnapshot = safeProperty(mirror, 'getSnapshot');
+          if (typeof getSnapshot !== 'function') return undefined;
+          const snapshot = (getSnapshot as () => unknown).call(mirror);
+          if (!isObject(snapshot)) return undefined;
+          mirrorView = safeProperty(snapshot, 'view');
+        } catch {
+          return undefined;
+        }
+        if (!isObject(mirrorView)) return undefined;
+        const rawNamespaces = safeProperty(mirrorView, 'namespaces');
+        if (!Array.isArray(rawNamespaces)) return undefined;
+        let namespaceCount = 0;
+        try {
+          namespaceCount = rawNamespaces.length;
+        } catch {
+          return undefined;
+        }
+        const namespaces: string[] = [];
+        for (let index = 0; index < namespaceCount; index += 1) {
+          let entry: unknown;
+          try {
+            entry = rawNamespaces[index];
+          } catch {
+            continue;
+          }
+          if (typeof entry === 'string') {
+            namespaces.push(entry);
+          } else if (isObject(entry)) {
+            const entryNs = safeProperty(entry, 'ns');
+            if (typeof entryNs === 'string') namespaces.push(entryNs);
+          }
+        }
+        if (namespaces.indexOf(expectedNs) !== -1) {
+          if (status === 'loading') {
+            return { kind: 'schemaDecodeFailed', ns: expectedNs };
+          }
+          return undefined;
+        }
+        const candidates: string[] = [];
+        const seen = new Set<string>();
+        for (let index = 0; index < namespaces.length; index += 1) {
+          if (candidates.length >= DIAGNOSTIC_CANDIDATE_LIMIT) break;
+          const name = namespaces[index];
+          if (name === undefined || seen.has(name)) continue;
+          if (name.toLowerCase().indexOf('omnara') === -1) continue;
+          seen.add(name);
+          let clipped = name;
+          if (clipped.length > DIAGNOSTIC_CANDIDATE_MAX_CHARS) {
+            clipped = Array.from(clipped)
+              .slice(0, DIAGNOSTIC_CANDIDATE_MAX_CHARS)
+              .join('');
+          }
+          candidates.push(clipped);
+        }
+        if (candidates.length === 0) return undefined;
+        return { kind: 'namespaceMismatch', expected: expectedNs, found: candidates.join(', ') };
+      }
+
+      function readFormStatus(form: ConfigFormHandle | null | undefined): string | undefined {
+        const state = safeProperty(form, 'state');
+        if (!isObject(state)) return undefined;
+        const status = safeProperty(state, 'status');
+        return typeof status === 'string' ? status : undefined;
+      }
+
+      const CONTROLLER_CACHE = new WeakMap<object, ConfigFormController>();
+
+      function resolveConfigFormController(): ConfigFormController | undefined {
+        const configForms = safeProperty(activeCtx, 'configForms');
+        if (!isObject(configForms)) return undefined;
+        const get = safeProperty(configForms, 'get');
+        if (typeof get !== 'function') return undefined;
+        const cached = CONTROLLER_CACHE.get(configForms);
+        if (cached) return cached;
+        try {
+          const controller = (get as (namespace: string) => unknown).call(configForms, NS);
+          if (!isObject(controller)) return undefined;
+          CONTROLLER_CACHE.set(configForms, controller as ConfigFormController);
+          return controller as ConfigFormController;
+        } catch {
+          return undefined;
+        }
+      }
+
+      function readControllerSnapshot(
+        controller: ConfigFormController | undefined,
+      ): ConfigFormSnapshot | undefined {
+        const getSnapshot = safeProperty(controller, 'getSnapshot');
+        if (typeof getSnapshot !== 'function') return undefined;
+        try {
+          const snapshot = (getSnapshot as () => unknown).call(controller);
+          return isObject(snapshot) ? (snapshot as ConfigFormSnapshot) : undefined;
+        } catch {
+          return undefined;
+        }
+      }
+
       function ConfigurePage(props: ConfigProps): unknown {
         const t = props ? props.t : undefined;
         const view = props ? props.view : undefined;
         const form = props ? props.form : undefined;
-        const rawState: ConfigFormSnapshot | undefined =
-          form && isObject(form.state) ? (form.state as ConfigFormSnapshot) : undefined;
-        const status =
-          rawState && typeof rawState.status === 'string' ? rawState.status : 'ready';
-        const revision =
-          rawState && typeof rawState.revision === 'number' ? rawState.revision : undefined;
-        const writable = !(rawState && rawState.writable === false);
+        const diagnostic = props ? props.diagnostic : undefined;
+        const rawStateValue = safeProperty(form, 'state');
+        const rawState: ConfigFormSnapshot | undefined = isObject(rawStateValue)
+          ? (rawStateValue as ConfigFormSnapshot)
+          : undefined;
+        const rawStatus = safeProperty(rawState, 'status');
+        const status = typeof rawStatus === 'string' ? rawStatus : 'ready';
+        const rawRevision = safeProperty(rawState, 'revision');
+        const revision = typeof rawRevision === 'number' ? rawRevision : undefined;
+        const rawWritable = safeProperty(rawState, 'writable');
+        const writable = !(rawWritable === false);
+        const mutateFn = safeProperty(form, 'mutate');
+        const canMutate = typeof mutateFn === 'function';
 
-        const initial = normalizeDraftFromSnapshot(rawState);
+        const nextNormalized = rawState
+          ? normalizeDraftFromSnapshot(rawState)
+          : undefined;
+        const initial = nextNormalized ?? normalizeDraftFromSnapshot(undefined);
+        const snapshotKey =
+          rawState && nextNormalized
+            ? [
+                status,
+                String(revision),
+                JSON.stringify(FIELDS.map((field) => nextNormalized.draft[field.name])),
+              ].join('|')
+            : '';
         const draftState = React.useState<Draft>(initial.draft);
         const draft = draftState[0];
         const setDraft = draftState[1];
         const baselineState = React.useState<Draft>(initial.baseline);
         const baseline = baselineState[0];
         const setBaseline = baselineState[1];
+        const hydratedKeyState = React.useState<string>(snapshotKey);
+        const hydratedKey = hydratedKeyState[0];
+        const setHydratedKey = hydratedKeyState[1];
         const savingState = React.useState<boolean>(false);
         const saving = savingState[0];
         const setSaving = savingState[1];
@@ -688,21 +859,18 @@
         const mutationError = errorState[0];
         const setMutationError = errorState[1];
 
-        const normalized = rawState ? initial : undefined;
-        const snapshotKey =
-          rawState && normalized
-            ? [
-                status,
-                String(revision),
-                JSON.stringify(FIELDS.map((field) => normalized.draft[field.name])),
-              ].join('|')
-            : '';
+        const hydrationPending = !!rawState && snapshotKey !== hydratedKey;
+        const effectiveDraft =
+          hydrationPending && nextNormalized ? nextNormalized.draft : draft;
+        const effectiveBaseline =
+          hydrationPending && nextNormalized ? nextNormalized.baseline : baseline;
 
         React.useEffect(() => {
           if (!rawState) return;
           const next = normalizeDraftFromSnapshot(rawState);
           setDraft((previous) => (sameDraft(previous, next.draft) ? previous : next.draft));
           setBaseline((previous) => (sameDraft(previous, next.baseline) ? previous : next.baseline));
+          setHydratedKey(snapshotKey);
         }, [snapshotKey]);
 
         function makeRoot(children: unknown[]): unknown {
@@ -723,56 +891,60 @@
           );
         }
 
-        if (!form || !rawState) {
-          return makeRoot([
-            h(
-              'p',
-              { role: 'status', className: 'dsh-omnara-note' },
-              translate(t, 'formUnavailable'),
-            ),
-          ]);
+        function renderDiagnostic(entry: NamespaceDiagnostic | undefined): unknown {
+          if (!entry) return null;
+          let text = '';
+          if (entry.kind === 'schemaDecodeFailed') {
+            text = translate(t, 'diagnostic.schemaDecodeFailed', { ns: entry.ns });
+          } else if (entry.kind === 'namespaceMismatch') {
+            text = translate(t, 'diagnostic.namespaceMismatch', {
+              expected: entry.expected,
+              found: entry.found,
+            });
+          }
+          if (text.length === 0) return null;
+          return h(
+            'p',
+            { role: 'status', className: 'dsh-omnara-note dsh-omnara-diagnostic' },
+            text,
+          );
         }
 
-        if (status === 'loading') {
-          return makeRoot([
-            h('p', { role: 'status', className: 'dsh-omnara-note' }, translate(t, 'loading')),
-          ]);
+        function earlyState(key: 'formUnavailable' | 'loading' | 'unavailable'): unknown {
+          const children: unknown[] = [
+            h('p', { role: 'status', className: 'dsh-omnara-note' }, translate(t, key)),
+          ];
+          const diagnosticNode = renderDiagnostic(diagnostic);
+          if (diagnosticNode) children.push(diagnosticNode);
+          return makeRoot(children);
         }
 
-        if (status === 'unavailable') {
-          return makeRoot([
-            h('p', { role: 'status', className: 'dsh-omnara-note' }, translate(t, 'unavailable')),
-          ]);
-        }
+        if (!form || !rawState) return earlyState('formUnavailable');
+        if (status === 'loading') return earlyState('loading');
+        if (status === 'unavailable') return earlyState('unavailable');
 
         const readOnly = !writable;
-        const userOverrides = readObject(rawState.user);
+        const userOverrides = readObject(safeProperty(rawState, 'user'));
         const invalidIssues: Record<string, { min: number; max: number }> = {};
         let hasInvalid = false;
         for (let index = 0; index < FIELDS.length; index += 1) {
           const field = FIELDS[index];
           if (!field) continue;
-          const issue = integerIssue(field, draft[field.name]);
+          const issue = integerIssue(field, effectiveDraft[field.name]);
           if (issue) {
             invalidIssues[field.name] = issue;
             hasInvalid = true;
           }
         }
-        const dirtyOps = hasInvalid ? [] : buildDirtyOps(draft, baseline);
+        const dirtyOps = hasInvalid ? [] : buildDirtyOps(effectiveDraft, effectiveBaseline);
         const canSave =
-          !readOnly &&
-          !saving &&
-          !hasInvalid &&
-          dirtyOps.length > 0 &&
-          typeof form.mutate === 'function';
+          !readOnly && !saving && !hasInvalid && dirtyOps.length > 0 && canMutate;
 
         function mutateForm(
           ops: SettingsPathOp[],
           onAccepted: () => void,
         ): Promise<void> {
-          if (!form || typeof form.mutate !== 'function') {
-            setSaving(false);
-            setMutationError(translate(t, 'error.saveFailed'));
+          if (!canMutate || !form) {
             return Promise.resolve();
           }
           setSaving(true);
@@ -780,8 +952,14 @@
           setMutationError('');
           return (async () => {
             try {
+              const mutateCallable = mutateFn as (
+                nextOps: SettingsPathOp[],
+                expectedRevision?: number,
+              ) => Promise<boolean>;
               const result =
-                revision === undefined ? form.mutate!(ops) : form.mutate!(ops, revision);
+                revision === undefined
+                  ? mutateCallable.call(form, ops)
+                  : mutateCallable.call(form, ops, revision);
               const accepted = await result;
               if (accepted === true) {
                 onAccepted();
@@ -806,7 +984,7 @@
 
         function handleSwitch(field: FieldMeta): void {
           if (readOnly || saving) return;
-          const current = draft[field.name] === true;
+          const current = effectiveDraft[field.name] === true;
           setField(field, !current);
         }
 
@@ -816,17 +994,17 @@
 
         function handleSave(): Promise<void> {
           if (!canSave) return Promise.resolve();
-          const ops = buildDirtyOps(draft, baseline);
+          const ops = buildDirtyOps(effectiveDraft, effectiveBaseline);
           if (ops.length === 0) return Promise.resolve();
           return mutateForm(ops, () => {
-            const accepted = applyAcceptedValues(draft, ops);
+            const accepted = applyAcceptedValues(effectiveDraft, ops);
             setDraft(accepted);
             setBaseline(accepted);
           });
         }
 
         function handleReset(field: FieldMeta): Promise<void> {
-          if (readOnly || saving) return Promise.resolve();
+          if (readOnly || saving || !canMutate) return Promise.resolve();
           return mutateForm([{ op: 'unset', path: [field.name] }], () => {
             const value = defaultDraftValue(field);
             setDraft((previous) => ({ ...previous, [field.name]: value }));
@@ -840,7 +1018,7 @@
           const hintText = translate(t, 'field.' + field.name + '.hint');
           const issue = invalidIssues[field.name];
           const disabled = readOnly || saving;
-          const value = draft[field.name];
+          const value = effectiveDraft[field.name];
           let control: unknown;
           if (field.kind === 'boolean') {
             const checked = value === true;
@@ -938,7 +1116,7 @@
                   className: 'dsh-omnara-button dsh-omnara-reset',
                   'data-action': 'reset',
                   'data-reset-for': field.name,
-                  disabled,
+                  disabled: disabled || !canMutate,
                   onClick: () => handleReset(field),
                 },
                 translate(t, 'action.reset'),
@@ -1045,8 +1223,105 @@
         ]);
       }
 
+      function RowConfigPage(props: ConfigProps): unknown {
+        const safeProps = props ? props : {};
+        const form = safeProps.form;
+        const diagnostic = inspectNamespaceDiagnostic(
+          safeProperty(activeCtx, 'configForms'),
+          NS,
+          readFormStatus(form),
+        );
+        return ConfigurePage({
+          view: safeProps.view,
+          form,
+          t: safeProps.t,
+          diagnostic,
+        });
+      }
+
+      function BundleConfigPage(props: ConfigProps): unknown {
+        const safeProps = props ? props : {};
+        const suppliedForm = safeProps.form ? safeProps.form : undefined;
+        const wantController = !suppliedForm && safeProps.view !== 'summary';
+        const controller = wantController ? resolveConfigFormController() : undefined;
+        const storedState = React.useState<{
+          controller: ConfigFormController | undefined;
+          snapshot: ConfigFormSnapshot | undefined;
+        }>(() => ({
+          controller,
+          snapshot: readControllerSnapshot(controller),
+        }));
+        const stored = storedState[0];
+        const setStored = storedState[1];
+        const effectiveSnapshot =
+          stored.controller === controller
+            ? stored.snapshot
+            : readControllerSnapshot(controller);
+
+        React.useEffect(() => {
+          if (!controller) return undefined;
+          setStored({ controller, snapshot: readControllerSnapshot(controller) });
+          const subscribe = safeProperty(controller, 'subscribe');
+          if (typeof subscribe !== 'function') return undefined;
+          let unsubscribe: unknown;
+          try {
+            unsubscribe = (subscribe as (listener: () => void) => unknown).call(
+              controller,
+              () => {
+                setStored({ controller, snapshot: readControllerSnapshot(controller) });
+              },
+            );
+          } catch {
+            return undefined;
+          }
+          return () => {
+            if (typeof unsubscribe === 'function') (unsubscribe as () => void)();
+            else {
+              const dispose = safeProperty(unsubscribe, 'dispose');
+              if (typeof dispose === 'function') (dispose as () => void).call(unsubscribe);
+            }
+          };
+        }, [controller]);
+
+        const rawSnapshotStatus = safeProperty(effectiveSnapshot, 'status');
+        const snapshotStatus =
+          typeof rawSnapshotStatus === 'string' ? rawSnapshotStatus : undefined;
+        const diagnostic = inspectNamespaceDiagnostic(
+          safeProperty(activeCtx, 'configForms'),
+          NS,
+          snapshotStatus,
+        );
+
+        let form: ConfigFormHandle | undefined;
+        if (suppliedForm) {
+          form = suppliedForm;
+        } else if (controller && effectiveSnapshot) {
+          const target = controller;
+          const callable = safeProperty(target, 'mutate');
+          if (typeof callable === 'function') {
+            form = {
+              state: effectiveSnapshot,
+              mutate: (ops: SettingsPathOp[], expectedRevision?: number) =>
+                expectedRevision === undefined
+                  ? callable.call(target, ops)
+                  : callable.call(target, ops, expectedRevision),
+            };
+          } else {
+            form = { state: effectiveSnapshot };
+          }
+        }
+
+        return ConfigurePage({
+          view: safeProps.view,
+          form,
+          t: safeProps.t,
+          diagnostic,
+        });
+      }
+
       function apply(ctx: Ctx): void {
         if (!ctx) return;
+        activeCtx = ctx;
         function run(fn: () => unknown, label: string): unknown {
           if (typeof ctx.effect === 'function') return ctx.effect(fn, label);
           return fn();
@@ -1071,7 +1346,7 @@
                       key: 'dsh-omnara#dsh-omnara',
                       locale: NS,
                     },
-                    ConfigurePage,
+                    RowConfigPage,
                   );
                 }
                 return undefined;
@@ -1081,9 +1356,36 @@
           },
           'dsh-omnara: configure page',
         );
+        run(
+          () => {
+            if (ctx.slots && typeof ctx.slots.inject === 'function') {
+              return ctx.slots.inject('plugins.bundle.config', () => {
+                if (ctx.slots && typeof ctx.slots.register === 'function') {
+                  const disposer = ctx.slots.register(
+                    {
+                      name: 'plugins.bundle.config',
+                      key: NS,
+                      locale: NS,
+                    },
+                    BundleConfigPage,
+                  );
+                  if (typeof disposer !== 'function') return disposer;
+                  const original = disposer as (...args: unknown[]) => unknown;
+                  return function (this: unknown, ...args: unknown[]): unknown {
+                    if (activeCtx === ctx) activeCtx = undefined;
+                    return original.apply(this, args);
+                  };
+                }
+                return undefined;
+              });
+            }
+            return undefined;
+          },
+          'dsh-omnara: bundle configure page',
+        );
       }
 
-      return { apply, inject: ['slots', 'locale'] };
+      return { apply, inject: ['slots', 'locale', 'configForms'] };
     },
   });
 })();

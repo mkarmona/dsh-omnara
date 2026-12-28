@@ -31,8 +31,15 @@ type FakeElement = {
 
 interface MiniMount {
   readonly tree: FakeElement | string;
-  render: (props?: Record<string, any>) => FakeElement | string;
-  rerender: (props?: Record<string, any>) => FakeElement | string;
+  render: (
+    props?: Record<string, any>,
+    options?: { flush?: boolean },
+  ) => FakeElement | string;
+  rerender: (
+    props?: Record<string, any>,
+    options?: { flush?: boolean },
+  ) => FakeElement | string;
+  flushEffects: () => void;
   unmount: () => void;
 }
 
@@ -49,10 +56,11 @@ function createMiniReact() {
     cursor: number;
     props: Record<string, any>;
     tree: FakeElement | string;
+    pendingEffects: Array<() => void>;
+    needsRerender: boolean;
+    deferEffects: boolean;
   };
   let active: MountState | null = null;
-  let pendingEffects: Array<() => void> = [];
-  let needsRerender = false;
 
   function createElement(
     type: unknown,
@@ -81,6 +89,9 @@ function createMiniReact() {
     if (!mount) throw new Error('useState called outside render');
     const index = mount.cursor++;
     let slot = mount.hooks[index];
+    if (slot && slot.kind !== 'state') {
+      throw new Error(`hook order changed at ${index}: expected state, found ${slot.kind}`);
+    }
     if (!slot) {
       slot = {
         kind: 'state',
@@ -94,7 +105,7 @@ function createMiniReact() {
         typeof next === 'function' ? (next as (prev: T) => T)(stateSlot.value as T) : next;
       if (!Object.is(stateSlot.value, value)) {
         stateSlot.value = value;
-        needsRerender = true;
+        mount.needsRerender = true;
       }
     };
     return [stateSlot.value as T, setState];
@@ -105,6 +116,9 @@ function createMiniReact() {
     if (!mount) throw new Error('useEffect called outside render');
     const index = mount.cursor++;
     const prev = mount.hooks[index];
+    if (prev && prev.kind !== 'effect') {
+      throw new Error(`hook order changed at ${index}: expected effect, found ${prev.kind}`);
+    }
     let changed = !prev || prev.kind !== 'effect';
     if (!changed && prev && prev.kind === 'effect') {
       if (deps === undefined || prev.deps === undefined) {
@@ -118,7 +132,7 @@ function createMiniReact() {
     if (!changed) return;
     const slot: HookSlot = { kind: 'effect', deps, cleanup: prev?.cleanup };
     mount.hooks[index] = slot;
-    pendingEffects.push(() => {
+    mount.pendingEffects.push(() => {
       if (typeof slot.cleanup === 'function') (slot.cleanup as () => void)();
       const cleanup = effect();
       slot.cleanup = cleanup;
@@ -128,29 +142,62 @@ function createMiniReact() {
   function mount(
     component: (props: Record<string, any>) => FakeElement | string,
     initialProps: Record<string, any>,
+    mountOptions?: { deferEffects?: boolean },
   ): MiniMount {
     const state: MountState = {
       hooks: [],
       cursor: 0,
       props: initialProps,
       tree: '',
+      pendingEffects: [],
+      needsRerender: false,
+      deferEffects: mountOptions?.deferEffects === true,
     };
-    const render = (nextProps?: Record<string, any>): FakeElement | string => {
+    const renderOnce = (): FakeElement | string => {
+      state.needsRerender = false;
+      active = state;
+      state.cursor = 0;
+      state.tree = component(state.props);
+      if (state.hooks.length > 0 && state.cursor !== state.hooks.length) {
+        throw new Error(
+          `hook count changed: consumed ${state.cursor}, expected ${state.hooks.length}`,
+        );
+      }
+      return state.tree;
+    };
+    const drainEffects = (): void => {
+      const effects = state.pendingEffects;
+      state.pendingEffects = [];
+      for (const runEffect of effects) runEffect();
+    };
+    const render = (
+      nextProps?: Record<string, any>,
+      options?: { flush?: boolean },
+    ): FakeElement | string => {
       if (nextProps !== undefined) state.props = nextProps;
+      const shouldFlush = options?.flush !== undefined ? options.flush : !state.deferEffects;
       let guard = 0;
       do {
-        needsRerender = false;
-        active = state;
-        state.cursor = 0;
-        state.tree = component(state.props);
-        const effects = pendingEffects;
-        pendingEffects = [];
-        for (const runEffect of effects) runEffect();
+        renderOnce();
+        if (shouldFlush) drainEffects();
         guard += 1;
         if (guard > 50) throw new Error('render loop detected');
-      } while (needsRerender);
+      } while (state.needsRerender);
       active = null;
       return state.tree;
+    };
+    const flushEffects = (): void => {
+      let guard = 0;
+      active = state;
+      do {
+        const effects = state.pendingEffects;
+        state.pendingEffects = [];
+        for (const runEffect of effects) runEffect();
+        if (state.needsRerender) renderOnce();
+        guard += 1;
+        if (guard > 50) throw new Error('effect loop detected');
+      } while (state.pendingEffects.length > 0 || state.needsRerender);
+      active = null;
     };
     render();
     return {
@@ -159,7 +206,9 @@ function createMiniReact() {
       },
       render,
       rerender: render,
+      flushEffects,
       unmount() {
+        state.pendingEffects = [];
         active = state;
         for (const hook of state.hooks) {
           if (hook?.kind === 'effect' && typeof hook.cleanup === 'function') {
@@ -315,10 +364,21 @@ function makePageProps(options: PageOptions): Record<string, any> {
   return { view: 'page', form, t: options.t };
 }
 
+function makeThrowingMutateForm(state: Record<string, any>): Record<string, any> {
+  const form: Record<string, any> = { state };
+  Object.defineProperty(form, 'mutate', {
+    get() {
+      throw new Error('host mutate getter boom');
+    },
+  });
+  return form;
+}
+
 let miniReact!: MiniReact;
 let capturedRegistration: any;
 let moduleExports: any;
 let capturedComponent: (props: Record<string, any>) => FakeElement | string;
+let capturedBundleComponent: (props: Record<string, any>) => FakeElement | string;
 let capturedDictionaries: Record<'en' | 'es' | 'zh', Record<string, string>> = { en: {}, es: {}, zh: {} };
 let localeRegisterSpy: any;
 let slotsInjectSpy: any;
@@ -385,6 +445,7 @@ beforeAll(async () => {
   };
   moduleExports.apply(ctx);
   capturedComponent = slotsRegisterSpy.mock.calls[0]?.[1];
+  capturedBundleComponent = slotsRegisterSpy.mock.calls[1]?.[1];
   capturedDictionaries = localeRegisterSpy.mock.calls[0]?.[1] as Record<'en' | 'es' | 'zh', Record<string, string>>;
 });
 
@@ -397,7 +458,7 @@ describe('browser module registration contract', () => {
     expect(capturedRegistration).toBeDefined();
     expect(capturedRegistration.id).toBe('dsh-omnara');
     expect(typeof capturedRegistration.factory).toBe('function');
-    expect(moduleExports.inject).toEqual(['slots', 'locale']);
+    expect(moduleExports.inject).toEqual(['slots', 'locale', 'configForms']);
     expect(typeof moduleExports.apply).toBe('function');
     expect(Object.keys(moduleExports).sort()).toEqual(['apply', 'inject']);
     expect(moduleExports.Config).toBeUndefined();
@@ -410,10 +471,11 @@ describe('browser module registration contract', () => {
     expect(() => capturedRegistration.factory(badRequire)).not.toThrow();
   });
 
-  it('registers en/es/zh dictionaries and the plugins.row.config slot through ctx.effect', () => {
+  it('registers en/es/zh dictionaries and both config slots through ctx.effect', () => {
     expect(applyRecords.effectLabels).toEqual([
       'dsh-omnara: dictionaries',
       'dsh-omnara: configure page',
+      'dsh-omnara: bundle configure page',
     ]);
 
     expect(applyRecords.localeRegisters).toHaveLength(1);
@@ -438,6 +500,35 @@ describe('browser module registration contract', () => {
         expect(template, `${code}.error.integer must keep ${placeholder}`).toContain(placeholder);
       }
     }
+    for (const code of ['en', 'es', 'zh'] as const) {
+      const mismatch = capturedDictionaries[code]['diagnostic.namespaceMismatch'] ?? '';
+      expect(mismatch, `${code}.diagnostic.namespaceMismatch must keep {expected}`).toContain(
+        '{expected}',
+      );
+      expect(mismatch, `${code}.diagnostic.namespaceMismatch must keep {found}`).toContain(
+        '{found}',
+      );
+      expect(mismatch, `${code}.diagnostic.namespaceMismatch must name cordis.patch.yml`).toContain(
+        'cordis.patch.yml',
+      );
+      const decode = capturedDictionaries[code]['diagnostic.schemaDecodeFailed'] ?? '';
+      expect(decode, `${code}.diagnostic.schemaDecodeFailed must keep {ns}`).toContain('{ns}');
+      expect(
+        decode,
+        `${code}.diagnostic.schemaDecodeFailed must name @deepseek-ai/schemastery`,
+      ).toContain('@deepseek-ai/schemastery');
+    }
+    for (const code of ['es', 'zh'] as const) {
+      expect(
+        capturedDictionaries[code]['diagnostic.namespaceMismatch'],
+        `${code} namespaceMismatch differs from en`,
+      ).not.toBe(capturedDictionaries.en['diagnostic.namespaceMismatch']);
+      expect(
+        capturedDictionaries[code]['diagnostic.schemaDecodeFailed'],
+        `${code} schemaDecodeFailed differs from en`,
+      ).not.toBe(capturedDictionaries.en['diagnostic.schemaDecodeFailed']);
+    }
+
     expect(capturedDictionaries.en['placeholder.optional']).toBe('Leave blank for auto-select');
     expect(capturedDictionaries.es['placeholder.optional']).not.toBe(
       capturedDictionaries.en['placeholder.optional'],
@@ -469,18 +560,28 @@ describe('browser module registration contract', () => {
       }
     }
 
-    expect(applyRecords.slotInjects).toEqual(['plugins.row.config']);
-    expect(applyRecords.slotRegisters).toHaveLength(1);
+    expect(applyRecords.slotInjects).toEqual(['plugins.row.config', 'plugins.bundle.config']);
+    expect(applyRecords.slotRegisters).toHaveLength(2);
     expect(applyRecords.slotRegisters[0]?.options).toEqual({
       name: 'plugins.row.config',
       key: 'dsh-omnara#dsh-omnara',
       locale: 'dsh-omnara',
     });
     expect(typeof applyRecords.slotRegisters[0]?.component).toBe('function');
+    expect(applyRecords.slotRegisters[0]?.component).toBe(capturedComponent);
+    expect(applyRecords.slotRegisters[1]?.options).toEqual({
+      name: 'plugins.bundle.config',
+      key: 'dsh-omnara',
+      locale: 'dsh-omnara',
+    });
+    expect(typeof applyRecords.slotRegisters[1]?.component).toBe('function');
+    expect(applyRecords.slotRegisters[1]?.component).toBe(capturedBundleComponent);
+    expect(capturedBundleComponent).not.toBe(capturedComponent);
     expect(typeof capturedComponent).toBe('function');
+    expect(typeof capturedBundleComponent).toBe('function');
   });
 
-  it('runs apply directly without ctx.effect for minimal contexts', () => {
+  it('runs apply directly without ctx.effect or ctx.configForms for minimal contexts', () => {
     const locale = { register: vi.fn() };
     const slots = {
       inject: vi.fn((_name: string, invoke: () => unknown) => invoke()),
@@ -489,7 +590,13 @@ describe('browser module registration contract', () => {
     expect(() => moduleExports.apply({ locale, slots })).not.toThrow();
     expect(locale.register).toHaveBeenCalledTimes(1);
     expect(locale.register.mock.calls[0]?.[0]).toBe('dsh-omnara');
+    expect(slots.inject.mock.calls.map((call: any[]) => call[0])).toEqual([
+      'plugins.row.config',
+      'plugins.bundle.config',
+    ]);
     expect(slots.inject).toHaveBeenCalledWith('plugins.row.config', expect.any(Function));
+    expect(slots.inject).toHaveBeenCalledWith('plugins.bundle.config', expect.any(Function));
+    expect(slots.register).toHaveBeenCalledTimes(2);
     expect(slots.register).toHaveBeenCalledWith(
       {
         name: 'plugins.row.config',
@@ -497,6 +604,14 @@ describe('browser module registration contract', () => {
         locale: 'dsh-omnara',
       },
       capturedComponent,
+    );
+    expect(slots.register).toHaveBeenCalledWith(
+      {
+        name: 'plugins.bundle.config',
+        key: 'dsh-omnara',
+        locale: 'dsh-omnara',
+      },
+      capturedBundleComponent,
     );
   });
 });
@@ -848,6 +963,48 @@ describe('Configure page snapshot hydration lifecycle', () => {
     );
 
     expect(controlFor(view.tree, 'streamDeltas').props['aria-checked']).toBe(true);
+  });
+
+  it('renders the new snapshot values on the first commit after a snapshot change before deferred effects run', () => {
+    const view = miniReact.mount(
+      capturedComponent,
+      makePageProps({
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a' },
+        user: { defaultOrgId: 'org_a' },
+        revision: 7,
+      }),
+      { deferEffects: true },
+    );
+    view.flushEffects();
+    editField(view, 'maxEventsPerRead', '777');
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('777');
+
+    view.rerender(
+      makePageProps({
+        value: {
+          ...FULL_SNAPSHOT_VALUE,
+          defaultOrgId: 'org_b',
+          streamDeltas: true,
+          maxEventsPerRead: 250,
+        },
+        user: { defaultOrgId: 'org_b' },
+        revision: 11,
+      }),
+      { flush: false },
+    );
+
+    const root = asElement(view.tree);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_b');
+    expect(controlFor(root, 'streamDeltas').props['aria-checked']).toBe(true);
+    expect(controlFor(root, 'maxEventsPerRead').props.value).toBe('250');
+    expect(saveButton(view).props.disabled).toBe(true);
+
+    view.flushEffects();
+    const flushedRoot = asElement(view.tree);
+    expect(controlFor(flushedRoot, 'defaultOrgId').props.value).toBe('org_b');
+    expect(controlFor(flushedRoot, 'streamDeltas').props['aria-checked']).toBe(true);
+    expect(controlFor(flushedRoot, 'maxEventsPerRead').props.value).toBe('250');
+    expect(saveButton(view).props.disabled).toBe(true);
   });
 });
 
@@ -1207,6 +1364,1278 @@ describe('Configure page defensive and read-only states', () => {
     if (saveResult && typeof saveResult.then === 'function') void saveResult;
     expect(mutate).not.toHaveBeenCalled();
   });
+
+  it('renders without throwing and keeps Save and Reset disabled when a host form mutate getter throws on the row page', async () => {
+    const form = makeThrowingMutateForm(makeSnapshot());
+    let view!: MiniMount;
+    expect(() => {
+      view = miniReact.mount(capturedComponent, { view: 'page', form });
+    }).not.toThrow();
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    toggleSwitch(view, 'streamDeltas');
+    const save = saveButton(view);
+    expect(save.props.disabled).toBe(true);
+    const reset = firstElement(resetButtons(view, 'defaultOrgId'), 'reset button');
+    expect(reset.props.disabled).toBe(true);
+
+    let saveResult: unknown;
+    expect(() => {
+      saveResult = save.props.onClick({ preventDefault() {} });
+    }).not.toThrow();
+    if (saveResult && typeof (saveResult as Promise<void>).then === 'function') {
+      await saveResult;
+    }
+    let resetResult: unknown;
+    expect(() => {
+      resetResult = reset.props.onClick({ preventDefault() {} });
+    }).not.toThrow();
+    if (resetResult && typeof (resetResult as Promise<void>).then === 'function') {
+      await resetResult;
+    }
+    view.render();
+    expect(findAll(view.tree, (el) => el.props.role === 'alert')).toHaveLength(0);
+  });
+
+  it('renders without throwing and keeps Save and Reset disabled when a host form mutate getter throws on the bundle page', async () => {
+    const configForms = { get: vi.fn(() => makeFakeController(makeSnapshot()).controller) };
+    const { bundle } = applyWithConfigForms(configForms);
+    const form = makeThrowingMutateForm(makeSnapshot());
+    let view!: MiniMount;
+    expect(() => {
+      view = miniReact.mount(bundle, { view: 'page', form });
+    }).not.toThrow();
+    expect(configForms.get).not.toHaveBeenCalled();
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    toggleSwitch(view, 'streamDeltas');
+    const save = saveButton(view);
+    expect(save.props.disabled).toBe(true);
+    const reset = firstElement(resetButtons(view, 'defaultOrgId'), 'reset button');
+    expect(reset.props.disabled).toBe(true);
+
+    let saveResult: unknown;
+    expect(() => {
+      saveResult = save.props.onClick({ preventDefault() {} });
+    }).not.toThrow();
+    if (saveResult && typeof (saveResult as Promise<void>).then === 'function') {
+      await saveResult;
+    }
+    let resetResult: unknown;
+    expect(() => {
+      resetResult = reset.props.onClick({ preventDefault() {} });
+    }).not.toThrow();
+    if (resetResult && typeof (resetResult as Promise<void>).then === 'function') {
+      await resetResult;
+    }
+    view.render();
+    expect(findAll(view.tree, (el) => el.props.role === 'alert')).toHaveLength(0);
+  });
+
+  it('degrades to schema defaults without throwing when snapshot value getters throw', () => {
+    const value: Record<string, any> = { maxEventsPerRead: 250 };
+    Object.defineProperty(value, 'defaultOrgId', {
+      get() {
+        throw new Error('value field getter boom');
+      },
+    });
+    let view!: MiniMount;
+    expect(() => {
+      view = mountPage({ value, user: {}, revision: 3 }).view;
+    }).not.toThrow();
+    const root = asElement(view.tree);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('');
+    expect(controlFor(root, 'maxEventsPerRead').props.value).toBe('250');
+    expect(controlFor(root, 'streamDeltas').props['aria-checked']).toBe(false);
+
+    const snapshot = makeSnapshot();
+    Object.defineProperty(snapshot, 'value', {
+      get() {
+        throw new Error('value container getter boom');
+      },
+    });
+    let snapshotView!: MiniMount;
+    expect(() => {
+      snapshotView = miniReact.mount(capturedComponent, {
+        view: 'page',
+        form: { state: snapshot, mutate: vi.fn((..._args: any[]) => Promise.resolve(true)) },
+      });
+    }).not.toThrow();
+    const snapshotRoot = asElement(snapshotView.tree);
+    expect(controlFor(snapshotRoot, 'defaultOrgId').props.value).toBe('');
+    expect(controlFor(snapshotRoot, 'maxEventsPerRead').props.value).toBe('50');
+  });
+
+  it('renders without throwing or diagnostic when namespace entries or arrays throw on access', () => {
+    const throwingEntry: Record<string, any> = {};
+    Object.defineProperty(throwingEntry, 'ns', {
+      get() {
+        throw new Error('ns getter boom');
+      },
+    });
+    const throwingIndex = new Proxy([{ ns: 'omnara-x' }] as unknown[], {
+      get(target, property, receiver) {
+        if (property === '0') throw new Error('index getter boom');
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    const throwingLength = new Proxy([{ ns: 'omnara-x' }] as unknown[], {
+      get(target, property, receiver) {
+        if (property === 'length') throw new Error('length getter boom');
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    const cases: Array<{ label: string; namespaces: unknown }> = [
+      { label: 'throwing entry ns getter', namespaces: [throwingEntry] },
+      { label: 'throwing array index getter', namespaces: throwingIndex },
+      { label: 'throwing array length getter', namespaces: throwingLength },
+    ];
+    for (const testCase of cases) {
+      const harness = makeFakeController(
+        makeSnapshot({ status: 'loading', value: {}, user: {} }),
+      );
+      const { bundle } = applyWithConfigForms({
+        describe: () => ({ getSnapshot: () => ({ view: { namespaces: testCase.namespaces } }) }),
+        get: vi.fn(() => harness.controller),
+      });
+      let view!: MiniMount;
+      expect(() => {
+        view = miniReact.mount(bundle, { view: 'page' });
+      }, testCase.label).not.toThrow();
+      const root = asElement(view.tree);
+      expect(textOf(root), testCase.label).toMatch(/loading/i);
+      expect(diagnostics(root), testCase.label).toHaveLength(0);
+    }
+  });
+
+  it('renders without throwing when the snapshot user object throws on own-property checks', () => {
+    const user = new Proxy(
+      {},
+      {
+        getOwnPropertyDescriptor() {
+          throw new Error('user trap boom');
+        },
+      },
+    );
+    let view!: MiniMount;
+    expect(() => {
+      view = mountPage({ value: {}, user, revision: 3 }).view;
+    }).not.toThrow();
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(resetButtons(view, 'defaultOrgId')).toHaveLength(0);
+  });
+});
+
+const FULL_SNAPSHOT_VALUE = {
+  allowArchiveWithoutAsk: false,
+  permissionMode: 'ask-destructive',
+  defaultOrgId: 'org_x',
+  defaultProjectId: 'proj_y',
+  streamDeltas: false,
+  maxEventsPerRead: 50,
+  defaultWaitTimeoutMs: 30000,
+  notifyDebounceMs: 1500,
+  maxAutoWakesPerHour: 30,
+};
+
+function makeSnapshot(overrides: Record<string, any> = {}): Record<string, any> {
+  return {
+    status: 'ready',
+    revision: 7,
+    writable: true,
+    value: { ...FULL_SNAPSHOT_VALUE },
+    base: { ...FULL_SNAPSHOT_VALUE },
+    user: { defaultOrgId: 'org_x' },
+    ...overrides,
+  };
+}
+
+interface FakeControllerHarness {
+  controller: {
+    getSnapshot: any;
+    subscribe: any;
+    mutate: any;
+    dispose: any;
+  };
+  unsubscribe: any;
+  notify: (next: any) => void;
+}
+
+function makeFakeController(initialSnapshot: any): FakeControllerHarness {
+  let current = initialSnapshot;
+  const listeners: Array<() => void> = [];
+  const unsubscribe = vi.fn();
+  const controller = {
+    getSnapshot: vi.fn(() => current),
+    subscribe: vi.fn((listener: () => void) => {
+      listeners.push(listener);
+      return unsubscribe;
+    }),
+    mutate: vi.fn((..._args: any[]) => Promise.resolve(true)),
+    dispose: vi.fn(),
+  };
+  return {
+    controller,
+    unsubscribe,
+    notify(next: any) {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+function applyWithConfigForms(configForms: any): {
+  row: (props: Record<string, any>) => FakeElement | string;
+  bundle: (props: Record<string, any>) => FakeElement | string;
+} {
+  const locale = { register: vi.fn() };
+  const slots = {
+    inject: vi.fn((_name: string, invoke: () => unknown) => invoke()),
+    register: vi.fn(),
+  };
+  moduleExports.apply({ locale, slots, configForms });
+  return {
+    row: slots.register.mock.calls[0]?.[1],
+    bundle: slots.register.mock.calls[1]?.[1],
+  };
+}
+
+function diagnostics(tree: FakeElement | string): FakeElement[] {
+  return findAll(
+    tree,
+    (el) =>
+      typeof el.props.className === 'string' &&
+      el.props.className.includes('dsh-omnara-diagnostic'),
+  );
+}
+
+function describeCtx(namespaces: unknown): { describe: any } {
+  return {
+    describe: vi.fn(() => ({
+      getSnapshot: () => ({ view: { namespaces } }),
+    })),
+  };
+}
+
+describe('bundle configure page (plugins.bundle.config)', () => {
+  it('resolves the shared controller, hydrates 9 fields, saves and resets through it, and only unsubscribes on unmount', async () => {
+    const harness = makeFakeController(makeSnapshot());
+    const configForms = { get: vi.fn(() => harness.controller) };
+    const { bundle } = applyWithConfigForms(configForms);
+
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(configForms.get).toHaveBeenCalledWith('dsh-omnara');
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(controlFor(root, 'maxEventsPerRead').props.value).toBe('50');
+    expect(harness.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harness.controller.dispose).not.toHaveBeenCalled();
+
+    toggleSwitch(view, 'streamDeltas');
+    await clickSave(view);
+    expect(harness.controller.mutate).toHaveBeenCalledTimes(1);
+    expect(harness.controller.mutate.mock.calls[0]?.[0]).toEqual([
+      { op: 'set', path: ['streamDeltas'], value: true },
+    ]);
+    expect(harness.controller.mutate.mock.calls[0]?.[1]).toBe(7);
+
+    await clickReset(view, 'defaultOrgId');
+    expect(harness.controller.mutate).toHaveBeenCalledTimes(2);
+    expect(harness.controller.mutate.mock.calls[1]?.[0]).toEqual([
+      { op: 'unset', path: ['defaultOrgId'] },
+    ]);
+    expect(harness.controller.mutate.mock.calls[1]?.[1]).toBe(7);
+    expect(harness.controller.dispose).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(harness.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harness.controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('re-renders with the new snapshot when the shared controller notifies', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const configForms = { get: vi.fn(() => harness.controller) };
+    const { bundle } = applyWithConfigForms(configForms);
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(controlFor(view.tree, 'streamDeltas').props['aria-checked']).toBe(false);
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('50');
+
+    harness.notify(
+      makeSnapshot({
+        revision: 8,
+        value: { ...FULL_SNAPSHOT_VALUE, streamDeltas: true, maxEventsPerRead: 250 },
+      }),
+    );
+    view.render();
+
+    expect(controlFor(view.tree, 'streamDeltas').props['aria-checked']).toBe(true);
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('250');
+    expect(harness.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harness.controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('renders the localized summary one-liner with no controls and no subscription side effects', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const configForms = { get: vi.fn(() => harness.controller) };
+    const { bundle } = applyWithConfigForms(configForms);
+    const t = (key: string): string => (key === 'summary' ? 'Custom bundle summary' : key);
+    const view = miniReact.mount(bundle, { view: 'summary', t });
+    const root = asElement(view.tree);
+    expect(
+      findAll(root, (el) => ['form', 'input', 'select', 'button'].includes(String(el.type))),
+    ).toHaveLength(0);
+    expect(textOf(root)).toContain('Custom bundle summary');
+    expect(configForms.get).not.toHaveBeenCalled();
+    expect(harness.controller.subscribe).not.toHaveBeenCalled();
+    expect(harness.controller.dispose).not.toHaveBeenCalled();
+    view.unmount();
+    expect(harness.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('keeps view summary free of diagnostics even when namespaces mismatch', () => {
+    const { bundle } = applyWithConfigForms(describeCtx(['omnara-x']));
+    const view = miniReact.mount(bundle, { view: 'summary' });
+    const root = asElement(view.tree);
+    expect(diagnostics(root)).toHaveLength(0);
+    expect(textOf(root)).toContain(capturedDictionaries.en.summary);
+    expect(textOf(root)).not.toContain('omnara-x');
+  });
+
+  it('renders the honest formUnavailable note without throwing when configForms or get is missing or throws', () => {
+    const cases: Array<{ label: string; configForms: any }> = [
+      { label: 'missing configForms', configForms: undefined },
+      { label: 'missing get', configForms: {} },
+      {
+        label: 'throwing get',
+        configForms: {
+          get: vi.fn(() => {
+            throw new Error('get boom');
+          }),
+        },
+      },
+      { label: 'get returns undefined', configForms: { get: vi.fn(() => undefined) } },
+    ];
+    for (const testCase of cases) {
+      const { bundle } = applyWithConfigForms(testCase.configForms);
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(root.type, testCase.label).toBe('div');
+      expect(
+        findAll(root, (el) => ['input', 'select', 'button', 'textarea'].includes(String(el.type))),
+        testCase.label,
+      ).toHaveLength(0);
+      const text = textOf(root);
+      expect(text, testCase.label).toMatch(/Plugins list/i);
+      expect(text, testCase.label).toMatch(/unavailable/i);
+      expect(diagnostics(root), testCase.label).toHaveLength(0);
+    }
+  });
+
+  it('handles writable:false, loading, and unavailable snapshots from the shared controller', () => {
+    {
+      const harness = makeFakeController(makeSnapshot({ writable: false }));
+      const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+      expect(textOf(root)).toMatch(/read-only/i);
+      const controls = findAll(
+        root,
+        (el) =>
+          ['input', 'select', 'button'].includes(String(el.type)) &&
+          typeof el.props.id === 'string' &&
+          String(el.props.id).startsWith('dsh-omnara-'),
+      );
+      expect(controls.length).toBeGreaterThanOrEqual(9);
+      for (const control of controls) expect(control.props.disabled).toBe(true);
+      expect(saveButton(view).props.disabled).toBe(true);
+    }
+    {
+      const harness = makeFakeController(makeSnapshot({ status: 'loading', value: {}, user: {} }));
+      const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(
+        findAll(root, (el) => ['input', 'select', 'button'].includes(String(el.type))),
+      ).toHaveLength(0);
+      expect(textOf(root)).toMatch(/loading/i);
+      expect(diagnostics(root)).toHaveLength(0);
+    }
+    {
+      const harness = makeFakeController(
+        makeSnapshot({ status: 'unavailable', value: {}, user: {} }),
+      );
+      const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(
+        findAll(root, (el) => ['input', 'select', 'button'].includes(String(el.type))),
+      ).toHaveLength(0);
+      expect(textOf(root)).toMatch(/unavailable/i);
+      expect(diagnostics(root)).toHaveLength(0);
+    }
+  });
+
+  it('uses a host-supplied props.form as-is without resolving the shared controller', async () => {
+    const harness = makeFakeController(makeSnapshot());
+    const configForms = { get: vi.fn(() => harness.controller) };
+    const { bundle } = applyWithConfigForms(configForms);
+    const mutate = vi.fn((..._args: any[]) => Promise.resolve(true));
+    const view = miniReact.mount(bundle, {
+      view: 'page',
+      form: { state: makeSnapshot(), mutate },
+    });
+    expect(configForms.get).not.toHaveBeenCalled();
+    expect(harness.controller.subscribe).not.toHaveBeenCalled();
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    toggleSwitch(view, 'streamDeltas');
+    await clickSave(view);
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(harness.controller.mutate).not.toHaveBeenCalled();
+    view.unmount();
+    expect(harness.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('resolves the shared controller on every render so a late controller recovers the form', () => {
+    const harness = makeFakeController(makeSnapshot());
+    let calls = 0;
+    const get = vi.fn(() => {
+      calls += 1;
+      return calls === 1 ? undefined : harness.controller;
+    });
+    const { bundle } = applyWithConfigForms({ get });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    let root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(0);
+    expect(textOf(root)).toMatch(/unavailable/i);
+    expect(harness.controller.subscribe).not.toHaveBeenCalled();
+
+    view.rerender();
+
+    root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(harness.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harness.controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('swaps subscriptions when the resolved controller identity changes across renders', async () => {
+    const harnessA = makeFakeController(
+      makeSnapshot({
+        revision: 7,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a' },
+      }),
+    );
+    const harnessB = makeFakeController(
+      makeSnapshot({
+        revision: 11,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_b' },
+      }),
+    );
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => harnessA.controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(harnessA.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_a');
+
+    // The cache is keyed by the configForms service instance, so a provider swap is modeled
+    // by applying a new context whose configForms service returns a different controller.
+    applyWithConfigForms({ get: vi.fn(() => harnessB.controller) });
+    view.rerender();
+
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_b');
+
+    toggleSwitch(view, 'streamDeltas');
+    await clickSave(view);
+    expect(harnessB.controller.mutate).toHaveBeenCalledTimes(1);
+    expect(harnessB.controller.mutate.mock.calls[0]?.[1]).toBe(11);
+    expect(harnessA.controller.mutate).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('renders the new controller snapshot on the first commit after a configForms swap before deferred effects run', () => {
+    const harnessA = makeFakeController(
+      makeSnapshot({
+        revision: 7,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a', maxEventsPerRead: 50 },
+      }),
+    );
+    const harnessB = makeFakeController(
+      makeSnapshot({
+        revision: 11,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_b', maxEventsPerRead: 250 },
+      }),
+    );
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => harnessA.controller) });
+    const view = miniReact.mount(bundle, { view: 'page' }, { deferEffects: true });
+    view.flushEffects();
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_a');
+    expect(controlFor(view.tree, 'maxEventsPerRead').props.value).toBe('50');
+
+    applyWithConfigForms({ get: vi.fn(() => harnessB.controller) });
+    view.rerender({ view: 'page' }, { flush: false });
+
+    const root = asElement(view.tree);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_b');
+    expect(controlFor(root, 'maxEventsPerRead').props.value).toBe('250');
+    expect(controlFor(root, 'defaultOrgId').props.value).not.toBe('org_a');
+  });
+
+  it('moves subscriptions from the old controller to the new controller only when deferred effects flush after a swap', () => {
+    const harnessA = makeFakeController(
+      makeSnapshot({
+        revision: 7,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a' },
+      }),
+    );
+    const harnessB = makeFakeController(
+      makeSnapshot({
+        revision: 11,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_b' },
+      }),
+    );
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => harnessA.controller) });
+    const view = miniReact.mount(bundle, { view: 'page' }, { deferEffects: true });
+    view.flushEffects();
+    expect(harnessA.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.unsubscribe).not.toHaveBeenCalled();
+
+    applyWithConfigForms({ get: vi.fn(() => harnessB.controller) });
+    view.rerender({ view: 'page' }, { flush: false });
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_b');
+    expect(harnessA.unsubscribe).not.toHaveBeenCalled();
+    expect(harnessB.controller.subscribe).not.toHaveBeenCalled();
+
+    view.flushEffects();
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_b');
+
+    view.unmount();
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('keeps one controller identity and subscription when a non-caching provider returns fresh objects', () => {
+    let current = makeSnapshot();
+    const listeners: Array<() => void> = [];
+    const unsubscribe = vi.fn();
+    const subscribe = vi.fn((listener: () => void) => {
+      listeners.push(listener);
+      return unsubscribe;
+    });
+    const get = vi.fn(() => ({
+      getSnapshot: () => ({ ...current }),
+      subscribe,
+      mutate: vi.fn(() => Promise.resolve(true)),
+      dispose: vi.fn(),
+    }));
+    const { bundle } = applyWithConfigForms({ get });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+
+    const notify = (next: Record<string, any>): void => {
+      current = next;
+      for (const listener of listeners) listener();
+    };
+    notify(
+      makeSnapshot({ revision: 8, value: { ...FULL_SNAPSHOT_VALUE, streamDeltas: true } }),
+    );
+    view.render();
+    notify(
+      makeSnapshot({
+        revision: 9,
+        value: { ...FULL_SNAPSHOT_VALUE, streamDeltas: true, defaultOrgId: 'org_y' },
+      }),
+    );
+    view.render();
+    toggleSwitch(view, 'allowArchiveWithoutAsk');
+    expect(() => view.render()).not.toThrow();
+
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).not.toHaveBeenCalled();
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_y');
+    expect(controlFor(root, 'streamDeltas').props['aria-checked']).toBe(true);
+
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-resolves the controller when the configForms service instance is replaced and never disposes either controller', () => {
+    const harnessA = makeFakeController(
+      makeSnapshot({
+        revision: 7,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a' },
+      }),
+    );
+    const harnessB = makeFakeController(
+      makeSnapshot({
+        revision: 11,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_b' },
+      }),
+    );
+    const configFormsA = { get: vi.fn(() => harnessA.controller) };
+    const { bundle } = applyWithConfigForms(configFormsA);
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_a');
+    expect(configFormsA.get).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.subscribe).toHaveBeenCalledTimes(1);
+
+    const configFormsB = { get: vi.fn(() => harnessB.controller) };
+    const { bundle: bundleB } = applyWithConfigForms(configFormsB);
+    expect(bundleB).toBe(bundle);
+    view.rerender();
+
+    expect(configFormsA.get).toHaveBeenCalledTimes(1);
+    expect(configFormsB.get).toHaveBeenCalledTimes(1);
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_b');
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+
+    view.unmount();
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('renders without throwing and disables Save and Reset when the controller mutate getter throws', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const controller: any = {
+      getSnapshot: harness.controller.getSnapshot,
+      subscribe: harness.controller.subscribe,
+      dispose: harness.controller.dispose,
+    };
+    Object.defineProperty(controller, 'mutate', {
+      get() {
+        throw new Error('mutate getter boom');
+      },
+    });
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    toggleSwitch(view, 'streamDeltas');
+    expect(saveButton(view).props.disabled).toBe(true);
+    expect(resetButtons(view, 'defaultOrgId')[0]?.props.disabled).toBe(true);
+    expect(() => view.unmount()).not.toThrow();
+  });
+
+  it('renders without throwing and skips subscription when the controller subscribe getter throws', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const controller: any = {
+      getSnapshot: harness.controller.getSnapshot,
+      mutate: harness.controller.mutate,
+      dispose: harness.controller.dispose,
+    };
+    Object.defineProperty(controller, 'subscribe', {
+      get() {
+        throw new Error('subscribe getter boom');
+      },
+    });
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(() => view.unmount()).not.toThrow();
+  });
+
+  it('renders without throwing when the controller snapshot status getter throws', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const snapshot: any = { ...makeSnapshot() };
+    Object.defineProperty(snapshot, 'status', {
+      get() {
+        throw new Error('status getter boom');
+      },
+    });
+    const controller = {
+      ...harness.controller,
+      getSnapshot: vi.fn(() => snapshot),
+    };
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(() => view.unmount()).not.toThrow();
+  });
+
+  it('unmounts without throwing when the subscribe disposer object dispose getter throws', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const disposer: any = {};
+    Object.defineProperty(disposer, 'dispose', {
+      get() {
+        throw new Error('dispose getter boom');
+      },
+    });
+    const controller = {
+      ...harness.controller,
+      subscribe: vi.fn(() => disposer),
+    };
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(() => view.unmount()).not.toThrow();
+  });
+
+  it('clears only its own active context when the bundle slot disposer runs and keeps component identity stable', () => {
+    const harnessA = makeFakeController(
+      makeSnapshot({
+        revision: 7,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a' },
+      }),
+    );
+    const configFormsA = { get: vi.fn(() => harnessA.controller) };
+    const underlyingDisposeA = vi.fn();
+    let bundleDisposerA: unknown;
+    const slotsA = {
+      inject: vi.fn((name: string, invoke: () => unknown) => {
+        const result = invoke();
+        if (name === 'plugins.bundle.config') bundleDisposerA = result;
+        return result;
+      }),
+      register: vi.fn((options: { name: string }, _component: unknown) =>
+        options.name === 'plugins.bundle.config' ? underlyingDisposeA : vi.fn(),
+      ),
+    };
+    moduleExports.apply({ locale: { register: vi.fn() }, slots: slotsA, configForms: configFormsA });
+    const bundleA = slotsA.register.mock.calls.find(
+      (call: any[]) => call[0]?.name === 'plugins.bundle.config',
+    )?.[1] as (props: Record<string, any>) => FakeElement | string;
+    expect(typeof bundleA).toBe('function');
+    expect(bundleA).toBe(capturedBundleComponent);
+    expect(typeof bundleDisposerA).toBe('function');
+    expect(underlyingDisposeA).not.toHaveBeenCalled();
+
+    expect(() => (bundleDisposerA as () => void)()).not.toThrow();
+    expect(underlyingDisposeA).toHaveBeenCalledTimes(1);
+    expect(configFormsA.get).not.toHaveBeenCalled();
+
+    const viewAfterDispose = miniReact.mount(bundleA, { view: 'page' });
+    expect(configFormsA.get).not.toHaveBeenCalled();
+    expect(
+      findAll(viewAfterDispose.tree, (el) => typeof el.props['data-field'] === 'string'),
+    ).toHaveLength(0);
+    expect(textOf(asElement(viewAfterDispose.tree))).toMatch(/unavailable/i);
+    viewAfterDispose.unmount();
+
+    const harnessB = makeFakeController(
+      makeSnapshot({
+        revision: 11,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_b' },
+      }),
+    );
+    const configFormsB = { get: vi.fn(() => harnessB.controller) };
+    const slotsB = {
+      inject: vi.fn((_name: string, invoke: () => unknown) => invoke()),
+      register: vi.fn((_options: { name: string }, _component: unknown) => () => undefined),
+    };
+    moduleExports.apply({ locale: { register: vi.fn() }, slots: slotsB, configForms: configFormsB });
+    const bundleB = slotsB.register.mock.calls.find(
+      (call: any[]) => call[0]?.name === 'plugins.bundle.config',
+    )?.[1];
+    expect(bundleB).toBe(bundleA);
+
+    expect(() => (bundleDisposerA as () => void)()).not.toThrow();
+    expect(underlyingDisposeA).toHaveBeenCalledTimes(2);
+
+    const viewB = miniReact.mount(bundleA, { view: 'page' });
+    expect(configFormsB.get).toHaveBeenCalledTimes(1);
+    expect(controlFor(viewB.tree, 'defaultOrgId').props.value).toBe('org_b');
+    viewB.unmount();
+  });
+
+  it('recovers when configForms.get throws on mount and returns a controller on a later render', () => {
+    const harness = makeFakeController(makeSnapshot());
+    let attempts = 0;
+    const get = vi.fn(() => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('get boom');
+      return harness.controller;
+    });
+    const { bundle } = applyWithConfigForms({ get });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    let root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(0);
+    expect(textOf(root)).toMatch(/unavailable/i);
+
+    view.rerender();
+
+    root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(harness.controller.subscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls dispose on an object disposer returned by subscribe when unmounting', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const disposer = { dispose: vi.fn() };
+    const controller = {
+      ...harness.controller,
+      subscribe: vi.fn(() => disposer),
+    };
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(disposer.dispose).not.toHaveBeenCalled();
+    expect(() => view.unmount()).not.toThrow();
+    expect(disposer.dispose).toHaveBeenCalledTimes(1);
+    expect(controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('renders the snapshot and unmounts cleanly when subscribe throws', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const controller = {
+      ...harness.controller,
+      subscribe: vi.fn(() => {
+        throw new Error('subscribe boom');
+      }),
+    };
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(() => view.unmount()).not.toThrow();
+  });
+
+  it('keeps Save disabled without conflict text when the resolved controller has no callable mutate', () => {
+    const cases: Array<{ label: string; strip: (controller: any) => void }> = [
+      {
+        label: 'missing mutate',
+        strip: (controller) => {
+          delete controller.mutate;
+        },
+      },
+      {
+        label: 'non-function mutate',
+        strip: (controller) => {
+          controller.mutate = 'not-a-function';
+        },
+      },
+    ];
+    for (const testCase of cases) {
+      const harness = makeFakeController(makeSnapshot());
+      testCase.strip(harness.controller);
+      const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string'), testCase.label).toHaveLength(9);
+      expect(controlFor(root, 'defaultOrgId').props.value, testCase.label).toBe('org_x');
+
+      toggleSwitch(view, 'streamDeltas');
+      const save = saveButton(view);
+      expect(save.props.disabled, `${testCase.label} save disabled`).toBe(true);
+      expect(textOf(view.tree), testCase.label).not.toContain(capturedDictionaries.en['error.conflict']);
+      expect(findAll(view.tree, (el) => el.props.role === 'alert'), testCase.label).toHaveLength(0);
+    }
+  });
+
+  it('does not render error.conflict when the disabled Save handler is invoked', async () => {
+    const harness = makeFakeController(makeSnapshot());
+    delete (harness.controller as any).mutate;
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    toggleSwitch(view, 'streamDeltas');
+    const save = saveButton(view);
+    expect(save.props.disabled).toBe(true);
+
+    const result = save.props.onClick({ preventDefault() {} });
+    if (result && typeof result.then === 'function') await result;
+    view.render();
+
+    expect(textOf(view.tree)).not.toContain(capturedDictionaries.en['error.conflict']);
+    expect(findAll(view.tree, (el) => el.props.role === 'alert')).toHaveLength(0);
+    expect(textOf(view.tree)).not.toContain(capturedDictionaries.en['error.saveFailed']);
+  });
+
+  it('keeps Reset disabled and silent when the resolved controller has no callable mutate', async () => {
+    const cases: Array<{ label: string; strip: (controller: any) => void }> = [
+      {
+        label: 'missing mutate',
+        strip: (controller) => {
+          delete controller.mutate;
+        },
+      },
+      {
+        label: 'non-function mutate',
+        strip: (controller) => {
+          controller.mutate = 'not-a-function';
+        },
+      },
+    ];
+    for (const testCase of cases) {
+      const harness = makeFakeController(makeSnapshot());
+      testCase.strip(harness.controller);
+      const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string'), testCase.label).toHaveLength(9);
+      expect(controlFor(root, 'defaultOrgId').props.value, testCase.label).toBe('org_x');
+
+      const resets = resetButtons(view, 'defaultOrgId');
+      expect(resets, testCase.label).toHaveLength(1);
+      const reset = resets[0]!;
+      expect(reset.props.disabled, `${testCase.label} reset disabled`).toBe(true);
+
+      const result = reset.props.onClick({ preventDefault: {} });
+      if (result && typeof result.then === 'function') await result;
+      view.render();
+
+      expect(textOf(view.tree), testCase.label).not.toContain(capturedDictionaries.en['error.saveFailed']);
+      expect(findAll(view.tree, (el) => el.props.role === 'alert'), testCase.label).toHaveLength(0);
+      expect(harness.controller.subscribe, testCase.label).toHaveBeenCalledTimes(1);
+      expect(harness.controller.dispose, testCase.label).not.toHaveBeenCalled();
+
+      toggleSwitch(view, 'streamDeltas');
+      expect(saveButton(view).props.disabled, `${testCase.label} save disabled`).toBe(true);
+    }
+  });
+
+  it('ignores store notifications delivered after unmount', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
+    let renders = 0;
+    const tracking = (props: Record<string, any>): FakeElement | string => {
+      renders += 1;
+      return bundle(props);
+    };
+    const view = miniReact.mount(tracking, { view: 'page' });
+    expect(controlFor(view.tree, 'streamDeltas').props['aria-checked']).toBe(false);
+    view.unmount();
+    expect(harness.unsubscribe).toHaveBeenCalledTimes(1);
+    const rendersAfterUnmount = renders;
+    expect(() =>
+      harness.notify(
+        makeSnapshot({
+          revision: 9,
+          value: { ...FULL_SNAPSHOT_VALUE, streamDeltas: true },
+        }),
+      ),
+    ).not.toThrow();
+    expect(renders).toBe(rendersAfterUnmount);
+  });
+});
+
+describe('namespace diagnostics', () => {
+  it('surfaces schemaDecodeFailed when namespaces already include dsh-omnara but status stays loading', () => {
+    const harness = makeFakeController(makeSnapshot({ status: 'loading', value: {}, user: {} }));
+    const configForms = {
+      ...describeCtx([{ ns: 'dsh-omnara' }]),
+      get: vi.fn(() => harness.controller),
+    };
+    const { bundle } = applyWithConfigForms(configForms);
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    expect(textOf(root)).toMatch(/loading/i);
+    const nodes = diagnostics(root);
+    expect(nodes).toHaveLength(1);
+    const expected = (capturedDictionaries.en['diagnostic.schemaDecodeFailed'] ?? '')
+      .split('{ns}')
+      .join('dsh-omnara');
+    const diagnosticText = textOf(nodes[0]!);
+    expect(diagnosticText).toContain(expected);
+    expect(diagnosticText).toContain('dsh-omnara');
+    expect(diagnosticText).toContain('@deepseek-ai/schemastery');
+    expect(nodes[0]?.props.role).toBe('status');
+    expect(String(nodes[0]?.props.className)).toContain('dsh-omnara-note');
+    const statusParagraphs = findAll(root, (el) => el.type === 'p' && el.props.role === 'status');
+    expect(statusParagraphs[0]).toBeDefined();
+    expect(statusParagraphs[1]).toBe(nodes[0]);
+  });
+
+  it('surfaces the schema decode diagnostic on the row configure page too', () => {
+    const configForms = describeCtx([{ ns: 'dsh-omnara' }]);
+    const { row } = applyWithConfigForms(configForms);
+    const view = miniReact.mount(row, makePageProps({ status: 'loading', value: {} }));
+    const root = asElement(view.tree);
+    const nodes = diagnostics(root);
+    expect(nodes).toHaveLength(1);
+    const expected = (capturedDictionaries.en['diagnostic.schemaDecodeFailed'] ?? '')
+      .split('{ns}')
+      .join('dsh-omnara');
+    expect(textOf(nodes[0]!)).toContain(expected);
+    expect(textOf(root)).toMatch(/loading/i);
+  });
+
+  it('surfaces namespaceMismatch with only omnara-related candidates', () => {
+    const harness = makeFakeController(
+      makeSnapshot({ status: 'unavailable', value: {}, user: {} }),
+    );
+    const configForms = {
+      ...describeCtx([{ ns: 'dsh-omnara-2' }, 'other-plugin', { ns: 'secret-foo' }]),
+      get: vi.fn(() => harness.controller),
+    };
+    const { bundle } = applyWithConfigForms(configForms);
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    const nodes = diagnostics(root);
+    expect(nodes).toHaveLength(1);
+    const text = textOf(nodes[0]!);
+    expect(text).toContain('dsh-omnara-2');
+    expect(text).toContain('dsh-omnara');
+    expect(text).toContain('cordis.patch.yml');
+    expect(text).not.toContain('other-plugin');
+    expect(text).not.toContain('secret-foo');
+    const expected = (capturedDictionaries.en['diagnostic.namespaceMismatch'] ?? '')
+      .split('{expected}')
+      .join('dsh-omnara')
+      .split('{found}')
+      .join('dsh-omnara-2');
+    expect(text).toContain(expected);
+  });
+
+  it('caps mismatch candidates at 5 and truncates each candidate to 80 characters', () => {
+    {
+      const harness = makeFakeController(makeSnapshot({ status: 'loading', value: {}, user: {} }));
+      const namespaces = [
+        'omnara-1',
+        'omnara-2',
+        'omnara-3',
+        'omnara-4',
+        'omnara-5',
+        'omnara-6',
+        'omnara-7',
+        'omnara-8',
+      ];
+      const { bundle } = applyWithConfigForms({
+        ...describeCtx(namespaces),
+        get: vi.fn(() => harness.controller),
+      });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const text = textOf(asElement(view.tree));
+      for (const kept of ['omnara-1', 'omnara-2', 'omnara-3', 'omnara-4', 'omnara-5']) {
+        expect(text).toContain(kept);
+      }
+      for (const dropped of ['omnara-6', 'omnara-7', 'omnara-8']) {
+        expect(text).not.toContain(dropped);
+      }
+    }
+    {
+      const harness = makeFakeController(makeSnapshot({ status: 'loading', value: {}, user: {} }));
+      const longName = 'omnara-' + 'x'.repeat(193);
+      expect(longName.length).toBe(200);
+      const { bundle } = applyWithConfigForms({
+        ...describeCtx([{ ns: longName }]),
+        get: vi.fn(() => harness.controller),
+      });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const text = textOf(asElement(view.tree));
+      expect(text).toContain(Array.from(longName).slice(0, 80).join(''));
+      expect(text).not.toContain(Array.from(longName).slice(0, 81).join(''));
+      expect(text).not.toContain(longName);
+    }
+  });
+
+  it('clips long mismatch candidates on code points without splitting surrogate pairs', () => {
+    for (const testCase of [
+      { label: 'under limit astral namespace', repeat: 60 },
+      { label: 'over limit astral namespace', repeat: 100 },
+    ]) {
+      const harness = makeFakeController(
+        makeSnapshot({ status: 'loading', value: {}, user: {} }),
+      );
+      const namespace = 'omnara-' + '\u{1F600}'.repeat(testCase.repeat);
+      const { bundle } = applyWithConfigForms({
+        ...describeCtx([{ ns: namespace }]),
+        get: vi.fn(() => harness.controller),
+      });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      const nodes = diagnostics(root);
+      expect(nodes, testCase.label).toHaveLength(1);
+      const diagnosticText = textOf(nodes[0]!);
+      expect(diagnosticText, testCase.label).not.toMatch(
+        /[\uD800-\uDFFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u,
+      );
+      const namespacePoints = Array.from(namespace);
+      const expectedCandidate =
+        namespacePoints.length <= 80
+          ? namespace
+          : namespacePoints.slice(0, 80).join('');
+      expect(Array.from(expectedCandidate).length, testCase.label).toBe(
+        Math.min(namespacePoints.length, 80),
+      );
+      expect(diagnosticText, testCase.label).toContain(expectedCandidate);
+      if (namespacePoints.length > 80) {
+        expect(diagnosticText, testCase.label).not.toContain(
+          namespacePoints.slice(0, 81).join(''),
+        );
+        expect(diagnosticText, testCase.label).not.toContain(namespace);
+      }
+    }
+  });
+
+  it('de-duplicates mismatch candidates before applying the 5-candidate cap', () => {
+    const harness = makeFakeController(makeSnapshot({ status: 'loading', value: {}, user: {} }));
+    const namespaces = [
+      'omnara-dup',
+      'omnara-dup',
+      'omnara-dup',
+      'omnara-dup',
+      'omnara-dup',
+      'omnara-real',
+    ];
+    const { bundle } = applyWithConfigForms({
+      ...describeCtx(namespaces),
+      get: vi.fn(() => harness.controller),
+    });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    const nodes = diagnostics(root);
+    expect(nodes).toHaveLength(1);
+    const text = textOf(nodes[0]!);
+    expect(text).toContain('omnara-dup, omnara-real');
+    expect(text).not.toContain('omnara-dup, omnara-dup');
+    const expected = (capturedDictionaries.en['diagnostic.namespaceMismatch'] ?? '')
+      .split('{expected}')
+      .join('dsh-omnara')
+      .split('{found}')
+      .join('omnara-dup, omnara-real');
+    expect(text).toContain(expected);
+  });
+
+  it('renders no diagnostic when the expected namespace is present or no omnara candidate exists', () => {
+    {
+      const harness = makeFakeController(makeSnapshot());
+      const { bundle } = applyWithConfigForms({
+        ...describeCtx([{ ns: 'dsh-omnara' }]),
+        get: vi.fn(() => harness.controller),
+      });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+      expect(diagnostics(root)).toHaveLength(0);
+    }
+    {
+      const harness = makeFakeController(makeSnapshot({ status: 'loading', value: {}, user: {} }));
+      const { bundle } = applyWithConfigForms({
+        ...describeCtx(['other-plugin', 'secret-foo']),
+        get: vi.fn(() => harness.controller),
+      });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(textOf(root)).toMatch(/loading/i);
+      expect(diagnostics(root)).toHaveLength(0);
+    }
+  });
+
+  it('does not render schemaDecodeFailed or namespaceMismatch outside the loading state', () => {
+    for (const status of ['unavailable', 'ready']) {
+      const harness = makeFakeController(makeSnapshot({ status, value: {}, user: {} }));
+      const { bundle } = applyWithConfigForms({
+        ...describeCtx([{ ns: 'dsh-omnara' }]),
+        get: vi.fn(() => harness.controller),
+      });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      expect(diagnostics(asElement(view.tree)), status).toHaveLength(0);
+    }
+    {
+      const { bundle } = applyWithConfigForms({
+        ...describeCtx([{ ns: 'dsh-omnara' }]),
+        get: vi.fn(() => undefined),
+      });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      expect(diagnostics(asElement(view.tree))).toHaveLength(0);
+    }
+  });
+
+  it('never throws and renders the normal page when describe is absent, garbage, or throws', () => {
+    const makeReady = (): any => makeFakeController(makeSnapshot()).controller;
+    const cases: Array<{ label: string; configForms: any }> = [
+      { label: 'describe missing', configForms: { get: vi.fn(makeReady) } },
+      {
+        label: 'describe throws',
+        configForms: {
+          describe: () => {
+            throw new Error('describe boom');
+          },
+          get: vi.fn(makeReady),
+        },
+      },
+      {
+        label: 'getSnapshot throws',
+        configForms: {
+          describe: () => ({
+            getSnapshot: () => {
+              throw new Error('snapshot boom');
+            },
+          }),
+          get: vi.fn(makeReady),
+        },
+      },
+      { label: 'describe returns a number', configForms: { describe: () => 7, get: vi.fn(makeReady) } },
+      {
+        label: 'getSnapshot returns null',
+        configForms: { describe: () => ({ getSnapshot: () => null }), get: vi.fn(makeReady) },
+      },
+      {
+        label: 'view is a string',
+        configForms: {
+          describe: () => ({ getSnapshot: () => ({ view: 'nope' }) }),
+          get: vi.fn(makeReady),
+        },
+      },
+      {
+        label: 'namespaces is not an array',
+        configForms: {
+          describe: () => ({ getSnapshot: () => ({ view: { namespaces: 'nope' } }) }),
+          get: vi.fn(makeReady),
+        },
+      },
+    ];
+    for (const testCase of cases) {
+      const { bundle } = applyWithConfigForms(testCase.configForms);
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(
+        findAll(root, (el) => typeof el.props['data-field'] === 'string'),
+        testCase.label,
+      ).toHaveLength(9);
+      expect(diagnostics(root), testCase.label).toHaveLength(0);
+    }
+    {
+      const harness = makeFakeController(makeSnapshot({ status: 'loading', value: {}, user: {} }));
+      const { bundle } = applyWithConfigForms({
+        describe: () => {
+          throw new Error('describe boom');
+        },
+        get: vi.fn(() => harness.controller),
+      });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(textOf(root)).toMatch(/loading/i);
+      expect(diagnostics(root)).toHaveLength(0);
+    }
+  });
 });
 
 describe('static UI bundle and packaging contracts', () => {
@@ -1271,7 +2700,7 @@ describe('static UI bundle and packaging contracts', () => {
       string,
       any
     >;
-    expect(pkg.version).toBe('0.12.0');
+    expect(pkg.version).toBe('0.12.1');
     expect(pkg.exports?.['./client']).toBe('./dist/ui/client.js');
     expect(pkg.exports?.['.']).toEqual({
       types: './dist/index.d.ts',
@@ -1283,9 +2712,14 @@ describe('static UI bundle and packaging contracts', () => {
     expect(pkg.dependencies?.['@omnara/sdk']).toBe('0.1.67');
     expect(pkg.dsh?.client).toEqual({
       platform: 'web',
-      immediately: true,
-      inject: ['@deepseek-ai/dsh-client-ui-plugin-manager'],
+      inject: [
+        '@deepseek-ai/dsh-client-locale',
+        '@deepseek-ai/dsh-client-ui-settings',
+        '@deepseek-ai/dsh-client-ui-plugin-manager',
+      ],
     });
+    expect(Object.keys(pkg.dsh?.client ?? {})).toEqual(['platform', 'inject']);
+    expect(pkg.dsh?.client).not.toHaveProperty('immediately');
     expect(pkg.scripts?.build).toBe('tsc -p tsconfig.build.json');
     expect(pkg.devDependencies?.['@deepseek-ai/dsh-client-config']).toBeUndefined();
 
