@@ -198,7 +198,7 @@
         'diagnostic.namespaceMismatch':
           'Expected settings namespace {expected}, but found {found}. Check the entry id in cordis.patch.yml.',
         'diagnostic.schemaDecodeFailed':
-          'Configuration schema for {ns} could not be decoded. Check host @deepseek-ai/schemastery compatibility.',
+          'Configuration for {ns} is still loading. If this persists, check host @deepseek-ai/schemastery compatibility.',
       };
 
       const ES: Dictionary = {
@@ -258,7 +258,7 @@
         'diagnostic.namespaceMismatch':
           'Se esperaba el espacio de nombres de configuración {expected}, pero se encontró {found}. Revisa el id de la entrada en cordis.patch.yml.',
         'diagnostic.schemaDecodeFailed':
-          'No se pudo decodificar el esquema de configuración de {ns}. Revisa la compatibilidad del host con @deepseek-ai/schemastery.',
+          'La configuración de {ns} sigue cargando. Si el problema persiste, revisa la compatibilidad del host con @deepseek-ai/schemastery.',
       };
 
       const ZH: Dictionary = {
@@ -310,7 +310,7 @@
         'diagnostic.namespaceMismatch':
           '期望的配置命名空间为 {expected}，但发现的是 {found}。请检查 cordis.patch.yml 中的条目 id。',
         'diagnostic.schemaDecodeFailed':
-          '无法解码 {ns} 的配置架构。请检查宿主的 @deepseek-ai/schemastery 兼容性。',
+          '{ns} 的配置仍在加载中。如果持续如此，请检查宿主的 @deepseek-ai/schemastery 兼容性。',
       };
 
       const DICTIONARIES: Record<string, Dictionary> = { en: EN, es: ES, zh: ZH };
@@ -505,6 +505,15 @@
         return value !== null && typeof value === 'object' && !Array.isArray(value);
       }
 
+      function safeProperty(target: unknown, key: string): unknown {
+        if (!isObject(target)) return undefined;
+        try {
+          return (target as Record<string, unknown>)[key];
+        } catch {
+          return undefined;
+        }
+      }
+
       function readObject(value: unknown): Record<string, unknown> {
         return isObject(value) ? value : {};
       }
@@ -557,7 +566,7 @@
         draft: Draft;
         baseline: Draft;
       } {
-        const values = readObject(snapshot ? snapshot.value : undefined);
+        const values = readObject(safeProperty(snapshot, 'value'));
         const draft: Draft = {};
         for (let index = 0; index < FIELDS.length; index += 1) {
           const field = FIELDS[index];
@@ -690,25 +699,26 @@
       const DIAGNOSTIC_CANDIDATE_MAX_CHARS = 80;
 
       function inspectNamespaceDiagnostic(
-        configForms: Ctx['configForms'],
+        configForms: unknown,
         expectedNs: string = NS,
         status?: string,
       ): NamespaceDiagnostic | undefined {
         let mirrorView: unknown;
         try {
-          if (!isObject(configForms) || typeof configForms.describe !== 'function') {
-            return undefined;
-          }
-          const mirror = configForms.describe();
-          if (!isObject(mirror) || typeof mirror.getSnapshot !== 'function') return undefined;
-          const snapshot = mirror.getSnapshot();
+          const describe = safeProperty(configForms, 'describe');
+          if (typeof describe !== 'function') return undefined;
+          const mirror = (describe as () => unknown).call(configForms);
+          if (!isObject(mirror)) return undefined;
+          const getSnapshot = safeProperty(mirror, 'getSnapshot');
+          if (typeof getSnapshot !== 'function') return undefined;
+          const snapshot = (getSnapshot as () => unknown).call(mirror);
           if (!isObject(snapshot)) return undefined;
-          mirrorView = snapshot.view;
+          mirrorView = safeProperty(snapshot, 'view');
         } catch {
           return undefined;
         }
         if (!isObject(mirrorView)) return undefined;
-        const rawNamespaces = mirrorView.namespaces;
+        const rawNamespaces = safeProperty(mirrorView, 'namespaces');
         if (!Array.isArray(rawNamespaces)) return undefined;
         const namespaces: string[] = [];
         for (let index = 0; index < rawNamespaces.length; index += 1) {
@@ -746,17 +756,26 @@
       }
 
       function readFormStatus(form: ConfigFormHandle | null | undefined): string | undefined {
-        if (!form || !isObject(form.state)) return undefined;
-        const status = (form.state as ConfigFormSnapshot).status;
+        const state = safeProperty(form, 'state');
+        if (!isObject(state)) return undefined;
+        const status = safeProperty(state, 'status');
         return typeof status === 'string' ? status : undefined;
       }
 
+      const CONTROLLER_CACHE = new WeakMap<object, ConfigFormController>();
+
       function resolveConfigFormController(): ConfigFormController | undefined {
+        const configForms = safeProperty(activeCtx, 'configForms');
+        if (!isObject(configForms)) return undefined;
+        const get = safeProperty(configForms, 'get');
+        if (typeof get !== 'function') return undefined;
+        const cached = CONTROLLER_CACHE.get(configForms);
+        if (cached) return cached;
         try {
-          const configForms = activeCtx ? activeCtx.configForms : undefined;
-          if (!configForms || typeof configForms.get !== 'function') return undefined;
-          const controller = configForms.get(NS);
-          return controller && typeof controller === 'object' ? controller : undefined;
+          const controller = (get as (namespace: string) => unknown).call(configForms, NS);
+          if (!isObject(controller)) return undefined;
+          CONTROLLER_CACHE.set(configForms, controller as ConfigFormController);
+          return controller as ConfigFormController;
         } catch {
           return undefined;
         }
@@ -765,9 +784,10 @@
       function readControllerSnapshot(
         controller: ConfigFormController | undefined,
       ): ConfigFormSnapshot | undefined {
-        if (!controller || typeof controller.getSnapshot !== 'function') return undefined;
+        const getSnapshot = safeProperty(controller, 'getSnapshot');
+        if (typeof getSnapshot !== 'function') return undefined;
         try {
-          const snapshot = controller.getSnapshot();
+          const snapshot = (getSnapshot as () => unknown).call(controller);
           return isObject(snapshot) ? (snapshot as ConfigFormSnapshot) : undefined;
         } catch {
           return undefined;
@@ -779,13 +799,16 @@
         const view = props ? props.view : undefined;
         const form = props ? props.form : undefined;
         const diagnostic = props ? props.diagnostic : undefined;
-        const rawState: ConfigFormSnapshot | undefined =
-          form && isObject(form.state) ? (form.state as ConfigFormSnapshot) : undefined;
-        const status =
-          rawState && typeof rawState.status === 'string' ? rawState.status : 'ready';
-        const revision =
-          rawState && typeof rawState.revision === 'number' ? rawState.revision : undefined;
-        const writable = !(rawState && rawState.writable === false);
+        const rawStateValue = safeProperty(form, 'state');
+        const rawState: ConfigFormSnapshot | undefined = isObject(rawStateValue)
+          ? (rawStateValue as ConfigFormSnapshot)
+          : undefined;
+        const rawStatus = safeProperty(rawState, 'status');
+        const status = typeof rawStatus === 'string' ? rawStatus : 'ready';
+        const rawRevision = safeProperty(rawState, 'revision');
+        const revision = typeof rawRevision === 'number' ? rawRevision : undefined;
+        const rawWritable = safeProperty(rawState, 'writable');
+        const writable = !(rawWritable === false);
 
         const initial = normalizeDraftFromSnapshot(rawState);
         const draftState = React.useState<Draft>(initial.draft);
@@ -872,7 +895,7 @@
         if (status === 'unavailable') return earlyState('unavailable');
 
         const readOnly = !writable;
-        const userOverrides = readObject(rawState.user);
+        const userOverrides = readObject(safeProperty(rawState, 'user'));
         const invalidIssues: Record<string, { min: number; max: number }> = {};
         let hasInvalid = false;
         for (let index = 0; index < FIELDS.length; index += 1) {
@@ -1170,7 +1193,7 @@
         const safeProps = props ? props : {};
         const form = safeProps.form;
         const diagnostic = inspectNamespaceDiagnostic(
-          activeCtx ? activeCtx.configForms : undefined,
+          safeProperty(activeCtx, 'configForms'),
           NS,
           readFormStatus(form),
         );
@@ -1196,28 +1219,33 @@
         React.useEffect(() => {
           if (!controller) return undefined;
           setSnapshot(readControllerSnapshot(controller));
-          const subscribe = controller.subscribe;
+          const subscribe = safeProperty(controller, 'subscribe');
           if (typeof subscribe !== 'function') return undefined;
           let unsubscribe: unknown;
           try {
-            unsubscribe = subscribe.call(controller, () => {
-              setSnapshot(readControllerSnapshot(controller));
-            });
+            unsubscribe = (subscribe as (listener: () => void) => unknown).call(
+              controller,
+              () => {
+                setSnapshot(readControllerSnapshot(controller));
+              },
+            );
           } catch {
             return undefined;
           }
           return () => {
             if (typeof unsubscribe === 'function') (unsubscribe as () => void)();
-            else if (isObject(unsubscribe) && typeof unsubscribe.dispose === 'function') {
-              (unsubscribe as { dispose: () => void }).dispose();
+            else {
+              const dispose = safeProperty(unsubscribe, 'dispose');
+              if (typeof dispose === 'function') (dispose as () => void).call(unsubscribe);
             }
           };
         }, [controller]);
 
+        const rawSnapshotStatus = safeProperty(snapshot, 'status');
         const snapshotStatus =
-          snapshot && typeof snapshot.status === 'string' ? snapshot.status : undefined;
+          typeof rawSnapshotStatus === 'string' ? rawSnapshotStatus : undefined;
         const diagnostic = inspectNamespaceDiagnostic(
-          activeCtx ? activeCtx.configForms : undefined,
+          safeProperty(activeCtx, 'configForms'),
           NS,
           snapshotStatus,
         );
@@ -1227,7 +1255,7 @@
           form = suppliedForm;
         } else if (controller && snapshot) {
           const target = controller;
-          const callable = target.mutate;
+          const callable = safeProperty(target, 'mutate');
           if (typeof callable === 'function') {
             form = {
               state: snapshot,
@@ -1291,7 +1319,7 @@
             if (ctx.slots && typeof ctx.slots.inject === 'function') {
               return ctx.slots.inject('plugins.bundle.config', () => {
                 if (ctx.slots && typeof ctx.slots.register === 'function') {
-                  return ctx.slots.register(
+                  const disposer = ctx.slots.register(
                     {
                       name: 'plugins.bundle.config',
                       key: NS,
@@ -1299,6 +1327,12 @@
                     },
                     BundleConfigPage,
                   );
+                  if (typeof disposer !== 'function') return disposer;
+                  const original = disposer as (...args: unknown[]) => unknown;
+                  return function (this: unknown, ...args: unknown[]): unknown {
+                    if (activeCtx === ctx) activeCtx = undefined;
+                    return original.apply(this, args);
+                  };
                 }
                 return undefined;
               });

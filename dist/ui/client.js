@@ -108,7 +108,7 @@
                 'error.conflict': 'The configuration changed before saving. Reload the form and try again.',
                 'error.saveFailed': 'Saving failed. Check the connection and try again.',
                 'diagnostic.namespaceMismatch': 'Expected settings namespace {expected}, but found {found}. Check the entry id in cordis.patch.yml.',
-                'diagnostic.schemaDecodeFailed': 'Configuration schema for {ns} could not be decoded. Check host @deepseek-ai/schemastery compatibility.',
+                'diagnostic.schemaDecodeFailed': 'Configuration for {ns} is still loading. If this persists, check host @deepseek-ai/schemastery compatibility.',
             };
             const ES = {
                 title: 'Configuración de Omnara',
@@ -153,7 +153,7 @@
                 'error.conflict': 'La configuración cambió antes de guardar. Recarga el formulario e inténtalo de nuevo.',
                 'error.saveFailed': 'No se pudo guardar. Revisa la conexión e inténtalo de nuevo.',
                 'diagnostic.namespaceMismatch': 'Se esperaba el espacio de nombres de configuración {expected}, pero se encontró {found}. Revisa el id de la entrada en cordis.patch.yml.',
-                'diagnostic.schemaDecodeFailed': 'No se pudo decodificar el esquema de configuración de {ns}. Revisa la compatibilidad del host con @deepseek-ai/schemastery.',
+                'diagnostic.schemaDecodeFailed': 'La configuración de {ns} sigue cargando. Si el problema persiste, revisa la compatibilidad del host con @deepseek-ai/schemastery.',
             };
             const ZH = {
                 title: 'Omnara 配置',
@@ -198,7 +198,7 @@
                 'error.conflict': '保存前配置已发生变化。请重新加载表单后再试。',
                 'error.saveFailed': '保存失败。请检查连接后重试。',
                 'diagnostic.namespaceMismatch': '期望的配置命名空间为 {expected}，但发现的是 {found}。请检查 cordis.patch.yml 中的条目 id。',
-                'diagnostic.schemaDecodeFailed': '无法解码 {ns} 的配置架构。请检查宿主的 @deepseek-ai/schemastery 兼容性。',
+                'diagnostic.schemaDecodeFailed': '{ns} 的配置仍在加载中。如果持续如此，请检查宿主的 @deepseek-ai/schemastery 兼容性。',
             };
             const DICTIONARIES = { en: EN, es: ES, zh: ZH };
             const CSS = `.dsh-omnara-config {
@@ -389,6 +389,16 @@
             function isObject(value) {
                 return value !== null && typeof value === 'object' && !Array.isArray(value);
             }
+            function safeProperty(target, key) {
+                if (!isObject(target))
+                    return undefined;
+                try {
+                    return target[key];
+                }
+                catch {
+                    return undefined;
+                }
+            }
             function readObject(value) {
                 return isObject(value) ? value : {};
             }
@@ -434,7 +444,7 @@
                 return typeof field.defaultValue === 'string' ? field.defaultValue : '';
             }
             function normalizeDraftFromSnapshot(snapshot) {
-                const values = readObject(snapshot ? snapshot.value : undefined);
+                const values = readObject(safeProperty(snapshot, 'value'));
                 const draft = {};
                 for (let index = 0; index < FIELDS.length; index += 1) {
                     const field = FIELDS[index];
@@ -583,23 +593,26 @@
             function inspectNamespaceDiagnostic(configForms, expectedNs = NS, status) {
                 let mirrorView;
                 try {
-                    if (!isObject(configForms) || typeof configForms.describe !== 'function') {
+                    const describe = safeProperty(configForms, 'describe');
+                    if (typeof describe !== 'function')
                         return undefined;
-                    }
-                    const mirror = configForms.describe();
-                    if (!isObject(mirror) || typeof mirror.getSnapshot !== 'function')
+                    const mirror = describe.call(configForms);
+                    if (!isObject(mirror))
                         return undefined;
-                    const snapshot = mirror.getSnapshot();
+                    const getSnapshot = safeProperty(mirror, 'getSnapshot');
+                    if (typeof getSnapshot !== 'function')
+                        return undefined;
+                    const snapshot = getSnapshot.call(mirror);
                     if (!isObject(snapshot))
                         return undefined;
-                    mirrorView = snapshot.view;
+                    mirrorView = safeProperty(snapshot, 'view');
                 }
                 catch {
                     return undefined;
                 }
                 if (!isObject(mirrorView))
                     return undefined;
-                const rawNamespaces = mirrorView.namespaces;
+                const rawNamespaces = safeProperty(mirrorView, 'namespaces');
                 if (!Array.isArray(rawNamespaces))
                     return undefined;
                 const namespaces = [];
@@ -642,28 +655,40 @@
                 return { kind: 'namespaceMismatch', expected: expectedNs, found: candidates.join(', ') };
             }
             function readFormStatus(form) {
-                if (!form || !isObject(form.state))
+                const state = safeProperty(form, 'state');
+                if (!isObject(state))
                     return undefined;
-                const status = form.state.status;
+                const status = safeProperty(state, 'status');
                 return typeof status === 'string' ? status : undefined;
             }
+            const CONTROLLER_CACHE = new WeakMap();
             function resolveConfigFormController() {
+                const configForms = safeProperty(activeCtx, 'configForms');
+                if (!isObject(configForms))
+                    return undefined;
+                const get = safeProperty(configForms, 'get');
+                if (typeof get !== 'function')
+                    return undefined;
+                const cached = CONTROLLER_CACHE.get(configForms);
+                if (cached)
+                    return cached;
                 try {
-                    const configForms = activeCtx ? activeCtx.configForms : undefined;
-                    if (!configForms || typeof configForms.get !== 'function')
+                    const controller = get.call(configForms, NS);
+                    if (!isObject(controller))
                         return undefined;
-                    const controller = configForms.get(NS);
-                    return controller && typeof controller === 'object' ? controller : undefined;
+                    CONTROLLER_CACHE.set(configForms, controller);
+                    return controller;
                 }
                 catch {
                     return undefined;
                 }
             }
             function readControllerSnapshot(controller) {
-                if (!controller || typeof controller.getSnapshot !== 'function')
+                const getSnapshot = safeProperty(controller, 'getSnapshot');
+                if (typeof getSnapshot !== 'function')
                     return undefined;
                 try {
-                    const snapshot = controller.getSnapshot();
+                    const snapshot = getSnapshot.call(controller);
                     return isObject(snapshot) ? snapshot : undefined;
                 }
                 catch {
@@ -675,10 +700,16 @@
                 const view = props ? props.view : undefined;
                 const form = props ? props.form : undefined;
                 const diagnostic = props ? props.diagnostic : undefined;
-                const rawState = form && isObject(form.state) ? form.state : undefined;
-                const status = rawState && typeof rawState.status === 'string' ? rawState.status : 'ready';
-                const revision = rawState && typeof rawState.revision === 'number' ? rawState.revision : undefined;
-                const writable = !(rawState && rawState.writable === false);
+                const rawStateValue = safeProperty(form, 'state');
+                const rawState = isObject(rawStateValue)
+                    ? rawStateValue
+                    : undefined;
+                const rawStatus = safeProperty(rawState, 'status');
+                const status = typeof rawStatus === 'string' ? rawStatus : 'ready';
+                const rawRevision = safeProperty(rawState, 'revision');
+                const revision = typeof rawRevision === 'number' ? rawRevision : undefined;
+                const rawWritable = safeProperty(rawState, 'writable');
+                const writable = !(rawWritable === false);
                 const initial = normalizeDraftFromSnapshot(rawState);
                 const draftState = React.useState(initial.draft);
                 const draft = draftState[0];
@@ -749,7 +780,7 @@
                 if (status === 'unavailable')
                     return earlyState('unavailable');
                 const readOnly = !writable;
-                const userOverrides = readObject(rawState.user);
+                const userOverrides = readObject(safeProperty(rawState, 'user'));
                 const invalidIssues = {};
                 let hasInvalid = false;
                 for (let index = 0; index < FIELDS.length; index += 1) {
@@ -968,7 +999,7 @@
             function RowConfigPage(props) {
                 const safeProps = props ? props : {};
                 const form = safeProps.form;
-                const diagnostic = inspectNamespaceDiagnostic(activeCtx ? activeCtx.configForms : undefined, NS, readFormStatus(form));
+                const diagnostic = inspectNamespaceDiagnostic(safeProperty(activeCtx, 'configForms'), NS, readFormStatus(form));
                 return ConfigurePage({
                     view: safeProps.view,
                     form,
@@ -988,7 +1019,7 @@
                     if (!controller)
                         return undefined;
                     setSnapshot(readControllerSnapshot(controller));
-                    const subscribe = controller.subscribe;
+                    const subscribe = safeProperty(controller, 'subscribe');
                     if (typeof subscribe !== 'function')
                         return undefined;
                     let unsubscribe;
@@ -1003,20 +1034,23 @@
                     return () => {
                         if (typeof unsubscribe === 'function')
                             unsubscribe();
-                        else if (isObject(unsubscribe) && typeof unsubscribe.dispose === 'function') {
-                            unsubscribe.dispose();
+                        else {
+                            const dispose = safeProperty(unsubscribe, 'dispose');
+                            if (typeof dispose === 'function')
+                                dispose.call(unsubscribe);
                         }
                     };
                 }, [controller]);
-                const snapshotStatus = snapshot && typeof snapshot.status === 'string' ? snapshot.status : undefined;
-                const diagnostic = inspectNamespaceDiagnostic(activeCtx ? activeCtx.configForms : undefined, NS, snapshotStatus);
+                const rawSnapshotStatus = safeProperty(snapshot, 'status');
+                const snapshotStatus = typeof rawSnapshotStatus === 'string' ? rawSnapshotStatus : undefined;
+                const diagnostic = inspectNamespaceDiagnostic(safeProperty(activeCtx, 'configForms'), NS, snapshotStatus);
                 let form;
                 if (suppliedForm) {
                     form = suppliedForm;
                 }
                 else if (controller && snapshot) {
                     const target = controller;
-                    const callable = target.mutate;
+                    const callable = safeProperty(target, 'mutate');
                     if (typeof callable === 'function') {
                         form = {
                             state: snapshot,
@@ -1070,11 +1104,19 @@
                     if (ctx.slots && typeof ctx.slots.inject === 'function') {
                         return ctx.slots.inject('plugins.bundle.config', () => {
                             if (ctx.slots && typeof ctx.slots.register === 'function') {
-                                return ctx.slots.register({
+                                const disposer = ctx.slots.register({
                                     name: 'plugins.bundle.config',
                                     key: NS,
                                     locale: NS,
                                 }, BundleConfigPage);
+                                if (typeof disposer !== 'function')
+                                    return disposer;
+                                const original = disposer;
+                                return function (...args) {
+                                    if (activeCtx === ctx)
+                                        activeCtx = undefined;
+                                    return original.apply(this, args);
+                                };
                             }
                             return undefined;
                         });

@@ -1583,13 +1583,14 @@ describe('bundle configure page (plugins.bundle.config)', () => {
         value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_b' },
       }),
     );
-    let current = harnessA.controller;
-    const { bundle } = applyWithConfigForms({ get: vi.fn(() => current) });
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => harnessA.controller) });
     const view = miniReact.mount(bundle, { view: 'page' });
     expect(harnessA.controller.subscribe).toHaveBeenCalledTimes(1);
     expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_a');
 
-    current = harnessB.controller;
+    // The cache is keyed by the configForms service instance, so a provider swap is modeled
+    // by applying a new context whose configForms service returns a different controller.
+    applyWithConfigForms({ get: vi.fn(() => harnessB.controller) });
     view.rerender();
 
     expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
@@ -1609,6 +1610,245 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     expect(harnessB.unsubscribe).toHaveBeenCalledTimes(1);
     expect(harnessA.controller.dispose).not.toHaveBeenCalled();
     expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('keeps one controller identity and subscription when a non-caching provider returns fresh objects', () => {
+    let current = makeSnapshot();
+    const listeners: Array<() => void> = [];
+    const unsubscribe = vi.fn();
+    const subscribe = vi.fn((listener: () => void) => {
+      listeners.push(listener);
+      return unsubscribe;
+    });
+    const get = vi.fn(() => ({
+      getSnapshot: () => ({ ...current }),
+      subscribe,
+      mutate: vi.fn(() => Promise.resolve(true)),
+      dispose: vi.fn(),
+    }));
+    const { bundle } = applyWithConfigForms({ get });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+
+    const notify = (next: Record<string, any>): void => {
+      current = next;
+      for (const listener of listeners) listener();
+    };
+    notify(
+      makeSnapshot({ revision: 8, value: { ...FULL_SNAPSHOT_VALUE, streamDeltas: true } }),
+    );
+    view.render();
+    notify(
+      makeSnapshot({
+        revision: 9,
+        value: { ...FULL_SNAPSHOT_VALUE, streamDeltas: true, defaultOrgId: 'org_y' },
+      }),
+    );
+    view.render();
+    toggleSwitch(view, 'allowArchiveWithoutAsk');
+    expect(() => view.render()).not.toThrow();
+
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).not.toHaveBeenCalled();
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_y');
+    expect(controlFor(root, 'streamDeltas').props['aria-checked']).toBe(true);
+
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-resolves the controller when the configForms service instance is replaced and never disposes either controller', () => {
+    const harnessA = makeFakeController(
+      makeSnapshot({
+        revision: 7,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a' },
+      }),
+    );
+    const harnessB = makeFakeController(
+      makeSnapshot({
+        revision: 11,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_b' },
+      }),
+    );
+    const configFormsA = { get: vi.fn(() => harnessA.controller) };
+    const { bundle } = applyWithConfigForms(configFormsA);
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_a');
+    expect(configFormsA.get).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.subscribe).toHaveBeenCalledTimes(1);
+
+    const configFormsB = { get: vi.fn(() => harnessB.controller) };
+    const { bundle: bundleB } = applyWithConfigForms(configFormsB);
+    expect(bundleB).toBe(bundle);
+    view.rerender();
+
+    expect(configFormsA.get).toHaveBeenCalledTimes(1);
+    expect(configFormsB.get).toHaveBeenCalledTimes(1);
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.controller.subscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+    expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_b');
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+
+    view.unmount();
+    expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessB.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harnessA.controller.dispose).not.toHaveBeenCalled();
+    expect(harnessB.controller.dispose).not.toHaveBeenCalled();
+  });
+
+  it('renders without throwing and disables Save and Reset when the controller mutate getter throws', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const controller: any = {
+      getSnapshot: harness.controller.getSnapshot,
+      subscribe: harness.controller.subscribe,
+      dispose: harness.controller.dispose,
+    };
+    Object.defineProperty(controller, 'mutate', {
+      get() {
+        throw new Error('mutate getter boom');
+      },
+    });
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    toggleSwitch(view, 'streamDeltas');
+    expect(saveButton(view).props.disabled).toBe(true);
+    expect(resetButtons(view, 'defaultOrgId')[0]?.props.disabled).toBe(true);
+    expect(() => view.unmount()).not.toThrow();
+  });
+
+  it('renders without throwing and skips subscription when the controller subscribe getter throws', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const controller: any = {
+      getSnapshot: harness.controller.getSnapshot,
+      mutate: harness.controller.mutate,
+      dispose: harness.controller.dispose,
+    };
+    Object.defineProperty(controller, 'subscribe', {
+      get() {
+        throw new Error('subscribe getter boom');
+      },
+    });
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(() => view.unmount()).not.toThrow();
+  });
+
+  it('renders without throwing when the controller snapshot status getter throws', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const snapshot: any = { ...makeSnapshot() };
+    Object.defineProperty(snapshot, 'status', {
+      get() {
+        throw new Error('status getter boom');
+      },
+    });
+    const controller = {
+      ...harness.controller,
+      getSnapshot: vi.fn(() => snapshot),
+    };
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    const root = asElement(view.tree);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
+    expect(() => view.unmount()).not.toThrow();
+  });
+
+  it('unmounts without throwing when the subscribe disposer object dispose getter throws', () => {
+    const harness = makeFakeController(makeSnapshot());
+    const disposer: any = {};
+    Object.defineProperty(disposer, 'dispose', {
+      get() {
+        throw new Error('dispose getter boom');
+      },
+    });
+    const controller = {
+      ...harness.controller,
+      subscribe: vi.fn(() => disposer),
+    };
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(9);
+    expect(() => view.unmount()).not.toThrow();
+  });
+
+  it('clears only its own active context when the bundle slot disposer runs and keeps component identity stable', () => {
+    const harnessA = makeFakeController(
+      makeSnapshot({
+        revision: 7,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_a' },
+      }),
+    );
+    const configFormsA = { get: vi.fn(() => harnessA.controller) };
+    const underlyingDisposeA = vi.fn();
+    let bundleDisposerA: unknown;
+    const slotsA = {
+      inject: vi.fn((name: string, invoke: () => unknown) => {
+        const result = invoke();
+        if (name === 'plugins.bundle.config') bundleDisposerA = result;
+        return result;
+      }),
+      register: vi.fn((options: { name: string }, _component: unknown) =>
+        options.name === 'plugins.bundle.config' ? underlyingDisposeA : vi.fn(),
+      ),
+    };
+    moduleExports.apply({ locale: { register: vi.fn() }, slots: slotsA, configForms: configFormsA });
+    const bundleA = slotsA.register.mock.calls.find(
+      (call: any[]) => call[0]?.name === 'plugins.bundle.config',
+    )?.[1] as (props: Record<string, any>) => FakeElement | string;
+    expect(typeof bundleA).toBe('function');
+    expect(bundleA).toBe(capturedBundleComponent);
+    expect(typeof bundleDisposerA).toBe('function');
+    expect(underlyingDisposeA).not.toHaveBeenCalled();
+
+    expect(() => (bundleDisposerA as () => void)()).not.toThrow();
+    expect(underlyingDisposeA).toHaveBeenCalledTimes(1);
+    expect(configFormsA.get).not.toHaveBeenCalled();
+
+    const viewAfterDispose = miniReact.mount(bundleA, { view: 'page' });
+    expect(configFormsA.get).not.toHaveBeenCalled();
+    expect(
+      findAll(viewAfterDispose.tree, (el) => typeof el.props['data-field'] === 'string'),
+    ).toHaveLength(0);
+    expect(textOf(asElement(viewAfterDispose.tree))).toMatch(/unavailable/i);
+    viewAfterDispose.unmount();
+
+    const harnessB = makeFakeController(
+      makeSnapshot({
+        revision: 11,
+        value: { ...FULL_SNAPSHOT_VALUE, defaultOrgId: 'org_b' },
+      }),
+    );
+    const configFormsB = { get: vi.fn(() => harnessB.controller) };
+    const slotsB = {
+      inject: vi.fn((_name: string, invoke: () => unknown) => invoke()),
+      register: vi.fn((_options: { name: string }, _component: unknown) => () => undefined),
+    };
+    moduleExports.apply({ locale: { register: vi.fn() }, slots: slotsB, configForms: configFormsB });
+    const bundleB = slotsB.register.mock.calls.find(
+      (call: any[]) => call[0]?.name === 'plugins.bundle.config',
+    )?.[1];
+    expect(bundleB).toBe(bundleA);
+
+    expect(() => (bundleDisposerA as () => void)()).not.toThrow();
+    expect(underlyingDisposeA).toHaveBeenCalledTimes(2);
+
+    const viewB = miniReact.mount(bundleA, { view: 'page' });
+    expect(configFormsB.get).toHaveBeenCalledTimes(1);
+    expect(controlFor(viewB.tree, 'defaultOrgId').props.value).toBe('org_b');
+    viewB.unmount();
   });
 
   it('recovers when configForms.get throws on mount and returns a controller on a later render', () => {
