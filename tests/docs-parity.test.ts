@@ -1248,7 +1248,7 @@ describe('docs parity', () => {
       'package.json',
       'package-lock.json',
       'README metric at this v0.12.1 bump:',
-      '1151 tests across 35 files',
+      '1152 tests across 35 files',
       '163 files',
       'dsh-omnara-0.12.1.tgz',
       '152 tracked LF files',
@@ -7196,7 +7196,7 @@ describe('docs parity', () => {
     expect(currentLine, 'current v0.12.1 release bullet').not.toBe('');
     expect(currentLine).toContain('**163 files**');
     expect(currentLine).toContain('`dsh-omnara-0.12.1.tgz`');
-    expect(currentLine).toContain('**1151 tests across 35 files**');
+    expect(currentLine).toContain('**1152 tests across 35 files**');
     expect(currentLine).toContain('**152 tracked LF files**');
     expect(currentLine).toContain('**272/272** descriptions');
     expect(currentLine).toContain('**40,241 / 10,069** prompt tokens');
@@ -8545,7 +8545,7 @@ describe('docs parity', () => {
       'f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8',
       'unpublished on npm at PR time',
       '**1110 tests across 35 files**',
-      '**1151 tests across 35 files**',
+      '**1152 tests across 35 files**',
       '**163 files** `dsh-omnara-0.12.0.tgz`',
       '**163 files** `dsh-omnara-0.12.1.tgz`',
       '**152 tracked LF files**',
@@ -9063,7 +9063,7 @@ describe('docs parity', () => {
       'd3d82ebf883ceca69144a187890451324c6cd4f3',
       'unpublished on npm at PR time',
       '**1110 tests across 35 files**',
-      '**1151 tests across 35 files**',
+      '**1152 tests across 35 files**',
       '**163 files** `dsh-omnara-0.12.0.tgz`',
       '**163 files** `dsh-omnara-0.12.1.tgz`',
       '**152 tracked LF files**',
@@ -9418,7 +9418,7 @@ describe('docs parity', () => {
       'final re-review returned `[]`',
       "never calls the shared controller's `.dispose()`",
       'subscription disposer returned by `subscribe`, a function or `{ dispose() }` object',
-      '1151 tests across 35 files',
+      '1152 tests across 35 files',
       'no new probe counts were run for `e8c06b6`',
       '2 new TDD tests',
       '1 new TDD test',
