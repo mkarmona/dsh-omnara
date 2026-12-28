@@ -2449,7 +2449,8 @@ describe('namespace diagnostics', () => {
       });
       const view = miniReact.mount(bundle, { view: 'page' });
       const text = textOf(asElement(view.tree));
-      expect(text).toContain(longName.slice(0, 80));
+      expect(text).toContain(Array.from(longName).slice(0, 80).join(''));
+      expect(text).not.toContain(Array.from(longName).slice(0, 81).join(''));
       expect(text).not.toContain(longName);
     }
   });
@@ -2475,13 +2476,19 @@ describe('namespace diagnostics', () => {
       expect(diagnosticText, testCase.label).not.toMatch(
         /[\uD800-\uDFFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u,
       );
+      const namespacePoints = Array.from(namespace);
       const expectedCandidate =
-        Array.from(namespace).length <= 80
+        namespacePoints.length <= 80
           ? namespace
-          : Array.from(namespace).slice(0, 80).join('');
-      expect(Array.from(expectedCandidate).length, testCase.label).toBeLessThanOrEqual(80);
+          : namespacePoints.slice(0, 80).join('');
+      expect(Array.from(expectedCandidate).length, testCase.label).toBe(
+        Math.min(namespacePoints.length, 80),
+      );
       expect(diagnosticText, testCase.label).toContain(expectedCandidate);
-      if (Array.from(namespace).length > 80) {
+      if (namespacePoints.length > 80) {
+        expect(diagnosticText, testCase.label).not.toContain(
+          namespacePoints.slice(0, 81).join(''),
+        );
         expect(diagnosticText, testCase.label).not.toContain(namespace);
       }
     }
