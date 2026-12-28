@@ -134,6 +134,17 @@ While the major version is `0`, the public surface is still settling:
   `includeSubagents` behavior, and the user-only config boundary are unchanged from
   `v0.10.0`/`v0.11.0`. `1.0.0` still waits on the full live checks listed below, and B4 remains blocked
   on `@omnara/sdk@0.1.67`.
+  Likewise `0.12.1` is a **patch** release (not `0.13.0`/`1.0.0`): it is a backwards-compatible
+  `dsh-web` Configure bundle fix plus docs/release sync — `plugins.bundle.config` renders the 9 live
+  config fields inline on `Plugins → dsh-omnara` while `plugins.row.config` is retained, the
+  `dsh.client.immediately` stage-one flag is removed (it throws under
+  `@deepseek-ai/dsh-client-modules@0.3.0-rc.5` script isolation), `dsh.client.inject` is aligned to
+  `@deepseek-ai/dsh-client-locale`, `@deepseek-ai/dsh-client-ui-settings`, and
+  `@deepseek-ai/dsh-client-ui-plugin-manager`, the module `inject` adds `configForms`, and the page
+  reports honest `schemaDecodeFailed`/`namespaceMismatch` diagnostics in `en`/`es`/`zh`. It adds no
+  tools (still 25) and changes no tool input/output schemas, permission classifications, prompt tokens
+  (`40,241` chars / `10,069` estimated tokens), or wire behavior; `1.0.0` still waits on the full live
+  checks listed below, and B4 remains blocked on `@omnara/sdk@0.1.67`.
 - `package.json` and `package-lock.json` move together; dependency pins only change when verified.
 - **v0.12.0 captain-approved narrow admin-boundary override record:** the override covers only profiles CRUD
   (`omnara_agent_profiles`) plus its `createAgentConfig` compile prerequisite and the
@@ -165,6 +176,8 @@ While the major version is `0`, the public surface is still settling:
   `v0.9.0` release merge on `main`, tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`). Tags are never moved,
   deleted, retagged, or rewritten — a fix ships as a new version with a new tag.
 - The current release is `0.12.0`; the `v0.12.0` tag is not created on this release branch (the controller applies the annotated `v0.12.0` tag on the release commit on `main` post-merge), and `0.12.0` is unpublished with no GitHub Release at PR time. `v0.11.0` is the previous release, tagged on `main` at `82a6ef814f559cbfedcccd8ffaf2a81d28e402a6` (tag object `d3d82ebf883ceca69144a187890451324c6cd4f3`), and `0.11.0` is unpublished on npm at PR time. `v0.10.0` is tagged on `main` at `a3c7434704800bec28e2c7c57708caf761b0ed76` (tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`), and `0.10.0` is unpublished on npm at PR time. `v0.9.2` is tagged on `main` at `3280884` (release commit `3280884fd05fb6aee9ee1480a5832735ecef67d8`), annotated tag object `3107978cb24684f2a240122f2330b3968f7a127e`, and published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret; gitHead `3280884`, 151 files) with no GitHub Release; `v0.9.1` is tagged on `main` at `7f095a2` (merge commit `7f095a20a4d43ae8f8f31d0b559fb23c04e6b42d`), annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`, and published to npm 2026-12-26T18:53:03Z the same way (gitHead `7f095a2`, 151 files, no GitHub Release); `v0.9.0` is released/tagged on `main` at `628f271` (merge commit `628f2710f7f6bb5da3ba9ef7b57d7e0cc9105602`), annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`; tags are never moved, deleted, re-tagged, or rewritten.
+
+- **v0.12.1 current-release addendum:** `0.12.1` is the current patch release on branch `fix/v0.12.1-ui-bundle-config` (`package.json`/`package-lock.json` at `0.12.1`); the annotated `v0.12.1` tag is not created on this branch (applied on the release commit on `main` post-merge), and `0.12.1` is unpublished with no GitHub Release at PR time. `v0.12.0` is tagged on `main` at `157664111feae49880898e7da5073f6f84e4332c` (annotated tag object `bf94398f0e226846d003747e33b0f6115e1ed69c`) and was published to npm 2026-12-27T19:59:41Z as `latest` (gitHead `15766411`, 163 files, no GitHub Release); `0.11.0` and `0.10.0` remain unpublished on npm at PR time. The `- The current release is \`0.12.0\` ...` bullet above is preserved as the historical v0.12.0 release record.
 - Do not force-push or rewrite history that a tag points at.
 
 ## `engines.dsh` rules
@@ -236,6 +249,8 @@ keeps listing what is unverified.
   **no `registry-url`**, and **no repository secret**. Never claim a publish occurred without verified
   maintainer evidence.
 - **Manual publish record:** `npm view dsh-omnara versions` reports `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]` and `dist-tags.latest = "0.9.2"`; `dsh-omnara@0.9.2` (gitHead `3280884`, 151 files) was published 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (`Publish to npm`, no repository secret), with no GitHub Release; `dsh-omnara@0.9.1` (gitHead `7f095a2`, 151 files) was published 2026-12-26T18:53:03Z the same way with no GitHub Release; `dsh-omnara@0.9.0` was published manually by the maintainer via `Publish to npm` run `51967483701` using the then-current pre-#38 workflow with `workflow_dispatch`, `environment: npm`, and secret name `DSH_OMNARA_NPMJS` only (never any secret value); PR #38 (`bd8d0bd`) later switched `publish.yml` to OIDC trusted publishing with no repository secret. No automation, agent, or external caller triggered a publish, and the bot has not published. The `0.0.0-stage` placeholder stub is also listed; earlier releases remain unpublished and GitHub Releases exist only for `v0.9.0` at `628f271`; `0.10.0`, `0.11.0`, and `0.12.0` have not been published to npm and have no GitHub Release at PR time (`v0.10.0` is tagged on `main` at `a3c74347` with tag object `f2a588b25eb1a48e3bc6a76b3bbf020feeef4cf8`; `v0.11.0` is tagged on `main` at `82a6ef814f559cbfedcccd8ffaf2a81d28e402a6` with tag object `d3d82ebf883ceca69144a187890451324c6cd4f3`; the `v0.12.0` tag is applied post-merge; OIDC trusted publishing makes future publishes manual `workflow_dispatch` only).
+
+- **v0.12.1 publish addendum:** `dsh-omnara@0.12.0` (gitHead `15766411`, 163 files) was published to npm 2026-12-27T19:59:41Z as `latest` via maintainer-dispatched OIDC trusted publishing with no GitHub Release, and `v0.12.0` stays at `15766411` (annotated tag object `bf94398f0e226846d003747e33b0f6115e1ed69c`); registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0"]` with `dist-tags.latest = "0.12.0"`; `0.10.0` and `0.11.0` remain unpublished on npm at PR time, and `0.12.1` is unpublished at PR time with no GitHub Release and no `v0.12.1` tag on this branch (the annotated `v0.12.1` tag is applied post-merge); GitHub Releases exist only for `0.9.0`. The earlier `- **Manual publish record:**` bullet above stays the historical per-release record.
 - Before publishing, run `npm run verify` (typecheck + build + tests + `npm pack --dry-run`) and inspect the
   pack list. The `files` whitelist in `package.json` must pack only runtime/metadata files: no tests, no
   helpers, no `docs/superpowers/`, no `docs/ci/`, no secrets, and no repo-only policy docs such as
