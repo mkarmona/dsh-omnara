@@ -763,15 +763,10 @@
                     }
                 }
                 const dirtyOps = hasInvalid ? [] : buildDirtyOps(draft, baseline);
-                const canSave = !readOnly &&
-                    !saving &&
-                    !hasInvalid &&
-                    dirtyOps.length > 0 &&
-                    typeof form.mutate === 'function';
+                const canMutate = !!(form && typeof form.mutate === 'function');
+                const canSave = !readOnly && !saving && !hasInvalid && dirtyOps.length > 0 && canMutate;
                 function mutateForm(ops, onAccepted) {
-                    if (!form || typeof form.mutate !== 'function') {
-                        setSaving(false);
-                        setMutationError(translate(t, 'error.saveFailed'));
+                    if (!canMutate || !form || typeof form.mutate !== 'function') {
                         return Promise.resolve();
                     }
                     setSaving(true);
@@ -826,7 +821,7 @@
                     });
                 }
                 function handleReset(field) {
-                    if (readOnly || saving)
+                    if (readOnly || saving || !canMutate)
                         return Promise.resolve();
                     return mutateForm([{ op: 'unset', path: [field.name] }], () => {
                         const value = defaultDraftValue(field);
@@ -919,7 +914,7 @@
                             className: 'dsh-omnara-button dsh-omnara-reset',
                             'data-action': 'reset',
                             'data-reset-for': field.name,
-                            disabled,
+                            disabled: disabled || !canMutate,
                             onClick: () => handleReset(field),
                         }, translate(t, 'action.reset'))
                         : null;

@@ -1717,6 +1717,49 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     expect(textOf(view.tree)).not.toContain(capturedDictionaries.en['error.saveFailed']);
   });
 
+  it('keeps Reset disabled and silent when the resolved controller has no callable mutate', async () => {
+    const cases: Array<{ label: string; strip: (controller: any) => void }> = [
+      {
+        label: 'missing mutate',
+        strip: (controller) => {
+          delete controller.mutate;
+        },
+      },
+      {
+        label: 'non-function mutate',
+        strip: (controller) => {
+          controller.mutate = 'not-a-function';
+        },
+      },
+    ];
+    for (const testCase of cases) {
+      const harness = makeFakeController(makeSnapshot());
+      testCase.strip(harness.controller);
+      const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string'), testCase.label).toHaveLength(9);
+      expect(controlFor(root, 'defaultOrgId').props.value, testCase.label).toBe('org_x');
+
+      const resets = resetButtons(view, 'defaultOrgId');
+      expect(resets, testCase.label).toHaveLength(1);
+      const reset = resets[0]!;
+      expect(reset.props.disabled, `${testCase.label} reset disabled`).toBe(true);
+
+      const result = reset.props.onClick({ preventDefault: {} });
+      if (result && typeof result.then === 'function') await result;
+      view.render();
+
+      expect(textOf(view.tree), testCase.label).not.toContain(capturedDictionaries.en['error.saveFailed']);
+      expect(findAll(view.tree, (el) => el.props.role === 'alert'), testCase.label).toHaveLength(0);
+      expect(harness.controller.subscribe, testCase.label).toHaveBeenCalledTimes(1);
+      expect(harness.controller.dispose, testCase.label).not.toHaveBeenCalled();
+
+      toggleSwitch(view, 'streamDeltas');
+      expect(saveButton(view).props.disabled, `${testCase.label} save disabled`).toBe(true);
+    }
+  });
+
   it('ignores store notifications delivered after unmount', () => {
     const harness = makeFakeController(makeSnapshot());
     const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });

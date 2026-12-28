@@ -885,20 +885,15 @@
           }
         }
         const dirtyOps = hasInvalid ? [] : buildDirtyOps(draft, baseline);
+        const canMutate = !!(form && typeof form.mutate === 'function');
         const canSave =
-          !readOnly &&
-          !saving &&
-          !hasInvalid &&
-          dirtyOps.length > 0 &&
-          typeof form.mutate === 'function';
+          !readOnly && !saving && !hasInvalid && dirtyOps.length > 0 && canMutate;
 
         function mutateForm(
           ops: SettingsPathOp[],
           onAccepted: () => void,
         ): Promise<void> {
-          if (!form || typeof form.mutate !== 'function') {
-            setSaving(false);
-            setMutationError(translate(t, 'error.saveFailed'));
+          if (!canMutate || !form || typeof form.mutate !== 'function') {
             return Promise.resolve();
           }
           setSaving(true);
@@ -952,7 +947,7 @@
         }
 
         function handleReset(field: FieldMeta): Promise<void> {
-          if (readOnly || saving) return Promise.resolve();
+          if (readOnly || saving || !canMutate) return Promise.resolve();
           return mutateForm([{ op: 'unset', path: [field.name] }], () => {
             const value = defaultDraftValue(field);
             setDraft((previous) => ({ ...previous, [field.name]: value }));
@@ -1064,7 +1059,7 @@
                   className: 'dsh-omnara-button dsh-omnara-reset',
                   'data-action': 'reset',
                   'data-reset-for': field.name,
-                  disabled,
+                  disabled: disabled || !canMutate,
                   onClick: () => handleReset(field),
                 },
                 translate(t, 'action.reset'),
