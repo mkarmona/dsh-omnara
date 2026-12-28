@@ -1667,6 +1667,56 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     expect(() => view.unmount()).not.toThrow();
   });
 
+  it('keeps Save disabled without conflict text when the resolved controller has no callable mutate', () => {
+    const cases: Array<{ label: string; strip: (controller: any) => void }> = [
+      {
+        label: 'missing mutate',
+        strip: (controller) => {
+          delete controller.mutate;
+        },
+      },
+      {
+        label: 'non-function mutate',
+        strip: (controller) => {
+          controller.mutate = 'not-a-function';
+        },
+      },
+    ];
+    for (const testCase of cases) {
+      const harness = makeFakeController(makeSnapshot());
+      testCase.strip(harness.controller);
+      const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
+      const view = miniReact.mount(bundle, { view: 'page' });
+      const root = asElement(view.tree);
+      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string'), testCase.label).toHaveLength(9);
+      expect(controlFor(root, 'defaultOrgId').props.value, testCase.label).toBe('org_x');
+
+      toggleSwitch(view, 'streamDeltas');
+      const save = saveButton(view);
+      expect(save.props.disabled, `${testCase.label} save disabled`).toBe(true);
+      expect(textOf(view.tree), testCase.label).not.toContain(capturedDictionaries.en['error.conflict']);
+      expect(findAll(view.tree, (el) => el.props.role === 'alert'), testCase.label).toHaveLength(0);
+    }
+  });
+
+  it('does not render error.conflict when the disabled Save handler is invoked', async () => {
+    const harness = makeFakeController(makeSnapshot());
+    delete (harness.controller as any).mutate;
+    const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
+    const view = miniReact.mount(bundle, { view: 'page' });
+    toggleSwitch(view, 'streamDeltas');
+    const save = saveButton(view);
+    expect(save.props.disabled).toBe(true);
+
+    const result = save.props.onClick({ preventDefault() {} });
+    if (result && typeof result.then === 'function') await result;
+    view.render();
+
+    expect(textOf(view.tree)).not.toContain(capturedDictionaries.en['error.conflict']);
+    expect(findAll(view.tree, (el) => el.props.role === 'alert')).toHaveLength(0);
+    expect(textOf(view.tree)).not.toContain(capturedDictionaries.en['error.saveFailed']);
+  });
+
   it('ignores store notifications delivered after unmount', () => {
     const harness = makeFakeController(makeSnapshot());
     const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });

@@ -1021,17 +1021,18 @@
                 }
                 else if (controller && snapshot) {
                     const target = controller;
-                    form = {
-                        state: snapshot,
-                        mutate: (ops, expectedRevision) => {
-                            const mutate = target.mutate;
-                            if (typeof mutate !== 'function')
-                                return Promise.resolve(false);
-                            if (expectedRevision === undefined)
-                                return mutate.call(target, ops);
-                            return mutate.call(target, ops, expectedRevision);
-                        },
-                    };
+                    const callable = target.mutate;
+                    if (typeof callable === 'function') {
+                        form = {
+                            state: snapshot,
+                            mutate: (ops, expectedRevision) => expectedRevision === undefined
+                                ? callable.call(target, ops)
+                                : callable.call(target, ops, expectedRevision),
+                        };
+                    }
+                    else {
+                        form = { state: snapshot };
+                    }
                 }
                 return ConfigurePage({
                     view: safeProps.view,
