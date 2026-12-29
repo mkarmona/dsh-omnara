@@ -16,12 +16,12 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
-const EXPECTED_CHARS = 40_241;
-const EXPECTED_TOTAL_TOKENS = 10_069;
+const EXPECTED_CHARS = 41_858;
+const EXPECTED_TOTAL_TOKENS = 10_474;
 const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
 const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
-// Batch 1–3 (15) + Batch 4 (2) + Batch 4b (2) + v0.7.0 (2) + v0.8.0 (2) + v0.12.0 P1 (1) + v0.12.0 P2 (1) = 25 tools.
+// Batch 1–3 (15) + Batch 4 (2) + Batch 4b (2) + v0.7.0 (2) + v0.8.0 (2) + v0.12.0 P1 (1) + v0.12.0 P2 (1) + v0.13.0 C1 (1) = 26 tools.
 const SHIPPED_TOOLS = [
   'omnara_agent_backlog',
   'omnara_agent_config',
@@ -30,6 +30,7 @@ const SHIPPED_TOOLS = [
   'omnara_artifact',
   'omnara_auth_status',
   'omnara_cancel_agent',
+  'omnara_cron_triggers',
   'omnara_get_agent',
   'omnara_interactions',
   'omnara_launch_agent',
@@ -75,6 +76,7 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
   omnara_agent_config: 'get: allow / allow; update: allow / ask',
   omnara_agent_profiles: 'list/get: allow / allow; create/update/rename: allow / ask; delete: ask / ask',
   omnara_skills: 'allow / allow',
+  omnara_cron_triggers: 'allow / allow',
   omnara_usage: 'allow / allow',
 };
 
@@ -252,7 +254,7 @@ function assertDualRangePolicy(
         if (token === CURRENT_DSH_RANGE) continue;
         if (token === '^4.1.0' || token === '^3.19.0') continue;
         if (token === '^0.3.0' && /plain `\^0\.3\.0` range would exclude/.test(line)) continue;
-        if (token === '^agt_[a-z2-7]{26}$') continue;
+        if (token === '^agt_[a-z2-7]{26}$' || token === '^cron_[a-z2-7]{26}$') continue;
         throw new Error(`${label} contains unexpected/stale caret range token: ${token}`);
       }
       if (line.includes('engines.dsh') && line.includes('^0.3.0-rc.4') && !line.includes('||')) {
@@ -481,7 +483,7 @@ describe('docs parity', () => {
     expect(installSection).not.toMatch(/created immediately after this release PR merges/i);
   });
 
-  it('states the truthful live implementation status and exact 25-tool table in the README', () => {
+  it('states the truthful live implementation status and exact 26-tool table in the README', () => {
     expect(readme).toMatch(
       /^\*\*Version:\*\* v0\.12\.2 — current release on this branch; the annotated `v0\.12\.2` tag is applied on the release commit on `main` post-merge\.$/m,
     );
@@ -529,7 +531,7 @@ describe('docs parity', () => {
     expect(readme).not.toMatch(/implemented in (?:this PR|PR #8|PR #12)/i);
     expect(readme).not.toMatch(/Batch 6 .*not implemented/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*wake bridge/i);
-    expect(readme).toContain('## Shipped tools (25 of the planned 25)');
+    expect(readme).toContain('## Shipped tools (26 of the planned 26)');
     expect(readme).not.toMatch(/Memory tools are not included/i);
     expect(readme).not.toMatch(/Not yet implemented[^\n]*memory stores/i);
 
@@ -547,7 +549,7 @@ describe('docs parity', () => {
       'ask-destructive / ask-mutating',
       'Purpose',
     ]);
-    expect(toolTable.rows).toHaveLength(25);
+    expect(toolTable.rows).toHaveLength(26);
     expect(readme).toContain(
       `All ${toolTable.rows.length} tools are registered; the permission column shows \`ask-destructive\` / \`ask-mutating\` (the full matrix is below), and detailed behavior follows in [Tool details](#tool-details).`,
     );
@@ -686,7 +688,7 @@ describe('docs parity', () => {
   });
 
   it('records the Batch 5 token measurement and verification honesty in the README', () => {
-    expect(readme).toContain('## First-turn prompt token estimate (25 tools)');
+    expect(readme).toContain('## First-turn prompt token estimate (26 tools)');
     expect(readme).toMatch(/projectToolSchema/);
     expect(readme).toMatch(/chars\s*\/\s*4/);
     expect(readme).toContain('lowering totals from 36,578/9,154 to 32,077/8,027');
@@ -726,7 +728,7 @@ describe('docs parity', () => {
       `and first-turn tool prompt tokens stay at ${EXPECTED_CHARS_LABEL} chars / ${EXPECTED_TOKENS_LABEL} estimated tokens.`,
     );
     expect(readme).toContain(
-      `(still 25 tools; ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens)`,
+      `(still 26 tools; ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens)`,
     );
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toMatch(/First release \(v0\.1\.0\)/);
@@ -3309,7 +3311,7 @@ describe('docs parity', () => {
     expect(readme).toMatch(/Manual live-smoke script is UNVERIFIED against the live API/i);
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('docs/LIVE-CHECKLIST.md');
-    expect(knownLimits).toMatch(/163 files[^\n]*docs\/LIVE-CHECKLIST\.md/);
+    expect(knownLimits).toMatch(/167 files[^\n]*docs\/LIVE-CHECKLIST\.md/);
     expect(knownLimits).toMatch(/docs\/LIVE-CHECKLIST\.md[^\n]*excluded/i);
     const ciYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-ci.yml'), 'utf8');
     const releaseYaml = readFileSync(join(repoRoot, 'docs/ci/proposed-release.yml'), 'utf8');
@@ -3336,7 +3338,7 @@ describe('docs parity', () => {
     expect(packed.status, packed.stderr).toBe(0);
     const parsed = JSON.parse(packed.stdout) as Array<{ files?: Array<{ path: string }> }>;
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBe(163);
+    expect(packedPaths.length).toBe(167);
     expect(packedPaths).not.toContain('docs/LIVE-CHECKLIST.md');
     expect(packedPaths.some((packedPath) => packedPath.startsWith('scripts/'))).toBe(false);
     expect(packedPaths).toContain('docs/DETAIL.md');
@@ -3592,7 +3594,7 @@ describe('docs parity', () => {
     expect(section).toMatch(/UI command plane|UI-only/i);
     expect(section).toMatch(/never reaches the model/i);
     expect(section).toMatch(/zero model tokens/i);
-    expect(section).toMatch(/25 tools/i);
+    expect(section).toMatch(/26 tools/i);
     expect(section).toContain(
       `measured at ${EXPECTED_CHARS_LABEL} serialized chars / ${EXPECTED_TOKENS_LABEL} estimated tokens`,
     );
@@ -4499,13 +4501,13 @@ describe('docs parity', () => {
     expect(readme).toMatch(/\*\*Version:\*\* v0\.12\.2 — current release/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.12\.0 — current release/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.9\.2 — current release/);
-    expect(readme).toContain('## Shipped tools (25 of the planned 25)');
+    expect(readme).toContain('## Shipped tools (26 of the planned 26)');
     expect(readme).toContain('**v0.8.0** was released/tagged on `main` at squash merge `5e4b330` (tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`; PR #27)');
     expect(readme).not.toContain('`v0.9.0` tag is created on `main` at merge');
     expect(readme).toContain('annotated tag `v0.7.0` at `fccf2a7`');
     expect(readme).toContain('`v0.8.0` packs 149 files');
     expect(readme).toContain('`v0.9.0` packs 151 files');
-    expect(readme).toContain('### Exhaustive permission matrix (25 tools/actions × 4 modes)');
+    expect(readme).toContain('### Exhaustive permission matrix (26 tools/actions × 4 modes)');
     const matrixStart = readme.indexOf('### Exhaustive permission matrix');
     const matrixEnd = readme.indexOf('## `/omnara` command');
     const matrix = readme.slice(matrixStart, matrixEnd);
@@ -5349,7 +5351,7 @@ describe('docs parity', () => {
     }
     expect(localeSection).toMatch(/Rendered Plugin Manager UI translations[^\n]*UNVERIFIED/u);
     expect(knownLimits).toMatch(/rendered Plugin Manager UI translations[^\n]*UNVERIFIED/iu);
-    expect(readme).toContain('163 files: runtime/metadata');
+    expect(readme).toContain('167 files: runtime/metadata');
     expect(readme).toContain('`v0.8.0` packs 149 files');
 
     const planStart = plan.indexOf('### v0.9.0 Batch B6 — ');
@@ -5629,8 +5631,8 @@ describe('docs parity', () => {
     }
     for (const requiredHeading of [
       '# dsh-omnara',
-      '## Shipped tools (25 of the planned 25)',
-      '## First-turn prompt token estimate (25 tools)',
+      '## Shipped tools (26 of the planned 26)',
+      '## First-turn prompt token estimate (26 tools)',
       '## Configuration',
       '## `/omnara` command (optional, UI-only)',
       '## Opt-in reactive wake bridge',
@@ -5823,7 +5825,7 @@ describe('docs parity', () => {
       'ask-destructive / ask-mutating',
       'Purpose',
     ]);
-    expect(toolTable.rows).toHaveLength(25);
+    expect(toolTable.rows).toHaveLength(26);
     const expectedReadOnly: Record<(typeof SHIPPED_TOOLS)[number], string> = {
       omnara_agent_backlog: 'list only',
       omnara_agent_config: 'reads only',
@@ -5832,6 +5834,7 @@ describe('docs parity', () => {
       omnara_artifact: 'yes',
       omnara_auth_status: 'yes',
       omnara_cancel_agent: 'no',
+      omnara_cron_triggers: 'yes',
       omnara_get_agent: 'yes',
       omnara_interactions: 'list only',
       omnara_launch_agent: 'no',
@@ -6061,7 +6064,7 @@ describe('docs parity', () => {
       expect(readme, `config docs must contain ${requiredConfigFact}`).toContain(requiredConfigFact);
     }
 
-    const tokenSection = readmeSection('## First-turn prompt token estimate (25 tools)', '## Configuration');
+    const tokenSection = readmeSection('## First-turn prompt token estimate (26 tools)', '## Configuration');
     expect(parseMarkdownTables(tokenSection)).toHaveLength(1);
     const tokenTable = findReadmeTable(['Family', 'Tools (estimated tokens)', 'Family total']);
     const expectedFamilies: Record<string, string> = {
@@ -6073,15 +6076,16 @@ describe('docs parity', () => {
       'Backlog & tokens': '609',
       Memory: '806',
       Usage: '694',
+      'Cron triggers': '405',
     };
-    expect(tokenTable.rows).toHaveLength(8);
+    expect(tokenTable.rows).toHaveLength(9);
     for (const row of tokenTable.rows) {
       const family = row[0] ?? '';
       expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
       expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
     }
-    expect(tokenSection).toContain('**Total: 40,241 serialized chars → 10,069 estimated tokens**');
-    expect(tokenSection).toContain('family totals sum to the same 10,069');
+    expect(tokenSection).toContain('**Total: 41,858 serialized chars → 10,474 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 10,474');
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
@@ -7196,7 +7200,7 @@ describe('docs parity', () => {
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
-    expect(readme).toContain('**Total: 40,241 serialized chars → 10,069 estimated tokens**');
+    expect(readme).toContain('**Total: 41,858 serialized chars → 10,474 estimated tokens**');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
@@ -8031,7 +8035,7 @@ describe('docs parity', () => {
       'git describe --tags --exact-match HEAD',
       'git status --porcelain',
       'npm view "dsh-omnara@${VERSION}" version',
-      '**Total: 40,241 serialized chars → 10,069 estimated tokens**',
+      '**Total: 41,858 serialized chars → 10,474 estimated tokens**',
     ]) {
       expect(
         docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
@@ -8111,20 +8115,20 @@ describe('docs parity', () => {
       ts.ScriptKind.TS,
     );
     const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(40_241);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_069);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(41_858);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_474);
     const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
     expect(
       expectedTools &&
         ts.isObjectLiteralExpression(expectedTools) &&
         expectedTools.properties.length,
-    ).toBe(25);
+    ).toBe(26);
     const expectedFamilies = tokenMeta.variables.get('EXPECTED_FAMILY_TOTALS');
     expect(
       expectedFamilies &&
         ts.isObjectLiteralExpression(expectedFamilies) &&
         expectedFamilies.properties.length,
-    ).toBe(8);
+    ).toBe(9);
     const totalSentenceExpr = tokenMeta.variables.get('EXPECTED_TOTAL_SENTENCE');
     expect(totalSentenceExpr).toBeDefined();
     expect(normalizeNodeText(totalSentenceExpr as ts.Expression, tokenFile)).toContain(
@@ -8184,7 +8188,7 @@ describe('docs parity', () => {
     }
     expect(readme).toContain('status: allow / allow; start/stop/prune_retained/notify: allow / ask');
     expect(readme).toContain('| `omnara_watch_agent` start/stop/prune_retained/notify | allow | ask | ask | allow |');
-    const tokenSection = readme.slice(readme.indexOf('## First-turn prompt token estimate (25 tools)'), readme.indexOf('## Configuration'));
+    const tokenSection = readme.slice(readme.indexOf('## First-turn prompt token estimate (26 tools)'), readme.indexOf('## Configuration'));
     expect(tokenSection).toContain('`omnara_watch_agent` 774');
     expect(tokenSection).toContain('| Timeline, watch & wait |');
     expect(tokenSection).toContain('| 1,481 |');
@@ -8290,7 +8294,7 @@ describe('docs parity', () => {
       expect(permissionSection, `README permission E2 must contain ${required}`).toContain(required);
     }
     const tokenSection = readme.slice(
-      readme.indexOf('## First-turn prompt token estimate (25 tools)'),
+      readme.indexOf('## First-turn prompt token estimate (26 tools)'),
       readme.indexOf('## Configuration'),
     );
     expect(tokenSection).toContain('`omnara_launch_agent` 1009');
@@ -8299,7 +8303,7 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('| 3,999 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 40,241 serialized chars → 10,069 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 41,858 serialized chars → 10,474 estimated tokens**');
 
     const watchStartSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
     for (const required of [
@@ -8406,7 +8410,7 @@ describe('docs parity', () => {
       expect(listAgentsDetail, `README list_agents E3 detail must contain ${required}`).toContain(required);
     }
     const tokenSection = readme.slice(
-      readme.indexOf('## First-turn prompt token estimate (25 tools)'),
+      readme.indexOf('## First-turn prompt token estimate (26 tools)'),
       readme.indexOf('## Configuration'),
     );
     expect(tokenSection).toContain('`omnara_list_agents` 470');
@@ -8414,7 +8418,7 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('| 3,999 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 40,241 serialized chars → 10,069 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 41,858 serialized chars → 10,474 estimated tokens**');
 
     const agentsReadSrc = readFileSync(join(repoRoot, 'src/tools/agents-read.ts'), 'utf8');
     const unsupported =
@@ -8598,7 +8602,7 @@ describe('docs parity', () => {
       '**155 files** `dsh-omnara-0.11.0.tgz`',
       '**144 tracked LF files**',
       '**35,030 / 8,766** prompt tokens',
-      '**Total: 40,241 serialized chars → 10,069 estimated tokens**',
+      '**Total: 41,858 serialized chars → 10,474 estimated tokens**',
       '`omnara_list_agents` 470',
       '| 3,999 |',
       '| 1,303 |',
@@ -8928,7 +8932,7 @@ describe('docs parity', () => {
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('v0.12.0 P2 read-only skills (UNVERIFIED live)');
     expect(readme).toContain(
-      '(still 25 tools; 40,241 serialized chars / 10,069 estimated tokens)',
+      '(still 26 tools; 41,858 serialized chars / 10,474 estimated tokens)',
     );
 
     const skillsSrc = readFileSync(join(repoRoot, 'src/tools/skills.ts'), 'utf8');
@@ -9052,12 +9056,13 @@ describe('docs parity', () => {
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
     const v0120HistoricalMetric = '188,541 chars / 1,173 lines';
+    const v0122HistoricalMetric = '202,263 chars / 1,225 lines';
     expect(changelogP3).toContain(
       `README metric at this v0.12.0 bump: \`${v0120HistoricalMetric}\``,
     );
     const changelogV0122 = changelogP3.slice(changelogP3.indexOf('## [0.12.2]'), changelogP3.indexOf('## [0.12.1]'));
     expect(changelogV0122).toContain(
-      `README metric at this v0.12.2 bump: \`${readmeMetricP3}\``,
+      `README metric at this v0.12.2 bump: \`${v0122HistoricalMetric}\``,
     );
     const changelogV0121 = changelogP3.slice(changelogP3.indexOf('## [0.12.1]'), changelogP3.indexOf('## [0.12.0]'));
     expect(changelogV0121).toContain(
@@ -9121,7 +9126,7 @@ describe('docs parity', () => {
       '**163 files** `dsh-omnara-0.12.2.tgz`',
       '**152 tracked LF files**',
       '**40,241 / 10,069** prompt tokens',
-      '**Total: 40,241 serialized chars → 10,069 estimated tokens**',
+      '**Total: 41,858 serialized chars → 10,474 estimated tokens**',
       '`omnara_agent_profiles` 797',
       '`omnara_skills` 506',
       '| Profiles & skills |',
@@ -9222,9 +9227,9 @@ describe('docs parity', () => {
       'Read-only',
       'ask-destructive / ask-mutating',
       'Purpose',
-    ]).rows).toHaveLength(25);
+    ]).rows).toHaveLength(26);
     const familyRowsP3 = findReadmeTable(['Family', 'Tools (estimated tokens)', 'Family total']).rows;
-    expect(familyRowsP3).toHaveLength(8);
+    expect(familyRowsP3).toHaveLength(9);
     expect(familyRowsP3.find((row) => row[0] === 'Profiles & skills')?.[2]).toBe('1,303');
     expect(familyRowsP3.find((row) => row[0] === 'Projects & agents')?.[2]).toBe('3,999');
 
@@ -9299,7 +9304,7 @@ describe('docs parity', () => {
       '4,031/65/93/96',
       '272/272',
       '188,541 chars / 1,173 lines',
-      'current README metric after v0.12.2 edits: `' + readmeMetricP3 + '`',
+      'current README metric after v0.12.2 edits: `' + v0122HistoricalMetric + '`',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       'npm run verify',
       'pnpm-without-npm proofs',
@@ -9344,8 +9349,8 @@ describe('docs parity', () => {
     }
     expect(
       plan,
-      `plan live README metric pin current README metric after v0.12.2 edits: \`${readmeMetricP3}\``,
-    ).toContain(`current README metric after v0.12.2 edits: \`${readmeMetricP3}\``);
+      `plan live README metric pin current README metric after v0.12.2 edits: \`${v0122HistoricalMetric}\``,
+    ).toContain(`current README metric after v0.12.2 edits: \`${v0122HistoricalMetric}\``);
     expect(
       plan,
       'plan historical README metric pin current README metric after v0.12.1 edits: `194,622 chars / 1,193 lines`',
@@ -9537,10 +9542,14 @@ describe('docs parity', () => {
     const liveMetric = `${readmeBody.length.toLocaleString('en-US')} chars / ${readmeBody
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
-    expect(readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8')).toContain(
-      `README metric at this v0.12.2 bump: \`${liveMetric}\``,
+    const v0122HistoricalMetric = '202,263 chars / 1,225 lines';
+    expect(liveMetric, 'README moved past the v0.12.2 bump snapshot').not.toBe(
+      v0122HistoricalMetric,
     );
-    expect(plan).toContain(`current README metric after v0.12.2 edits: \`${liveMetric}\``);
+    expect(readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8')).toContain(
+      `README metric at this v0.12.2 bump: \`${v0122HistoricalMetric}\``,
+    );
+    expect(plan).toContain(`current README metric after v0.12.2 edits: \`${v0122HistoricalMetric}\``);
     expect(readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8')).toContain(
       'README metric at this v0.12.1 bump: `194,622 chars / 1,193 lines`',
     );

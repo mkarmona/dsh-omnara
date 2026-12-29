@@ -17,7 +17,7 @@ Previous release `v0.12.1` is tagged on `main` at `2d08c33` (annotated tag objec
 `v0.12.1` tagged `2d08c33` is the previous release (npm `latest` 2026-12-28T08:56:30Z; GitHub Release `v0.12.1`), `v0.12.0` tagged `15766411` was published to npm 2026-12-27T19:59:41Z (no GitHub Release),
 `v0.11.0` tagged `82a6ef81` and `v0.10.0` tagged `a3c74347` also remain unpublished on npm at PR time,
 `v0.9.2` tagged `3280884` published via OIDC (no GitHub Release), `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release), `v0.9.0` remains released/tagged on `main` at `628f271`,
-and first-turn tool prompt tokens stay at 40,241 chars / 10,069 estimated tokens.
+and first-turn tool prompt tokens stay at 41,858 chars / 10,474 estimated tokens.
 B4 remains blocked on `@omnara/sdk@0.1.67`.
 
 **Versioning and roadmap:** `package.json` is at `0.12.2`, the current patch release; `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) is reserved for future work, and `1.0.0` waits on the live checks in [`VERSIONING.md`](VERSIONING.md).
@@ -95,9 +95,9 @@ push-tag auto-publish remains disabled.
 - **Staged templates:** maintainer-installed `.github/workflows/ci.yml` and `.github/workflows/release.yml` are **byte-identical** to `docs/ci/proposed-ci.yml` and `docs/ci/proposed-release.yml`; installed `publish.yml` (blob `f91aa2c73975f804a138adb78c046688f684e0ab`, sha256 `b0d85abc9bfd754730e8e199986768cfdacedec052e5000798defc14847231d5`) is byte-identical to `docs/ci/proposed-publish.yml`; `docs/ci/` is repo-only and never packed.
 - **Refresh commands:** `mkdir -p .github/workflows`; `cp docs/ci/proposed-ci.yml .github/workflows/ci.yml`; `cp docs/ci/proposed-release.yml .github/workflows/release.yml`; `cp docs/ci/proposed-publish.yml .github/workflows/publish.yml`.
 
-## Shipped tools (25 of the planned 25)
+## Shipped tools (26 of the planned 26)
 
-All 25 tools are registered; the permission column shows `ask-destructive` / `ask-mutating` (the full matrix is below), and detailed behavior follows in [Tool details](#tool-details).
+All 26 tools are registered; the permission column shows `ask-destructive` / `ask-mutating` (the full matrix is below), and detailed behavior follows in [Tool details](#tool-details).
 
 | Tool | Read-only | ask-destructive / ask-mutating | Purpose |
 |---|---|---|---|
@@ -116,6 +116,7 @@ All 25 tools are registered; the permission column shows `ask-destructive` / `as
 | `omnara_agent_config` | reads only | get: allow / allow; update: allow / ask | Gets one config or replaces an active agent config. |
 | `omnara_agent_profiles` | reads only | list/get: allow / allow; create/update/rename: allow / ask; delete: ask / ask | Lists, gets, creates, updates, renames, or deletes one agent profile. |
 | `omnara_skills` | yes | allow / allow | Lists org skills, project-available skills, or grants, or reads one skill. |
+| `omnara_cron_triggers` | yes | allow / allow | Lists project cron triggers or reads one with bounded, redacted previews. |
 | `omnara_read_timeline` | yes | allow / allow | Reads events, turns, turn events, one durable event, or one turn trace. |
 | `omnara_watch_agent` | status only | status: allow / allow; start/stop/prune_retained/notify: allow / ask | Starts, inspects, or stops a host-side SSE watch with optional wake bridge; can forget or prune local retained snapshots. |
 | `omnara_wait_for_update` | yes | allow / allow | Waits for a new event or interaction update without stopping the watch. |
@@ -127,7 +128,8 @@ All 25 tools are registered; the permission column shows `ask-destructive` / `as
 | `omnara_tokens` | list only | list: allow / allow; revoke: ask / ask | Lists non-secret token metadata or permanently revokes a token. |
 | `omnara_usage` | yes | allow / allow | Reads bounded project, org, profile, or agent usage reports or timeseries. |
 
-Batch 6 adds no new tool: the opt-in wake bridge extends `omnara_watch_agent` (default off). v0.7.0 adds `omnara_agent_backlog` and `omnara_tokens`; v0.8.0 adds `omnara_agent_config` and `omnara_usage` for **23 tools** in total; v0.12.0 Batch P1 adds `omnara_agent_profiles` and Batch P2 adds `omnara_skills` for **25 tools** in total (25 planned) under the narrow captain-approved admin-boundary override.
+Batch 6 adds no new tool: the opt-in wake bridge extends `omnara_watch_agent` (default off). v0.7.0 adds `omnara_agent_backlog` and `omnara_tokens`; v0.8.0 adds `omnara_agent_config` and `omnara_usage` for **23 tools** in total; v0.12.0 Batch P1 adds `omnara_agent_profiles` and Batch P2 adds `omnara_skills` for **25 tools** in total under the narrow captain-approved admin-boundary override;
+v0.13.0 Batch C1 adds read-only `omnara_cron_triggers` for **26 tools** in total.
 
 ### Tool details
 
@@ -316,6 +318,19 @@ and `allowArchiveWithoutAsk`/`permissionMode` stay user-only.
 - Lists your Omnara personal access tokens as non-secret safe metadata only (`id`, `tokenId` display identifier, `name`, `createdAt`, `lastUsedAt`, `revokedAt`; token/secret/hash/value fields are never read or returned; paginated, redacted, response-byte capped) or permanently revokes one token by `tokenId` (`pat_...`).
 - Revocation is destructive and irreversible and asks for approval in `ask-destructive` (and `ask-mutating`/`ask-all`) with an explicit destructive warning; `list` is concurrency-safe.
 
+#### `omnara_cron_triggers`
+
+- Read-only cron-trigger foundation (`list`, `get` only; `create`/`update`/`delete`/`run` are deferred to C2 and fail closed).
+- Verified SDK methods: `listCronTriggers` (`GET /orgs/{orgID}/projects/{projectID}/cron-triggers`) and `getCronTrigger` (`GET /orgs/{orgID}/projects/{projectID}/cron-triggers/{cronTriggerID}`); no mutation SDK method is referenced.
+- Scope uses standard precedence (explicit arg > `/omnara use` session default > configured default > sole visible auto-select); ambiguous orgs/projects list every visible `{ id, name }` and never guess.
+- `list` maps `name` (case-insensitive glob `*`, `?`, `\` escapes, 1-200 chars), `agentId` (`agent_id`), `agentProfileId` (`agent_profile_id`), `integrationId` (`integration_id`), `sort`, `cursor`, and `limit` (1-100, default 50); IDs and the name bound reject before credentials/network without echoing input.
+- `get` requires `cronTriggerId` matching `^cron_[a-z2-7]{26}$` and rejects invalid/missing IDs pre-network.
+- Maps all three target types: `agent` (`agentId`, optional `deliveryMode`), `profile` (`agentProfileId`), and `integration` (`integrationId` plus redacted `settingsPreview`/`settingsTruncated`).
+- `messageTemplatePreview` and integration `settingsPreview` are redacted before truncation and capped at 512 UTF-8 bytes with `messageTemplateTruncated`/`settingsTruncated` flags; `failureReport` and `lastRun` are separate fields and never merged.
+- List results are trimmed by `trimToBudget` against `maxResponseBytes` (131,072 default) after the 512-byte preview cap, so 50 triggers × 64 KiB templates stay bounded; `get` shrinks previews to fit the same budget.
+- Renders are redacted and bounded by `maxRenderTextChars`; `404`/`422` responses normalize through `normalizeToolError`; zero local filesystem I/O.
+- Permissions: `list`/`get` are `allow` in `ask-destructive`/`ask-mutating`, `ask` in `ask-all`, `allow` in `allow-all`; unknown/not-yet-supported actions fail closed to `ask`.
+
 #### `omnara_usage`
 
 - Compact read-only model usage reader: `target: "project" | "org" | "agent_profile" | "agent"` maps to `getProjectUsage`/`getOrgUsage`/`getAgentProfileUsage`/`getAgentUsage` (optional whole-UTC-hour `since`/`until`, `includeSubagents` for profile/agent, `projectIds` → `include_project_ids` for org reports); `view: "timeseries"` (target `org` only) maps to `getOrgUsageTimeseries` with `timezone`,
@@ -328,7 +343,7 @@ and `allowArchiveWithoutAsk`/`permissionMode` stay user-only.
 - Therefore v0.8.0 deliberately adds **no** `artifactIds`/`media_ref` forwarding to `omnara_send_message` or `omnara_launch_agent` and does **not** substitute inline base64 media.
 - `omnara_artifact` remains honest about the SDK surface: `0.1.67` exposes only `getArtifact` and `getArtifactContent` (no global artifact list/upload/delete), and artifact-`media_ref` forwarding stays out of scope until the SDK create shape supports it.
 
-## First-turn prompt token estimate (25 tools)
+## First-turn prompt token estimate (26 tools)
 
 | Family | Tools (estimated tokens) | Family total |
 |---|---|---|
@@ -340,8 +355,9 @@ and `allowArchiveWithoutAsk`/`permissionMode` stay user-only.
 | Backlog & tokens | `omnara_agent_backlog` 426, `omnara_tokens` 183 | 609 |
 | Memory | `omnara_memory_stores` 387, `omnara_memory_files` 419 | 806 |
 | Usage | `omnara_usage` 694 | 694 |
+| Cron triggers | `omnara_cron_triggers` 405 | 405 |
 
-**Total: 40,241 serialized chars → 10,069 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 10,069.
+**Total: 41,858 serialized chars → 10,474 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 10,474.
 
 Method: each tool's model-facing schema is projected with `projectToolSchema(tool, true)` from `@deepseek-ai/dsh-tools` (only `name`, `description`, and `parameters`; execution, output schemas, renderers, and presenters are excluded), serialized as `{ name, description, parameters }` JSON, and estimated as `Math.ceil(chars / 4)` using the UTF-16 code-unit length.
 
@@ -502,13 +518,14 @@ Rendered Plugin Manager UI translations and live `dsh` locale selection remain U
 - Pending sessions live in memory only (never on disk), are capped, and an aborted or timed-out poll keeps the session reusable until `expiresAt` or a terminal outcome.
 - Concurrent polls for one `loginSessionId` are single-flight (the second rejects with `login_poll_in_flight`).
 - **Abort behavior:** polling wires `exec.signal` into an abort-aware `sleep` and per-attempt `fetch` (the SDK has no `AbortSignal` option), so cancellation stops polling immediately; a PAT returned in a 200 that races an abort is still persisted.
-- **Permission gate:** a `tools/pre-execute` waterfall listener enforces the configured `permissionMode` (default `ask-destructive`) with explicit enumeration of every shipped tool/action (25 tools).
+- **Permission gate:** a `tools/pre-execute` waterfall listener enforces the configured `permissionMode` (default `ask-destructive`) with explicit enumeration of every shipped tool/action (26 tools).
 - Under `ask-destructive` it asks ONLY for `omnara_archive_agent`, `omnara_memory_stores(action: "delete")`, `omnara_memory_files(action: "delete")`, `omnara_agent_profiles(action: "delete")`, and `omnara_tokens(action: "revoke")`, and **fails closed to `ask` for unknown/unlisted `omnara_*` tools or actions** (for example `omnara_future_tool` or a bogus/missing action on an action tool); every explicitly enumerated collaboration action —
 - including `omnara_logout`, `omnara_login_start`, `omnara_login_poll`, `omnara_launch_agent` (including new `config`/`configSource`/`tools`/`budgets`/`initialInput` options), `omnara_agent_config` (`get`/`update`), `omnara_send_message`, `omnara_cancel_agent`, `omnara_watch_agent` (status/start/stop and `notify !== "off"`), `omnara_interactions` list/resolve, `omnara_artifact`, memory `create`/`update`/`write`,
 - `omnara_agent_profiles` list/get/create/update/rename, `omnara_agent_backlog` list/move/promote/demote/cancel, `omnara_tokens(action: "list")`, `omnara_usage`, `omnara_list_resources` (`list`/`get`/`check_connection`), and all reads — is allowed so normal collaboration runs smoothly in approvals-disabled chat clients.
 - `ask-mutating` preserves the stricter existing matrix and adds `omnara_agent_backlog` mutations ask with list allow, `omnara_tokens` revoke ask with list allow,
 - and `omnara_agent_config` update ask with get allow, `omnara_agent_profiles` create/update/rename ask with list/get allow (read-only tools incl. `omnara_usage` and list_resources get/check_connection allowed; auth/mutating tools, `watch` start/stop/prune_retained/notify, interactions resolve, memory create/update/write/delete ask); `ask-all` asks for every Omnara tool; `allow-all` allows all; non-Omnara tools always pass through.
 - `omnara_skills` is read-only: `list`, `list_project`, `get`, and `list_grants` are `allow` in both `ask-destructive` and `ask-mutating`, `ask` in `ask-all`, and `allow` in `allow-all`; unknown/missing/non-string actions fail closed to `ask`.
+- `omnara_cron_triggers` is read-only in C1: `list` and `get` are `allow` in both `ask-destructive` and `ask-mutating`, `ask` in `ask-all`, and `allow` in `allow-all`; unknown/missing/non-string actions (including deferred `create`/`update`/`delete`/`run`) fail closed to `ask`.
 - Missing approval support in `dsh` turns `ask` into denial (fail-closed).
 - Archive/delete/token-revoke approvals include an explicit destructive warning and actionable guidance: approvals-disabled chat apps such as Fish Pocket have no interactive approval prompt UI, so archive/delete/token revoke fail closed unless approvals are enabled or `permissionMode: allow-all` is temporarily set in `cordis.patch.yml` (never silently bypass; revert after);
 - the default `ask-destructive` asks only for archive, permanent delete, and token revoke.
@@ -521,7 +538,7 @@ Rendered Plugin Manager UI translations and live `dsh` locale selection remain U
 
 The exhaustive matrix below shows defaults with `allowArchiveWithoutAsk: false`; with `allowArchiveWithoutAsk: true` under `ask-destructive` only `omnara_archive_agent` is allowed (one-way archive), while memory delete, agent profile delete, token revoke, and unknown/unlisted tools remain `ask`, and `ask-mutating`/`ask-all` are unchanged. `allowArchiveWithoutAsk` and `permissionMode` are user-only configuration (no tool/command path).
 
-### Exhaustive permission matrix (25 tools/actions × 4 modes)
+### Exhaustive permission matrix (26 tools/actions × 4 modes)
 
 | Tool / action | ask-destructive | ask-mutating | ask-all | allow-all |
 |---|---|---|---|---|
@@ -545,6 +562,7 @@ The exhaustive matrix below shows defaults with `allowArchiveWithoutAsk: false`;
 | `omnara_agent_profiles` create/update/rename | allow | ask | ask | allow |
 | `omnara_agent_profiles` delete | ask | ask | ask | allow |
 | `omnara_skills` list/list_project/get/list_grants | allow | allow | ask | allow |
+| `omnara_cron_triggers` list/get | allow | allow | ask | allow |
 | `omnara_read_timeline` (including trace) | allow | allow | ask | allow |
 | `omnara_watch_agent` status | allow | allow | ask | allow |
 | `omnara_watch_agent` start/stop/prune_retained/notify | allow | ask | ask | allow |
@@ -633,7 +651,7 @@ When the host composes `@deepseek-ai/dsh-commands` (exposing `ctx.commands`), th
 
 It is optional: the plugin does not add `commands` to its required `inject` list, and headless or ACP profiles without a command surface skip registration gracefully.
 
-The command runs in the host UI command plane with log-only `command/run`/`command/done` session events, never reaches the model, and adds zero model tokens (the model-facing surface is still the same 25 tools, measured at 40,241 serialized chars / 10,069 estimated tokens).
+The command runs in the host UI command plane with log-only `command/run`/`command/done` session events, never reaches the model, and adds zero model tokens (the model-facing surface is still the same 26 tools, measured at 41,858 serialized chars / 10,474 estimated tokens).
 
 Registration is effect-owned by the plugin fiber and is disposed on unload or when the commands service disappears.
 
@@ -1074,15 +1092,15 @@ npm registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0","0.12
 - Review blind spots remain UNVERIFIED: no browser was launched, no `HOME` was changed, no browser profile was inspected, and no SVG was extracted to fake a screenshot; rendered Plugin Manager UI/icon/detail, tool/interaction card rendering, mobile layout, light/dark themes, keyboard/screen-reader accessibility, approval-prompt rendering,
 - the remaining live `dsh` host flow beyond the maintainer's v0.2.2 install/login start and Fish Pocket v0.3.0 login→poll/notes store read/live pan timeline read (Plugin Manager UI/icon/detail, rendered `/omnara projects`/`use`/`poll` cards), remaining live Omnara API/OAuth/SSE endpoint behavior, and real provider tokenizer counts are not visually or live verified.
 - Asset bytes, SVG structure, manifest exports/files,
-- and the packed file list are verified structurally (`npm pack --dry-run`, 163 files: runtime/metadata (including all three locale files `locale/en.json`, `locale/es.json`, `locale/zh.json`), `CHANGELOG.md`, `dist/commands.*`, and the web-only Configure UI bundle `dist/ui/client.js` (classic script); tests, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; the `v0.1.0` tag packed 124 files,
+- and the packed file list are verified structurally (`npm pack --dry-run`, 167 files: runtime/metadata (including all three locale files `locale/en.json`, `locale/es.json`, `locale/zh.json`), `CHANGELOG.md`, `dist/commands.*`, and the web-only Configure UI bundle `dist/ui/client.js` (classic script); tests, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; the `v0.1.0` tag packed 124 files,
 - `v0.2.0`/`v0.2.1`/`v0.2.2`/`v0.3.0`/`v0.4.0`/`v0.5.0`/`v0.5.1`/`v0.6.0` pack 129 files, `v0.7.0` packs 137 files, `v0.8.0` packs 149 files, `v0.9.0` packs 151 files in `dsh-omnara-0.9.0.tgz`, `v0.9.1` packs 151 files in `dsh-omnara-0.9.1.tgz`, `v0.9.2` packs 151 files in `dsh-omnara-0.9.2.tgz`, `v0.10.0` packs 155 files in `dsh-omnara-0.10.0.tgz`,
 `v0.11.0` packs 155 files in `dsh-omnara-0.11.0.tgz`, `v0.12.0` packs 163 files in `dsh-omnara-0.12.0.tgz`, `v0.12.1` packs 163 files in `dsh-omnara-0.12.1.tgz`, and `v0.12.2` packs 163 files in `dsh-omnara-0.12.2.tgz`).
 
-- **Optional `/omnara` command UI is only partially live-verified:** tested via direct handler tests and fake-commands Cordis mounting; the maintainer ran `/omnara login` start live on dsh 0.2.2-rc.5 / Fish Pocket v0.3.0 where the bare URL did not linkify (still 25 tools; 40,241 serialized chars / 10,069 estimated tokens).
+- **Optional `/omnara` command UI is only partially live-verified:** tested via direct handler tests and fake-commands Cordis mounting; the maintainer ran `/omnara login` start live on dsh 0.2.2-rc.5 / Fish Pocket v0.3.0 where the bare URL did not linkify (still 26 tools; 41,858 serialized chars / 10,474 estimated tokens).
 - Observed live: `/omnara login` start (device code + `loginSessionId`), bare URI/code lines (that bare URL still did not linkify), and `/omnara login` → `/omnara poll` plus memory `notes` store and live `pan` timeline reads on Fish Pocket (dsh 0.2.2-rc.5, v0.3.0).
 - Still UNVERIFIED: live `dsh` command discovery/rendering, `/omnara projects`/`use`/`poll`/`agents`/`archive`/`interactions`/`unwatch` live dispatch/rendering, adapter dispatch, rendered `command/run`/`command/done` cards,
 - Fish Pocket Markdown-link rendering of the new `[Approve Omnara login](...)` line, and other mobile/device/iPhone/UI checks remain UNVERIFIED (no `dsh` CLI here).
-- The command registers no model tool and adds zero model tokens (still 25 tools; 40,241 serialized chars / 10,069 estimated tokens).
+- The command registers no model tool and adds zero model tokens (still 26 tools; 41,858 serialized chars / 10,474 estimated tokens).
 
 - **Wake bridge is opt-in and host-local:** Batch 6 is merged on `main` in PR #8 and covered by `tests/wake-bridge.test.ts` (direct API/lifecycle, 34), `tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 62), `tests/wake-bridge-apply.test.ts` (apply `agent/disposed` adapter, 1),
 - and `tests/permissions.test.ts` (notify gating).
@@ -1200,6 +1218,7 @@ profile `delete` stays strictly `ask` in both approval modes and is never loosen
 peer messaging is passed verbatim via `AgentConfigDefinition.agents` (`all_project_agents` default false) and never silently sets `all_project_agents: true`; `allowArchiveWithoutAsk`/`permissionMode` remain user-only.
 - **v0.12.0 P1 agent profiles (UNVERIFIED live):** `omnara_agent_profiles` (`list`/`get`/`create` with `configId` or 2-step `configSource` compile/`update` with `expectedCurrentConfigId` + 409 conflict/`rename`/`delete` strictly ask; no `budgets`; partial-failure created-`acfg` reuse guidance) is covered by injected-fetch tests only; live profile endpoints and rendered cards remain UNVERIFIED.
 - **v0.12.0 P2 read-only skills (UNVERIFIED live):** `omnara_skills` (`list`/`list_project`/`get`/`list_grants`, bounded/redacted `skill_md` preview and 200-file metadata cap, availability `direct`/`grant` mapping, no skill CRUD or archive bytes, zero filesystem I/O; skill CRUD and grant mutations deferred out of scope) is covered by injected-fetch tests only; live skills endpoints and rendered cards remain UNVERIFIED.
+- **v0.13.0 C1 read-only cron triggers (UNVERIFIED live):** `omnara_cron_triggers` (`list`/`get`, bounded/redacted previews, separate `failureReport`/`lastRun`, 512-byte preview cap plus `trimToBudget` against `maxResponseBytes`; mutations deferred to C2) is covered by injected-fetch tests only; live cron-trigger endpoints and rendered cards remain UNVERIFIED.
 
 - **v0.12.2 wake notice summary, preview-first header, and dedupe (UNVERIFIED live):** the redacted bounded notice `source.summary`, the preview-first wake header on normal renders (tag, then the whole-batch kind + bounded snippet, then `Events:`/per-event lines, then the warning/agent/`Read full detail` boilerplate; the tiny-budget `truncateText` fallback leads with the tag, warning and cursor instead),
 the delivery-recorded `delivered` set, and epoch-only recoverable `stream_error` dedupe are covered by `tests/wake-bridge.test.ts` (direct bridge with injected `exec.agent` fakes) only;
