@@ -1,4 +1,4 @@
-import { redactSecrets } from './redact.js';
+import { redactSecrets, setOwn } from './redact.js';
 const MAX_TITLE_CHARS = 120;
 const DEFAULT_RESULT_CHARS = 4_096;
 const MAX_RAW_STRING_CHARS = 200;
@@ -13,7 +13,7 @@ function redactJsonValue(value) {
     if (isRecord(value)) {
         const output = {};
         for (const key of Object.keys(value)) {
-            output[redactSecrets(key)] = redactJsonValue(value[key]);
+            setOwn(output, redactSecrets(key), redactJsonValue(value[key]));
         }
         return output;
     }
@@ -128,7 +128,7 @@ function redactValue(value, depth = 0) {
         for (const key of Object.keys(value)) {
             const item = redactValue(value[key], depth + 1);
             if (item !== undefined)
-                output[redactSecrets(key)] = item;
+                setOwn(output, redactSecrets(key), item);
         }
         return output;
     }

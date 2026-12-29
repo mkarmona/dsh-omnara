@@ -7337,7 +7337,7 @@ describe('docs parity', () => {
     expect(currentLine).toContain('**1214 tests across 36 files**');
     expect(currentLine).toContain('**156 tracked LF files**');
     expect(currentLine).toContain('**272/272** descriptions');
-    expect(currentLine).toContain('**42,775 / 10,703** prompt tokens');
+    expect(currentLine).toContain('**42,712 / 10,687** prompt tokens');
     expect(currentLine).toContain('omnara_cron_triggers');
     expect(currentLine).toContain('allowCronDeleteWithoutAsk');
     expect(currentLine).toContain('0.12.2` → `0.13.0`');

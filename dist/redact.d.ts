@@ -1,3 +1,5 @@
+/** Define an own enumerable data property (safe for `__proto__` keys). */
+export declare function setOwn(target: Record<string, unknown>, key: string, value: unknown): void;
 /**
  * Register a short-lived secret (for example an OAuth device code) so every
  * occurrence is masked by {@link redactSecrets} until it is unregistered.

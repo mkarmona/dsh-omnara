@@ -4,7 +4,7 @@ import type {
   ToolCallKind,
   ToolResult,
 } from '@deepseek-ai/dsh-tools';
-import { redactSecrets } from './redact.js';
+import { redactSecrets, setOwn } from './redact.js';
 
 const MAX_TITLE_CHARS = 120;
 const DEFAULT_RESULT_CHARS = 4_096;
@@ -19,7 +19,7 @@ function redactJsonValue(value: unknown): unknown {
   if (isRecord(value)) {
     const output: UnknownRecord = {};
     for (const key of Object.keys(value)) {
-      output[redactSecrets(key)] = redactJsonValue(value[key]);
+      setOwn(output, redactSecrets(key), redactJsonValue(value[key]));
     }
     return output;
   }
@@ -137,7 +137,7 @@ function redactValue(value: unknown, depth = 0): unknown {
     const output: UnknownRecord = {};
     for (const key of Object.keys(value)) {
       const item = redactValue(value[key], depth + 1);
-      if (item !== undefined) output[redactSecrets(key)] = item;
+      if (item !== undefined) setOwn(output, redactSecrets(key), item);
     }
     return output;
   }

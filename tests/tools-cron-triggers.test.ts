@@ -2674,6 +2674,85 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     expect(oversizedUpdate.harness.fake.spies.resolve).not.toHaveBeenCalled();
   });
 
+  it('rejects own __proto__ settings that exceed the 65536-byte cap and keeps the key in redacted previews', async () => {
+    const oversized = JSON.parse(
+      `{"__proto__":{"blob":"${'x'.repeat(MAX_INTEGRATION_SETTINGS_BYTES)}"},"channel":"C1"}`,
+    ) as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(oversized, '__proto__')).toBe(true);
+    for (const [label, args] of [
+      [
+        'create',
+        {
+          action: 'create',
+          name: 'nightly-report',
+          integrationId: ITG_A,
+          settings: oversized,
+          cron: '0 9 * * *',
+        },
+      ],
+      [
+        'update',
+        {
+          action: 'update',
+          cronTriggerId: CRON_A,
+          integrationId: ITG_A,
+          settings: oversized,
+        },
+      ],
+    ] as const) {
+      const { harness, tool, spy } = mutationHarness(() => {
+        throw new Error('__proto__ oversized settings must not reach fetch');
+      });
+      await expectReject(tool.execute(args, execFor()), label, /at most 65536 bytes/i);
+      expect(spy, label).not.toHaveBeenCalled();
+      expect(harness.fake.spies.resolve, label).not.toHaveBeenCalled();
+    }
+
+    const protoSettings = JSON.parse(
+      `{"__proto__":{"token":"Bearer ${PAT}"},"channel":"C1"}`,
+    ) as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(protoSettings, '__proto__')).toBe(true);
+    const current = triggerBody({
+      target: { type: 'integration', integration_id: ITG_A, settings: protoSettings },
+      message_template: undefined,
+    });
+    const recorder = mutationHarness(async (request) => {
+      if (request.method === 'GET') return jsonResponse(current);
+      const body = (await request.json()) as Record<string, unknown>;
+      expect(JSON.stringify(body)).toContain('"__proto__"');
+      return jsonResponse(
+        triggerBody({
+          target: { type: 'integration', integration_id: ITG_A, settings: protoSettings },
+          message_template: undefined,
+        }),
+      );
+    });
+    const result = await recorder.tool.execute(
+      {
+        action: 'update',
+        cronTriggerId: CRON_A,
+        integrationId: ITG_A,
+        settings: protoSettings,
+      },
+      execFor(),
+    );
+    validateOutput(recorder.tool, result);
+    const target = (result as { trigger: { target: Record<string, unknown> } }).trigger.target;
+    const preview = target['settingsPreview'] as string;
+    expect(preview).toContain('"__proto__"');
+    expect(preview).toContain('[REDACTED]');
+    expect(preview).not.toContain(PAT);
+    expect(target['settingsTruncated']).toBe(false);
+    const rendered = renderText(
+      recorder.tool,
+      { action: 'update', cronTriggerId: CRON_A },
+      result,
+      4_096,
+    );
+    expect(rendered).toContain('"__proto__"');
+    expect(rendered).not.toContain(PAT);
+  });
+
   it('updates integration settings with exact target body, no retargeting, no idempotencyKey, and redacted previews', async () => {
     const currentSettings = { channel: 'C-old', token: PAT };
     const nextSettings = {

@@ -5,11 +5,25 @@ import {
   registerEphemeralSecret,
   unregisterEphemeralSecret,
 } from '../src/redact.js';
+import { redactDeep } from '../src/tool-helpers.js';
 
 const PAT = 'omnara_pat_v1_AbCdEf1234567890_-~+=';
 
 afterEach(() => {
   clearEphemeralSecrets();
+});
+
+describe('redactDeep own-property safety', () => {
+  it('keeps own __proto__ keys while redacting nested values', () => {
+    const input = JSON.parse(
+      `{"__proto__":{"token":"Bearer ${PAT}"},"safe":"ok"}`,
+    ) as Record<string, unknown>;
+    const output = redactDeep(input) as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(output, '__proto__')).toBe(true);
+    expect(JSON.stringify(output)).toContain('"__proto__"');
+    expect(JSON.stringify(output)).toContain('Bearer [REDACTED]');
+    expect(JSON.stringify(output)).not.toContain(PAT);
+  });
 });
 
 describe('redactSecrets', () => {

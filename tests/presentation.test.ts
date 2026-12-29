@@ -437,6 +437,18 @@ describe('presentation presentCall', () => {
       unregisterKey();
     }
 
+    const protoCall = presentCall('omnara_cron_triggers', {
+      action: 'create',
+      integrationId: cronIntegrationId,
+      settings: JSON.parse(`{"__proto__":{"token":"Bearer ${PAT}"},"channel":"C1"}`),
+    })!;
+    const protoPreview = (protoCall.rawInput as Record<string, unknown>)[
+      'settingsPreview'
+    ] as string;
+    expect(protoPreview).toContain('"__proto__"');
+    expect(protoPreview).toContain('[REDACTED]');
+    expect(protoPreview).not.toContain(PAT);
+
     for (const [label, settings] of [
       ['astral', { ch: 'a'.repeat(504) + '😀' }],
       ['multibyte', { ch: 'a'.repeat(503) + '漢' }],

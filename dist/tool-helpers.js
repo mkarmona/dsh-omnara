@@ -1,7 +1,7 @@
 import { sdk as omnaraSdk } from '@omnara/sdk';
 import { readOptionalString } from './config.js';
 import { MAX_ERROR_TEXT_CHARS, boundErrorText, errorStatus, normalizeOmnaraError, omnaraSignInHint, OmnaraApiError, sanitizeErrorCode, } from './client.js';
-import { redactSecrets } from './redact.js';
+import { redactSecrets, setOwn } from './redact.js';
 import { sliceCharsSafe } from './event-projection.js';
 export const READ_TIMEOUT_MS = 30_000;
 export const MUTATION_TIMEOUT_MS = 30_000;
@@ -49,7 +49,7 @@ export function redactDeep(value) {
         const source = value;
         const output = {};
         for (const [key, item] of Object.entries(source)) {
-            output[key] = redactDeep(item);
+            setOwn(output, key, redactDeep(item));
         }
         return output;
     }
