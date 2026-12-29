@@ -6,7 +6,13 @@ import ts from 'typescript';
 import type { GenericCallView, GenericResultView, ToolDefinition, ToolResult } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
 import { apply } from '../src/index.js';
-import { presentCall, presentResult, presentersFor } from '../src/presentation.js';
+import { truncateToBytes } from '../src/event-projection.js';
+import {
+  presentCall,
+  presentResult,
+  presentersFor,
+  redactedSettingsPreview,
+} from '../src/presentation.js';
 import { registerEphemeralSecret } from '../src/redact.js';
 import { PAT } from './helpers/omnara-tools.js';
 
@@ -124,6 +130,20 @@ function localModules(entry: string): { files: string[]; unresolved: string[] } 
   };
   visit(entry);
   return { files: [...seen], unresolved };
+}
+
+function hasLoneSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function deepFreeze<T>(value: T): T {
@@ -365,6 +385,7 @@ describe('presentation presentCall', () => {
       action: 'create',
       integrationId: cronIntegrationId,
       settings: {
+        [`Bearer ${PAT}`]: 'v1',
         channel: `C-${PAT}`,
         nested: { authorization: `Bearer ${PAT}` },
         huge: 'h'.repeat(1_000),
@@ -398,17 +419,39 @@ describe('presentation presentCall', () => {
     expect(JSON.stringify(smallCronIntegration)).not.toContain(PAT);
 
     const quotedSecret = 'quote"back\\slash-secret-presenter';
+    const keyMarker = 'pkey';
+    const quotedKeySecret = `${keyMarker}\\with"escapes-presenter`;
     const unregister = registerEphemeralSecret(quotedSecret);
+    const unregisterKey = registerEphemeralSecret(quotedKeySecret);
     try {
       const quotedCall = presentCall('omnara_cron_triggers', {
         action: 'create',
         integrationId: cronIntegrationId,
-        settings: { token: quotedSecret },
+        settings: { token: quotedSecret, [quotedKeySecret]: 'v1' },
       })!;
       expect(JSON.stringify(quotedCall)).toContain('[REDACTED]');
       expect(JSON.stringify(quotedCall)).not.toContain(quotedSecret);
+      expect(JSON.stringify(quotedCall)).not.toContain(keyMarker);
     } finally {
       unregister();
+      unregisterKey();
+    }
+
+    for (const [label, settings] of [
+      ['astral', { ch: 'a'.repeat(504) + '😀' }],
+      ['multibyte', { ch: 'a'.repeat(503) + '漢' }],
+    ] as const) {
+      const call = presentCall('omnara_cron_triggers', {
+        action: 'create',
+        integrationId: cronIntegrationId,
+        settings,
+      })!;
+      const raw = call.rawInput as Record<string, unknown>;
+      const preview = raw['settingsPreview'] as string;
+      expect(raw['settingsTruncated'], `${label} truncated flag`).toBe(true);
+      expect(Buffer.byteLength(preview, 'utf8'), `${label} preview bytes`).toBeLessThanOrEqual(512);
+      expect(preview, `${label} replacement char`).not.toContain('\uFFFD');
+      expect(hasLoneSurrogate(preview), `${label} lone surrogate`).toBe(false);
     }
 
     const violations = presentCall('omnara_send_message', {
@@ -465,6 +508,28 @@ describe('presentation presentResult', () => {
       expect(combined.length).toBeLessThanOrEqual(80);
       expect(combined).toMatch(/\[truncated\]/);
       expect(combined).toContain('[REDACTED]');
+    }
+  });
+
+  it('keeps redactedSettingsPreview truncation in parity with truncateToBytes at byte boundaries', () => {
+    const values: Array<{ label: string; value: Record<string, unknown> }> = [
+      { label: 'ascii', value: { data: 'a'.repeat(40) } },
+      { label: 'astral', value: { ch: 'a'.repeat(504) + '😀' } },
+      { label: 'multibyte', value: { ch: 'a'.repeat(503) + '漢' } },
+      {
+        label: 'mixed',
+        value: { data: 'x'.repeat(40) + '😀' + '漢'.repeat(12) + 'e\u0301' + 'y'.repeat(30) },
+      },
+      { label: 'nested', value: { a: ['😀😀', '漢漢', 'z'.repeat(70)], b: { c: 'tail' } } },
+    ];
+    for (const { label, value } of values) {
+      const serialized = JSON.stringify(value);
+      for (const maxBytes of [1, 2, 3, 4, 8, 16, 64, 100, 512]) {
+        expect(
+          redactedSettingsPreview(value, maxBytes),
+          `${label} @ ${maxBytes} bytes`,
+        ).toEqual(truncateToBytes(serialized, maxBytes));
+      }
     }
   });
 

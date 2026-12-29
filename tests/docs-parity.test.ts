@@ -16,8 +16,8 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
-const EXPECTED_CHARS = 42_712;
-const EXPECTED_TOTAL_TOKENS = 10_687;
+const EXPECTED_CHARS = 42_775;
+const EXPECTED_TOTAL_TOKENS = 10_703;
 const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
 const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
@@ -6180,7 +6180,7 @@ describe('docs parity', () => {
       'Backlog & tokens': '609',
       Memory: '806',
       Usage: '694',
-      'Cron triggers': '618',
+      'Cron triggers': '634',
     };
     expect(tokenTable.rows).toHaveLength(9);
     for (const row of tokenTable.rows) {
@@ -6188,8 +6188,8 @@ describe('docs parity', () => {
       expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
       expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
     }
-    expect(tokenSection).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
-    expect(tokenSection).toContain('family totals sum to the same 10,687');
+    expect(tokenSection).toContain('**Total: 42,775 serialized chars → 10,703 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 10,703');
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
@@ -7310,7 +7310,7 @@ describe('docs parity', () => {
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
-    expect(readme).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
+    expect(readme).toContain('**Total: 42,775 serialized chars → 10,703 estimated tokens**');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
@@ -7337,7 +7337,7 @@ describe('docs parity', () => {
     expect(currentLine).toContain('**1214 tests across 36 files**');
     expect(currentLine).toContain('**156 tracked LF files**');
     expect(currentLine).toContain('**272/272** descriptions');
-    expect(currentLine).toContain('**42,712 / 10,687** prompt tokens');
+    expect(currentLine).toContain('**42,775 / 10,703** prompt tokens');
     expect(currentLine).toContain('omnara_cron_triggers');
     expect(currentLine).toContain('allowCronDeleteWithoutAsk');
     expect(currentLine).toContain('0.12.2` → `0.13.0`');
@@ -8174,7 +8174,7 @@ describe('docs parity', () => {
       'git describe --tags --exact-match HEAD',
       'git status --porcelain',
       'npm view "dsh-omnara@${VERSION}" version',
-      '**Total: 42,712 serialized chars → 10,687 estimated tokens**',
+      '**Total: 42,775 serialized chars → 10,703 estimated tokens**',
     ]) {
       expect(
         docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
@@ -8254,8 +8254,8 @@ describe('docs parity', () => {
       ts.ScriptKind.TS,
     );
     const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(42_712);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_687);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(42_775);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_703);
     const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
     expect(
       expectedTools &&
@@ -8442,7 +8442,7 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('| 3,999 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 42,775 serialized chars → 10,703 estimated tokens**');
 
     const watchStartSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
     for (const required of [
@@ -8557,7 +8557,7 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('| 3,999 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 42,775 serialized chars → 10,703 estimated tokens**');
 
     const agentsReadSrc = readFileSync(join(repoRoot, 'src/tools/agents-read.ts'), 'utf8');
     const unsupported =
@@ -8741,7 +8741,7 @@ describe('docs parity', () => {
       '**155 files** `dsh-omnara-0.11.0.tgz`',
       '**144 tracked LF files**',
       '**35,030 / 8,766** prompt tokens',
-      '**Total: 42,712 serialized chars → 10,687 estimated tokens**',
+      '**Total: 42,775 serialized chars → 10,703 estimated tokens**',
       '`omnara_list_agents` 470',
       '| 3,999 |',
       '| 1,303 |',
@@ -9075,7 +9075,7 @@ describe('docs parity', () => {
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('v0.12.0 P2 read-only skills (UNVERIFIED live)');
     expect(readme).toContain(
-      '(still 26 tools; 42,712 serialized chars / 10,687 estimated tokens)',
+      '(still 26 tools; 42,775 serialized chars / 10,703 estimated tokens)',
     );
 
     const skillsSrc = readFileSync(join(repoRoot, 'src/tools/skills.ts'), 'utf8');
@@ -9269,7 +9269,7 @@ describe('docs parity', () => {
       '**167 files** `dsh-omnara-0.13.0.tgz`',
       '**156 tracked LF files**',
       '**40,241 / 10,069** prompt tokens',
-      '**Total: 42,712 serialized chars → 10,687 estimated tokens**',
+      '**Total: 42,775 serialized chars → 10,703 estimated tokens**',
       '`omnara_agent_profiles` 797',
       '`omnara_skills` 506',
       '| Profiles & skills |',
@@ -9939,8 +9939,8 @@ describe('docs parity', () => {
       '# allowCronDeleteWithoutAsk: true # cron-delete-only opt-in (ask-destructive); archive/memory/token unaffected',
       '**5 Core + 5 Advanced = 10 controls**',
       '**10 `.volatile()` live fields**',
-      '| Cron triggers | `omnara_cron_triggers` 618 | 618 |',
-      '**Total: 42,712 serialized chars → 10,687 estimated tokens**',
+      '| Cron triggers | `omnara_cron_triggers` 634 | 634 |',
+      '**Total: 42,775 serialized chars → 10,703 estimated tokens**',
       "For a one-shot delayed run use `omnara_send_message`'s `scheduledFor`",
       'both branches render a `Retry key:` line and no watch is started automatically',
       'narrow captain-approved boundary override for project-scoped `cron-triggers` only (`v0.13.0`)',

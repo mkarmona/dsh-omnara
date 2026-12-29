@@ -873,7 +873,7 @@ export function registerCronTriggerTools(ctx, config, service) {
             },
             settings: {
                 type: 'json',
-                description: 'create/update integration target: JSON object with integrationId.',
+                description: 'create/update integration target: plain JSON object (max 65536 bytes); pair with integrationId.',
             },
             sort: {
                 type: 'string',
@@ -906,7 +906,7 @@ export function registerCronTriggerTools(ctx, config, service) {
             },
             enabled: {
                 type: 'boolean',
-                description: 'create/update: false pauses future firings (reversible); default true.',
+                description: 'create/update: false pauses future firings (reversible); create default true; update preserves current.',
             },
             deliveryMode: {
                 type: 'string',

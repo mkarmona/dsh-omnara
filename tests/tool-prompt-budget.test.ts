@@ -16,7 +16,7 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     omnara_artifact: { tokens: 385, chars: 1_537 },
     omnara_auth_status: { tokens: 62, chars: 248 },
     omnara_cancel_agent: { tokens: 197, chars: 785 },
-    omnara_cron_triggers: { tokens: 618, chars: 2_471 },
+    omnara_cron_triggers: { tokens: 634, chars: 2_534 },
     omnara_get_agent: { tokens: 335, chars: 1_340 },
     omnara_interactions: { tokens: 533, chars: 2_130 },
     omnara_launch_agent: { tokens: 1_009, chars: 4_036 },
@@ -45,7 +45,7 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     'Backlog & tokens': 609,
     Memory: 806,
     Usage: 694,
-    'Cron triggers': 618,
+    'Cron triggers': 634,
   };
   const FAMILY_MEMBERS: Record<string, readonly string[]> = {
     Auth: ['omnara_auth_status', 'omnara_login_start', 'omnara_login_poll', 'omnara_logout'],
@@ -72,8 +72,8 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     Usage: ['omnara_usage'],
     'Cron triggers': ['omnara_cron_triggers'],
   };
-  const EXPECTED_CHARS = 42_712;
-  const EXPECTED_TOTAL_TOKENS = 10_687;
+  const EXPECTED_CHARS = 42_775;
+  const EXPECTED_TOTAL_TOKENS = 10_703;
   const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
   const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
   const EXPECTED_TOTAL_SENTENCE = `**Total: ${EXPECTED_CHARS_LABEL} serialized chars → ${EXPECTED_TOKENS_LABEL} estimated tokens**`;
@@ -323,7 +323,12 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
       expect(prop('omnara_cron_triggers', 'cron')).toMatch(/9-256/);
       expect(prop('omnara_cron_triggers', 'timezone')).toMatch(/64/);
       expect(prop('omnara_cron_triggers', 'messageTemplate')).toMatch(/65536/);
-      expect(prop('omnara_cron_triggers', 'enabled')).toMatch(/reversible/i);
+      expect(prop('omnara_cron_triggers', 'enabled')).toBe(
+        'create/update: false pauses future firings (reversible); create default true; update preserves current.',
+      );
+      expect(prop('omnara_cron_triggers', 'settings')).toBe(
+        'create/update integration target: plain JSON object (max 65536 bytes); pair with integrationId.',
+      );
       expect(prop('omnara_cron_triggers', 'deliveryMode')).toMatch(/omitted on update preserves/i);
       expect(prop('omnara_cron_triggers', 'idempotencyKey')).toMatch(/create\/run only/i);
 

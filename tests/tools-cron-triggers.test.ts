@@ -2454,6 +2454,7 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
   });
   it('creates an integration-target trigger without message_template, echoes Idempotency-Key, and redacts/bounds settings', async () => {
     const settings = {
+      [`Bearer ${PAT}`]: 'v1',
       channel: `C-${PAT}`,
       token: `Bearer ${PAT}`,
       nested: { secret: PAT2, blob: 's'.repeat(2_000) },
@@ -2675,7 +2676,12 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
 
   it('updates integration settings with exact target body, no retargeting, no idempotencyKey, and redacted previews', async () => {
     const currentSettings = { channel: 'C-old', token: PAT };
-    const nextSettings = { channel: 'C-new', token: `Bearer ${PAT2}`, huge: 'h'.repeat(2_000) };
+    const nextSettings = {
+      [`Bearer ${PAT2}`]: 'v2',
+      channel: 'C-new',
+      token: `Bearer ${PAT2}`,
+      huge: 'h'.repeat(2_000),
+    };
     const current = triggerBody({
       target: { type: 'integration', integration_id: ITG_A, settings: currentSettings },
       message_template: undefined,
@@ -2768,9 +2774,16 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
 
   it('redacts registered secrets inside integration settings before JSON serialization', async () => {
     const quotedSecret = 'quote"back\\slash-secret-9f2a';
-    const unregister = registerEphemeralSecret(quotedSecret);
+    const keyMarker = 'ksec';
+    const quotedKeySecret = `${keyMarker}\\with"escapes-9f2a`;
+    const unregisterQuoted = registerEphemeralSecret(quotedSecret);
+    const unregisterKey = registerEphemeralSecret(quotedKeySecret);
     try {
-      const settings = { token: quotedSecret, note: `value ${quotedSecret}` };
+      const settings = {
+        token: quotedSecret,
+        note: `value ${quotedSecret}`,
+        [quotedKeySecret]: 'key-value',
+      };
       const current = triggerBody({
         target: { type: 'integration', integration_id: ITG_A, settings },
         message_template: undefined,
@@ -2804,7 +2817,9 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
         .target;
       expect(target.settingsPreview).toContain('[REDACTED]');
       expect(target.settingsPreview).not.toContain(quotedSecret);
+      expect(target.settingsPreview).not.toContain(keyMarker);
       expect(JSON.stringify(result)).not.toContain(quotedSecret);
+      expect(JSON.stringify(result)).not.toContain(keyMarker);
       const rendered = renderText(
         updated.tool,
         { action: 'update', cronTriggerId: CRON_A },
@@ -2812,9 +2827,11 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
         4_096,
       );
       expect(rendered).not.toContain(quotedSecret);
+      expect(rendered).not.toContain(keyMarker);
       expect(rendered).toContain('[REDACTED]');
     } finally {
-      unregister();
+      unregisterQuoted();
+      unregisterKey();
     }
   });
 
