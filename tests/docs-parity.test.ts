@@ -9904,6 +9904,7 @@ describe('docs parity', () => {
       '272/272',
       '1214 tests across 36 files',
       '**167 files** `dsh-omnara-0.13.0.tgz`',
+      '`npm pack --dry-run` **167 files** `dsh-omnara-0.13.0.tgz`',
       '**1214/1214 tests across 36 files**',
       '156 tracked LF files',
       'README metric at this v0.13.0 bump: `215,474 chars / 1,285 lines`',
@@ -9919,6 +9920,11 @@ describe('docs parity', () => {
     expect(entry).toMatch(/### Verification/);
     expect(entry).not.toContain('still **25 tools**');
     expect(entry).not.toContain('this is **`0.12.3`**');
+    expect(
+      entry.split('**167 files** `dsh-omnara-0.13.0.tgz`').length - 1,
+      '0.13.0 CHANGELOG bullets pin the 167-file pack',
+    ).toBe(3);
+    expect(entry).not.toContain('**163 files** `dsh-omnara-0.13.0.tgz`');
 
     expect(readme).toContain('**Version:** v0.13.0 — current release on this branch');
     expect(readme).toContain('## Shipped tools (26 of the planned 26)');
@@ -9939,6 +9945,7 @@ describe('docs parity', () => {
       'narrow captain-approved boundary override for project-scoped `cron-triggers` only (`v0.13.0`)',
       '**1214 tests across 36 files**',
       '**167 files** `dsh-omnara-0.13.0.tgz`',
+      '`v0.13.0` packs 167 files in `dsh-omnara-0.13.0.tgz`',
     ]) {
       expect(readme, `README v0.13.0 release surface must contain ${required}`).toContain(required);
     }
@@ -9976,6 +9983,36 @@ describe('docs parity', () => {
     expect(checklist, 'no LIVE-CHECKLIST item may be pre-checked').not.toMatch(/^\s*- \[[xX]\]/m);
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
+
+    const planV0130Start = plan.indexOf('### v0.13.0 Minor Release — ');
+    expect(planV0130Start, 'plan v0.13.0 record heading').toBeGreaterThan(-1);
+    const planTail = plan.slice(planV0130Start);
+    for (const required of [
+      'feat/v0.13.0-cron-triggers',
+      'base v0.12.2 release `fac957f`',
+      'current README metric after v0.13.0 edits: `215,474 chars / 1,285 lines`',
+      '1214 tests across 36 files',
+      '167 files',
+      'dsh-omnara-0.13.0.tgz',
+      '156 tracked LF files',
+      '42,712 serialized chars / 10,687 estimated tokens',
+      'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+      'installed 0.13.0',
+      'lifecycle `[]`',
+      'No peer dependency issues found',
+      'rc25',
+      'rc4',
+      'rc30',
+      '42 unchecked / 0 checked',
+      '10 applied / 10 killed / 0 survivors',
+      'UNVERIFIED',
+    ]) {
+      expect(planTail, `v0.13.0 plan record must mention ${required}`).toContain(required);
+    }
+    expect(planTail).not.toMatch(/__[A-Z_]+__/u);
+    expect(planTail).not.toMatch(/@@[A-Z_]+@@/u);
+    expect(planTail).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
+    expect(plan.endsWith('\n')).toBe(true);
   });
 
 });
