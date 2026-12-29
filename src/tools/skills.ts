@@ -4,7 +4,7 @@ import { sdk as omnaraSdk } from '@omnara/sdk';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
-import { truncateToBytes } from '../event-projection.js';
+import { sliceCharsSafe, truncateToBytes } from '../event-projection.js';
 import {
   READ_TIMEOUT_MS,
   RESOURCE_SORTS,
@@ -175,7 +175,7 @@ function rejectIrrelevantArgs(args: Record<string, unknown>, action: SkillAction
   for (const key of Object.keys(args)) {
     if (!(ALL_ARG_KEYS as readonly string[]).includes(key)) {
       throw invalid(
-        `unknown argument "${redactSecrets(key).slice(0, 64)}" is not supported for omnara_skills.`,
+        `unknown argument "${sliceCharsSafe(redactSecrets(key), 64)}" is not supported for omnara_skills.`,
       );
     }
     if (allowed.includes(key)) continue;
@@ -351,7 +351,7 @@ function mapSkillDetail(raw: unknown, maxEventTextBytes: number): SkillDetail {
       return {
         path:
           typeof record.path === 'string'
-            ? redactSecrets(record.path).slice(0, MAX_SKILL_FILE_PATH_CHARS)
+            ? sliceCharsSafe(redactSecrets(record.path), MAX_SKILL_FILE_PATH_CHARS)
             : '',
         size: nonNegativeInteger(record.size),
       };
@@ -400,7 +400,7 @@ function mapSkillGrantItem(raw: unknown): SkillGrantItem {
         : '';
   const targetProjectName =
     targetProject !== undefined && typeof targetProject.name === 'string'
-      ? redactSecrets(targetProject.name).slice(0, MAX_TARGET_PROJECT_NAME_CHARS)
+      ? sliceCharsSafe(redactSecrets(targetProject.name), MAX_TARGET_PROJECT_NAME_CHARS)
       : undefined;
   return {
     grantId: stringOrEmpty(grant.id),

@@ -9104,7 +9104,7 @@ describe('docs parity', () => {
       '...signal',
       'truncateToBytes(redactSecrets(source.skill_md), maxEventTextBytes)',
       'source.files.slice(0, MAX_SKILL_FILES)',
-      'redactSecrets(record.path).slice(0, MAX_SKILL_FILE_PATH_CHARS)',
+      'sliceCharsSafe(redactSecrets(record.path), MAX_SKILL_FILE_PATH_CHARS)',
       'normalizeToolError(error)',
       'redactDeep(result)',
     ]) {

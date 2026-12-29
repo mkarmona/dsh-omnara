@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
-import { clearEphemeralSecrets } from '../src/redact.js';
+import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import { registerSkillTools } from '../src/tools/skills.js';
 import {
   CREATED,
@@ -91,6 +91,24 @@ function expectedSummary(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+/** True when the string contains an unpaired UTF-16 high or low surrogate. */
+function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Emoji (U+1F600) and mathematical script capital A (U+1D49C) are both surrogate pairs.
+const ASTRAL_CHARS = ['\u{1f600}', '\u{1d49c}'] as const;
 
 function grantBody(overrides: Record<string, unknown> = {}) {
   return {
@@ -1008,5 +1026,156 @@ describe('v0.12.0 P2 omnara_skills read-only tool', () => {
     expect(renderText(tool, { action: 'list' }, results[0]?.result, 4_000)).toContain(
       'More results: call omnara_skills',
     );
+  });
+
+  it('truncates unknown argument keys without splitting surrogate pairs', async () => {
+    const harness = createSkillHarness();
+    const tool = harness.byName.get('omnara_skills') as ToolDefinition;
+
+    for (const astral of ASTRAL_CHARS) {
+      const straddlingKey = `${'a'.repeat(63)}${astral}tail`;
+      let caught: unknown;
+      try {
+        await tool.execute({ action: 'list', [straddlingKey]: true }, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, straddlingKey).toBeInstanceOf(Error);
+      const message = (caught as Error).message;
+      expect(message).toBe(
+        `unknown argument "${'a'.repeat(63)}" is not supported for omnara_skills.`,
+      );
+      expect(hasLoneSurrogate(message)).toBe(false);
+      expect(JSON.stringify(message)).not.toMatch(/\\ud[89ab][0-9a-f]{2}/iu);
+    }
+
+    const longAsciiKey = 'k'.repeat(100);
+    const asciiError = await tool
+      .execute({ action: 'list', [longAsciiKey]: true }, execFor())
+      .then(
+        () => undefined,
+        (error: unknown) => error as Error,
+      );
+    expect(asciiError?.message).toBe(
+      `unknown argument "${'k'.repeat(64)}" is not supported for omnara_skills.`,
+    );
+
+    const shortError = await tool.execute({ action: 'list', shortKey: true }, execFor()).then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    );
+    expect(shortError?.message).toBe(
+      'unknown argument "shortKey" is not supported for omnara_skills.',
+    );
+
+    const emptyError = await tool.execute({ action: 'list', '': true }, execFor()).then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    );
+    expect(emptyError?.message).toBe('unknown argument "" is not supported for omnara_skills.');
+  });
+
+  it('truncates skill file paths without splitting surrogate pairs', async () => {
+    const astralPaths = [
+      `${'p'.repeat(511)}${ASTRAL_CHARS[0]}tail.md`,
+      `${'q'.repeat(511)}${ASTRAL_CHARS[1]}tail.md`,
+    ];
+    const expectedAstralPaths = ['p'.repeat(511), 'q'.repeat(511)];
+    const plainAsciiPath = 'f'.repeat(700);
+    const files = [
+      ...astralPaths.map((path, index) => ({ path, size: index + 1 })),
+      { path: 'SKILL.md', size: 10 },
+      { path: '', size: 11 },
+      { path: plainAsciiPath, size: 12 },
+    ];
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/skills/${SKL_A}`);
+      return jsonResponse(skillDetailBody({ files }));
+    });
+    const harness = createSkillHarness({ deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_skills') as ToolDefinition;
+    const result = await tool.execute({ action: 'get', skillId: SKL_A }, execFor());
+    validateOutput(tool, result);
+    const mappedFiles = (result as { skill: { files: Array<{ path: string }> } }).skill.files;
+    expect(mappedFiles).toHaveLength(files.length);
+
+    const paths = mappedFiles.map((file) => file.path);
+    for (const path of paths) {
+      expect(hasLoneSurrogate(path), JSON.stringify(path)).toBe(false);
+      expect(JSON.stringify(path)).not.toMatch(/\\ud[89ab][0-9a-f]{2}/iu);
+      expect(path.length).toBeLessThanOrEqual(512);
+    }
+    expect(paths[0]).toBe(expectedAstralPaths[0]);
+    expect(paths[1]).toBe(expectedAstralPaths[1]);
+    expect(paths[2]).toBe('SKILL.md');
+    expect(paths[3]).toBe('');
+    expect(paths[4]).toBe('f'.repeat(512));
+  });
+
+  it('truncates grant target project names without splitting surrogate pairs', async () => {
+    // The SDK response schema caps raw target_project.name at 64 Unicode chars, so exceed
+    // the 256-code-unit cap through redaction expansion: each 'z' becomes '[REDACTED]'
+    // (10 chars), placing the astral pair across the 256 boundary (25 * 10 + 5 = 255).
+    // 'z' is not used by action names or any static fixture identifier.
+    const stretchedPrefix = `${'z'.repeat(25)}bbbbb`;
+    const expandedPrefix = `${'[REDACTED]'.repeat(25)}bbbbb`;
+    expect(stretchedPrefix.length).toBe(30);
+    expect(expandedPrefix.length).toBe(255);
+    const astralNames = ASTRAL_CHARS.map((astral) => `${stretchedPrefix}${astral}tail`);
+    const expandedAsciiName = 'z'.repeat(30);
+    let names = [...astralNames, expandedAsciiName];
+
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/skills/${SKL_A}/grants`);
+      return jsonResponse({
+        data: names.map((name, index) => ({
+          grant: grantBody({ id: index % 2 === 0 ? GRANT_A : GRANT_B }),
+          target_project: {
+            id: PROJ_B,
+            org_id: ORG_A,
+            name,
+            created_at: CREATED,
+            updated_at: UPDATED,
+          },
+        })),
+        next_cursor: null,
+      });
+    });
+    const harness = createSkillHarness({ deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_skills') as ToolDefinition;
+
+    const disposeSecret = registerEphemeralSecret('z');
+    let result: unknown;
+    try {
+      result = await tool.execute({ action: 'list_grants', skillId: SKL_A }, execFor());
+    } finally {
+      disposeSecret();
+    }
+    const mappedNames = (result as { items: Array<{ targetProjectName?: string }> }).items.map(
+      (item) => item.targetProjectName ?? '',
+    );
+    expect(mappedNames).toHaveLength(names.length);
+    for (const name of mappedNames) {
+      expect(hasLoneSurrogate(name), JSON.stringify(name)).toBe(false);
+      expect(JSON.stringify(name)).not.toMatch(/\\ud[89ab][0-9a-f]{2}/iu);
+      expect(name.length).toBeLessThanOrEqual(256);
+    }
+    validateOutput(tool, result);
+    expect(mappedNames.slice(0, 2)).toEqual([expandedPrefix, expandedPrefix]);
+    expect(mappedNames[2]).toBe(`${'[REDACTED]'.repeat(25)}[REDAC`);
+
+    names = ['Alpha project', 'x'.repeat(60), `${ASTRAL_CHARS[0]} short`];
+    const plainResult = await tool.execute({ action: 'list_grants', skillId: SKL_A }, execFor());
+    validateOutput(tool, plainResult);
+    const plainNames = (plainResult as { items: Array<{ targetProjectName?: string }> }).items.map(
+      (item) => item.targetProjectName ?? '',
+    );
+    expect(plainNames).toEqual(names);
+    for (const name of plainNames) {
+      expect(hasLoneSurrogate(name), JSON.stringify(name)).toBe(false);
+      expect(name.length).toBeLessThanOrEqual(256);
+    }
   });
 });
