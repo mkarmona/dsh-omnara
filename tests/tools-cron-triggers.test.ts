@@ -1014,6 +1014,73 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
     }
   });
 
+  it('reports truncated when a single list row is shrunk and keeps nextCursor provenance', async () => {
+    const longFailure = '"'.repeat(2_000);
+    const body = triggerBody({
+      name: 'single-row',
+      failure_report: {
+        message: longFailure,
+        will_retry: false,
+        failed_at: CREATED,
+      },
+      last_run: {
+        state: 'failed',
+        created_at: CREATED,
+        updated_at: UPDATED,
+        failure_message: longFailure,
+      },
+    });
+    const listFetch = createRecordingFetch(() =>
+      jsonResponse({ data: [body], next_cursor: 'cur-next' }),
+    );
+    const listHarness = createCronHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxResponseBytes: 2_000 }),
+      deps: { fetch: listFetch.fetchImpl },
+    });
+    const listTool = listHarness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    const listResult = (await listTool.execute({ action: 'list' }, execFor())) as {
+      action: 'list';
+      orgId: string;
+      projectId: string;
+      items: Array<{
+        failureReport: { message: string };
+        lastRun: { failureMessage: string };
+      }>;
+      nextCursor: string | null;
+      truncated: boolean;
+      rowsDropped: boolean;
+    };
+    validateOutput(listTool, listResult);
+    expect(listResult.truncated).toBe(true);
+    expect(listResult.nextCursor).toBe('cur-next');
+    expect(listResult.rowsDropped).toBe(false);
+    expect(listResult.items).toHaveLength(1);
+    expect(byteLength(listResult)).toBeLessThanOrEqual(2_000);
+    expect(Buffer.byteLength(listResult.items[0]!.failureReport.message, 'utf8')).toBeLessThanOrEqual(512);
+    expect(Buffer.byteLength(listResult.items[0]!.lastRun.failureMessage, 'utf8')).toBeLessThanOrEqual(512);
+    const listRendered = renderText(listTool, { action: 'list' }, listResult, 4_096);
+    expect(listRendered).toContain('Output truncated by maxResponseBytes.');
+    expect(listRendered).not.toContain('Output truncated by maxResponseBytes; narrow the filters or limit.');
+    expect(listRendered).toContain('More results: call omnara_cron_triggers');
+
+    const getFetch = createRecordingFetch(() => jsonResponse(body));
+    const getHarness = createCronHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxResponseBytes: 2_000 }),
+      deps: { fetch: getFetch.fetchImpl },
+    });
+    const getTool = getHarness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    const getResult = (await getTool.execute(
+      { action: 'get', cronTriggerId: CRON_A },
+      execFor(),
+    )) as { action: 'get'; trigger: { failureReport: { message: string } }; truncated: boolean };
+    validateOutput(getTool, getResult);
+    expect(getResult.truncated).toBe(true);
+    expect(byteLength(getResult)).toBeLessThanOrEqual(2_000);
+    expect(Buffer.byteLength(getResult.trigger.failureReport.message, 'utf8')).toBeLessThanOrEqual(512);
+    const getRendered = renderText(getTool, { action: 'get', cronTriggerId: CRON_A }, getResult, 4_096);
+    expect(getRendered).toContain('Output truncated by maxResponseBytes.');
+  });
+
   it('resolves credentials per call, forwards aborts on every SDK call, and normalizes 404/422 errors', async () => {
     const { fetchImpl, requests } = createRecordingFetch((request) => {
       const { pathname, query } = pathAndQuery(request);

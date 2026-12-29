@@ -53,6 +53,7 @@ export type CronTriggersResult = {
     items: CronTriggerRow[];
     nextCursor: string | null;
     truncated: boolean;
+    rowsDropped: boolean;
 } | {
     action: 'get';
     orgId: string;

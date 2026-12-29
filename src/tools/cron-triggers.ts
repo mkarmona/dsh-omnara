@@ -126,6 +126,7 @@ export type CronTriggersResult =
       items: CronTriggerRow[];
       nextCursor: string | null;
       truncated: boolean;
+      rowsDropped: boolean;
     }
   | {
       action: 'get';
@@ -476,7 +477,13 @@ function renderCronTriggers(value: CronTriggersResult, maxChars: number): Render
     lines = [`Cron triggers in project ${value.projectId} (${value.items.length}):`];
     if (value.items.length === 0) lines.push('No cron triggers found.');
     for (const item of value.items) lines.push(...triggerLines(item));
-    if (value.truncated) lines.push('Output truncated by maxResponseBytes; narrow the filters or limit.');
+    if (value.truncated) {
+      lines.push(
+        value.rowsDropped
+          ? 'Output truncated by maxResponseBytes; narrow the filters or limit.'
+          : 'Output truncated by maxResponseBytes.',
+      );
+    }
     if (value.nextCursor !== null) {
       lines.push(moreResultsLine('omnara_cron_triggers', value.nextCursor));
     }
@@ -659,6 +666,7 @@ export function registerCronTriggerTools(
               },
               nextCursor: { ...nullableStringSchema(), required: true },
               truncated: { type: 'boolean', required: true },
+              rowsDropped: { type: 'boolean', required: true },
             },
           },
           {
@@ -743,23 +751,30 @@ export function registerCronTriggerTools(
             maxBytes: config.maxResponseBytes,
             popBack: true,
             cursorOf: () => undefined,
-            serialize: (items) => ({
-              ...base,
-              items,
-              nextCursor: items.length === mapped.length ? rawNextCursor : null,
-              truncated: items.length !== mapped.length,
-            }),
+            serialize: (items) => {
+              const dropped = items.length !== mapped.length;
+              const shrunk = items.some((row, index) => row !== mapped[index]);
+              return {
+                ...base,
+                items,
+                nextCursor: dropped ? null : rawNextCursor,
+                truncated: dropped || shrunk,
+                rowsDropped: dropped,
+              };
+            },
             shrinkLastToFit: (item, fits) => shrinkTriggerToFit(item, fits),
           });
           if (mapped.length > 0 && kept.length === 0) {
             throw invalid(MAX_RESPONSE_BYTES_ERROR);
           }
-          const truncated = kept.length !== mapped.length;
+          const dropped = kept.length !== mapped.length;
+          const shrunk = kept.some((row, index) => row !== mapped[index]);
           const result: CronTriggersResult = {
             ...base,
             items: kept,
-            nextCursor: truncated ? null : rawNextCursor,
-            truncated,
+            nextCursor: dropped ? null : rawNextCursor,
+            truncated: dropped || shrunk,
+            rowsDropped: dropped,
           };
           const redacted = redactDeep(result);
           if (jsonByteLength(redacted) > config.maxResponseBytes) {
