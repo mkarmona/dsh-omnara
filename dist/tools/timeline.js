@@ -453,11 +453,11 @@ export function registerTimelineTool(ctx, config, service) {
             },
             beforeSequence: {
                 type: 'integer',
-                description: "Exclusive boundary: older events before this sequence; events and turn_events views only.",
+                description: "Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest (turn_events also accepts omitting it); events and turn_events views only.",
             },
             beforeTurnSequence: {
                 type: 'integer',
-                description: "Exclusive turn-sequence boundary: older turns before this sequence; turns view only.",
+                description: "Exclusive turn-sequence boundary: older turns before this sequence; omit or pass 0 for newest turns; turns view only.",
             },
             turnId: {
                 type: 'string',
