@@ -9709,4 +9709,19 @@ describe('docs parity', () => {
     expect(planTail).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
     expect(plan.endsWith('\n')).toBe(true);
   });
+  it('documents cron trigger idempotency echoing and the run agentIdKind response split honestly', () => {
+    const detail = readmeToolDetail('omnara_cron_triggers');
+    for (const required of [
+      '`create`/`run` always resolve an `Idempotency-Key` (caller-supplied verbatim or generated), send it, echo it in `idempotencyKey`, and render `Retry key:`',
+      '`run` requires `cronTriggerId` and returns `{ agentId, agentIdKind, idempotencyKey }` honestly: an explicit `agent_id: null` maps to `agentIdKind: "integration"` (no agent launched), an agent id maps to `"agent"`,',
+      'an unparsable/empty 200 or 204 response (or a missing/unrecognized `agent_id` at the tool boundary) maps to `"unknown"` with a confirm-via-`omnara_list_agents`-before-re-running hint instead of claiming integration;',
+      'a JSON body whose `agent_id` is missing or malformed fails closed earlier in the SDK response schema, plus a short follow-up hint that `omnara_watch_agent`/`omnara_read_timeline` can follow a launched agent and a `Retry key:` line; no watch is started automatically.',
+    ]) {
+      expect(detail, `README cron detail must contain ${required}`).toContain(required);
+    }
+    expect(detail).not.toContain(
+      'a missing/unrecognized `agent_id` maps to `"unknown"` with a confirm-via-`omnara_list_agents`-before-re-running hint instead of claiming integration;',
+    );
+  });
+
 });

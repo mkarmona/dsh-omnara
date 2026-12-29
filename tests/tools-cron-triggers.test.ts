@@ -2121,6 +2121,9 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
   });
 
   it('does not claim an integration target when run omits or nulls out agent_id', async () => {
+    // Real-SDK JSON bodies missing/malformed agent_id fail closed in the SDK
+    // response schema before this branch; this fake-client pin covers the
+    // tool-boundary unknown handling if such a response reaches execute().
     const harness = createCronHarness();
     const tool = harness.byName.get('omnara_cron_triggers') as ToolDefinition;
     const spy = vi.spyOn(harness.service, 'resolveClient');
@@ -2155,6 +2158,66 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
       }
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it('pins wire-level run unknown responses through the real SDK (text/plain 200, empty 200, 204)', async () => {
+    const cases: Array<[string, () => Response]> = [
+      [
+        'text/plain 200',
+        () => new Response('ok', { status: 200, headers: { 'content-type': 'text/plain' } }),
+      ],
+      ['empty 200', () => new Response(null, { status: 200 })],
+      ['204', () => new Response(null, { status: 204 })],
+    ];
+    for (const [label, response] of cases) {
+      const { tool, requests } = mutationHarness(async (request) => {
+        const { pathname } = pathAndQuery(request);
+        expect(request.method, label).toBe('POST');
+        expect(pathname, label).toBe(
+          `/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers/${CRON_A}/run`,
+        );
+        return response();
+      });
+      const result = await tool.execute(
+        { action: 'run', cronTriggerId: CRON_A },
+        execFor(),
+      );
+      validateOutput(tool, result);
+      expect(result, label).toMatchObject({
+        action: 'run',
+        agentId: null,
+        agentIdKind: 'unknown',
+      });
+      expect(typeof (result as { idempotencyKey?: unknown }).idempotencyKey, label).toBe(
+        'string',
+      );
+      const rendered = renderText(
+        tool,
+        { action: 'run', cronTriggerId: CRON_A },
+        result,
+        4_096,
+      );
+      expect(rendered, label).not.toContain('for an integration target: no agent');
+      expect(rendered, label).not.toMatch(/no agent was launched/i);
+      expect(rendered, label).toContain('omnara_list_agents');
+      expect(rendered, label).toMatch(/before re-running/i);
+      expect(rendered, label).toContain('Retry key:');
+      expect(requests, label).toHaveLength(1);
+    }
+
+    // JSON bodies whose agent_id is missing or malformed fail closed earlier
+    // in the SDK response schema (Zod) before the tool's unknown branch.
+    for (const body of [{}, { agent_id: 'nope' }]) {
+      const { tool } = mutationHarness(() => jsonResponse(body));
+      let caught: unknown;
+      try {
+        await tool.execute({ action: 'run', cronTriggerId: CRON_A }, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(body)).toBeInstanceOf(Error);
+      expect((caught as Error).name, JSON.stringify(body)).not.toBe('AbortError');
     }
   });
 
