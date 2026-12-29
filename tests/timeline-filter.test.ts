@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { jsonByteLength, projectAgentEvent } from '../src/event-projection.js';
+import { registerEphemeralSecret } from '../src/redact.js';
 import type { EventKind, TimelineEvent } from '../src/event-projection.js';
 import {
   MAX_CONTAINS_LENGTH,
@@ -183,9 +184,19 @@ describe('validateTimelineFilterArgs', () => {
       contains: 'ok',
     });
     expect(validateTimelineFilterArgs({ view: 'messages', contains: 'ok' })).toEqual({
+      eventKinds: ['agent_input', 'model_output'],
       contains: 'ok',
     });
     expect(validateTimelineFilterArgs({ contains: 'ok' })).toEqual({ contains: 'ok' });
+  });
+
+  it('materializes the messages view preset eventKinds', () => {
+    expect(validateTimelineFilterArgs({ view: 'messages' })).toEqual({
+      eventKinds: ['agent_input', 'model_output'],
+    });
+    expect(validateTimelineFilterArgs({ view: 'messages', eventKinds: undefined })).toEqual({
+      eventKinds: ['agent_input', 'model_output'],
+    });
   });
 
   it('accepts contains at exactly 200 characters after trimming', () => {
@@ -393,6 +404,19 @@ describe('describeTimelineFilter safe echoing', () => {
     expect(summary).toContain('[REDACTED]');
   });
 
+  it('redacts long ephemeral secrets before clipping the echoed contains', () => {
+    const ephemeral = `device-code-${'Z'.repeat(70)}`;
+    const dispose = registerEphemeralSecret(ephemeral);
+    try {
+      const summary = describeTimelineFilter({ contains: `x${ephemeral}` });
+      expect(summary).toBe('contains: "x[REDACTED]"');
+      expect(summary).not.toContain('ZZZZ');
+      expect(summary).not.toContain(ephemeral);
+    } finally {
+      dispose();
+    }
+  });
+
   it('clips echoed contains without splitting surrogate pairs', () => {
     const ascii = describeTimelineFilter({ contains: 'x'.repeat(MAX_CONTAINS_LENGTH) });
     expect(ascii).toBe(`contains: "${`x`.repeat(MAX_ECHO_CONTAINS_CHARS - 1)}…"`);
@@ -547,6 +571,44 @@ describe('scanTimelineBounded', () => {
     expect(result.nextBeforeSequence).toBe(51);
   });
 
+  it('isolates reasoning content at the scan level unless includeReasoning is true', async () => {
+    const log = [
+      rawEvent(1, 'agent_input', 'question'),
+      rawEvent(5, 'model_output', 'answer text', [
+        { type: 'text', text: 'answer text' },
+        { type: 'reasoning', text: 'scratchpad SECRET_PLAN' },
+      ]),
+    ];
+    const { fetchPage } = createLogPager(log);
+
+    const withoutReasoning = await scanTimelineBounded({
+      fetchPage,
+      filter: MESSAGES,
+      limit: 5,
+    });
+    const answerEvent = withoutReasoning.events.find((event) => event.sequence === 5);
+    expect(answerEvent?.text).toBe('answer text');
+    expect(answerEvent?.reasoning).toBeUndefined();
+    expect(answerEvent !== undefined && 'reasoning' in answerEvent).toBe(false);
+
+    const hiddenMatch = await scanTimelineBounded({
+      fetchPage,
+      filter: { contains: 'secret_plan' },
+      limit: 5,
+    });
+    expect(hiddenMatch.events).toEqual([]);
+    expect(hiddenMatch.stopReason).toBe('end_of_log');
+
+    const withReasoning = await scanTimelineBounded({
+      fetchPage,
+      filter: { contains: 'secret_plan' },
+      limit: 5,
+      includeReasoning: true,
+    });
+    expect(withReasoning.events.map((event) => event.sequence)).toEqual([5]);
+    expect(withReasoning.events[0]?.reasoning).toContain('SECRET_PLAN');
+  });
+
   it('never matches contains against raw unredacted event content during a scan', async () => {
     const secret = 'sk-live-SCAN-SECRET-0123456789';
     const log = [
@@ -570,6 +632,21 @@ describe('scanTimelineBounded', () => {
     });
     expect(redactedMatch.events.map((event) => event.sequence)).toEqual([1]);
     expect(redactedMatch.events[0]?.text).toBe('Authorization: Bearer [REDACTED]');
+  });
+
+  it('materializes the messages preset so a validated messages filter skips tool_result events', async () => {
+    const log = [
+      rawEvent(1, 'agent_input', 'question'),
+      rawEvent(2, 'model_output', 'answer'),
+      rawEvent(3, 'tool_result', 'tool noise'),
+    ];
+    const { fetchPage } = createLogPager(log);
+    const filter = validateTimelineFilterArgs({ view: 'messages' });
+    expect(filter).toEqual({ eventKinds: ['agent_input', 'model_output'] });
+    const result = await scanTimelineBounded({ fetchPage, filter, limit: 1 });
+    expect(result.events.map((event) => event.sequence)).toEqual([2]);
+    expect(result.stopReason).toBe('limit_reached');
+    expect(result.latestOverallSequence).toBe(3);
   });
 
   it('honors an explicit backward start cursor and reports unknown latestOverallSequence', async () => {
@@ -633,8 +710,26 @@ describe('scanTimelineBounded', () => {
     expect(result.stopReason).toBe('end_of_log');
     expect(result.partial).toBe(false);
     expect(result.scannedEvents).toBe(5);
-    expect(result.nextAfterSequence).toBe(5);
+    expect(result.nextAfterSequence).toBeNull();
     expect(result.nextBeforeSequence).toBeUndefined();
+  });
+
+  it('signals end_of_log with a null cursor in both scan directions', async () => {
+    const { fetchPage: back } = createLogPager(conversationLog(5));
+    const backward = await scanTimelineBounded({ fetchPage: back, filter: MESSAGES, limit: 10 });
+    const { fetchPage: fwd } = createLogPager(conversationLog(5));
+    const forward = await scanTimelineBounded({
+      fetchPage: fwd,
+      direction: 'forward',
+      filter: MESSAGES,
+      limit: 10,
+    });
+    expect(backward.stopReason).toBe('end_of_log');
+    expect(forward.stopReason).toBe('end_of_log');
+    expect(backward.nextBeforeSequence).toBeNull();
+    expect(forward.nextAfterSequence).toBeNull();
+    expect(backward.nextAfterSequence).toBeUndefined();
+    expect(forward.nextBeforeSequence).toBeUndefined();
   });
 
   it('paginates with min(MAX_EVENTS_PER_SCAN_PAGE, remaining scan budget) and forwards signal', async () => {
@@ -906,7 +1001,7 @@ describe('scanTimelineBounded', () => {
     expect(calls).toBe(1);
     expect(result.stopReason).toBe('end_of_log');
     expect(result.partial).toBe(false);
-    expect(result.nextAfterSequence).toBe(0);
+    expect(result.nextAfterSequence).toBeNull();
   });
 
   it('stops with cursor_stalled on an empty forward page that still advertises more', async () => {
@@ -934,6 +1029,28 @@ describe('scanTimelineBounded', () => {
     });
     expect(result.stopReason).toBe('cursor_stalled');
     expect(result.nextAfterSequence).toBe(1);
+  });
+
+  it('stops projecting as soon as matched events exceed the byte budget mid-page', async () => {
+    const log = Array.from({ length: 100 }, (_, index) =>
+      rawEvent(index + 1, 'model_output', `${index + 1}:${'x'.repeat(60_000)}`),
+    );
+    const { fetchPage, requests } = createLogPager(log);
+    const result = await scanTimelineBounded({
+      fetchPage,
+      filter: MESSAGES,
+      limit: 50,
+    });
+    expect(requests).toHaveLength(1);
+    expect(result.stopReason).toBe('byte_budget');
+    expect(result.partial).toBe(true);
+    expect(result.scannedPages).toBe(1);
+    expect(result.scannedEvents).toBeGreaterThanOrEqual(3);
+    expect(result.scannedEvents).toBeLessThan(10);
+    expect(result.events.map((event) => event.sequence)).toEqual([99, 100]);
+    expect(result.latestOverallSequence).toBe(100);
+    expect(result.nextBeforeSequence).toBe(99);
+    expect(jsonByteLength(result)).toBeLessThanOrEqual(131_072);
   });
 
   it('trims matched events to maxBytes with byte_budget and a gap-free continuation cursor', async () => {

@@ -123,9 +123,9 @@ export interface TimelineScanMeta {
   nextBeforeSequence?: number | null;
   /**
    * Gap-free forward continuation boundary (exclusive): pass it as
-   * `afterSequence`.
+   * `afterSequence`. `null` on forward `end_of_log` (no newer events remain).
    */
-  nextAfterSequence?: number;
+  nextAfterSequence?: number | null;
 }
 
 export interface TimelineScanResult extends TimelineScanMeta {
@@ -216,6 +216,11 @@ function parseContains(value: unknown): string | undefined {
  * Strict pre-network validation for the optional timeline filters. Errors are
  * non-echoing: rejected values (including secret-bearing `contains` needles)
  * are never interpolated into the message.
+ *
+ * `view: 'messages'` materializes the conversation preset
+ * (`MESSAGE_EVENT_KINDS`, i.e. `agent_input` + `model_output`) into the
+ * returned filter; callers MUST pass the returned filter to the scanner rather
+ * than reconstructing one from raw args.
  */
 export function validateTimelineFilterArgs(
   params: TimelineFilterValidationParams,
@@ -238,6 +243,10 @@ export function validateTimelineFilterArgs(
         'eventKinds is not supported with the messages view; use the events view for custom eventKinds.',
       );
     }
+    return {
+      eventKinds: [...MESSAGE_EVENT_KINDS],
+      ...(contains !== undefined ? { contains } : {}),
+    };
   } else if (view === 'turns' || view === 'event' || view === 'trace') {
     if (eventKinds !== undefined) {
       throw new TimelineFilterInvalidArgumentError(
@@ -427,6 +436,7 @@ export async function scanTimelineBounded(
   let maxObservedSequence: number | undefined;
   // Scan order: newest-first for backward, oldest-first for forward.
   const matched: TimelineEvent[] = [];
+  let matchedBytes = 0;
   let stopReason: TimelineScanStopReason = 'end_of_log';
 
   while (true) {
@@ -461,6 +471,7 @@ export async function scanTimelineBounded(
     // scanning backward so `limit` keeps the most recent matches.
     const ordered = direction === 'backward' ? [...rawEvents].reverse() : rawEvents;
     let limitReached = false;
+    let byteBudgetReached = false;
     for (const raw of ordered) {
       scannedEvents += 1;
       const event = projectAgentEvent(raw, maxEventTextBytes, { includeReasoning });
@@ -479,14 +490,23 @@ export async function scanTimelineBounded(
       }
       if (matchesTimelineFilter(event, filter, includeReasoning)) {
         matched.push(event);
+        matchedBytes += jsonByteLength(event);
         if (matched.length >= limit) {
           limitReached = true;
+          break;
+        }
+        if (matchedBytes > maxBytes) {
+          byteBudgetReached = true;
           break;
         }
       }
     }
     if (limitReached) {
       stopReason = 'limit_reached';
+      break;
+    }
+    if (byteBudgetReached) {
+      stopReason = 'byte_budget';
       break;
     }
     if (matched.length > 0 && jsonByteLength(matched) > maxBytes) {
@@ -549,7 +569,7 @@ export async function scanTimelineBounded(
       stopReason: TimelineScanStopReason;
       partial: boolean;
       nextBeforeSequence?: number | null;
-      nextAfterSequence?: number;
+      nextAfterSequence?: number | null;
     },
   ): TimelineScanResult => ({
     events,
@@ -560,20 +580,26 @@ export async function scanTimelineBounded(
     stopReason: meta.stopReason,
     ...(direction === 'backward'
       ? { nextBeforeSequence: meta.nextBeforeSequence ?? null }
-      : { nextAfterSequence: meta.nextAfterSequence ?? startBoundary }),
+      : {
+          nextAfterSequence:
+            meta.nextAfterSequence !== undefined ? meta.nextAfterSequence : startBoundary,
+        }),
   });
 
   const isComplete = (reason: TimelineScanStopReason): boolean =>
     reason === 'limit_reached' || reason === 'end_of_log';
 
-  const plainCursor = (reason: TimelineScanStopReason): {
+  const plainCursor = (
+    reason: TimelineScanStopReason,
+  ): {
     nextBeforeSequence?: number | null;
-    nextAfterSequence?: number;
+    nextAfterSequence?: number | null;
   } => {
     if (direction === 'backward') {
       if (reason === 'end_of_log') return { nextBeforeSequence: null };
       return { nextBeforeSequence: oldestInspected ?? startBoundary };
     }
+    if (reason === 'end_of_log') return { nextAfterSequence: null };
     return { nextAfterSequence: newestInspected ?? startBoundary };
   };
 
@@ -609,7 +635,7 @@ export async function scanTimelineBounded(
     shrinkBeforeDrop: dropReasoning,
   });
   const dropped = chronological.length - trimmed.length;
-  let finalCursor: { nextBeforeSequence?: number | null; nextAfterSequence?: number };
+  let finalCursor: { nextBeforeSequence?: number | null; nextAfterSequence?: number | null };
   if (direction === 'backward') {
     if (dropped > 0) {
       const oldestKept = trimmed[0]?.sequence;

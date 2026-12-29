@@ -95,9 +95,9 @@ export interface TimelineScanMeta {
     nextBeforeSequence?: number | null;
     /**
      * Gap-free forward continuation boundary (exclusive): pass it as
-     * `afterSequence`.
+     * `afterSequence`. `null` on forward `end_of_log` (no newer events remain).
      */
-    nextAfterSequence?: number;
+    nextAfterSequence?: number | null;
 }
 export interface TimelineScanResult extends TimelineScanMeta {
     /** Matched events in chronological order (newest last). */
@@ -131,6 +131,11 @@ export declare class TimelineFilterInvalidArgumentError extends Error {
  * Strict pre-network validation for the optional timeline filters. Errors are
  * non-echoing: rejected values (including secret-bearing `contains` needles)
  * are never interpolated into the message.
+ *
+ * `view: 'messages'` materializes the conversation preset
+ * (`MESSAGE_EVENT_KINDS`, i.e. `agent_input` + `model_output`) into the
+ * returned filter; callers MUST pass the returned filter to the scanner rather
+ * than reconstructing one from raw args.
  */
 export declare function validateTimelineFilterArgs(params: TimelineFilterValidationParams): TimelineFilterArgs;
 /**
