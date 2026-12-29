@@ -1073,6 +1073,26 @@ describe('v0.12.0 P2 omnara_skills read-only tool', () => {
       (error: unknown) => error as Error,
     );
     expect(emptyError?.message).toBe('unknown argument "" is not supported for omnara_skills.');
+
+    // Redaction must happen before the 64-code-unit slice: slicing first would cut a secret
+    // straddling the cap and leak its prefix because the truncated token no longer redacts.
+    const secret = 'SECRETVALUE123';
+    const disposeSecret = registerEphemeralSecret(secret);
+    let secretError: unknown;
+    try {
+      await tool.execute({ action: 'list', [`${'a'.repeat(60)}${secret}`]: true }, execFor());
+    } catch (error) {
+      secretError = error;
+    } finally {
+      disposeSecret();
+    }
+    expect(secretError, 'secret-bearing unknown key must throw').toBeInstanceOf(Error);
+    const secretMessage = (secretError as Error).message;
+    expect(secretMessage).toBe(
+      `unknown argument "${'a'.repeat(60)}[RED" is not supported for omnara_skills.`,
+    );
+    expect(secretMessage).not.toContain('SECR');
+    expect(secretMessage).not.toContain(secret);
   });
 
   it('truncates skill file paths without splitting surrogate pairs', async () => {
