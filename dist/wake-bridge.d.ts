@@ -93,6 +93,11 @@ export interface WakeMessageInput {
     text: string;
     agentId: string;
     mode: ActiveNotifyMode;
+    /**
+     * Deterministic, redacted, bounded one-line source summary used by the
+     * default factory as the notice's `source.summary` (never raw content).
+     */
+    summary: string;
 }
 export type WakeMessageFactory = (input: WakeMessageInput) => UserMessage;
 export interface WakeBridgeTimers {
@@ -105,6 +110,8 @@ export interface WakeBridgeDeps extends WakeBridgeTimers {
     dedupeLimit?: number;
     subscribeAgentDisposed?: (listener: (disposedAgentId: string) => void) => () => void;
 }
+/** Hard bound for the redacted notice `source.summary` (well under 80 chars). */
+export declare const MAX_WAKE_SUMMARY_CHARS = 72;
 /** Metadata for wake signals dropped before delivery (pending cap overflow). */
 export interface WakeBatchOverflow {
     dropped: number;
@@ -171,6 +178,8 @@ export declare class WakeBridge {
      * absent, disposed, or has no valid sequences.
      */
     acknowledgeSavedEvents(agentId: string, sequences: readonly number[]): number;
+    /** Remember one delivered durable sequence, FIFO-capped at `dedupeLimit`. */
+    private recordDelivered;
     private recordSeen;
     private ensureRateBudget;
     private flushArm;
