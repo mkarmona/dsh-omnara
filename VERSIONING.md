@@ -156,8 +156,10 @@ While the major version is `0`, the public surface is still settling:
   snippet inside the first ~100–120 characters while `WAKE_UNTRUSTED_TAG` stays verbatim on line 1; the
   preview always describes the whole delivered batch and its kind label agrees with `source.summary`,
   and when `maxRenderTextChars` is too small to fit even a zero-shown render the `truncateText`
-  fallback leads with the tag, the untrusted-data warning and the `Read full detail:` cursor instead
-  (dropping the preview line) so the warning and recovery cursor can never be severed. It
+  fallback leads with the tag, the untrusted-data warning, the `Read full detail:` cursor,
+  `Events: N (0 shown)` and the hidden-events cursor line instead (dropping the preview and per-event
+  lines) so no later content can push that prefix out; below that prefix (~285 characters with a
+  30-character agent id) `truncateText` still cuts its tail with `[truncated]`. It
   adds no tools (still 25), keeps `DEFAULT_NOTIFY_EVENTS` (`model_output`, `interaction`,
   `stream_error`), and changes no tool input/output schemas, config fields, permission
   classifications, prompt tokens (`40,241` chars / `10,069` estimated tokens), or wire behavior;

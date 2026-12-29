@@ -9588,9 +9588,10 @@ describe('docs parity', () => {
       '4,031 chars / 65-char headroom',
       '272/272',
       '0.12.1` → `0.12.2`',
-      'README metric at this v0.12.2 bump: `201,532 chars / 1,222 lines`',
+      'README metric at this v0.12.2 bump: `201,647 chars / 1,223 lines`',
       '1166 tests across 35 files',
       '**163 files** `dsh-omnara-0.12.2.tgz`',
+      '**1166/1166 tests across 35 files**',
       '152 tracked LF files',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       'no `v0.12.2` tag on this branch',
@@ -9600,7 +9601,7 @@ describe('docs parity', () => {
       'Omnara · <shortAgentId> · <kind>',
       'WAKE_UNTRUSTED_TAG',
       'the preview always describes the whole delivered batch so its kind label agrees with `source.summary` (`multiple events` for a mixed batch) even when the budget hides every event line (`Events: N (0 shown)`)',
-      'When `maxRenderTextChars` is too small to fit even that zero-shown render, the `truncateText` fallback instead leads with the tag, the untrusted-data warning, and the `Read full detail:` cursor (dropping the preview line)',
+      'When `maxRenderTextChars` is too small to fit even that zero-shown render, the `truncateText` fallback instead leads with the tag, the untrusted-data warning, the `Read full detail:` cursor, `Events: N (0 shown)`, and the hidden-events cursor line (dropping the preview and per-event lines), so no later content can push that prefix out; when the budget is below that prefix (~285 characters with a 30-character agent id) `truncateText` still cuts its tail and marks it with `[truncated]`',
       '`1.0.0` still waits on the full live checklist',
       'UNVERIFIED',
     ]) {
@@ -9616,7 +9617,9 @@ describe('docs parity', () => {
       'was published to npm 2026-12-28T08:56:30Z as `latest` (gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets)',
       '`0.12.2` is unpublished at PR time with no GitHub Release and no `v0.12.2` tag on this branch',
       'preview always describes the whole delivered batch and its kind label agrees with `source.summary`',
-      'fallback leads with the tag, the untrusted-data warning and the `Read full detail:` cursor instead',
+      'fallback leads with the tag, the untrusted-data warning, the `Read full detail:` cursor,',
+      'so no later content can push that prefix out; below that prefix (~285 characters with a',
+      '30-character agent id) `truncateText` still cuts its tail with `[truncated]`.',
     ]) {
       expect(versioning, `VERSIONING v0.12.2 record must mention ${required}`).toContain(required);
     }
@@ -9636,7 +9639,8 @@ describe('docs parity', () => {
     for (const required of [
       'On the normal render the text leads with the tag `[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]` followed immediately by a preview line',
       'The preview always describes the whole delivered batch, so its kind label agrees with the notice `source.summary` (`multiple events` for a mixed batch) even when the budget hides every event line (`Events: N (0 shown)`)',
-      'When `maxRenderTextChars` is too small to fit even that zero-shown render, the `truncateText` fallback instead leads with the tag, the untrusted-data warning, and the `Read full detail:` cursor (dropping the preview line)',
+      'When `maxRenderTextChars` is too small to fit even that zero-shown render, the `truncateText` fallback instead leads with the tag, the untrusted-data warning, the `Read full detail:` cursor, `Events: N (0 shown)`, and the hidden-events cursor line (dropping the preview and per-event lines), so no later content can push that prefix out;',
+      'when the budget is below that prefix (~285 characters with a 30-character agent id) `truncateText` still cuts its tail and marks it with `[truncated]`.',
     ]) {
       expect(readme, `README v0.12.2 wake notice text must mention ${required}`).toContain(required);
     }
@@ -9648,7 +9652,7 @@ describe('docs parity', () => {
     for (const required of [
       'fix/v0.12.2-wake-bridge-dedupe',
       'base v0.12.1 release `2d08c33`',
-      'current README metric after v0.12.2 edits: `201,532 chars / 1,222 lines`',
+      'current README metric after v0.12.2 edits: `201,647 chars / 1,223 lines`',
       '1166 tests across 35 files',
       'dsh-omnara-0.12.2.tgz',
       '40,241 serialized chars / 10,069 estimated tokens',
