@@ -1593,6 +1593,7 @@ describe('docs parity', () => {
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       '1.0.0` still waits',
       '1064 tests across 33 files',
+      'suite **1064 tests',
       '163eba282cf03b1fa74333b37d5d5d19c96fa174',
       '155 files',
       'dsh-omnara-0.11.0.tgz',
