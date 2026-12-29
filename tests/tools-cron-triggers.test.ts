@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
-import { clearEphemeralSecrets } from '../src/redact.js';
+import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import {
   MAX_CRON_PREVIEW_BYTES,
   mapCronTrigger,
@@ -906,7 +906,7 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
           'omnara_invalid_argument',
         );
         expect((caught as Error).message, `maxBytes ${maxBytes}`).toContain(
-          'maxResponseBytes is too small to fit this cron trigger',
+          'maxResponseBytes is too small to fit this response; raise maxResponseBytes.',
         );
       } else {
         expect(result, `maxBytes ${maxBytes}`).toBeDefined();
@@ -974,6 +974,44 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
     expect(bytes, 'CJK preview should use the byte budget, not a UTF-16 fraction').toBeGreaterThanOrEqual(
       892,
     );
+  });
+
+  it('keeps get within maxResponseBytes when redaction inflates metadata', async () => {
+    const unregister = registerEphemeralSecret('ab');
+    try {
+      const fetch = createRecordingFetch(() => jsonResponse(triggerBody({ name: 'ab'.repeat(32) })));
+      for (const maxBytes of [1_000, 900, 800, 600, 500]) {
+        const harness = createCronHarness({
+          config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxResponseBytes: maxBytes }),
+          deps: { fetch: fetch.fetchImpl },
+        });
+        const tool = harness.byName.get('omnara_cron_triggers') as ToolDefinition;
+        let result: unknown;
+        let caught: unknown;
+        try {
+          result = await tool.execute({ action: 'get', cronTriggerId: CRON_A }, execFor());
+        } catch (error) {
+          caught = error;
+        }
+        if (caught !== undefined) {
+          expect((caught as Error).name, `maxBytes ${maxBytes}`).toBe('OmnaraInvalidArgumentError');
+          expect((caught as { code?: string }).code, `maxBytes ${maxBytes}`).toBe(
+            'omnara_invalid_argument',
+          );
+          expect((caught as Error).message, `maxBytes ${maxBytes}`).toContain(
+            'maxResponseBytes is too small to fit this response; raise maxResponseBytes.',
+          );
+        } else {
+          validateOutput(tool, result);
+          expect(byteLength(result), `maxBytes ${maxBytes}`).toBeLessThanOrEqual(maxBytes);
+          const json = JSON.stringify(result);
+          expect(json).toContain('[REDACTED]');
+          expect(json).not.toContain('ab'.repeat(32));
+        }
+      }
+    } finally {
+      unregister();
+    }
   });
 
   it('resolves credentials per call, forwards aborts on every SDK call, and normalizes 404/422 errors', async () => {

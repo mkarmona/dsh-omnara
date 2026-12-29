@@ -10,7 +10,7 @@ export const MAX_CRON_PREVIEW_BYTES = 512;
 export const MAX_CRON_FAILURE_TEXT_BYTES = 512;
 const MAX_NAME_FILTER_CHARS = 200;
 const MAX_METADATA_TEXT_CHARS = 256;
-const MAX_RESPONSE_BYTES_ERROR = 'maxResponseBytes is too small to fit this cron trigger; raise maxResponseBytes.';
+const MAX_RESPONSE_BYTES_ERROR = 'maxResponseBytes is too small to fit this response; raise maxResponseBytes.';
 const CRON_TRIGGER_ID_PATTERN = /^cron_[a-z2-7]{26}$/u;
 const AGENT_ID_PATTERN = /^agt_[a-z2-7]{26}$/u;
 const AGENT_PROFILE_ID_PATTERN = /^aprf_[a-z2-7]{26}$/u;
@@ -643,7 +643,11 @@ export function registerCronTriggerTools(ctx, config, service) {
                     trigger: fitted,
                     truncated: fitted !== trigger,
                 };
-                return redactDeep(result);
+                const redacted = redactDeep(result);
+                if (jsonByteLength(redacted) > config.maxResponseBytes) {
+                    throw invalid(MAX_RESPONSE_BYTES_ERROR);
+                }
+                return redacted;
             }
             catch (error) {
                 if (error instanceof Error && error.name === 'AbortError')
