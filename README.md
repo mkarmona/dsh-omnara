@@ -5,7 +5,8 @@ and in-memory memory store/file management.
 
 The plugin runs inside the `dsh` host (Node.js ≥ 22). An iPhone/iPad is only a client of `dsh` (Safari/PWA or a companion app): no code from this plugin runs on iOS, and nothing here installs a daemon, listening socket, webhook ingress, or child process.
 
-**Version:** v0.14.0 — current release on this branch; the annotated `v0.14.0` tag is applied on the release commit on `main` post-merge.
+**Version:** v0.15.0 — current release on this branch; the annotated `v0.15.0` tag is applied on the release commit on `main` post-merge.
+Previous release `v0.14.0` is tagged on `main` at `7f86a35` (annotated tag object `ed2a2b716e580beaf868f05cb443e61bd055fd23`; unpublished on npm at PR time with no GitHub Release);
 Previous release `v0.13.0` is tagged on `main` at `9db3abb` (annotated tag object `b8517be0121fb103780f5c7797c4cdb7fef489f1`; unpublished on npm at PR time with no GitHub Release);
 Previous release `v0.12.2` is tagged on `main` at `fac957f` (annotated tag object `0576559fd902f9924d5ba4febcd2810a4e9ec6f5`; unpublished on npm at PR time with no GitHub Release);
 `v0.12.1` is tagged on `main` at `2d08c33` (annotated tag object `afdfb0c44e5260a428b455b2807e832651f57545`; published to npm 2026-12-28T08:56:30Z as `latest`, gitHead `2d08c33`, 163 files, GitHub Release `v0.12.1` with no assets);
@@ -15,14 +16,16 @@ Previous release `v0.12.2` is tagged on `main` at `fac957f` (annotated tag objec
 `v0.9.2` is tagged on `main` at `3280884` (annotated tag object `3107978cb24684f2a240122f2330b3968f7a127e`); `v0.9.1` is tagged on `main` at `7f095a2` (annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`),
 `v0.9.0` at `628f271` (tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`), `v0.8.0` at `5e4b330`, and earlier immutable tags remain intact.
 
-**Status (live on `main`):** all planned v0.1.0 batches (0–6) and v0.2.0 batches (7–9) are complete; **v0.14.0** is the current release (minor; tag post-merge),
-`v0.13.0` tagged `9db3abb` is the previous release (unpublished on npm at PR time; no GitHub Release), `v0.12.2` tagged `fac957f` is also unpublished on npm at PR time (no GitHub Release), `v0.12.1` tagged `2d08c33` is npm `latest` (published 2026-12-28T08:56:30Z; GitHub Release `v0.12.1`), `v0.12.0` tagged `15766411` was published to npm 2026-12-27T19:59:41Z (no GitHub Release),
+**Status (live on `main`):** all planned v0.1.0 batches (0–6) and v0.2.0 batches (7–9) are complete; **v0.15.0** is the current release (minor; tag post-merge),
+`v0.14.0` tagged `7f86a35` is the previous release (unpublished on npm at PR time; no GitHub Release), `v0.13.0` tagged `9db3abb` is also unpublished on npm at PR time (no GitHub Release),
+`v0.12.2` tagged `fac957f` is also unpublished on npm at PR time (no GitHub Release), `v0.12.1` tagged `2d08c33` is npm `latest` (published 2026-12-28T08:56:30Z; GitHub Release `v0.12.1`),
+`v0.12.0` tagged `15766411` was published to npm 2026-12-27T19:59:41Z (no GitHub Release),
 `v0.11.0` tagged `82a6ef81` and `v0.10.0` tagged `a3c74347` also remain unpublished on npm at PR time,
 `v0.9.2` tagged `3280884` published via OIDC (no GitHub Release), `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release), `v0.9.0` remains released/tagged on `main` at `628f271`,
 and first-turn tool prompt tokens stay at 42,775 chars / 10,703 estimated tokens.
 B4 remains blocked on `@omnara/sdk@0.1.67`.
 
-**Versioning and roadmap:** `package.json` is at `0.14.0`, the current minor release; `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) is reserved for future work, and `1.0.0` waits on the live checks in [`VERSIONING.md`](VERSIONING.md).
+**Versioning and roadmap:** `package.json` is at `0.15.0`, the current minor release; `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) is reserved for future work, and `1.0.0` waits on the live checks in [`VERSIONING.md`](VERSIONING.md).
 
 - Design spec: [`docs/superpowers/specs/2026-12-24-dsh-omnara-design.md`](docs/superpowers/specs/2026-12-24-dsh-omnara-design.md)
 - Batched TDD plan: [`docs/superpowers/plans/2026-12-24-dsh-omnara.md`](docs/superpowers/plans/2026-12-24-dsh-omnara.md)
@@ -36,7 +39,8 @@ Release highlights point to [`CHANGELOG.md`](CHANGELOG.md) and [`VERSIONING.md`]
 
 | Version | Tag / SHA | Highlights |
 |---|---|---|
-| `v0.14.0` | `v0.14.0` @ post-merge (`main`) | Current minor release: `omnara_cron_triggers` `create`/`update` accept `type: 'integration'` targets (`integrationId` + `settings`); surrogate-safe `omnara_skills` previews; `__proto__` own-key hardening; 26 tools; `0.13.0` → `0.14.0`. |
+| `v0.15.0` | `v0.15.0` @ post-merge (`main`) | Current minor release: `apiBaseUrl`/`issuerUrl` editable in the Configure UI Advanced group (`5 Core + 7 Advanced = 12` controls) as `.volatile()` fields applied from one boot-time snapshot (reload required); still 26 tools; `0.14.0` → `0.15.0`. |
+| `v0.14.0` | `v0.14.0` @ `7f86a35` | Previous minor release at `7f86a35` (unpublished on npm, no GitHub Release): `omnara_cron_triggers` integration targets; surrogate-safe `omnara_skills` previews; `__proto__` hardening; 26 tools; `0.13.0` → `0.14.0`. |
 | `v0.13.0` | `v0.13.0` @ `9db3abb` | Previous minor release at `9db3abb` (unpublished on npm, no GitHub Release): `omnara_cron_triggers` six actions, 25 → 26 tools; user-only `allowCronDeleteWithoutAsk` + Advanced UI switch (10 controls); narrow `cron-triggers` override; `0.12.2` → `0.13.0`. |
 | `v0.12.2` | `v0.12.2` @ `fac957f` | Previous patch release, tagged on `main` at `fac957f` (unpublished on npm, no GitHub Release): wake-bridge dedupe fixes (delivered durable sequences; `stream_error` dedupe per `reconnectEpoch`) and notice readability (bounded `source.summary`); `0.12.1` → `0.12.2`. |
 | `v0.12.1` | `v0.12.1` @ `2d08c33` | Previous patch release, npm `latest` 2026-12-28T08:56:30Z + GitHub Release `v0.12.1`: `plugins.bundle.config` inline Configure page, row-detail page retained; `dsh.client.immediately` removed, `inject` aligned; honest diagnostics; `0.12.0` → `0.12.1`. |
@@ -58,12 +62,13 @@ Release highlights point to [`CHANGELOG.md`](CHANGELOG.md) and [`VERSIONING.md`]
 | `v0.2.0` | `v0.2.0` @ `a4b76c7` | Optional `/omnara` command; PR #11–#13; see `CHANGELOG.md`. |
 | `v0.1.0` | `v0.1.0` @ `4b00de5` | Initial release: 19 tools, auth, SSE hub, interactions/artifacts/memory, wake bridge. |
 
-- **Current live status:** **v0.14.0** is the current release on this branch (annotated `v0.14.0` tag post-merge; not created); `v0.13.0` is tagged on `main` at `9db3abb` (annotated tag object `b8517be0121fb103780f5c7797c4cdb7fef489f1`) and is unpublished on npm at PR time with no GitHub Release;
+- **Current live status:** **v0.15.0** is the current release on this branch (annotated `v0.15.0` tag post-merge; not created); `v0.14.0` is tagged on `main` at `7f86a35` (annotated tag object `ed2a2b716e580beaf868f05cb443e61bd055fd23`) and is unpublished on npm at PR time with no GitHub Release;
+`v0.13.0` is tagged on `main` at `9db3abb` (annotated tag object `b8517be0121fb103780f5c7797c4cdb7fef489f1`) and is unpublished on npm at PR time with no GitHub Release;
 `v0.12.2` is tagged on `main` at `fac957f` (annotated tag object `0576559fd902f9924d5ba4febcd2810a4e9ec6f5`) and is unpublished on npm at PR time with no GitHub Release;
 `v0.12.1` is tagged on `main` at `2d08c33` (annotated tag object `afdfb0c44e5260a428b455b2807e832651f57545`) and was published to npm 2026-12-28T08:56:30Z as `latest` (gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets);
 `v0.12.0` is tagged on `main` at `15766411` (tag object `bf94398f0e226846d003747e33b0f6115e1ed69c`) and was published to npm 2026-12-27T19:59:41Z (gitHead `15766411`, 163 files, no GitHub Release);
 `v0.11.0` is tagged on `main` at `82a6ef81` (tag object `d3d82ebf883ceca69144a187890451324c6cd4f3`) and unpublished on npm at PR time (no GitHub Release); `v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release);
-`v0.9.2` is tagged at `3280884` and published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (no GitHub Release); `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release); `0.14.0` has not been published to npm, has no GitHub Release, and has no tag on this branch yet.
+`v0.9.2` is tagged at `3280884` and published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (no GitHub Release); `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release); `0.15.0` has not been published to npm, has no GitHub Release, and has no tag on this branch yet.
 - **v0.9.0 live publish:** `v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0` and `dsh-omnara@0.9.0` published manually to npm by the maintainer via `Publish to npm` run `51967483701`.
 - **B4 SDK limitation:** `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`; see [`tests/sdk-drift.test.ts`](tests/sdk-drift.test.ts) `B4_MEDIA_REF_GATE` (single source of truth). `media_ref`/artifact write endpoints remain unavailable; `omnara_artifact` only exposes `getArtifact`/`getArtifactContent`.
 - **Immutable earlier tags:** **v0.7.0** at `fccf2a7`, **v0.6.0** at `37a7394`, **v0.5.1** at `26e8b90`, **v0.5.0** at `e9ef0d4`, **v0.4.0** at `1a97fdb`, **v0.3.0** at `1c8ba53`, **v0.2.2** at `efe0d9f`, **v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags.
@@ -92,6 +97,10 @@ push-tag auto-publish remains disabled.
 - **v0.12.1 publish status:** `0.12.1` has not been published to npm at PR time, has no GitHub Release, and has no tag on this branch (the annotated `v0.12.1` tag is applied post-merge); `v0.12.0` is tagged on `main` at `15766411` (tag object `bf94398f0e226846d003747e33b0f6115e1ed69c`) and was published to npm 2026-12-27T19:59:41Z via maintainer-dispatched OIDC trusted publishing as `latest` (gitHead `15766411`, 163 files, no GitHub Release);
 `0.11.0` and `0.10.0` remain unpublished on npm at PR time;
 `dsh-omnara@0.12.0` is npm `latest` (gitHead `15766411`, 163 files) and registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0"]`; GitHub Releases exist only for `v0.9.0`; future publishes remain manual `workflow_dispatch` OIDC trusted publishing (`environment: npm`, no repository secret).
+- **v0.15.0 publish status:** `0.15.0` has not been published to npm at PR time, has no GitHub Release, and has no tag on this branch (the annotated `v0.15.0` tag is applied post-merge);
+`v0.14.0` is tagged on `main` at `7f86a35` (annotated tag object `ed2a2b716e580beaf868f05cb443e61bd055fd23`) and is unpublished on npm at PR time with no GitHub Release;
+`v0.13.0` is tagged on `main` at `9db3abb` (annotated tag object `b8517be0121fb103780f5c7797c4cdb7fef489f1`) and is unpublished on npm at PR time with no GitHub Release;
+`dsh-omnara@0.12.1` is npm `latest` (gitHead `2d08c33`, 163 files) and registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0","0.12.1"]`; GitHub Releases exist for `v0.12.1` and `v0.9.0`; future publishes remain manual `workflow_dispatch` OIDC trusted publishing (`environment: npm`, no repository secret).
 - **v0.14.0 publish status:** `0.14.0` has not been published to npm at PR time, has no GitHub Release, and has no tag on this branch (the annotated `v0.14.0` tag is applied post-merge);
 `v0.13.0` is tagged on `main` at `9db3abb` (annotated tag object `b8517be0121fb103780f5c7797c4cdb7fef489f1`) and is unpublished on npm at PR time with no GitHub Release;
 `v0.12.2` is unpublished on npm at PR time with no GitHub Release and is tagged on `main` at `fac957f` (annotated tag object `0576559fd902f9924d5ba4febcd2810a4e9ec6f5`);
@@ -146,7 +155,8 @@ All 26 tools are registered; the permission column shows `ask-destructive` / `as
 | `omnara_usage` | yes | allow / allow | Reads bounded project, org, profile, or agent usage reports or timeseries. |
 
 Batch 6 adds no new tool: the opt-in wake bridge extends `omnara_watch_agent` (default off). v0.7.0 adds `omnara_agent_backlog` and `omnara_tokens`; v0.8.0 adds `omnara_agent_config` and `omnara_usage` for **23 tools** in total; v0.12.0 Batch P1 adds `omnara_agent_profiles` and Batch P2 adds `omnara_skills` for **25 tools** in total under the narrow captain-approved admin-boundary override;
-v0.13.0 Batch C1 adds `omnara_cron_triggers` for **26 tools** in total; Batch C2 extends it with `create`/`update`/`delete`/`run` and the Advanced `allowCronDeleteWithoutAsk` switch; v0.14.0 extends `create`/`update` with `type: 'integration'` targets (still **26 tools**), adds surrogate-safe `omnara_skills` previews, and hardens own `__proto__` key handling.
+v0.13.0 Batch C1 adds `omnara_cron_triggers` for **26 tools** in total; Batch C2 extends it with `create`/`update`/`delete`/`run` and the Advanced `allowCronDeleteWithoutAsk` switch; v0.14.0 extends `create`/`update` with `type: 'integration'` targets (still **26 tools**), adds surrogate-safe `omnara_skills` previews, and hardens own `__proto__` key handling;
+v0.15.0 exposes `apiBaseUrl`/`issuerUrl` in the Advanced Configure UI (still **26 tools**, no new tool, no `/omnara` command or prompt-token change).
 
 ### Tool details
 
@@ -531,6 +541,10 @@ The Configure page renders the **5 Core fields** (`allowArchiveWithoutAsk`, `per
 - The **Advanced** URL fields (`apiBaseUrl` / `issuerUrl`) validate dirty edits as absolute `https:` URLs (blank, malformed, and non-`https:` values show a localized inline `en`/`es`/`zh` error and block Save; userinfo is accepted, mirroring `assertSecureUrl`),
  while an unchanged YAML loopback `http://localhost:…` + `allowInsecureHttp: true` never blocks saving unrelated fields. Their hints state that **changes require a plugin reload/restart** (persisted to `cordis.patch.yml`, applied at the next `apply()`), must use `https:`,
  and that loopback `http:` test mocks need `allowInsecureHttp: true` in `cordis.patch.yml` (YAML-only; `allowInsecureHttp` is never exposed in the UI). Reset restores `https://api.omnara.com/v1` / `https://app.omnara.com` via `{ op: 'unset', path: [field] }`.
+- **Option A schema/reload contract (`v0.15.0`):** both URL fields are declared `.volatile()` in `src/config.ts` (defaults from `CONFIG_FALLBACKS`) because the `dsh-web` Configure page exposes and writes `.volatile()` schema fields
+(in the real `SettingsForms`/`SettingsSchemaService` probes on `rc25` and `rc30`, non-`.volatile()` fields were absent from `describe()`; see the plan log).
+`apply()` reads one boot-time plain-string snapshot (`readLiveConfigValue`), validates it with `assertSecureUrls`, and passes a frozen plain config (`Object.freeze({ ...config, apiBaseUrl, issuerUrl })`) downstream, so `src/client.ts`/`src/auth.ts` keep plain strings and backend switching stays reload-gated.
+`allowInsecureHttp` remains YAML-only, and `dist/client.js` is unchanged.
 - `form.mutate(...)` operations and the form `revision` are sent by the page; it handles absent `form`, `loading`/`unavailable`, `writable: false`, stale-`revision` refusal (`false`), and transport rejection with honest reload/retry guidance.
 - Honest diagnostics: `schemaDecodeFailed` (a non-definitive loading hint shown when the expected namespace is listed in the describe mirror and the form reports `loading` — the signature of a decode failure that leaves it stuck; its `{ns}` text says the configuration is still loading and to check host `@deepseek-ai/schemastery` compatibility if it persists, no longer "could not be decoded"; instead of an endless "Loading configuration" spinner)
 and `namespaceMismatch` (the expected `dsh-omnara` namespace is missing; lists only `omnara`-matching namespace candidates, capped at 5 and ≤80 chars each, never unrelated plugin namespaces), localized in `en`/`es`/`zh`.
@@ -934,12 +948,12 @@ carries those sequences across and never re-wakes on an already-delivered durabl
 
 ## Install (use in dsh)
 
-This is **v0.14.0**, current release on this branch (annotated tag post-merge; not created); `v0.13.0` is tagged on `main` at `9db3abb` and is unpublished on npm at PR time (no GitHub Release); `v0.12.2` is tagged on `main` at `fac957f` and is unpublished on npm at PR time (no GitHub Release);
+This is **v0.15.0**, current release on this branch (annotated tag post-merge; not created); `v0.14.0` is tagged on `main` at `7f86a35` and is unpublished on npm at PR time (no GitHub Release); `v0.13.0` is tagged on `main` at `9db3abb` and is unpublished on npm at PR time (no GitHub Release); `v0.12.2` is tagged on `main` at `fac957f` and is unpublished on npm at PR time (no GitHub Release);
 `v0.12.1` is tagged on `main` at `2d08c33` and was published to npm 2026-12-28T08:56:30Z as `latest` (gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets);
 `v0.12.0` is tagged on `main` at `15766411` and was published to npm 2026-12-27T19:59:41Z (gitHead `15766411`, 163 files, no GitHub Release); `v0.11.0` is tagged on `main` at `82a6ef81` and unpublished on npm at PR time (no GitHub Release);
 `v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release);
 `v0.9.2` is tagged on `main` at `3280884` and published to npm via maintainer-dispatched OIDC trusted publishing (`npm install dsh-omnara@0.9.2`; `0.12.1` is npm latest), with no GitHub Release.
-`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release); `v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0`; `0.14.0` has not been published to npm — install `0.14.0` from git or a local checkout/tarball, or `npm install dsh-omnara@0.12.1` (npm latest):
+`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release); `v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0`; `0.15.0` has not been published to npm — install `0.15.0` from git or a local checkout/tarball, or `npm install dsh-omnara@0.12.1` (npm latest):
 - `v0.9.0` was published manually to npm by the maintainer via `Publish to npm` run `51967483701` with GitHub Release `v0.9.0`; earlier releases remain unpublished.
 
 - `v0.8.0` remains an immutable earlier release (annotated tag `v0.8.0` at `5e4b330`, tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`; PR #27); `v0.7.0` remains an immutable earlier release (annotated tag `v0.7.0` at `fccf2a7`, tag object `d10ae15c768e0bab1c14022a972e7b845452547c`).
@@ -949,7 +963,7 @@ This is **v0.14.0**, current release on this branch (annotated tag post-merge; n
 
 As of v0.2.1, git and local installs ship the built `dist/` output committed in the repository and run **no npm or build step** during install (`prepack` was removed); this works on hosts that have `pnpm` and `node` but no `npm`.
 
-**dsh compatibility (v0.14.0):** the package supports the dsh `0.2.2-rc.5` and `0.3.0` lines through `engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`) and host peer ranges (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`, `@deepseek-ai/schemastery` `^3.19.0`).
+**dsh compatibility (v0.15.0):** the package supports the dsh `0.2.2-rc.5` and `0.3.0` lines through `engines.dsh` (`^0.2.2-rc.5 || ^0.3.0-rc.4`) and host peer ranges (`@deepseek-ai/dsh-*` `^0.2.2-rc.5 || ^0.3.0-rc.4`, `@deepseek-ai/cordis` `^4.1.0`, `@deepseek-ai/schemastery` `^3.19.0`).
 The range accepts `0.2.2-rc.5`/`0.2.2`/later `0.2.x` and `0.3.0-rc.4`/`0.3.0-rc.5`/`0.3.0`/later `0.3.x` (semver-verified in tests).
 **Actual verification:** isolated install/typecheck/test runs against `dsh-*@0.2.2-rc.5` (cordis 4.1.0/schemastery 3.19.0; earlier evidence) and `dsh-*@0.3.0-rc.5` (cordis 4.2.1/schemastery 3.20.1; new B1 evidence).
 pnpm-without-npm proof consumers (manual proofs run at release time; not test-pinned) `rc25` (`0.2.2-rc.5`, cordis 4.1.0, schemastery 3.19.0), `rc30` (`0.3.0-rc.5`, cordis 4.2.1, schemastery 3.20.1), and `rc4` (`0.3.0-rc.4`, cordis 4.2.1, schemastery 3.20.1), all peer-clean.
@@ -959,11 +973,11 @@ Development pins stay on the tested `0.3.0-rc.5` line (`@deepseek-ai/cordis` `~4
 A read-only probe against `dsh-*@0.4.0-alpha.2` is recorded as UNVERIFIED/not supported (the 0.4 line requires different `@deepseek-ai/cordis` `~4.2.2-alpha.4` and `@deepseek-ai/schemastery` `~3.20.2-alpha.4`); `engines.dsh` and peers are NOT widened to `0.4.x`.
 
 ```sh
-# git spec (supported; v0.12.1 is npm latest, v0.12.2/v0.13.0/v0.14.0 unpublished)
+# git spec (supported; v0.12.1 is npm latest, v0.12.2/v0.13.0/v0.14.0/v0.15.0 unpublished)
 dsh plugin --profile web add github:mkarmona/dsh-omnara
 # or a local checkout path
 dsh plugin --profile web add /path/to/dsh-omnara
-# npm install (v0.12.1 published via maintainer-dispatched OIDC; v0.12.2/v0.13.0/v0.14.0 unpublished)
+# npm install (v0.12.1 published via maintainer-dispatched OIDC; v0.12.2/v0.13.0/v0.14.0/v0.15.0 unpublished)
 npm install dsh-omnara@0.12.1
 dsh plugin --profile web add dsh-omnara
 ```
@@ -1089,7 +1103,11 @@ OMNARA_API_KEY=... node scripts/live-smoke.mjs --live --allow-mutations  # opt-i
 - `v0.8.0` remains an immutable annotated earlier tag at `5e4b330` (tag object `cbd3c6485711ab2f7ca0af6ef0219b58e2379f15`, PR #27; config/usage/trace/slash-command additions and the verified SDK `media_ref` limitation; test recordings below; live endpoints/UI remain UNVERIFIED);
 - `v0.9.0` remains released/tagged on `main` at `628f271` (annotated tag object `bc06ef53e58c8c4528a0e961629936db20652e4b`; B1/B3/B2a/B2b/B7/B6 shipped; B4 blocked on `@omnara/sdk@0.1.67`; **907 tests across 31 files** at release; **151 files** `dsh-omnara-0.9.0.tgz`; live endpoints/UI/rendered command cards remain UNVERIFIED).
 - `v0.9.1` is tagged on `main` at `7f095a2` (annotated tag object `be2af77b6d67c6afd796bc6bdbc996f24e5adce7`; three dogfooding bug fixes restoring pending/stall-wake/preview behavior; B4 blocked on `@omnara/sdk@0.1.67`; **963 tests across 31 files** at release; **151 files** `dsh-omnara-0.9.1.tgz`; published to npm 2026-12-26T18:53:03Z via maintainer-dispatched OIDC trusted publishing, no GitHub Release).
-- `v0.14.0` is the current release on this branch (annotated tag applied post-merge; minor: `omnara_cron_triggers` `create`/`update` accept `type: 'integration'` targets with `integrationId` + plain-object `settings` under the narrow captain-approved override, surrogate-safe `omnara_skills` previews, and `__proto__` own-key hardening; still 26 tools; `0.13.0` → `0.14.0`;
+- `v0.15.0` is the current release on this branch (annotated tag applied post-merge; minor: `apiBaseUrl` and `issuerUrl` are editable in the `dsh-web` Configure UI Advanced group — `5 Core + 7 Advanced = 12` controls — as `.volatile()` schema fields whose values are read once at `apply()` and validated with `assertSecureUrls`,
+so a saved change persists to `cordis.patch.yml` and applies on the next reload/restart; `src/client.ts`/`src/auth.ts` and the tool surface are unchanged; still 26 tools; `0.14.0` → `0.15.0`;
+B4 blocked on `@omnara/sdk@0.1.67`; **1241 tests across 36 files**; **167 files** `dsh-omnara-0.15.0.tgz`; **156 tracked LF files** in `dist/**`; **272/272** descriptions; **42,775 / 10,703** prompt tokens; **4,031** `/omnara help` chars; rendered live endpoints/UI/cards remain UNVERIFIED).
+- `v0.14.0` is the previous release, tagged on `main` at `7f86a35` (annotated tag object `ed2a2b716e580beaf868f05cb443e61bd055fd23`, PR #47; unpublished on npm at PR time, no GitHub Release; minor: `omnara_cron_triggers` `create`/`update` accept `type: 'integration'` targets with `integrationId` + plain-object `settings` under the narrow captain-approved override,
+surrogate-safe `omnara_skills` previews, and `__proto__` own-key hardening; still 26 tools; `0.13.0` → `0.14.0`;
 B4 blocked on `@omnara/sdk@0.1.67`; **1230 tests across 36 files**; **167 files** `dsh-omnara-0.14.0.tgz`; **156 tracked LF files** in `dist/**`; **272/272** descriptions; **42,775 / 10,703** prompt tokens; rendered live endpoints/UI/cards remain UNVERIFIED).
 - `v0.13.0` is the previous release, tagged on `main` at `9db3abb` (annotated tag object `b8517be0121fb103780f5c7797c4cdb7fef489f1`, PR #46; unpublished on npm at PR time, no GitHub Release; minor: `omnara_cron_triggers` with the full six-action SDK surface `list`/`get`/`create`/`update`/`delete`/`run`, 25 → 26 tools, bounded/redacted previews, separate `failureReport`/`lastRun`, and honest `agentIdKind` on `run`;
 live user-only `allowCronDeleteWithoutAsk` plus the Configure UI Advanced switch (`5 Core + 5 Advanced = 10` controls); the narrow captain-approved boundary override for project-scoped `cron-triggers` only; `0.12.2` → `0.13.0`;
@@ -1118,7 +1136,7 @@ npm registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2"]` with `dist-t
 `v0.12.1` was published to npm 2026-12-28T08:56:30Z as `latest` via maintainer-dispatched OIDC trusted publishing (gitHead `2d08c33`, 163 files, no repository secret), is tagged on `main` at `2d08c33` (annotated tag object `afdfb0c44e5260a428b455b2807e832651f57545`), and has GitHub Release `v0.12.1` (no assets);
 `v0.12.2` is tagged on `main` at `fac957f` (annotated tag object `0576559fd902f9924d5ba4febcd2810a4e9ec6f5`) and is unpublished on npm at PR time with no GitHub Release; `0.13.0` is unpublished at PR time with no GitHub Release and has no tag on this branch (the `v0.13.0` tag is applied post-merge);
 npm registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0","0.12.1"]` with `dist-tags.latest = "0.12.1"`; GitHub Releases exist for `v0.12.1` and `v0.9.0`.
-- No npm registry-install verification has been run, and the v0.2.1/v0.2.2/v0.3.0/v0.4.0/v0.5.0/v0.5.1/v0.6.0/v0.7.0/v0.8.0/v0.9.0/v0.9.1/v0.9.2/v0.10.0/v0.11.0/v0.12.0/v0.12.1/v0.12.2/v0.13.0/v0.14.0 git/local/tarball install path was verified with `pnpm` on a host `PATH` without `npm` (install runs no npm, tsc, or build step).
+- No npm registry-install verification has been run, and the v0.2.1/v0.2.2/v0.3.0/v0.4.0/v0.5.0/v0.5.1/v0.6.0/v0.7.0/v0.8.0/v0.9.0/v0.9.1/v0.9.2/v0.10.0/v0.11.0/v0.12.0/v0.12.1/v0.12.2/v0.13.0/v0.14.0/v0.15.0 git/local/tarball install path was verified with `pnpm` on a host `PATH` without `npm` (install runs no npm, tsc, or build step).
 
 ### Live observations and compatibility evidence
 
@@ -1154,7 +1172,7 @@ npm registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0","0.12
 - Asset bytes, SVG structure, manifest exports/files,
 - and the packed file list are verified structurally (`npm pack --dry-run`, 167 files: runtime/metadata (including all three locale files `locale/en.json`, `locale/es.json`, `locale/zh.json`), `CHANGELOG.md`, `dist/commands.*`, and the web-only Configure UI bundle `dist/ui/client.js` (classic script); tests, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; the `v0.1.0` tag packed 124 files,
 - `v0.2.0`/`v0.2.1`/`v0.2.2`/`v0.3.0`/`v0.4.0`/`v0.5.0`/`v0.5.1`/`v0.6.0` pack 129 files, `v0.7.0` packs 137 files, `v0.8.0` packs 149 files, `v0.9.0` packs 151 files in `dsh-omnara-0.9.0.tgz`, `v0.9.1` packs 151 files in `dsh-omnara-0.9.1.tgz`, `v0.9.2` packs 151 files in `dsh-omnara-0.9.2.tgz`, `v0.10.0` packs 155 files in `dsh-omnara-0.10.0.tgz`,
-`v0.11.0` packs 155 files in `dsh-omnara-0.11.0.tgz`, `v0.12.0` packs 163 files in `dsh-omnara-0.12.0.tgz`, `v0.12.1` packs 163 files in `dsh-omnara-0.12.1.tgz`, `v0.12.2` packs 163 files in `dsh-omnara-0.12.2.tgz`, `v0.13.0` packs 167 files in `dsh-omnara-0.13.0.tgz`, and `v0.14.0` packs 167 files in `dsh-omnara-0.14.0.tgz`).
+`v0.11.0` packs 155 files in `dsh-omnara-0.11.0.tgz`, `v0.12.0` packs 163 files in `dsh-omnara-0.12.0.tgz`, `v0.12.1` packs 163 files in `dsh-omnara-0.12.1.tgz`, `v0.12.2` packs 163 files in `dsh-omnara-0.12.2.tgz`, `v0.13.0` packs 167 files in `dsh-omnara-0.13.0.tgz`, `v0.14.0` packs 167 files in `dsh-omnara-0.14.0.tgz`, and `v0.15.0` packs 167 files in `dsh-omnara-0.15.0.tgz`).
 
 - **Optional `/omnara` command UI is only partially live-verified:** tested via direct handler tests and fake-commands Cordis mounting; the maintainer ran `/omnara login` start live on dsh 0.2.2-rc.5 / Fish Pocket v0.3.0 where the bare URL did not linkify (still 26 tools; 42,775 serialized chars / 10,703 estimated tokens).
 - Observed live: `/omnara login` start (device code + `loginSessionId`), bare URI/code lines (that bare URL still did not linkify), and `/omnara login` → `/omnara poll` plus memory `notes` store and live `pan` timeline reads on Fish Pocket (dsh 0.2.2-rc.5, v0.3.0).
@@ -1287,6 +1305,9 @@ the rest of that v0.12.0 out-of-scope list (org/RBAC/billing/budgets, event webh
 - **v0.12.0 P2 read-only skills (UNVERIFIED live):** `omnara_skills` (`list`/`list_project`/`get`/`list_grants`, bounded/redacted `skill_md` preview and 200-file metadata cap, availability `direct`/`grant` mapping, no skill CRUD or archive bytes, zero filesystem I/O; skill CRUD and grant mutations deferred out of scope) is covered by injected-fetch tests only; live skills endpoints and rendered cards remain UNVERIFIED.
 - **v0.14.0 integration-target cron writes, surrogate-safe skills previews, and `__proto__` hardening (UNVERIFIED live):** integration-target `create`/`update` (pre-network validation, 65,536-byte `settings` cap, redacted/bounded 512-byte previews, `setOwn` own-key preservation, 400/409/422 issue forwarding) and surrogate-safe `omnara_skills` previews are covered by injected-fetch/structural tests only;
 live integration schema validation, rendered cards, and the rendered Configure switch remain UNVERIFIED.
+- **v0.15.0 Configure UI URL fields and reload behaviour (UNVERIFIED live):** the Advanced `apiBaseUrl`/`issuerUrl` fields (defaults `https://api.omnara.com/v1` / `https://app.omnara.com`, dirty-only `https:` validation, `{ op: 'unset' }` Reset, reload-required hints) and the boot-time snapshot (`apply()` reading `readLiveConfigValue` once, `assertSecureUrls` on the snapshot, frozen plain config passed downstream),
+plus config-level userinfo parity, are covered by `tests/ui-client.test.ts`, `tests/config-live.test.ts`, and `tests/scaffold.test.ts` only;
+a saved URL change persisting to `cordis.patch.yml`, taking effect on the next reload, the rendered fields in a real `dsh-web` page, and a YAML loopback `http://localhost` + `allowInsecureHttp: true` mock saving unrelated fields remain UNVERIFIED.
 - **v0.13.0 cron triggers C1+C2 (UNVERIFIED live):** `omnara_cron_triggers` (`list`/`get`/`create`/`update`/`delete`/`run`, bounded/redacted previews, separate `failureReport`/`lastRun`, 512-byte preview cap plus `trimToBudget` against `maxResponseBytes` with content-based shrink detection,
 integration targets rejected on `create`/`update`, immutable update target type/ID, resolved/echoed `Idempotency-Key` with `Retry key:` on `create`/`run`, `run` returning `agentId: null` with an explicit `agentIdKind` (`agent`/`integration`/`unknown`) distinction,
 `allowCronDeleteWithoutAsk` cron-delete-only opt-in, `5 Core + 5 Advanced = 10` Advanced UI controls) is covered by injected-fetch/structural tests only; live cron-trigger endpoints and rendered cards/UI remain UNVERIFIED.
