@@ -44,8 +44,10 @@ const MAX_RESPONSE_BYTES_ERROR =
   'maxResponseBytes is too small to fit this response; raise maxResponseBytes.';
 
 const TZ_PREFIX_PATTERN = /^\s*(?:TZ|CRON_TZ)\s*=/iu;
-const RESOURCE_NAME_INVISIBLE_PATTERN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
-const NON_ORDINARY_SPACE_PATTERN = /[^\S ]/u;
+const RESOURCE_NAME_EDGE_SPACE_PATTERN = /^\p{White_Space}|\p{White_Space}$/u;
+const RESOURCE_NAME_INVISIBLE_PATTERN =
+  /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/u;
+const UNICODE_WHITE_SPACE_PATTERN = /\p{White_Space}/u;
 
 const CRON_TRIGGER_ID_PATTERN = /^cron_[a-z2-7]{26}$/u;
 const AGENT_ID_PATTERN = /^agt_[a-z2-7]{26}$/u;
@@ -324,22 +326,40 @@ interface ParsedUpdateFields {
   declaredTarget?: { type: 'agent'; agentId: string } | { type: 'profile'; agentProfileId: string };
 }
 
-/** Mirror the SDK ResourceName policy: 1-64 Unicode chars, no edge spaces or invisible chars. */
+/** Mirror the installed SDK ResourceName zod: 1-64 code points (before and after NFC),
+ * no edge Unicode whitespace, no invisible/control/format/default-ignorable/U+2800
+ * characters, no U+FFFD, and ordinary spaces only. */
 function parseResourceName(value: unknown): string {
   if (typeof value !== 'string') {
     throw invalid('name must be a string.');
   }
-  const chars = Array.from(value).length;
-  if (chars < 1 || chars > MAX_RESOURCE_NAME_CHARS) {
+  const beforeNormalization = Array.from(value).length;
+  if (beforeNormalization < 1 || beforeNormalization > MAX_RESOURCE_NAME_CHARS) {
     throw invalid(`name must be 1-${MAX_RESOURCE_NAME_CHARS} characters.`);
   }
-  if (value !== value.trim()) {
+  const normalized = value.normalize('NFC');
+  if (Array.from(normalized).length > MAX_RESOURCE_NAME_CHARS) {
+    throw invalid(
+      `name must be at most ${MAX_RESOURCE_NAME_CHARS} characters after NFC normalization.`,
+    );
+  }
+  if (RESOURCE_NAME_EDGE_SPACE_PATTERN.test(normalized)) {
     throw invalid('name must not start or end with whitespace.');
   }
-  if (RESOURCE_NAME_INVISIBLE_PATTERN.test(value) || NON_ORDINARY_SPACE_PATTERN.test(value)) {
-    throw invalid('name must not contain control characters or non-ordinary whitespace.');
+  if (RESOURCE_NAME_INVISIBLE_PATTERN.test(normalized)) {
+    throw invalid('name must not contain control, invisible, or format characters.');
   }
-  return value;
+  if (normalized.includes('\uFFFD')) {
+    throw invalid('name must not contain the Unicode replacement character.');
+  }
+  if (
+    Array.from(normalized).some(
+      (character) => character !== ' ' && UNICODE_WHITE_SPACE_PATTERN.test(character),
+    )
+  ) {
+    throw invalid('name must only use ordinary spaces.');
+  }
+  return normalized;
 }
 
 function parseCronExpression(value: unknown): string {
@@ -1246,7 +1266,8 @@ export function registerCronTriggerTools(
             serialize: (items) => ({
               ...base,
               trigger: items[0],
-              truncated: true,
+              truncated:
+                items[0] !== undefined && previewKey(items[0]) !== previewKey(trigger),
             }),
             shrinkLastToFit: (item, fits) => shrinkTriggerToFit(item, fits),
           });
@@ -1257,7 +1278,7 @@ export function registerCronTriggerTools(
           const result: CronTriggersResult = {
             ...base,
             trigger: fitted,
-            truncated: fitted !== trigger,
+            truncated: previewKey(fitted) !== previewKey(trigger),
           };
           const redacted = redactDeep(result);
           if (jsonByteLength(redacted) > config.maxResponseBytes) {

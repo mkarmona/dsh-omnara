@@ -1308,6 +1308,87 @@ describe('v0.13.0 omnara_cron_triggers tool', () => {
     ).toBe(true);
   });
 
+
+  it('pins the S1 get boundary at size - 1 and list/get truncation parity at the same budget', async () => {
+    const body = triggerBody({
+      name: 'get-boundary',
+      message_template: 'm'.repeat(1_000),
+    });
+    const mapped = mapCronTrigger(body);
+    const getFetch = createRecordingFetch(() => jsonResponse(body));
+    const wideGetHarness = createCronHarness({ deps: { fetch: getFetch.fetchImpl } });
+    const wideGetTool = wideGetHarness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    const fullGet = (await wideGetTool.execute(
+      { action: 'get', cronTriggerId: CRON_A },
+      execFor(),
+    )) as {
+      action: 'get';
+      trigger: Record<string, unknown>;
+      truncated: boolean;
+    };
+    validateOutput(wideGetTool, fullGet);
+    expect(fullGet.truncated).toBe(false);
+    expect(fullGet.trigger).toEqual(mapped);
+    const fullSize = byteLength(fullGet);
+    const budget = fullSize - 1;
+
+    const narrowGetHarness = createCronHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxResponseBytes: budget,
+      }),
+      deps: { fetch: getFetch.fetchImpl },
+    });
+    const narrowGetTool = narrowGetHarness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    const narrowGet = (await narrowGetTool.execute(
+      { action: 'get', cronTriggerId: CRON_A },
+      execFor(),
+    )) as {
+      action: 'get';
+      trigger: {
+        messageTemplatePreview?: string;
+        messageTemplateTruncated?: boolean;
+      };
+      truncated: boolean;
+    };
+    validateOutput(narrowGetTool, narrowGet);
+    expect(byteLength(narrowGet)).toBeLessThanOrEqual(budget);
+    expect(narrowGet.truncated).toBe(true);
+    expect(narrowGet.trigger.messageTemplatePreview).toBeDefined();
+    expect(Buffer.byteLength(narrowGet.trigger.messageTemplatePreview ?? '', 'utf8')).toBeLessThan(
+      Buffer.byteLength(mapped.messageTemplatePreview ?? '', 'utf8'),
+    );
+
+    const listFetch = createRecordingFetch(() =>
+      jsonResponse({ data: [body], next_cursor: null }),
+    );
+    const narrowListHarness = createCronHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxResponseBytes: budget,
+      }),
+      deps: { fetch: listFetch.fetchImpl },
+    });
+    const narrowListTool = narrowListHarness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    const narrowList = (await narrowListTool.execute({ action: 'list' }, execFor())) as {
+      action: 'list';
+      items: Array<{ messageTemplatePreview?: string }>;
+      truncated: boolean;
+      rowsDropped: boolean;
+    };
+    validateOutput(narrowListTool, narrowList);
+    expect(byteLength(narrowList)).toBeLessThanOrEqual(budget);
+    expect(narrowList.truncated, 'list/get parity at the same budget').toBe(true);
+    expect(narrowList.truncated).toBe(narrowGet.truncated);
+    if (!narrowList.rowsDropped && narrowList.items.length > 0) {
+      expect(
+        Buffer.byteLength(narrowList.items[0]?.messageTemplatePreview ?? '', 'utf8'),
+      ).toBeLessThan(Buffer.byteLength(mapped.messageTemplatePreview ?? '', 'utf8'));
+    }
+  });
+
 });
 
 describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
@@ -1503,6 +1584,26 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     validateOutput(boundaries.tool, boundaryResult);
     expect(boundaries.requests).toHaveLength(1);
 
+    const normalized = mutationHarness(async (request) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      expect(body['name']).toBe('Café');
+      expect(Array.from(body['name'] as string).length).toBe(4);
+      return jsonResponse(triggerBody({ name: body['name'] as string }), 201);
+    });
+    const normalizedResult = await normalized.tool.execute(
+      {
+        action: 'create',
+        name: 'Cafe\u0301',
+        agentId: AGT_A,
+        cron: '0 9 * * *',
+        messageTemplate: 'hi',
+      },
+      execFor(),
+    );
+    validateOutput(normalized.tool, normalizedResult);
+    expect(normalized.requests).toHaveLength(1);
+    expect(normalizedResult).toMatchObject({ trigger: { name: 'Café' } });
+
     const { harness, tool, spy } = mutationHarness(() => {
       throw new Error('create validation must not reach fetch');
     });
@@ -1529,6 +1630,12 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
       ['zero width name', { ...base, name: 'bad\u200bname' }, /name/i],
       ['long name', { ...base, name: 'a'.repeat(65) }, /name/i],
       ['long emoji name', { ...base, name: '😀'.repeat(65) }, /name/i],
+      ['default ignorable name', { ...base, name: 'a\u034Fb' }, /name/i],
+      ['variation selector name', { ...base, name: 'a\uFE0Fb' }, /name/i],
+      ['hangul filler name', { ...base, name: 'a\u3164b' }, /name/i],
+      ['braille blank name', { ...base, name: 'a\u2800b' }, /name/i],
+      ['replacement char name', { ...base, name: 'a\uFFFDb' }, /name/i],
+      ['post-NFC overlong name', { ...base, name: '\u0344'.repeat(40) }, /name/i],
       ['short cron', { ...base, cron: '0 9 * *' }, /cron/i],
       ['long cron', { ...base, cron: 'x'.repeat(257) }, /cron/i],
       ['TZ prefix', { ...base, cron: 'TZ=UTC * * * * *' }, /TZ=|timezone/i],
