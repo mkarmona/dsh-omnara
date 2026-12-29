@@ -7220,7 +7220,7 @@ describe('docs parity', () => {
     expect(currentLine, 'current v0.12.2 release bullet').not.toBe('');
     expect(currentLine).toContain('**163 files**');
     expect(currentLine).toContain('`dsh-omnara-0.12.2.tgz`');
-    expect(currentLine).toContain('**1162 tests across 35 files**');
+    expect(currentLine).toContain('**1165 tests across 35 files**');
     expect(currentLine).toContain('**152 tracked LF files**');
     expect(currentLine).toContain('**272/272** descriptions');
     expect(currentLine).toContain('**40,241 / 10,069** prompt tokens');
@@ -9589,7 +9589,7 @@ describe('docs parity', () => {
       '272/272',
       '0.12.1` → `0.12.2`',
       'README metric at this v0.12.2 bump: `200,529 chars / 1,219 lines`',
-      '1162 tests across 35 files',
+      '1165 tests across 35 files',
       '**163 files** `dsh-omnara-0.12.2.tgz`',
       '152 tracked LF files',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
@@ -9637,7 +9637,7 @@ describe('docs parity', () => {
       'fix/v0.12.2-wake-bridge-dedupe',
       'base v0.12.1 release `2d08c33`',
       'current README metric after v0.12.2 edits: `200,529 chars / 1,219 lines`',
-      '1162 tests across 35 files',
+      '1165 tests across 35 files',
       'dsh-omnara-0.12.2.tgz',
       '40,241 serialized chars / 10,069 estimated tokens',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
