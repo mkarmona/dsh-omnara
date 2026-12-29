@@ -10488,6 +10488,8 @@ describe('docs parity', () => {
       '`v0.14.0` is the previous release, tagged on `main` at `7f86a35`',
       'ed2a2b716e580beaf868f05cb443e61bd055fd23',
       '**v0.15.0 Configure UI URL fields and reload behaviour (UNVERIFIED live):**',
+      'plus config-level userinfo parity, are covered by `tests/ui-client.test.ts`, `tests/config-live.test.ts`, and `tests/scaffold.test.ts` only;',
+      'a saved URL change persisting to `cordis.patch.yml`, taking effect on the next reload, the rendered fields in a real `dsh-web` page, and a YAML loopback `http://localhost` + `allowInsecureHttp: true` mock saving unrelated fields remain UNVERIFIED.',
       'pnpm-without-npm proof consumers (manual proofs run at release time; not test-pinned)',
     ]) {
       expect(readme, `README v0.15.0 release surface must contain ${required}`).toContain(required);
@@ -10562,6 +10564,11 @@ describe('docs parity', () => {
       '`696b1b4` (`test(ui-client): loosen reload-hint regex and correct README metric comment`)',
       '`9dd3ee8` (`fix(ui): drop boot-snapshot cast and pin URL defaults/userinfo`)',
       '`5b84458053ef441c5402214998904bf9e6fec30b` (`docs(release): consolidate v0.15.0 release docs and current-release pins`)',
+      'followed by the U2 fix-round-1 commit named by subject only (`test(docs-parity): pin the v0.15.0 UNVERIFIED-live test-coverage sentence`)',
+      'U2 fix round 1 (Atlas spec review at `d28f1c1d535fc7614e1ea05c25d95f5491311105`; 1 SUGGESTION S1, 0 WARNING/CRITICAL',
+      '2 applied / 2 killed / 0 survivors',
+      'P13 rename the README `tests/config-live.test.ts` coverage sentence to `tests/config-livX.test.ts`',
+      'P14 rewrite the README v0.15.0 UNVERIFIED tail sentence',
       'manual proofs run at release time; not test-pinned',
       'installed 0.15.0',
       'lifecycle `[]`',
