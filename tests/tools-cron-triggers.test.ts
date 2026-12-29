@@ -6,6 +6,7 @@ import { Config } from '../src/config.js';
 import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import {
   MAX_CRON_PREVIEW_BYTES,
+  MAX_INTEGRATION_SETTINGS_BYTES,
   mapCronTrigger,
   registerCronTriggerTools,
 } from '../src/tools/cron-triggers.js';
@@ -733,10 +734,12 @@ describe('v0.13.0 omnara_cron_triggers tool', () => {
       { action: 'get', cronTriggerId: CRON_A, agentId: AGT_A },
       { action: 'get', cronTriggerId: CRON_A, agentProfileId: APRF_A },
       { action: 'get', cronTriggerId: CRON_A, integrationId: ITG_A },
+      { action: 'get', cronTriggerId: CRON_A, settings: { channel: 'C1' } },
       { action: 'get', cronTriggerId: CRON_A, sort: 'name' },
       { action: 'get', cronTriggerId: CRON_A, cursor: 'cur' },
       { action: 'get', cronTriggerId: CRON_A, limit: 5 },
       { action: 'list', cronTriggerId: CRON_A },
+      { action: 'list', settings: {} },
       { action: 'list', name: '   ' },
       { action: 'list', name: 'a'.repeat(201) },
       { action: 'list', name: 'bad\u0000glob' },
@@ -1576,7 +1579,7 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     expect(rendered).toContain(`Retry key: ${sentKey}`);
   });
 
-  it('accepts create boundary lengths and rejects integration targets and invalid fields pre-network', async () => {
+  it('accepts create boundary lengths and rejects invalid fields pre-network', async () => {
     const boundaries = mutationHarness(async (request) => {
       const body = (await request.json()) as Record<string, unknown>;
       expect(Array.from(body['name'] as string).length).toBe(64);
@@ -1633,9 +1636,19 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     const omit = (record: Record<string, unknown>, ...keys: string[]) =>
       Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
     const withoutAgent = omit(base, 'agentId');
+    const integrationBase = omit(base, 'agentId', 'messageTemplate');
     const invalidCases: Array<[string, Record<string, unknown>, RegExp]> = [
-      ['integration target', { ...withoutAgent, integrationId: ITG_A }, /integration/i],
-      ['integration mixed with agent', { ...base, integrationId: ITG_A }, /integration/i],
+      ['integration without settings', { ...integrationBase, integrationId: ITG_A }, /settings/i],
+      ['integration mixed with agent', { ...integrationBase, agentId: AGT_A, integrationId: ITG_A, settings: { channel: 'C1' } }, /provide only one/i],
+      ['integration mixed with profile', { ...integrationBase, agentProfileId: APRF_A, integrationId: ITG_A, settings: { channel: 'C1' } }, /provide only one/i],
+      ['integration with messageTemplate', { ...integrationBase, integrationId: ITG_A, settings: { channel: 'C1' }, messageTemplate: 'hi' }, /messageTemplate/i],
+      ['integration with deliveryMode', { ...integrationBase, integrationId: ITG_A, settings: { channel: 'C1' }, deliveryMode: 'queued' }, /deliveryMode/i],
+      ['settings without integrationId', { ...base, settings: { channel: 'C1' } }, /integrationId/i],
+      ['bad integrationId', { ...integrationBase, integrationId: 'itg_bad', settings: { channel: 'C1' } }, /integrationId/i],
+      ['array settings', { ...integrationBase, integrationId: ITG_A, settings: [PAT] }, /plain JSON object/i],
+      ['null settings', { ...integrationBase, integrationId: ITG_A, settings: null }, /plain JSON object/i],
+      ['string settings', { ...integrationBase, integrationId: ITG_A, settings: 'x' }, /plain JSON object/i],
+      ['oversized settings', { ...integrationBase, integrationId: ITG_A, settings: { data: `${'x'.repeat(MAX_INTEGRATION_SETTINGS_BYTES)}${PAT}` } }, /at most .* bytes/i],
       ['both targets', { ...base, agentProfileId: APRF_A }, /one of|only one|target/i],
       ['missing target', withoutAgent, /agentId|agentProfileId|target/i],
       ['bad agentId', { ...base, agentId: 'agt_bad' }, /agentId/i],
@@ -1864,7 +1877,7 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     expect(resumedText).toMatch(/updated/i);
   });
 
-  it('rejects update no-ops, idempotencyKey, invalid fields, and integration targets pre-network', async () => {
+  it('rejects update no-ops, idempotencyKey, invalid fields, and invalid integration args pre-network', async () => {
     const { harness, tool, spy } = mutationHarness(() => {
       throw new Error('update validation must not reach fetch');
     });
@@ -1876,7 +1889,18 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
       ['target only no-op', { action: 'update', cronTriggerId: CRON_A, agentId: AGT_A }, /at least one|mutable|no-op/i],
       ['target only profile no-op', { action: 'update', cronTriggerId: CRON_A, agentProfileId: APRF_A }, /at least one|mutable|no-op/i],
       ['idempotencyKey rejected', { action: 'update', cronTriggerId: CRON_A, name: 'x', idempotencyKey: 'k' }, /idempotencyKey/i],
-      ['integration target', { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, name: 'x' }, /integration/i],
+      ['idempotencyKey rejected with integration', { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, settings: { channel: 'C1' }, idempotencyKey: 'k' }, /idempotencyKey/i],
+      ['integrationId without settings', { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, name: 'x' }, /provided together|settings/i],
+      ['settings without integrationId', { action: 'update', cronTriggerId: CRON_A, settings: { channel: 'C1' }, name: 'x' }, /provided together|integrationId/i],
+      ['bad integrationId', { action: 'update', cronTriggerId: CRON_A, integrationId: 'itg_bad', settings: {} }, /integrationId/i],
+      ['array settings', { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, settings: [PAT] }, /plain JSON object/i],
+      ['null settings', { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, settings: null }, /plain JSON object/i],
+      ['string settings', { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, settings: 'x' }, /plain JSON object/i],
+      ['oversized settings', { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, settings: { data: `${'x'.repeat(MAX_INTEGRATION_SETTINGS_BYTES)}${PAT}` } }, /at most .* bytes/i],
+      ['deliveryMode mixed with integration', { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, settings: { channel: 'C1' }, deliveryMode: 'queued' }, /deliveryMode/i],
+      ['messageTemplate with integration', { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, settings: { channel: 'C1' }, messageTemplate: 'hi' }, /messageTemplate/i],
+      ['integration mixed with agent', { action: 'update', cronTriggerId: CRON_A, agentId: AGT_A, integrationId: ITG_A, settings: { channel: 'C1' } }, /provide only one/i],
+      ['integration mixed with profile', { action: 'update', cronTriggerId: CRON_A, agentProfileId: APRF_A, integrationId: ITG_A, settings: { channel: 'C1' } }, /provide only one/i],
       ['both targets', { action: 'update', cronTriggerId: CRON_A, agentId: AGT_A, agentProfileId: APRF_A, name: 'x' }, /one of|only one|target/i],
       ['profile deliveryMode', { action: 'update', cronTriggerId: CRON_A, agentProfileId: APRF_A, deliveryMode: 'queued' }, /deliveryMode/i],
       ['bad agentId', { action: 'update', cronTriggerId: CRON_A, agentId: 'agt_bad', name: 'x' }, /agentId/i],
@@ -1904,7 +1928,11 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
   });
 
-  it('fails closed on update retargeting and integration updates before the update SDK call', async () => {
+  it('fails closed on update retargeting and unsupported integration target updates before the update SDK call', async () => {
+    const integrationCurrent = triggerBody({
+      target: { type: 'integration', integration_id: ITG_A, settings: {} },
+      message_template: undefined,
+    });
     const cases: Array<{
       label: string;
       current: Record<string, unknown>;
@@ -1936,13 +1964,46 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
         pattern: /immutable|cannot change|mismatch|target/i,
       },
       {
-        label: 'existing integration trigger',
-        current: triggerBody({
-          target: { type: 'integration', integration_id: ITG_A, settings: {} },
-          message_template: undefined,
-        }),
-        args: { action: 'update', cronTriggerId: CRON_A, name: 'x' },
-        pattern: /integration/i,
+        label: 'integration to other integration via settings',
+        current: integrationCurrent,
+        args: { action: 'update', cronTriggerId: CRON_A, integrationId: 'itg_bbbbbbbbbbbbbbbbbbbbbbbbbb', settings: { channel: 'C1' }, name: 'x' },
+        pattern: /immutable|cannot change|mismatch|target/i,
+      },
+      {
+        label: 'integration to agent',
+        current: integrationCurrent,
+        args: { action: 'update', cronTriggerId: CRON_A, agentId: AGT_A, name: 'x' },
+        pattern: /immutable|cannot change|mismatch|target/i,
+      },
+      {
+        label: 'integration to profile',
+        current: integrationCurrent,
+        args: { action: 'update', cronTriggerId: CRON_A, agentProfileId: APRF_A, name: 'x' },
+        pattern: /immutable|cannot change|mismatch|target/i,
+      },
+      {
+        label: 'agent to integration via settings',
+        current: triggerBody({ target: agentTarget }),
+        args: { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, settings: { channel: 'C1' }, name: 'x' },
+        pattern: /immutable|cannot change|mismatch|target/i,
+      },
+      {
+        label: 'profile to integration via settings',
+        current: triggerBody({ target: profileTarget }),
+        args: { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, settings: { channel: 'C1' }, name: 'x' },
+        pattern: /immutable|cannot change|mismatch|target/i,
+      },
+      {
+        label: 'integration trigger messageTemplate update',
+        current: integrationCurrent,
+        args: { action: 'update', cronTriggerId: CRON_A, name: 'x', messageTemplate: 'hi' },
+        pattern: /messageTemplate/i,
+      },
+      {
+        label: 'integration trigger deliveryMode update',
+        current: integrationCurrent,
+        args: { action: 'update', cronTriggerId: CRON_A, name: 'x', deliveryMode: 'queued' },
+        pattern: /deliveryMode|agent target/i,
       },
     ];
     for (const { label, current, args, pattern } of cases) {
@@ -2390,5 +2451,470 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     );
     expect(deleteNarrow).toContain('[truncated]');
     expect(deleteNarrow.length).toBeLessThanOrEqual(20);
+  });
+  it('creates an integration-target trigger without message_template, echoes Idempotency-Key, and redacts/bounds settings', async () => {
+    const settings = {
+      channel: `C-${PAT}`,
+      token: `Bearer ${PAT}`,
+      nested: { secret: PAT2, blob: 's'.repeat(2_000) },
+      list: [PAT, { note: `token ${PAT2}` }],
+    };
+    const { tool, requests, harness } = mutationHarness(async (request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(request.method).toBe('POST');
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers`);
+      expect(request.headers.get('idempotency-key')).toBe('create-int-key-1');
+      const body = (await request.json()) as Record<string, unknown>;
+      expect(body).toEqual({
+        name: 'integration-handoff',
+        target: { type: 'integration', integration_id: ITG_A, settings },
+        cron: '0 9 * * *',
+        enabled: true,
+      });
+      expect(Object.keys(body).sort()).toEqual(['cron', 'enabled', 'name', 'target']);
+      expect(JSON.stringify(body)).not.toContain('message_template');
+      return jsonResponse(
+        triggerBody({
+          name: 'integration-handoff',
+          target: { type: 'integration', integration_id: ITG_A, settings },
+          message_template: undefined,
+        }),
+        201,
+      );
+    });
+    const result = await tool.execute(
+      {
+        action: 'create',
+        name: 'integration-handoff',
+        integrationId: ITG_A,
+        settings,
+        cron: '0 9 * * *',
+        idempotencyKey: 'create-int-key-1',
+      },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'create',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      idempotencyKey: 'create-int-key-1',
+      trigger: {
+        id: CRON_A,
+        name: 'integration-handoff',
+        target: { type: 'integration', integrationId: ITG_A, settingsTruncated: true },
+      },
+    });
+    const target = (result as { trigger: { target: Record<string, unknown> } }).trigger.target;
+    const preview = target['settingsPreview'] as string;
+    expect(Buffer.byteLength(preview, 'utf8')).toBeLessThanOrEqual(MAX_CRON_PREVIEW_BYTES);
+    expect(preview).toContain('[REDACTED]');
+    expect(preview).not.toContain(PAT);
+    expect(preview).not.toContain(PAT2);
+    expect('settings' in target).toBe(false);
+    expect(JSON.stringify(result)).not.toContain(PAT);
+    expect(JSON.stringify(result)).not.toContain(PAT2);
+    expect(requests).toHaveLength(1);
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+    const rendered = renderText(tool, { action: 'create', name: 'integration-handoff' }, result, 4_096);
+    expect(rendered).toContain('Retry key: create-int-key-1');
+    expect(rendered).toContain('Integration settings');
+    expect(rendered).toMatch(/truncated/i);
+    expect(rendered).not.toContain(PAT);
+    expect(rendered).not.toContain(PAT2);
+
+    const smallSettings = { channel: 'C123', token: `Bearer ${PAT2}` };
+    const small = mutationHarness(async (request) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      expect(body['target']).toEqual({
+        type: 'integration',
+        integration_id: ITG_A,
+        settings: smallSettings,
+      });
+      return jsonResponse(
+        triggerBody({
+          target: { type: 'integration', integration_id: ITG_A, settings: smallSettings },
+          message_template: undefined,
+        }),
+        201,
+      );
+    });
+    const smallResult = await small.tool.execute(
+      {
+        action: 'create',
+        name: 'nightly-report',
+        integrationId: ITG_A,
+        settings: smallSettings,
+        cron: '0 9 * * *',
+      },
+      execFor(),
+    );
+    validateOutput(small.tool, smallResult);
+    expect(smallResult).toMatchObject({
+      trigger: { target: { type: 'integration', integrationId: ITG_A, settingsTruncated: false } },
+    });
+    const smallPreview = (
+      smallResult as { trigger: { target: { settingsPreview: string } } }
+    ).trigger.target.settingsPreview;
+    expect(smallPreview).not.toContain(PAT2);
+    expect(smallPreview).toContain('[REDACTED]');
+    const smallText = renderText(
+      small.tool,
+      { action: 'create', name: 'nightly-report' },
+      smallResult,
+      4_096,
+    );
+    expect(smallText).not.toContain(PAT2);
+  });
+
+  it('enforces the exact outbound settings byte boundary on create and update', async () => {
+    expect(MAX_INTEGRATION_SETTINGS_BYTES).toBe(65_536);
+    const baseBytes = Buffer.byteLength(JSON.stringify({ data: '' }), 'utf8');
+    const boundary = { data: 'x'.repeat(MAX_INTEGRATION_SETTINGS_BYTES - baseBytes) };
+    expect(Buffer.byteLength(JSON.stringify(boundary), 'utf8')).toBe(
+      MAX_INTEGRATION_SETTINGS_BYTES,
+    );
+    const oversized = { data: 'x'.repeat(MAX_INTEGRATION_SETTINGS_BYTES - baseBytes + 1) };
+    expect(Buffer.byteLength(JSON.stringify(oversized), 'utf8')).toBe(
+      MAX_INTEGRATION_SETTINGS_BYTES + 1,
+    );
+
+    const created = mutationHarness(async (request) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      expect((body['target'] as Record<string, unknown>)['settings']).toEqual(boundary);
+      return jsonResponse(
+        triggerBody({
+          target: { type: 'integration', integration_id: ITG_A, settings: boundary },
+          message_template: undefined,
+        }),
+        201,
+      );
+    });
+    const createdResult = await created.tool.execute(
+      {
+        action: 'create',
+        name: 'nightly-report',
+        integrationId: ITG_A,
+        settings: boundary,
+        cron: '0 9 * * *',
+      },
+      execFor(),
+    );
+    validateOutput(created.tool, createdResult);
+    expect(created.requests).toHaveLength(1);
+
+    const oversizedCreate = mutationHarness(() => {
+      throw new Error('oversized create must not reach fetch');
+    });
+    await expectReject(
+      oversizedCreate.tool.execute(
+        {
+          action: 'create',
+          name: 'nightly-report',
+          integrationId: ITG_A,
+          settings: oversized,
+          cron: '0 9 * * *',
+        },
+        execFor(),
+      ),
+      'oversized create settings',
+      /at most 65536 bytes/i,
+    );
+    expect(oversizedCreate.spy).not.toHaveBeenCalled();
+    expect(oversizedCreate.harness.fake.spies.resolve).not.toHaveBeenCalled();
+
+    const current = triggerBody({
+      target: { type: 'integration', integration_id: ITG_A, settings: {} },
+      message_template: undefined,
+    });
+    const updated = mutationHarness(async (request) => {
+      if (request.method === 'GET') return jsonResponse(current);
+      expect(request.method).toBe('PATCH');
+      const body = (await request.json()) as Record<string, unknown>;
+      expect(body).toEqual({
+        target: { type: 'integration', integration_id: ITG_A, settings: boundary },
+      });
+      return jsonResponse(
+        triggerBody({
+          target: { type: 'integration', integration_id: ITG_A, settings: boundary },
+          message_template: undefined,
+        }),
+      );
+    });
+    const updatedResult = await updated.tool.execute(
+      {
+        action: 'update',
+        cronTriggerId: CRON_A,
+        integrationId: ITG_A,
+        settings: boundary,
+      },
+      execFor(),
+    );
+    validateOutput(updated.tool, updatedResult);
+    expect(updated.requests.map((request) => request.method)).toEqual(['GET', 'PATCH']);
+
+    const oversizedUpdate = mutationHarness(() => {
+      throw new Error('oversized update must not reach fetch');
+    });
+    await expectReject(
+      oversizedUpdate.tool.execute(
+        {
+          action: 'update',
+          cronTriggerId: CRON_A,
+          integrationId: ITG_A,
+          settings: oversized,
+        },
+        execFor(),
+      ),
+      'oversized update settings',
+      /at most 65536 bytes/i,
+    );
+    expect(oversizedUpdate.spy).not.toHaveBeenCalled();
+    expect(oversizedUpdate.harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('updates integration settings with exact target body, no retargeting, no idempotencyKey, and redacted previews', async () => {
+    const currentSettings = { channel: 'C-old', token: PAT };
+    const nextSettings = { channel: 'C-new', token: `Bearer ${PAT2}`, huge: 'h'.repeat(2_000) };
+    const current = triggerBody({
+      target: { type: 'integration', integration_id: ITG_A, settings: currentSettings },
+      message_template: undefined,
+    });
+    const sets: Array<{
+      label: string;
+      args: Record<string, unknown>;
+      expectBody: Record<string, unknown>;
+    }> = [
+      {
+        label: 'settings plus mutable fields',
+        args: {
+          action: 'update',
+          cronTriggerId: CRON_A,
+          integrationId: ITG_A,
+          settings: nextSettings,
+          name: 'renamed-int',
+          enabled: false,
+        },
+        expectBody: {
+          name: 'renamed-int',
+          enabled: false,
+          target: { type: 'integration', integration_id: ITG_A, settings: nextSettings },
+        },
+      },
+      {
+        label: 'settings alone counts as mutable',
+        args: {
+          action: 'update',
+          cronTriggerId: CRON_A,
+          integrationId: ITG_A,
+          settings: nextSettings,
+        },
+        expectBody: {
+          target: { type: 'integration', integration_id: ITG_A, settings: nextSettings },
+        },
+      },
+    ];
+    for (const { label, args, expectBody } of sets) {
+      const recorder = mutationHarness(async (request) => {
+        const { pathname } = pathAndQuery(request);
+        if (request.method === 'GET') {
+          expect(pathname, label).toBe(
+            `/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers/${CRON_A}`,
+          );
+          return jsonResponse(current);
+        }
+        expect(request.method, label).toBe('PATCH');
+        expect(pathname, label).toBe(
+          `/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers/${CRON_A}`,
+        );
+        expect(request.headers.get('idempotency-key'), label).toBeNull();
+        const body = (await request.json()) as Record<string, unknown>;
+        expect(body, label).toEqual(expectBody);
+        expect(Object.prototype.hasOwnProperty.call(body, 'message_template'), label).toBe(false);
+        return jsonResponse(
+          triggerBody({
+            name: (body['name'] as string | undefined) ?? 'nightly-report',
+            target: { type: 'integration', integration_id: ITG_A, settings: nextSettings },
+            message_template: undefined,
+            enabled: (body['enabled'] as boolean | undefined) ?? true,
+          }),
+        );
+      });
+      const result = await recorder.tool.execute(args, execFor());
+      validateOutput(recorder.tool, result);
+      expect(result, label).toMatchObject({
+        action: 'update',
+        trigger: {
+          id: CRON_A,
+          target: { type: 'integration', integrationId: ITG_A, settingsTruncated: true },
+        },
+      });
+      const target = (result as { trigger: { target: Record<string, unknown> } }).trigger.target;
+      const preview = target['settingsPreview'] as string;
+      expect(Buffer.byteLength(preview, 'utf8'), label).toBeLessThanOrEqual(MAX_CRON_PREVIEW_BYTES);
+      expect(preview, label).toContain('[REDACTED]');
+      expect(preview, label).not.toContain(PAT2);
+      expect(JSON.stringify(result), label).not.toContain(PAT);
+      expect(JSON.stringify(result), label).not.toContain(PAT2);
+      expect(recorder.requests.map((request) => request.method), label).toEqual(['GET', 'PATCH']);
+      const rendered = renderText(recorder.tool, args, result, 4_096);
+      expect(rendered, label).toMatch(/updated/i);
+      expect(rendered, label).toContain('Integration settings');
+      expect(rendered, label).not.toContain(PAT);
+      expect(rendered, label).not.toContain(PAT2);
+      expect(rendered, label).not.toContain('Retry key:');
+    }
+  });
+
+  it('redacts registered secrets inside integration settings before JSON serialization', async () => {
+    const quotedSecret = 'quote"back\\slash-secret-9f2a';
+    const unregister = registerEphemeralSecret(quotedSecret);
+    try {
+      const settings = { token: quotedSecret, note: `value ${quotedSecret}` };
+      const current = triggerBody({
+        target: { type: 'integration', integration_id: ITG_A, settings },
+        message_template: undefined,
+      });
+      const updated = mutationHarness(async (request) => {
+        if (request.method === 'GET') return jsonResponse(current);
+        const body = (await request.json()) as Record<string, unknown>;
+        expect(body['target']).toEqual({
+          type: 'integration',
+          integration_id: ITG_A,
+          settings,
+        });
+        return jsonResponse(
+          triggerBody({
+            target: { type: 'integration', integration_id: ITG_A, settings },
+            message_template: undefined,
+          }),
+        );
+      });
+      const result = await updated.tool.execute(
+        {
+          action: 'update',
+          cronTriggerId: CRON_A,
+          integrationId: ITG_A,
+          settings,
+        },
+        execFor(),
+      );
+      validateOutput(updated.tool, result);
+      const target = (result as { trigger: { target: { settingsPreview: string } } }).trigger
+        .target;
+      expect(target.settingsPreview).toContain('[REDACTED]');
+      expect(target.settingsPreview).not.toContain(quotedSecret);
+      expect(JSON.stringify(result)).not.toContain(quotedSecret);
+      const rendered = renderText(
+        updated.tool,
+        { action: 'update', cronTriggerId: CRON_A },
+        result,
+        4_096,
+      );
+      expect(rendered).not.toContain(quotedSecret);
+      expect(rendered).toContain('[REDACTED]');
+    } finally {
+      unregister();
+    }
+  });
+
+  it('forwards 400/409/422 validation errors with issues redacted and bounded through normalizeToolError', async () => {
+    const issues = Array.from({ length: 25 }, (_, index) => ({
+      path: `/settings/field${index}/${'p'.repeat(300)}/${PAT}`,
+      message: `invalid ${PAT} ${'m'.repeat(600)} ${index}`,
+      line: index + 1,
+      column: index + 1,
+    }));
+    const current = triggerBody({
+      target: { type: 'integration', integration_id: ITG_A, settings: {} },
+      message_template: undefined,
+    });
+    for (const status of [400, 409, 422]) {
+      const createFail = mutationHarness(() =>
+        jsonResponse(
+          {
+            error: `bad settings Bearer ${PAT}`,
+            code: 'validation_failed',
+            issues,
+          },
+          status,
+        ),
+      );
+      let caughtCreate: unknown;
+      try {
+        await createFail.tool.execute(
+          {
+            action: 'create',
+            name: 'nightly-report',
+            integrationId: ITG_A,
+            settings: { channel: 'C1' },
+            cron: '0 9 * * *',
+          },
+          execFor(),
+        );
+      } catch (error) {
+        caughtCreate = error;
+      }
+      expect(caughtCreate, `create ${status}`).toMatchObject({
+        name: 'OmnaraApiError',
+        status,
+      });
+      const createError = caughtCreate as Error & {
+        issues?: Array<{ path: string; message: string; line?: number; column?: number }>;
+      };
+      expect(createError.issues, `create ${status} issues`).toHaveLength(20);
+      expect(createError.issues?.[0]?.path.length, `create ${status} path bound`).toBeLessThanOrEqual(256);
+      expect(createError.issues?.[0]?.message.length, `create ${status} message bound`).toBeLessThanOrEqual(512);
+      expect(JSON.stringify(createError.issues), `create ${status} issues redaction`).not.toContain(PAT);
+      expect(createError.issues?.[0]?.message, `create ${status} issue redacted`).toContain('[REDACTED]');
+      expect(createError.message, `create ${status} field issues`).toContain('Field issues:');
+      expect(createError.message, `create ${status} redaction`).not.toContain(PAT);
+      expect(createError.message, `create ${status} redacted marker`).toContain('[REDACTED]');
+      expect(createError.message.length, `create ${status} message bound`).toBeLessThanOrEqual(4096);
+      if (status === 409) {
+        expect(createError.message, `create ${status} conflict hint`).toMatch(/retry|refresh|terminal/i);
+      }
+      expect(createFail.requests.map((request) => request.method)).toEqual(['POST']);
+
+      const updateFail = mutationHarness((request) => {
+        if (request.method === 'GET') return jsonResponse(current);
+        expect(request.method).toBe('PATCH');
+        return jsonResponse(
+          {
+            error: `bad update Bearer ${PAT}`,
+            code: 'validation_failed',
+            issues,
+          },
+          status,
+        );
+      });
+      let caughtUpdate: unknown;
+      try {
+        await updateFail.tool.execute(
+          {
+            action: 'update',
+            cronTriggerId: CRON_A,
+            integrationId: ITG_A,
+            settings: { channel: 'C2' },
+          },
+          execFor(),
+        );
+      } catch (error) {
+        caughtUpdate = error;
+      }
+      expect(caughtUpdate, `update ${status}`).toMatchObject({
+        name: 'OmnaraApiError',
+        status,
+      });
+      const updateError = caughtUpdate as Error & {
+        issues?: Array<{ path: string; message: string }>;
+      };
+      expect(updateError.issues, `update ${status} issues`).toHaveLength(20);
+      expect(JSON.stringify(updateError.issues), `update ${status} issues redaction`).not.toContain(PAT);
+      expect(updateError.message, `update ${status} field issues`).toContain('Field issues:');
+      expect(updateError.message, `update ${status} redaction`).not.toContain(PAT);
+      expect(updateError.message.length, `update ${status} message bound`).toBeLessThanOrEqual(4096);
+      expect(updateFail.requests.map((request) => request.method)).toEqual(['GET', 'PATCH']);
+    }
   });
 });

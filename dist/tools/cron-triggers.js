@@ -4,10 +4,16 @@ import { redactSecrets } from '../redact.js';
 import { jsonByteLength, sliceCharsSafe, truncateToBytes, utf8ByteLength } from '../event-projection.js';
 import { trimToBudget } from '../response-budget.js';
 import { MAX_IDEMPOTENCY_KEY_LENGTH, MUTATION_TIMEOUT_MS, RESOURCE_SORTS, OmnaraInvalidArgumentError, assertNotAborted, moreResultsLine, nextCursorOf, normalizeToolError, nullableStringSchema, paginationQuery, parseCursor, parsePageLimit, redactDeep, renderTextBlock, resolveIdempotencyKey, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
-import { presentersFor } from '../presentation.js';
+import { MAX_SETTINGS_PREVIEW_BYTES, presentersFor, redactedSettingsPreview } from '../presentation.js';
 const CRON_ACTIONS = ['list', 'get', 'create', 'update', 'delete', 'run'];
-export const MAX_CRON_PREVIEW_BYTES = 512;
+export const MAX_CRON_PREVIEW_BYTES = MAX_SETTINGS_PREVIEW_BYTES;
 export const MAX_CRON_FAILURE_TEXT_BYTES = 512;
+/**
+ * Outbound cap on canonical-JSON UTF-8 bytes for integration target `settings`
+ * (64 KiB, matching the repo's other 64 KiB text/template bounds). Server-side
+ * schema validation still owns per-integration field semantics.
+ */
+export const MAX_INTEGRATION_SETTINGS_BYTES = 65_536;
 const MAX_NAME_FILTER_CHARS = 200;
 const MAX_RESOURCE_NAME_CHARS = 64;
 const MIN_CRON_EXPRESSION_CHARS = 9;
@@ -35,6 +41,7 @@ const ALL_ARG_KEYS = [
     'agentId',
     'agentProfileId',
     'integrationId',
+    'settings',
     'sort',
     'cursor',
     'limit',
@@ -68,6 +75,7 @@ const ALLOWED_ARG_KEYS = {
         'agentId',
         'agentProfileId',
         'integrationId',
+        'settings',
         'cron',
         'timezone',
         'messageTemplate',
@@ -84,6 +92,7 @@ const ALLOWED_ARG_KEYS = {
         'agentId',
         'agentProfileId',
         'integrationId',
+        'settings',
         'cron',
         'timezone',
         'messageTemplate',
@@ -267,32 +276,72 @@ function parseActionTargetId(value, label, pattern, example, action) {
     }
     return value;
 }
-function rejectIntegrationTarget() {
-    throw invalid('integration targets are not supported for create or update; integrations management is out of scope.');
+/** Validate integration target settings as a plain JSON object within the outbound byte cap. */
+function parseIntegrationSettings(value) {
+    if (!isRecord(value)) {
+        throw invalid('settings must be a plain JSON object for an integration target.');
+    }
+    let bytes;
+    try {
+        bytes = jsonByteLength(value);
+    }
+    catch {
+        throw invalid('settings must be JSON-serializable.');
+    }
+    if (bytes > MAX_INTEGRATION_SETTINGS_BYTES) {
+        throw invalid(`settings must serialize to at most ${MAX_INTEGRATION_SETTINGS_BYTES} bytes.`);
+    }
+    return value;
 }
 function parseCreateArgs(args) {
-    if (args.integrationId !== undefined)
-        rejectIntegrationTarget();
     const agentId = parseActionTargetId(args.agentId, 'agentId', AGENT_ID_PATTERN, 'agt_...', 'create');
     const agentProfileId = parseActionTargetId(args.agentProfileId, 'agentProfileId', AGENT_PROFILE_ID_PATTERN, 'aprf_...', 'create');
+    const integrationId = parseActionTargetId(args.integrationId, 'integrationId', INTEGRATION_ID_PATTERN, 'itg_...', 'create');
     if (agentId !== undefined && agentProfileId !== undefined) {
         throw invalid('provide only one of agentId or agentProfileId for create.');
     }
-    if (agentId === undefined && agentProfileId === undefined) {
-        throw invalid('create requires an agentId (agent target) or agentProfileId (profile target).');
+    if (integrationId !== undefined && (agentId !== undefined || agentProfileId !== undefined)) {
+        throw invalid('provide only one of agentId, agentProfileId, or integrationId for create.');
+    }
+    if (integrationId === undefined) {
+        if (agentId === undefined && agentProfileId === undefined) {
+            throw invalid('create requires an agentId (agent target), agentProfileId (profile target), or integrationId with settings (integration target).');
+        }
+        if (args.settings !== undefined) {
+            throw invalid('settings requires integrationId for an integration target.');
+        }
     }
     const deliveryMode = parseDeliveryMode(args.deliveryMode);
     if (agentProfileId !== undefined && deliveryMode !== undefined) {
         throw invalid('deliveryMode is only supported for agent targets.');
     }
+    if (integrationId !== undefined) {
+        if (deliveryMode !== undefined) {
+            throw invalid('deliveryMode is only supported for agent targets.');
+        }
+        if (args.messageTemplate !== undefined) {
+            throw invalid('messageTemplate is not supported for integration targets; integration settings are used instead.');
+        }
+    }
     const name = parseResourceName(args.name);
     const cron = parseCronExpression(args.cron);
     const timezone = parseTimezone(args.timezone);
+    const enabled = parseEnabled(args.enabled) ?? true;
+    const idempotencyKey = parseOptionalIdempotencyKey(args.idempotencyKey);
+    if (integrationId !== undefined) {
+        const settings = parseIntegrationSettings(args.settings);
+        return {
+            name,
+            target: { type: 'integration', integration_id: integrationId, settings },
+            cron,
+            ...(timezone !== undefined ? { timezone } : {}),
+            enabled,
+            ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+        };
+    }
     const messageTemplate = parseMessageTemplate(args.messageTemplate, true);
     if (messageTemplate === undefined)
         throw invalid('messageTemplate is required for create.');
-    const enabled = parseEnabled(args.enabled) ?? true;
-    const idempotencyKey = parseOptionalIdempotencyKey(args.idempotencyKey);
     const target = agentId !== undefined
         ? {
             type: 'agent',
@@ -312,17 +361,30 @@ function parseCreateArgs(args) {
 }
 function parseUpdateArgs(args) {
     const cronTriggerId = requireCronTriggerId(args.cronTriggerId);
-    if (args.integrationId !== undefined)
-        rejectIntegrationTarget();
     const agentId = parseActionTargetId(args.agentId, 'agentId', AGENT_ID_PATTERN, 'agt_...', 'update');
     const agentProfileId = parseActionTargetId(args.agentProfileId, 'agentProfileId', AGENT_PROFILE_ID_PATTERN, 'aprf_...', 'update');
+    const integrationId = parseActionTargetId(args.integrationId, 'integrationId', INTEGRATION_ID_PATTERN, 'itg_...', 'update');
     if (agentId !== undefined && agentProfileId !== undefined) {
         throw invalid('provide only one of agentId or agentProfileId for update.');
     }
+    if (integrationId !== undefined && (agentId !== undefined || agentProfileId !== undefined)) {
+        throw invalid('provide only one of agentId, agentProfileId, or integrationId for update.');
+    }
+    const hasSettings = args.settings !== undefined;
+    if ((integrationId !== undefined) !== hasSettings) {
+        throw invalid('integrationId and settings must be provided together for an update.');
+    }
     const deliveryMode = parseDeliveryMode(args.deliveryMode);
+    if (integrationId !== undefined && deliveryMode !== undefined) {
+        throw invalid('deliveryMode is only supported for agent targets.');
+    }
     if (agentProfileId !== undefined && deliveryMode !== undefined) {
         throw invalid('deliveryMode is only supported for agent targets.');
     }
+    if (integrationId !== undefined && args.messageTemplate !== undefined) {
+        throw invalid('messageTemplate is not supported for integration targets; integration settings are used instead.');
+    }
+    const settings = integrationId !== undefined ? parseIntegrationSettings(args.settings) : undefined;
     const name = args.name !== undefined ? parseResourceName(args.name) : undefined;
     const cron = args.cron !== undefined ? parseCronExpression(args.cron) : undefined;
     const timezone = parseTimezone(args.timezone);
@@ -333,8 +395,9 @@ function parseUpdateArgs(args) {
         timezone === undefined &&
         messageTemplate === undefined &&
         enabled === undefined &&
-        deliveryMode === undefined) {
-        throw invalid('update requires at least one mutable field (name, cron, timezone, messageTemplate, enabled, or deliveryMode); nothing to update.');
+        deliveryMode === undefined &&
+        settings === undefined) {
+        throw invalid('update requires at least one mutable field (name, cron, timezone, messageTemplate, enabled, deliveryMode, or integration settings); nothing to update.');
     }
     return {
         cronTriggerId,
@@ -348,7 +411,15 @@ function parseUpdateArgs(args) {
             ? { declaredTarget: { type: 'agent', agentId } }
             : agentProfileId !== undefined
                 ? { declaredTarget: { type: 'profile', agentProfileId } }
-                : {}),
+                : integrationId !== undefined && settings !== undefined
+                    ? {
+                        declaredTarget: {
+                            type: 'integration',
+                            integrationId,
+                            settings,
+                        },
+                    }
+                    : {}),
     };
 }
 function metadataString(value) {
@@ -370,15 +441,7 @@ function boundedFailureText(value) {
 }
 /** Serialize integration settings safely after redacting before truncation. */
 function settingsPreview(value) {
-    let serialized;
-    try {
-        const redacted = redactDeep(value ?? {});
-        serialized = JSON.stringify(redacted) ?? 'null';
-    }
-    catch {
-        return { text: '[unserializable settings]', truncated: true };
-    }
-    return previewText(serialized, MAX_CRON_PREVIEW_BYTES);
+    return redactedSettingsPreview(value, MAX_CRON_PREVIEW_BYTES);
 }
 function nonEmptyString(value) {
     return typeof value === 'string' && value.length > 0 ? value : undefined;
@@ -794,7 +857,7 @@ export function registerCronTriggerTools(ctx, config, service) {
             },
             name: {
                 type: 'string',
-                description: 'list: case-insensitive glob (* and ?; \\ escapes), 1-200 chars; create/update: trigger name, 1-64 chars.',
+                description: 'list: case-insensitive glob (* ? \\), 1-200 chars; create/update: name, 1-64 chars.',
             },
             agentId: {
                 type: 'string',
@@ -806,12 +869,16 @@ export function registerCronTriggerTools(ctx, config, service) {
             },
             integrationId: {
                 type: 'string',
-                description: 'list only: filter by target integration (itg_...); create/update reject integration.',
+                description: 'list filter or create/update integration target (itg_...).',
+            },
+            settings: {
+                type: 'json',
+                description: 'create/update integration target: JSON object with integrationId.',
             },
             sort: {
                 type: 'string',
                 enum: RESOURCE_SORTS,
-                description: 'list only: sort order; prefix with - for descending (default newest first).',
+                description: 'list only: sort order; prefix - for descending (default newest).',
             },
             limit: {
                 type: 'integer',
@@ -823,32 +890,32 @@ export function registerCronTriggerTools(ctx, config, service) {
             },
             cronTriggerId: {
                 type: 'string',
-                description: 'get/update/delete/run: cron trigger ID (cron_...) from action list.',
+                description: 'get/update/delete/run: cron trigger ID (cron_...).',
             },
             cron: {
                 type: 'string',
-                description: 'create/update: 5-field cron expression (9-256 chars); no TZ=/CRON_TZ= prefix.',
+                description: 'create/update: 5-field cron expression (9-256 chars); no TZ=/CRON_TZ=.',
             },
             timezone: {
                 type: 'string',
-                description: 'create/update: optional IANA time zone (max 64 chars).',
+                description: 'create/update: optional IANA timezone (max 64 chars).',
             },
             messageTemplate: {
                 type: 'string',
-                description: 'create required/update optional: Go text/template rendered per firing (max 65536 chars).',
+                description: 'create required/update optional agent/profile only; omitted for integration (max 65536 chars).',
             },
             enabled: {
                 type: 'boolean',
-                description: 'create/update: false pauses future firings (reversible); create default true.',
+                description: 'create/update: false pauses future firings (reversible); default true.',
             },
             deliveryMode: {
                 type: 'string',
                 enum: DELIVERY_MODES,
-                description: 'create/update agent targets only: omitted on update preserves the current mode.',
+                description: 'create/update agent targets only: omitted on update preserves current mode.',
             },
             idempotencyKey: {
                 type: 'string',
-                description: 'create/run only: optional 1-255 char Idempotency-Key; rejected on other actions.',
+                description: 'create/run only: optional 1-255 char Idempotency-Key; rejected elsewhere.',
             },
         },
         timeoutMs: MUTATION_TIMEOUT_MS,
@@ -1040,7 +1107,9 @@ export function registerCronTriggerTools(ctx, config, service) {
                         target: parsed.target,
                         cron: parsed.cron,
                         ...(parsed.timezone !== undefined ? { timezone: parsed.timezone } : {}),
-                        message_template: parsed.messageTemplate,
+                        ...(parsed.messageTemplate !== undefined
+                            ? { message_template: parsed.messageTemplate }
+                            : {}),
                         enabled: parsed.enabled,
                     };
                     const idempotencyKey = resolveIdempotencyKey(parsed.idempotencyKey, () => service.nextIdempotencyKey());
@@ -1080,9 +1149,6 @@ export function registerCronTriggerTools(ctx, config, service) {
                     });
                     const currentSource = currentResponse.data;
                     const currentTarget = mapTarget(isRecord(currentSource) ? currentSource.target : undefined);
-                    if (currentTarget.type === 'integration') {
-                        rejectIntegrationTarget();
-                    }
                     if (parsed.declaredTarget !== undefined) {
                         const matchesAgent = parsed.declaredTarget.type === 'agent' &&
                             currentTarget.type === 'agent' &&
@@ -1090,12 +1156,19 @@ export function registerCronTriggerTools(ctx, config, service) {
                         const matchesProfile = parsed.declaredTarget.type === 'profile' &&
                             currentTarget.type === 'profile' &&
                             currentTarget.agentProfileId === parsed.declaredTarget.agentProfileId;
-                        if (!matchesAgent && !matchesProfile) {
+                        const matchesIntegration = parsed.declaredTarget.type === 'integration' &&
+                            currentTarget.type === 'integration' &&
+                            currentTarget.integrationId === parsed.declaredTarget.integrationId;
+                        if (!matchesAgent && !matchesProfile && !matchesIntegration) {
                             throw invalid('cron trigger target type and ID are immutable; update cannot change the target.');
                         }
                     }
                     if (parsed.deliveryMode !== undefined && currentTarget.type !== 'agent') {
                         throw invalid('deliveryMode is only supported for agent targets.');
+                    }
+                    if (parsed.messageTemplate !== undefined &&
+                        (currentTarget.type === 'integration' || parsed.declaredTarget?.type === 'integration')) {
+                        throw invalid('messageTemplate is not supported for integration target triggers.');
                     }
                     let updateTarget;
                     if (parsed.deliveryMode !== undefined && currentTarget.type === 'agent') {
@@ -1115,6 +1188,13 @@ export function registerCronTriggerTools(ctx, config, service) {
                         updateTarget = {
                             type: 'profile',
                             agent_profile_id: parsed.declaredTarget.agentProfileId,
+                        };
+                    }
+                    else if (parsed.declaredTarget?.type === 'integration') {
+                        updateTarget = {
+                            type: 'integration',
+                            integration_id: parsed.declaredTarget.integrationId,
+                            settings: parsed.declaredTarget.settings,
                         };
                     }
                     const body = {

@@ -1068,6 +1068,35 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
     ],
     [
       'omnara_cron_triggers',
+      {
+        action: 'create',
+        name: 'cron-int-create',
+        integrationId: 'itg_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        settings: {
+          channel: `chan ${ALL_SECRET_TEXT}`,
+          token: PAT_FUZZ,
+          nested: { payload: ARTIFACT_PAYLOAD },
+        },
+        cron: '0 9 * * *',
+        idempotencyKey: `int-key-${PAT_FUZZ}`,
+      },
+    ],
+    [
+      'omnara_cron_triggers',
+      {
+        action: 'update',
+        cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        integrationId: 'itg_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        settings: {
+          channel: `chan ${ALL_SECRET_TEXT}`,
+          token: PAT_FUZZ,
+          nested: { payload: ARTIFACT_PAYLOAD },
+        },
+        name: 'cron-int-renamed',
+      },
+    ],
+    [
+      'omnara_cron_triggers',
       { action: 'delete', cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa' },
     ],
     [
@@ -1294,6 +1323,11 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
           agentId: `agt-${PAT_FUZZ}`,
           agentProfileId: `aprf-${DEVICE_FUZZ}`,
           integrationId: `itg-${PAT_FUZZ}`,
+          settings: {
+            channel: `chan ${ALL_SECRET_TEXT}`,
+            token: PAT_FUZZ,
+            nested: { note: ALL_SECRET_TEXT },
+          },
           cron: `0 9 * * * ${PAT_FUZZ}`,
           timezone: ORG_FUZZ,
           messageTemplate: `template ${ALL_SECRET_TEXT}`,

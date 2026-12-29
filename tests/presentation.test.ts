@@ -7,6 +7,7 @@ import type { GenericCallView, GenericResultView, ToolDefinition, ToolResult } f
 import { Config } from '../src/config.js';
 import { apply } from '../src/index.js';
 import { presentCall, presentResult, presentersFor } from '../src/presentation.js';
+import { registerEphemeralSecret } from '../src/redact.js';
 import { PAT } from './helpers/omnara-tools.js';
 
 const repoRoot = join(import.meta.dirname, '..');
@@ -359,6 +360,57 @@ describe('presentation presentCall', () => {
     expect(JSON.stringify(leakedCron)).toContain('[REDACTED]');
     expect(JSON.stringify(leakedCron)).not.toContain(PAT);
 
+    const cronIntegrationId = 'itg_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const cronIntegrationCall = presentCall('omnara_cron_triggers', {
+      action: 'create',
+      integrationId: cronIntegrationId,
+      settings: {
+        channel: `C-${PAT}`,
+        nested: { authorization: `Bearer ${PAT}` },
+        huge: 'h'.repeat(1_000),
+      },
+    })!;
+    expect(cronIntegrationCall.rawInput).toMatchObject({
+      action: 'create',
+      integrationId: cronIntegrationId,
+      settingsTruncated: true,
+    });
+    const settingsPreview = (cronIntegrationCall.rawInput as Record<string, unknown>)[
+      'settingsPreview'
+    ];
+    expect(typeof settingsPreview).toBe('string');
+    expect(Buffer.byteLength(settingsPreview as string, 'utf8')).toBeLessThanOrEqual(512);
+    expect(settingsPreview).toContain('[REDACTED]');
+    expect(JSON.stringify(cronIntegrationCall)).toContain('[REDACTED]');
+    expect(JSON.stringify(cronIntegrationCall)).not.toContain(PAT);
+
+    const smallCronIntegration = presentCall('omnara_cron_triggers', {
+      action: 'update',
+      cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+      integrationId: cronIntegrationId,
+      settings: { channel: 'C1', token: `Bearer ${PAT}` },
+    })!;
+    expect(smallCronIntegration.rawInput).toMatchObject({
+      action: 'update',
+      integrationId: cronIntegrationId,
+      settingsTruncated: false,
+    });
+    expect(JSON.stringify(smallCronIntegration)).not.toContain(PAT);
+
+    const quotedSecret = 'quote"back\\slash-secret-presenter';
+    const unregister = registerEphemeralSecret(quotedSecret);
+    try {
+      const quotedCall = presentCall('omnara_cron_triggers', {
+        action: 'create',
+        integrationId: cronIntegrationId,
+        settings: { token: quotedSecret },
+      })!;
+      expect(JSON.stringify(quotedCall)).toContain('[REDACTED]');
+      expect(JSON.stringify(quotedCall)).not.toContain(quotedSecret);
+    } finally {
+      unregister();
+    }
+
     const violations = presentCall('omnara_send_message', {
       agentId: AGT_A,
       message: `please use Bearer ${PAT}`,
@@ -414,6 +466,24 @@ describe('presentation presentResult', () => {
       expect(combined).toMatch(/\[truncated\]/);
       expect(combined).toContain('[REDACTED]');
     }
+  });
+
+  it('redacts and bounds cron integration settings in presentResult text', () => {
+    const view = presentResult(
+      'omnara_cron_triggers',
+      {
+        action: 'update',
+        cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        integrationId: 'itg_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        settings: { token: `Bearer ${PAT}` },
+      },
+      resultWithText(`Updated trigger. Integration settings (truncated): {"token":"${PAT}"} ${'x'.repeat(500)}`),
+      200,
+    )!;
+    expect(JSON.stringify(view)).not.toContain(PAT);
+    expect(JSON.stringify(view)).toContain('[REDACTED]');
+    expect(resultText(view).length).toBeLessThanOrEqual(200);
+    expect(resultText(view)).toContain('[truncated]');
   });
 
   it('defaults to a bounded render budget when no maxChars is supplied', () => {

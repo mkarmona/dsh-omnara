@@ -3,6 +3,54 @@ const MAX_TITLE_CHARS = 120;
 const DEFAULT_RESULT_CHARS = 4_096;
 const MAX_RAW_STRING_CHARS = 200;
 const MAX_RAW_ARRAY_ITEMS = 20;
+/** Shared byte cap for redacted integration-settings previews. */
+export const MAX_SETTINGS_PREVIEW_BYTES = 512;
+function redactJsonValue(value) {
+    if (typeof value === 'string')
+        return redactSecrets(value);
+    if (Array.isArray(value))
+        return value.map(redactJsonValue);
+    if (isRecord(value)) {
+        const output = {};
+        for (const key of Object.keys(value)) {
+            output[redactSecrets(key)] = redactJsonValue(value[key]);
+        }
+        return output;
+    }
+    return value;
+}
+function truncateUtf8Bytes(text, maxBytes) {
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const encoded = encoder.encode(text);
+    if (encoded.length <= maxBytes)
+        return { text, truncated: false };
+    if (maxBytes <= 0)
+        return { text: '', truncated: true };
+    let end = Math.min(maxBytes, encoded.length);
+    while (end > 0) {
+        const byte = encoded[end] ?? 0;
+        if (byte < 0x80 || byte >= 0xc0)
+            break;
+        end -= 1;
+    }
+    return { text: decoder.decode(encoded.subarray(0, end)), truncated: true };
+}
+/**
+ * Serialize integration settings after redacting every string value and key,
+ * then redact the serialized JSON again (covers JSON escaping) before bounding
+ * to `maxBytes`. Redaction always runs before truncation.
+ */
+export function redactedSettingsPreview(value, maxBytes = MAX_SETTINGS_PREVIEW_BYTES) {
+    let serialized;
+    try {
+        serialized = JSON.stringify(redactJsonValue(value ?? {})) ?? 'null';
+    }
+    catch {
+        return { text: '[unserializable settings]', truncated: true };
+    }
+    return truncateUtf8Bytes(redactSecrets(serialized), maxBytes);
+}
 const KNOWN_TOOLS = new Set([
     'omnara_agent_backlog',
     'omnara_agent_config',
@@ -677,8 +725,9 @@ function rawInputFor(toolName, args) {
                 ['expectedCurrentConfigId', textOf(args.expectedCurrentConfigId)],
                 ['idempotencyKey', textOf(args.idempotencyKey)],
             ]);
-        case 'omnara_cron_triggers':
-            return compact([
+        case 'omnara_cron_triggers': {
+            const settings = args.settings !== undefined ? redactedSettingsPreview(args.settings) : undefined;
+            const raw = compact([
                 ['action', textOf(args.action)],
                 ['orgId', textOf(args.orgId)],
                 ['projectId', textOf(args.projectId)],
@@ -697,6 +746,13 @@ function rawInputFor(toolName, args) {
                 ['cursor', textOf(args.cursor)],
                 ['limit', args.limit],
             ]);
+            if (settings === undefined)
+                return raw;
+            const withSettings = raw ?? {};
+            withSettings['settingsPreview'] = settings.text;
+            withSettings['settingsTruncated'] = settings.truncated;
+            return withSettings;
+        }
         case 'omnara_skills':
             return compact([
                 ['action', textOf(args.action)],
