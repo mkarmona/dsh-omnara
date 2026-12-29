@@ -103,6 +103,41 @@ function textOf(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+const MAX_TIMELINE_CONTAINS_ECHO_CHARS = 64;
+
+/** Surrogate-safe character clip (mirrors `sliceCharsSafe` without widening the pure closure). */
+function sliceCharsSafe(text: string, maxChars: number): string {
+  if (maxChars <= 0) return '';
+  if (text.length <= maxChars) return text;
+  let end = maxChars;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) {
+    const next = text.charCodeAt(end);
+    if (next >= 0xdc00 && next <= 0xdfff) end -= 1;
+  }
+  return text.slice(0, end);
+}
+
+/** Redact first, then clip a `contains` needle for safe echoing. */
+function timelineContainsEcho(value: string): string {
+  const single = redactSecrets(value).replace(/\s+/gu, ' ').trim();
+  if (single.length <= MAX_TIMELINE_CONTAINS_ECHO_CHARS) return single;
+  return `${sliceCharsSafe(single, MAX_TIMELINE_CONTAINS_ECHO_CHARS - 1)}…`;
+}
+
+function timelineFilterSuffix(args: UnknownRecord): string {
+  const parts: string[] = [];
+  if (textOf(args.view) === 'messages') parts.push('messages');
+  if (Array.isArray(args.eventKinds)) {
+    const kinds = args.eventKinds.filter((kind): kind is string => typeof kind === 'string');
+    if (kinds.length > 0) parts.push(`eventKinds: ${kinds.join(', ')}`);
+  }
+  if (typeof args.contains === 'string' && args.contains.trim().length > 0) {
+    parts.push(`contains: "${timelineContainsEcho(args.contains)}"`);
+  }
+  return parts.length > 0 ? ` [${parts.join('; ')}]` : '';
+}
+
 function clipTitle(text: string): string {
   const single = redactSecrets(text).replace(/\s+/gu, ' ').trim();
   const safe = single.length > 0 ? single : 'Omnara tool';
@@ -411,7 +446,7 @@ function describeCall(
       return { title: `Archive Omnara agent${agentId ? ` ${agentId}` : ''}`, kind: 'delete' };
     case 'omnara_read_timeline':
       return {
-        title: `Read Omnara timeline${agentId ? ` for ${agentId}` : ''}`,
+        title: `Read Omnara timeline${agentId ? ` for ${agentId}` : ''}${timelineFilterSuffix(args)}`,
         kind: 'read',
       };
     case 'omnara_watch_agent': {
@@ -635,6 +670,18 @@ function rawInputFor(toolName: string, args: UnknownRecord): UnknownRecord | und
         ['afterSequence', args.afterSequence],
         ['beforeSequence', args.beforeSequence],
         ['beforeTurnSequence', args.beforeTurnSequence],
+        [
+          'eventKinds',
+          Array.isArray(args.eventKinds)
+            ? args.eventKinds.filter((kind): kind is string => typeof kind === 'string')
+            : undefined,
+        ],
+        [
+          'contains',
+          typeof args.contains === 'string' && args.contains.trim().length > 0
+            ? timelineContainsEcho(args.contains)
+            : undefined,
+        ],
         ['limit', args.limit],
       ]);
     case 'omnara_watch_agent':

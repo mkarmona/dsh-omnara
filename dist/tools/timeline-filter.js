@@ -1,6 +1,6 @@
 import { EVENT_KINDS, jsonByteLength, projectAgentEvent, sliceCharsSafe, } from '../event-projection.js';
 import { redactSecrets } from '../redact.js';
-import { fitSerializedString, trimToBudget } from '../response-budget.js';
+import { dropEventReasoning, fitSerializedString, shrinkTimelineEventToFit, trimToBudget, } from '../response-budget.js';
 /**
  * Pure bounded scanner + redacted filter engine for `omnara_read_timeline`.
  *
@@ -202,29 +202,6 @@ function cursorAdvanced(direction, requested, next) {
         return requested === 0 ? next > 0 : next < requested;
     }
     return next > requested;
-}
-function dropReasoning(event) {
-    if (event.reasoning === undefined)
-        return undefined;
-    const { reasoning: _dropped, ...rest } = event;
-    return { ...rest, truncated: true };
-}
-function shrinkEventToFit(event, fits) {
-    if (fits(event))
-        return event;
-    const withoutReasoning = event.reasoning !== undefined
-        ? (() => {
-            const { reasoning: _dropped, ...rest } = event;
-            return { ...rest, truncated: true };
-        })()
-        : { ...event, truncated: true };
-    if (fits(withoutReasoning))
-        return withoutReasoning;
-    const fitted = fitSerializedString(event.text, (text) => fits({ ...withoutReasoning, text }));
-    if (fitted === undefined)
-        return undefined;
-    const result = { ...withoutReasoning, text: fitted, truncated: true };
-    return fits(result) ? result : undefined;
 }
 /**
  * Bounded, gap-free scan over an agent event log through an injected page
@@ -438,8 +415,8 @@ export async function scanTimelineBounded(params) {
                 ? { nextBeforeSequence: cursor ?? (chronological[0]?.sequence ?? startBoundary) }
                 : { nextAfterSequence: cursor ?? startBoundary }),
         }),
-        shrinkLastToFit: shrinkEventToFit,
-        shrinkBeforeDrop: dropReasoning,
+        shrinkLastToFit: shrinkTimelineEventToFit,
+        shrinkBeforeDrop: dropEventReasoning,
     });
     const dropped = chronological.length - trimmed.length;
     let finalCursor;

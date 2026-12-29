@@ -4,7 +4,8 @@ import type { OmnaraService } from '../service.js';
 import { OmnaraInvalidArgumentError } from '../tool-helpers.js';
 import type { RenderBlock } from '../tool-helpers.js';
 import type { TimelineEvent } from '../event-projection.js';
-declare const TIMELINE_VIEWS: readonly ["events", "turns", "turn_events", "event", "trace"];
+import type { TimelineScanDirection, TimelineScanStopReason } from './timeline-filter.js';
+declare const TIMELINE_VIEWS: readonly ["events", "messages", "turns", "turn_events", "event", "trace"];
 declare const TRACE_VARIANTS: readonly ["otel", "langfuse", "braintrust", "langsmith"];
 type TimelineView = (typeof TIMELINE_VIEWS)[number];
 export type TimelineTraceVariant = (typeof TRACE_VARIANTS)[number];
@@ -25,11 +26,17 @@ export interface TimelineReadResult {
     agentId: string;
     events: TimelineEvent[];
     turns?: TimelineTurnSummary[];
-    nextAfterSequence?: number;
+    nextAfterSequence?: number | null;
     nextBeforeSequence?: number | null;
     nextBeforeTurnSequence?: number | null;
     hasMore: boolean;
     truncated: boolean;
+    /** Scan metadata, present only on filtered reads (`messages` / `eventKinds` / `contains`). */
+    latestOverallSequence?: number | null;
+    scannedEvents?: number;
+    scannedPages?: number;
+    partial?: boolean;
+    stopReason?: TimelineScanStopReason;
 }
 /** Bounded, redacted projection of one SDK `OtelTrace` for a turn. */
 export interface TimelineTraceResult {
@@ -122,11 +129,13 @@ export declare function renderEventLine(event: TimelineEvent): string;
 export declare function renderSingleEvent(event: TimelineEvent): string;
 /** Durable saved-event sequences actually delivered for the requested agent. */
 export declare function deliveredSavedSequences(events: readonly TimelineEvent[], agentId: string): number[];
-export declare function renderTimeline(value: TimelineReadResult | TimelineTraceResult, maxChars: number): RenderBlock[];
+export declare function renderTimeline(value: TimelineReadResult | TimelineTraceResult, maxChars: number, filterSummary?: string): RenderBlock[];
 export declare function capTimelineResult(result: TimelineReadResult, maxBytes: number, context: {
     afterSequence?: number;
     beforeSequence?: number;
 }): TimelineReadResult;
+/** Trim a filtered result to maxResponseBytes while preserving scan metadata and a gap-free cursor. */
+export declare function capFilteredResult(result: TimelineReadResult, maxBytes: number, direction: TimelineScanDirection, startCursor: number): TimelineReadResult;
 /** Register the Batch 3 timeline read tool and return its disposer. */
 export declare function registerTimelineTool(ctx: Context, config: Config, service: OmnaraService): () => void;
 export {};

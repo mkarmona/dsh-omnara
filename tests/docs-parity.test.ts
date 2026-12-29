@@ -16,8 +16,8 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
-const EXPECTED_CHARS = 42_894;
-const EXPECTED_TOTAL_TOKENS = 10_733;
+const EXPECTED_CHARS = 43_361;
+const EXPECTED_TOTAL_TOKENS = 10_850;
 const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
 const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
@@ -6372,7 +6372,7 @@ describe('docs parity', () => {
       Auth: '259',
       'Projects & agents': '3,999',
       'Profiles & skills': '1,303',
-      'Timeline, watch & wait': '1,511',
+      'Timeline, watch & wait': '1,628',
       'Interactions & artifact': '918',
       'Backlog & tokens': '609',
       Memory: '806',
@@ -6385,8 +6385,8 @@ describe('docs parity', () => {
       expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
       expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
     }
-    expect(tokenSection).toContain('**Total: 42,894 serialized chars → 10,733 estimated tokens**');
-    expect(tokenSection).toContain('family totals sum to the same 10,733');
+    expect(tokenSection).toContain('**Total: 43,361 serialized chars → 10,850 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 10,850');
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
@@ -7516,7 +7516,7 @@ describe('docs parity', () => {
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
-    expect(readme).toContain('**Total: 42,894 serialized chars → 10,733 estimated tokens**');
+    expect(readme).toContain('**Total: 43,361 serialized chars → 10,850 estimated tokens**');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
@@ -8429,7 +8429,7 @@ describe('docs parity', () => {
       'git describe --tags --exact-match HEAD',
       'git status --porcelain',
       'npm view "dsh-omnara@${VERSION}" version',
-      '**Total: 42,894 serialized chars → 10,733 estimated tokens**',
+      '**Total: 43,361 serialized chars → 10,850 estimated tokens**',
     ]) {
       expect(
         docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
@@ -8509,8 +8509,8 @@ describe('docs parity', () => {
       ts.ScriptKind.TS,
     );
     const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(42_894);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_733);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(43_361);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_850);
     const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
     expect(
       expectedTools &&
@@ -8585,7 +8585,7 @@ describe('docs parity', () => {
     const tokenSection = readme.slice(readme.indexOf('## First-turn prompt token estimate (26 tools)'), readme.indexOf('## Configuration'));
     expect(tokenSection).toContain('`omnara_watch_agent` 774');
     expect(tokenSection).toContain('| Timeline, watch & wait |');
-    expect(tokenSection).toContain('| 1,511 |');
+    expect(tokenSection).toContain('| 1,628 |');
 
     const commandsSrc = readFileSync(join(repoRoot, 'src/commands.ts'), 'utf8');
     for (const required of [
@@ -8697,7 +8697,7 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('| 3,999 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 42,894 serialized chars → 10,733 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 43,361 serialized chars → 10,850 estimated tokens**');
 
     const watchStartSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
     for (const required of [
@@ -8812,7 +8812,7 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('| 3,999 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 42,894 serialized chars → 10,733 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 43,361 serialized chars → 10,850 estimated tokens**');
 
     const agentsReadSrc = readFileSync(join(repoRoot, 'src/tools/agents-read.ts'), 'utf8');
     const unsupported =
@@ -8997,7 +8997,7 @@ describe('docs parity', () => {
       '**155 files** `dsh-omnara-0.11.0.tgz`',
       '**144 tracked LF files**',
       '**35,030 / 8,766** prompt tokens',
-      '**Total: 42,894 serialized chars → 10,733 estimated tokens**',
+      '**Total: 43,361 serialized chars → 10,850 estimated tokens**',
       '`omnara_list_agents` 470',
       '| 3,999 |',
       '| 1,303 |',
@@ -9345,7 +9345,7 @@ describe('docs parity', () => {
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('v0.12.0 P2 read-only skills (UNVERIFIED live)');
     expect(readme).toContain(
-      '(still 26 tools; 42,894 serialized chars / 10,733 estimated tokens)',
+      '(still 26 tools; 43,361 serialized chars / 10,850 estimated tokens)',
     );
 
     const skillsSrc = readFileSync(join(repoRoot, 'src/tools/skills.ts'), 'utf8');
@@ -9540,7 +9540,7 @@ describe('docs parity', () => {
       '**167 files** `dsh-omnara-0.14.0.tgz`',
       '**156 tracked LF files**',
       '**40,241 / 10,069** prompt tokens',
-      '**Total: 42,894 serialized chars → 10,733 estimated tokens**',
+      '**Total: 43,361 serialized chars → 10,850 estimated tokens**',
       '`omnara_agent_profiles` 797',
       '`omnara_skills` 506',
       '| Profiles & skills |',
@@ -10218,7 +10218,7 @@ describe('docs parity', () => {
       '**5 Core + 7 Advanced = 12 controls**',
       '**12 `.volatile()` live fields**',
       '| Cron triggers | `omnara_cron_triggers` 634 | 634 |',
-      '**Total: 42,894 serialized chars → 10,733 estimated tokens**',
+      '**Total: 43,361 serialized chars → 10,850 estimated tokens**',
       "For a one-shot delayed run use `omnara_send_message`'s `scheduledFor`",
       'both branches render a `Retry key:` line and no watch is started automatically',
       'narrow captain-approved boundary override for project-scoped `cron-triggers` only (`v0.13.0`)',
@@ -10375,7 +10375,7 @@ describe('docs parity', () => {
       '**5 Core + 7 Advanced = 12 controls**',
       '**12 `.volatile()` live fields**',
       '| Cron triggers | `omnara_cron_triggers` 634 | 634 |',
-      '**Total: 42,894 serialized chars → 10,733 estimated tokens**',
+      '**Total: 43,361 serialized chars → 10,850 estimated tokens**',
       "For a one-shot delayed run use `omnara_send_message`'s `scheduledFor`",
       'both branches render a `Retry key:` line and no watch is started automatically',
       'accepts `agent`, `profile`, or `integration` targets',
@@ -10598,7 +10598,7 @@ describe('docs parity', () => {
       'never blocks saving unrelated fields',
       '`allowInsecureHttp` is never exposed in the UI',
       "Reset restores `https://api.omnara.com/v1` / `https://app.omnara.com` via `{ op: 'unset', path: [field] }`",
-      '**Total: 42,894 serialized chars → 10,733 estimated tokens**',
+      '**Total: 43,361 serialized chars → 10,850 estimated tokens**',
       '| Cron triggers | `omnara_cron_triggers` 634 | 634 |',
       '**1241 tests across 36 files**',
       '**167 files** `dsh-omnara-0.15.0.tgz`',
@@ -10792,10 +10792,10 @@ describe('docs parity', () => {
     for (const required of [
       '| `v0.15.1` | `v0.15.1` @ post-merge (`main`) | Current patch release: `omnara_read_timeline` `beforeSequence`/`beforeTurnSequence` descriptions now document `0` = latest/newest; zero runtime change; still 26 tools; `0.15.0` → `0.15.1`. |',
       '| `v0.15.0` | `v0.15.0` @ `890520f` | Previous minor release (unpublished on npm, no GitHub Release):',
-      '| Timeline, watch & wait | `omnara_read_timeline` 557, `omnara_watch_agent` 774, `omnara_wait_for_update` 180 | 1,511 |',
-      '**Total: 42,894 serialized chars → 10,733 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 10,733.',
-      'and first-turn tool prompt tokens move to 42,894 chars / 10,733 estimated tokens.',
-      'measured at 42,894 serialized chars / 10,733 estimated tokens',
+      '| Timeline, watch & wait | `omnara_read_timeline` 674, `omnara_watch_agent` 774, `omnara_wait_for_update` 180 | 1,628 |',
+      '**Total: 43,361 serialized chars → 10,850 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 10,850.',
+      'and first-turn tool prompt tokens move to 43,361 chars / 10,850 estimated tokens.',
+      'measured at 43,361 serialized chars / 10,850 estimated tokens',
       '- `v0.15.1` is the current release on this branch (annotated tag applied post-merge; patch: `omnara_read_timeline` `beforeSequence`/`beforeTurnSequence` parameter descriptions now state that `0` means the latest/newest page',
       '- `v0.15.0` is the previous release, tagged on `main` at `890520f` (annotated tag object `fd887e68b27a4ce54637b570319dac2584fa25b3`; minor:',
       '- **v0.15.1 timeline boundary `0` description fix (UNVERIFIED live):**',
@@ -10853,7 +10853,7 @@ describe('docs parity', () => {
 
     const timelineSrc = readFileSync(join(repoRoot, 'src/tools/timeline.ts'), 'utf8');
     expect(timelineSrc).toContain(
-      'Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest (turn_events also accepts omitting it); events and turn_events views only.',
+      'Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest (turn_events and messages accept omitting it); events, turn_events, and messages views only.',
     );
     expect(timelineSrc).toContain(
       'Exclusive turn-sequence boundary: older turns before this sequence; omit or pass 0 for newest turns; turns view only.',

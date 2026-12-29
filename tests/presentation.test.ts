@@ -819,3 +819,66 @@ describe('presentation purity and wiring', () => {
     expect(text).toMatch(/\[truncated\]/);
   });
 });
+
+describe('v0.16.0 timeline filter call/result summaries', () => {
+  it('shows messages view, eventKinds, and redacted sliceCharsSafe-clipped contains', () => {
+    const args = deepFreeze({
+      agentId: AGT_A,
+      view: 'messages',
+      eventKinds: ['model_output', 'agent_input'],
+      contains: `needle Bearer ${PAT}`,
+    });
+    const call = presentCall('omnara_read_timeline', args)!;
+    expect(call.title).toContain(AGT_A);
+    expect(call.title).toContain('messages');
+    expect(call.title).toContain('eventKinds: model_output, agent_input');
+    expect(call.title).toMatch(/contains: "/);
+    expect(JSON.stringify(call)).not.toContain(PAT);
+    expect(JSON.stringify(call)).toContain('[REDACTED]');
+    const callRaw = call.rawInput as Record<string, unknown> | undefined;
+    expect(callRaw?.eventKinds).toEqual(['model_output', 'agent_input']);
+    expect(callRaw?.view).toBe('messages');
+    expect(typeof callRaw?.contains).toBe('string');
+    expect(callRaw?.contains as string).toContain('[REDACTED]');
+
+    const result = presentResult(
+      'omnara_read_timeline',
+      args,
+      resultWithText('Timeline body'),
+      4_096,
+    )!;
+    expect(result.title ?? '').toContain('messages');
+    expect(result.title ?? '').toContain('eventKinds: model_output, agent_input');
+    expect(JSON.stringify(result)).not.toContain(PAT);
+    expect(JSON.stringify(result)).not.toBe(JSON.stringify(call));
+  });
+
+  it('clips long astral contains echoes on a surrogate-safe boundary in title and rawInput', () => {
+    const contains = `${'x'.repeat(100)}${'😀'.repeat(12)}`;
+    const call = presentCall('omnara_read_timeline', {
+      agentId: AGT_A,
+      view: 'messages',
+      contains,
+    })!;
+    const raw = call.rawInput as Record<string, unknown> | undefined;
+    const echoed = raw?.contains as string;
+    expect(typeof echoed).toBe('string');
+    expect(echoed.length).toBeLessThanOrEqual(64);
+    expect(echoed.endsWith('…')).toBe(true);
+    expect(hasLoneSurrogate(JSON.stringify(call))).toBe(false);
+    const result = presentResult(
+      'omnara_read_timeline',
+      { agentId: AGT_A, view: 'messages', contains },
+      resultWithText('body'),
+      4_096,
+    )!;
+    expect(hasLoneSurrogate(JSON.stringify(result))).toBe(false);
+    expect((result.title ?? '').length).toBeLessThanOrEqual(160);
+  });
+
+  it('keeps the existing timeline title for unfiltered events reads', () => {
+    const call = presentCall('omnara_read_timeline', { agentId: AGT_A })!;
+    expect(call.title).toBe(`Read Omnara timeline for ${AGT_A}`);
+    expect(call.kind).toBe('read');
+  });
+});

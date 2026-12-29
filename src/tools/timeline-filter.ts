@@ -6,7 +6,12 @@ import {
 } from '../event-projection.js';
 import type { EventKind, TimelineEvent } from '../event-projection.js';
 import { redactSecrets } from '../redact.js';
-import { fitSerializedString, trimToBudget } from '../response-budget.js';
+import {
+  dropEventReasoning,
+  fitSerializedString,
+  shrinkTimelineEventToFit,
+  trimToBudget,
+} from '../response-budget.js';
 
 /**
  * Pure bounded scanner + redacted filter engine for `omnara_read_timeline`.
@@ -351,33 +356,6 @@ function cursorAdvanced(
   return next > requested;
 }
 
-function dropReasoning(event: TimelineEvent): TimelineEvent | undefined {
-  if (event.reasoning === undefined) return undefined;
-  const { reasoning: _dropped, ...rest } = event;
-  return { ...rest, truncated: true };
-}
-
-function shrinkEventToFit(
-  event: TimelineEvent,
-  fits: (candidate: TimelineEvent) => boolean,
-): TimelineEvent | undefined {
-  if (fits(event)) return event;
-  const withoutReasoning: TimelineEvent =
-    event.reasoning !== undefined
-      ? (() => {
-          const { reasoning: _dropped, ...rest } = event;
-          return { ...rest, truncated: true };
-        })()
-      : { ...event, truncated: true };
-  if (fits(withoutReasoning)) return withoutReasoning;
-  const fitted = fitSerializedString(event.text, (text) =>
-    fits({ ...withoutReasoning, text }),
-  );
-  if (fitted === undefined) return undefined;
-  const result: TimelineEvent = { ...withoutReasoning, text: fitted, truncated: true };
-  return fits(result) ? result : undefined;
-}
-
 /**
  * Bounded, gap-free scan over an agent event log through an injected page
  * fetcher. Every raw event is projected + redacted with `projectAgentEvent()`
@@ -631,8 +609,8 @@ export async function scanTimelineBounded(
           ? { nextBeforeSequence: cursor ?? (chronological[0]?.sequence ?? startBoundary) }
           : { nextAfterSequence: cursor ?? startBoundary }),
       }),
-    shrinkLastToFit: shrinkEventToFit,
-    shrinkBeforeDrop: dropReasoning,
+    shrinkLastToFit: shrinkTimelineEventToFit,
+    shrinkBeforeDrop: dropEventReasoning,
   });
   const dropped = chronological.length - trimmed.length;
   let finalCursor: { nextBeforeSequence?: number | null; nextAfterSequence?: number | null };

@@ -574,6 +574,128 @@ describe('Batch 5 secret-leak fuzz: timeline, watch, wait, and SSE', () => {
     }
   });
 
+  it('never leaks a secret-bearing contains needle across errors, renders, and presenters', async () => {
+    const ctx = await createFuzzContext();
+    try {
+      ctx.setHandler((request) => {
+        const path = new URL(request.url).pathname;
+        const api = `/v1/orgs/${ORG}/projects/${PROJ}/agents/${AGT}`;
+        if (path === `${api}/events`) return jsonResponse(eventsPage());
+        if (path === `${api}/turns/${TRN}/events`) return jsonResponse(turnEventsPage());
+        return jsonResponse({ error: `unexpected ${path}` }, 404);
+      });
+
+      // A raw secret as the needle never matches an already-redacted event and
+      // never appears in the result, render, presentCall, or presentResult.
+      const oracleArgs = { agentId: AGT, view: 'messages', contains: PAT_FUZZ };
+      const oracle = (await executeAndAssertClean(
+        ctx.harness,
+        'omnara_read_timeline',
+        oracleArgs,
+      )) as { events: unknown[] };
+      expect(oracle.events).toEqual([]);
+      const oracleRender = renderedText(
+        toolOf(ctx.harness, 'omnara_read_timeline'),
+        oracleArgs,
+        oracle,
+      );
+      expect(oracleRender).toContain(
+        'Filter: eventKinds: agent_input, model_output; contains: "[REDACTED]"',
+      );
+      expect(oracleRender).not.toContain(PAT_FUZZ);
+      for (const sentinel of ALL_SENTINELS) expect(oracleRender).not.toContain(sentinel);
+
+      // A bearer-bearing needle is echoed redacted before clipping.
+      const bearerArgs = {
+        agentId: AGT,
+        view: 'messages',
+        contains: `Bearer ${PAT_FUZZ} ${ORG_FUZZ}`,
+      };
+      const bearerRender = renderedText(
+        toolOf(ctx.harness, 'omnara_read_timeline'),
+        bearerArgs,
+        (await executeAndAssertClean(ctx.harness, 'omnara_read_timeline', bearerArgs)) as Record<
+          string,
+          unknown
+        >,
+      );
+      expect(bearerRender).toContain('contains: "Bearer [REDACTED] [REDACTED]"');
+      for (const sentinel of ALL_SENTINELS) expect(bearerRender).not.toContain(sentinel);
+
+      // A valid match still echoes the redacted filter summary and events.
+      const matchArgs = { agentId: AGT, view: 'messages', contains: 'Output' };
+      const matched = (await executeAndAssertClean(
+        ctx.harness,
+        'omnara_read_timeline',
+        matchArgs,
+      )) as { events: Array<Record<string, unknown>> };
+      expect(matched.events).toHaveLength(1);
+      const matchedRender = renderedText(
+        toolOf(ctx.harness, 'omnara_read_timeline'),
+        matchArgs,
+        matched,
+      );
+      expect(matchedRender).toContain(
+        'Filter: eventKinds: agent_input, model_output; contains: "Output"',
+      );
+      for (const sentinel of ALL_SENTINELS) expect(matchedRender).not.toContain(sentinel);
+
+      // Turn-events filtered scans stay clean too.
+      const turnArgs = {
+        agentId: AGT,
+        view: 'turn_events',
+        turnId: TRN,
+        contains: 'Turn output',
+      };
+      await executeAndAssertClean(ctx.harness, 'omnara_read_timeline', turnArgs);
+
+      // Rejected secret-bearing needles never echo the raw value in errors.
+      for (const contains of [
+        `${'x'.repeat(190)} ${PAT_FUZZ}`,
+        `${PAT_FUZZ} ${'y'.repeat(200)}`,
+      ]) {
+        const error = await captureError(ctx.harness, 'omnara_read_timeline', {
+          agentId: AGT,
+          view: 'events',
+          contains,
+        });
+        assertErrorClean(error, 'oversized contains error');
+        expect((error as { name?: string }).name).toBe('OmnaraInvalidArgumentError');
+        expect((error as { code?: string }).code).toBe('omnara_invalid_argument');
+        expect((error as Error).message).not.toContain(PAT_FUZZ);
+      }
+      const badKinds = await captureError(ctx.harness, 'omnara_read_timeline', {
+        agentId: AGT,
+        view: 'events',
+        eventKinds: [PAT_FUZZ],
+      });
+      assertErrorClean(badKinds, 'unknown eventKinds error');
+      expect((badKinds as Error).message).not.toContain(PAT_FUZZ);
+
+      // Presenters redact and clip the needle in title and rawInput.
+      const tool = toolOf(ctx.harness, 'omnara_read_timeline');
+      const presenterArgs = {
+        agentId: AGT,
+        view: 'messages',
+        eventKinds: ['model_output'],
+        contains: `Bearer ${PAT_FUZZ} ${ORG_FUZZ}`,
+      };
+      const callView = tool.presentCall?.(presenterArgs);
+      const resultView = tool.presentResult?.(presenterArgs, {
+        content: [{ type: 'text', text: `body ${ALL_SECRET_TEXT}` }],
+        isError: false,
+      });
+      assertNoSentinels(callView, 'contains presentCall');
+      assertNoSentinels(resultView, 'contains presentResult');
+      expect(JSON.stringify(callView)).toContain('[REDACTED]');
+      expect(JSON.stringify(resultView)).toContain('[REDACTED]');
+      expect(JSON.stringify(callView)).not.toContain(PAT_FUZZ);
+      expect(JSON.stringify(resultView)).not.toContain(PAT_FUZZ);
+    } finally {
+      ctx.dispose();
+    }
+  });
+
   it('redacts poisoned SSE saved events, SSE error frames, and malformed SSE frames', async () => {
     // Valid poisoned saved event over a real SSE body.
     {
@@ -1028,6 +1150,11 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
     ['omnara_read_timeline', { agentId: AGT }],
     ['omnara_read_timeline', { agentId: AGT, view: 'turns' }],
     ['omnara_read_timeline', { agentId: AGT, view: 'turn_events', turnId: TRN }],
+    ['omnara_read_timeline', { agentId: AGT, view: 'messages', contains: 'Output' }],
+    [
+      'omnara_read_timeline',
+      { agentId: AGT, eventKinds: ['model_output'], contains: 'Output' },
+    ],
     ['omnara_interactions', { action: 'list', agentId: AGT }],
     ['omnara_interactions', { action: 'list' }],
     [
@@ -1161,6 +1288,7 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
         ['omnara_list_agents', {}],
         ['omnara_get_agent', { agentId: AGT }],
         ['omnara_read_timeline', { agentId: AGT }],
+        ['omnara_read_timeline', { agentId: AGT, view: 'messages', contains: 'Output' }],
         ['omnara_interactions', { action: 'list', agentId: AGT }],
         ['omnara_artifact', { action: 'get', agentId: AGT, artifactId: ART }],
         ['omnara_memory_stores', { action: 'list' }],

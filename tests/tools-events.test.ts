@@ -5,11 +5,17 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
 import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import { registerEventTools } from '../src/tools/events.js';
-import { capTimelineResult, previewLine, renderTimeline } from '../src/tools/timeline.js';
+import {
+  capFilteredResult,
+  capTimelineResult,
+  previewLine,
+  renderTimeline,
+} from '../src/tools/timeline.js';
+import { describeTimelineFilter } from '../src/tools/timeline-filter.js';
 import type { TimelineReadResult } from '../src/tools/timeline.js';
 import { jsonByteLength } from '../src/event-projection.js';
 import type { TimelineEvent } from '../src/event-projection.js';
-import { renderTextBlock } from '../src/tool-helpers.js';
+import { OmnaraInvalidArgumentError, renderTextBlock } from '../src/tool-helpers.js';
 import {
   AGT_A,
   AGT_B,
@@ -282,7 +288,7 @@ describe('registerEventTools metadata', () => {
     expect(readProps.afterSequence?.description).toMatch(/sequence|cursor/i);
     expect(readProps.beforeSequence?.description).toContain('pass 0 for latest');
     expect(readProps.beforeSequence?.description).toBe(
-      'Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest (turn_events also accepts omitting it); events and turn_events views only.',
+      'Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest (turn_events and messages accept omitting it); events, turn_events, and messages views only.',
     );
     expect(readProps.beforeTurnSequence?.description).toContain('omit or pass 0 for newest turns');
     expect(readProps.beforeTurnSequence?.description).toBe(
@@ -3791,6 +3797,819 @@ describe('v0.9.2 polish regression: retained snapshot status and wait surfaces',
     expect(fetchRecorder.spy).not.toHaveBeenCalled();
     expect(harness.fake.spies.resolve.mock.calls.length).toBe(resolveCallsAfterStart);
     harness.service.dispose();
+    harness.dispose();
+  });
+});
+
+describe('v0.16.0 timeline filters: messages view, eventKinds, and contains', () => {
+  type LogEvent = ReturnType<typeof rawEvent>;
+
+  function createLogPager(
+    log: readonly LogEvent[],
+    options: { maxPageSize?: number; turnLog?: readonly LogEvent[] } = {},
+  ) {
+    const maxPageSize = options.maxPageSize ?? 100;
+    return (request: Request): Response => {
+      const { pathname, query } = pathAndQuery(request);
+      const isTurn = /\/turns\/[^/]+\/events$/u.test(pathname);
+      if (!pathname.endsWith('/events')) {
+        return jsonResponse({ error: `unexpected ${pathname}` }, 404);
+      }
+      const source = isTurn ? (options.turnLog ?? log) : log;
+      const limit = Math.min(Number(query.get('limit') ?? '50'), maxPageSize);
+      const beforeRaw = query.get('before_sequence');
+      const afterRaw = query.get('after_sequence');
+      if (beforeRaw !== null) {
+        const boundary = Number(beforeRaw);
+        const upper = boundary === 0 ? Number.POSITIVE_INFINITY : boundary;
+        const older = source
+          .filter((event) => event.sequence < upper)
+          .sort((a, b) => a.sequence - b.sequence);
+        const selected = older.slice(Math.max(0, older.length - limit));
+        const hasOlder = older.length > selected.length;
+        if (isTurn) {
+          return jsonResponse({
+            data: selected,
+            next_before_sequence: hasOlder ? (selected[0]?.sequence ?? null) : null,
+          });
+        }
+        return jsonResponse({
+          data: selected,
+          next_after_sequence: selected.at(-1)?.sequence ?? 0,
+          next_before_sequence: hasOlder ? (selected[0]?.sequence ?? null) : null,
+          has_more: hasOlder,
+        });
+      }
+      if (afterRaw !== null) {
+        const boundary = Number(afterRaw);
+        const newer = source
+          .filter((event) => event.sequence > boundary)
+          .sort((a, b) => a.sequence - b.sequence);
+        const selected = newer.slice(0, limit);
+        const hasNewer = newer.length > selected.length;
+        return jsonResponse({
+          data: selected,
+          next_after_sequence: selected.at(-1)?.sequence ?? boundary,
+          next_before_sequence: null,
+          has_more: hasNewer,
+        });
+      }
+      return jsonResponse({ error: `unexpected ${pathname}` }, 404);
+    };
+  }
+
+  const conversationLog = () => [
+    rawEvent(1, { eventKind: 'agent_input', text: 'question one' }),
+    rawEvent(2, { eventKind: 'tool_result', text: 'tool run' }),
+    rawEvent(3, { eventKind: 'model_output', text: 'answer one' }),
+    rawEvent(4, { eventKind: 'tool_result', text: 'tool run 2' }),
+    rawEvent(5, { eventKind: 'agent_input', text: 'question two' }),
+    rawEvent(6, { eventKind: 'tool_result', text: 'tool run 3' }),
+    rawEvent(7, { eventKind: 'model_output', text: 'answer two' }),
+    rawEvent(8, { eventKind: 'tool_result', text: 'tool run 4' }),
+  ];
+
+  it('serves view messages with default backward before_sequence 0 and limit 1 in one call', async () => {
+    const { harness, fetchRecorder, config } = createEventHarness({
+      fetchHandler: createLogPager(conversationLog()),
+    });
+    const tool = timelineEvents(harness);
+    const latest = (await tool.execute(
+      { agentId: AGT_A, view: 'messages', limit: 1 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, latest);
+    expect(latest).toMatchObject({
+      view: 'messages',
+      latestOverallSequence: 8,
+      scannedEvents: 2,
+      scannedPages: 1,
+      partial: false,
+      stopReason: 'limit_reached',
+      nextBeforeSequence: 7,
+      hasMore: true,
+      truncated: false,
+    });
+    expect(latest.nextAfterSequence).toBeUndefined();
+    const events = latest.events as Array<Record<string, unknown>>;
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      sequence: 7,
+      eventKind: 'model_output',
+      text: 'answer two',
+    });
+    expect(fetchRecorder.requests).toHaveLength(1);
+    const { pathname, query } = pathAndQuery(fetchRecorder.requests[0]!);
+    expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/events`);
+    expect(query.get('before_sequence')).toBe('0');
+    expect(query.get('limit')).toBe('100');
+    expect(query.get('after_sequence')).toBeNull();
+
+    const rendered = renderText(
+      tool,
+      { agentId: AGT_A, view: 'messages', limit: 1 },
+      latest,
+      config.maxRenderTextChars,
+    );
+    const lines = rendered.split('\n');
+    expect(lines[0]).toBe('Latest overall seq: 8');
+    expect(lines[1]).toBe('Showing 1 (scanned 2 events across 1 page(s))');
+    expect(rendered).toContain('- #7 [model_output] answer two');
+    expect(rendered).not.toContain('nextAfterSequence');
+
+    const all = (await tool.execute(
+      { agentId: AGT_A, view: 'messages', limit: 10 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, all);
+    expect(all).toMatchObject({
+      view: 'messages',
+      latestOverallSequence: 8,
+      scannedEvents: 8,
+      scannedPages: 1,
+      partial: false,
+      stopReason: 'end_of_log',
+      nextBeforeSequence: null,
+      hasMore: false,
+      truncated: false,
+    });
+    expect((all.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      1, 3, 5, 7,
+    ]);
+    harness.dispose();
+  });
+
+  it('filters the events view with eventKinds and contains across scanned pages', async () => {
+    const log = [
+      rawEvent(1, { eventKind: 'agent_input', text: 'kick off needle' }),
+      rawEvent(2, { eventKind: 'model_output', text: 'needle answer' }),
+      rawEvent(3, { eventKind: 'tool_result', text: 'needle tool' }),
+      rawEvent(4, { eventKind: 'model_output', text: 'no match here' }),
+      rawEvent(5, { eventKind: 'model_output', text: 'more needle text' }),
+      rawEvent(6, { eventKind: 'tool_result', text: 'plain tool' }),
+    ];
+    const { harness, fetchRecorder } = createEventHarness({
+      fetchHandler: createLogPager(log, { maxPageSize: 3 }),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      {
+        agentId: AGT_A,
+        view: 'events',
+        eventKinds: ['model_output'],
+        contains: 'NEEDLE',
+        limit: 10,
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      view: 'events',
+      latestOverallSequence: 6,
+      scannedEvents: 6,
+      scannedPages: 2,
+      partial: false,
+      stopReason: 'end_of_log',
+      nextBeforeSequence: null,
+      hasMore: false,
+      truncated: false,
+    });
+    expect((result.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      2, 5,
+    ]);
+    expect(fetchRecorder.requests).toHaveLength(2);
+    const first = pathAndQuery(fetchRecorder.requests[0]!);
+    const second = pathAndQuery(fetchRecorder.requests[1]!);
+    expect(first.query.get('before_sequence')).toBe('0');
+    expect(first.query.get('limit')).toBe('100');
+    expect(second.query.get('before_sequence')).toBe('4');
+    expect(second.query.get('limit')).toBe('100');
+    harness.dispose();
+  });
+
+  it('scans filtered events forward when afterSequence is supplied', async () => {
+    const log = [
+      rawEvent(1, { eventKind: 'agent_input', text: 'kick off needle' }),
+      rawEvent(2, { eventKind: 'model_output', text: 'needle answer' }),
+      rawEvent(3, { eventKind: 'tool_result', text: 'needle tool' }),
+      rawEvent(4, { eventKind: 'model_output', text: 'no match here' }),
+      rawEvent(5, { eventKind: 'model_output', text: 'more needle text' }),
+      rawEvent(6, { eventKind: 'tool_result', text: 'plain tool' }),
+    ];
+    const { harness, fetchRecorder } = createEventHarness({
+      fetchHandler: createLogPager(log, { maxPageSize: 2 }),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, view: 'events', afterSequence: 1, contains: 'needle', limit: 10 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      view: 'events',
+      latestOverallSequence: null,
+      scannedEvents: 5,
+      scannedPages: 3,
+      partial: false,
+      stopReason: 'end_of_log',
+      nextAfterSequence: null,
+      hasMore: false,
+      truncated: false,
+    });
+    expect(result.nextBeforeSequence).toBeUndefined();
+    expect((result.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      2, 3, 5,
+    ]);
+    const queries = fetchRecorder.requests.map((request) => pathAndQuery(request).query);
+    expect(queries.map((query) => query.get('after_sequence'))).toEqual(['1', '3', '5']);
+    expect(queries.every((query) => query.get('before_sequence') === null)).toBe(true);
+    expect(queries.every((query) => query.get('limit') === '100')).toBe(true);
+    harness.dispose();
+  });
+
+  it('filters turn_events through the scanner and confirms before_sequence 0 wiring', async () => {
+    const turnLog = [
+      rawEvent(1, { eventKind: 'agent_input', text: 'kickoff' }),
+      rawEvent(2, { eventKind: 'tool_result', text: 'tool' }),
+      rawEvent(3, { eventKind: 'model_output', text: 'needle answer' }),
+    ];
+    const { harness, fetchRecorder } = createEventHarness({
+      fetchHandler: createLogPager([], { turnLog }),
+    });
+    const tool = timelineEvents(harness);
+    const result = (await tool.execute(
+      { agentId: AGT_A, view: 'turn_events', turnId: TRN_A, contains: 'needle', limit: 5 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      view: 'turn_events',
+      latestOverallSequence: 3,
+      scannedEvents: 3,
+      scannedPages: 1,
+      partial: false,
+      stopReason: 'end_of_log',
+      nextBeforeSequence: null,
+      hasMore: false,
+      truncated: false,
+    });
+    expect((result.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      3,
+    ]);
+    let { pathname, query } = pathAndQuery(fetchRecorder.requests[0]!);
+    expect(pathname).toBe(
+      `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/turns/${TRN_A}/events`,
+    );
+    expect(query.get('before_sequence')).toBe('0');
+    expect(query.get('limit')).toBe('100');
+
+    const explicitZero = (await tool.execute(
+      {
+        agentId: AGT_A,
+        view: 'turn_events',
+        turnId: TRN_A,
+        beforeSequence: 0,
+        eventKinds: ['model_output'],
+        limit: 5,
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, explicitZero);
+    expect((explicitZero.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      3,
+    ]);
+    ({ query } = pathAndQuery(fetchRecorder.requests[1]!));
+    expect(query.get('before_sequence')).toBe('0');
+
+    const older = (await tool.execute(
+      {
+        agentId: AGT_A,
+        view: 'turn_events',
+        turnId: TRN_A,
+        beforeSequence: 2,
+        contains: 'kickoff',
+        limit: 5,
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, older);
+    expect(older).toMatchObject({
+      latestOverallSequence: null,
+      stopReason: 'end_of_log',
+      nextBeforeSequence: null,
+      hasMore: false,
+    });
+    expect((older.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      1,
+    ]);
+    ({ query } = pathAndQuery(fetchRecorder.requests[2]!));
+    expect(query.get('before_sequence')).toBe('2');
+    harness.dispose();
+  });
+
+  it('keeps unfiltered events and turn_events on the single-request fast path with no scan metadata', async () => {
+    const log = [
+      rawEvent(1, { eventKind: 'agent_input', text: 'one' }),
+      rawEvent(2, { eventKind: 'model_output', text: 'two' }),
+    ];
+    const { harness, fetchRecorder } = createEventHarness({
+      fetchHandler: (request) => {
+        const { pathname } = pathAndQuery(request);
+        if (/\/turns\/[^/]+\/events$/u.test(pathname)) {
+          return jsonResponse({ data: [log[1]], next_before_sequence: null });
+        }
+        return jsonResponse(
+          eventsBody(log, { nextAfter: 2, nextBefore: null, hasMore: false }),
+        );
+      },
+    });
+    const tool = timelineEvents(harness);
+    const events = (await tool.execute(
+      { agentId: AGT_A, limit: 5 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, events);
+    expect(Object.keys(events).sort()).toEqual([
+      'agentId',
+      'events',
+      'hasMore',
+      'nextAfterSequence',
+      'nextBeforeSequence',
+      'orgId',
+      'projectId',
+      'truncated',
+      'view',
+    ]);
+    expect(fetchRecorder.requests).toHaveLength(1);
+    let parsed = pathAndQuery(fetchRecorder.requests[0]!);
+    expect(parsed.query.get('limit')).toBe('5');
+    expect(parsed.query.get('before_sequence')).toBeNull();
+    expect(parsed.query.get('after_sequence')).toBeNull();
+
+    const beforeZero = (await tool.execute(
+      { agentId: AGT_A, beforeSequence: 0, limit: 1 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, beforeZero);
+    expect(fetchRecorder.requests).toHaveLength(2);
+    parsed = pathAndQuery(fetchRecorder.requests[1]!);
+    expect(parsed.query.get('before_sequence')).toBe('0');
+    expect(parsed.query.get('limit')).toBe('1');
+
+    const turnEvents = (await tool.execute(
+      { agentId: AGT_A, view: 'turn_events', turnId: TRN_A, limit: 2 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, turnEvents);
+    expect(Object.keys(turnEvents).sort()).toEqual([
+      'agentId',
+      'events',
+      'hasMore',
+      'nextBeforeSequence',
+      'orgId',
+      'projectId',
+      'truncated',
+      'view',
+    ]);
+    expect(fetchRecorder.requests).toHaveLength(3);
+    parsed = pathAndQuery(fetchRecorder.requests[2]!);
+    expect(parsed.pathname).toBe(
+      `/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents/${AGT_A}/turns/${TRN_A}/events`,
+    );
+    expect(parsed.query.get('before_sequence')).toBeNull();
+    expect(parsed.query.get('limit')).toBe('2');
+    harness.dispose();
+  });
+
+  it('rejects invalid filter combinations with typed invalid-argument errors before credentials or network', async () => {
+    const { harness, fetchRecorder, fakeStream } = createEventHarness();
+    const tool = timelineEvents(harness);
+    const typedCases: Array<[string, Record<string, unknown>, RegExp]> = [
+      [
+        'messages with eventKinds',
+        { view: 'messages', eventKinds: ['model_output'] },
+        /eventKinds is not supported with the messages view/u,
+      ],
+      [
+        'messages with both cursors',
+        { view: 'messages', beforeSequence: 5, afterSequence: 1 },
+        /afterSequence and beforeSequence cannot be combined/u,
+      ],
+      [
+        'turn_events with afterSequence',
+        { view: 'turn_events', turnId: TRN_A, afterSequence: 1 },
+        /afterSequence is only supported with the events and messages views/u,
+      ],
+      [
+        'turns with eventKinds',
+        { view: 'turns', eventKinds: ['model_output'] },
+        /eventKinds is only supported with the events and turn_events views/u,
+      ],
+      [
+        'turns with contains',
+        { view: 'turns', contains: 'x' },
+        /contains is only supported with the events, turn_events, and messages views/u,
+      ],
+      [
+        'event with contains',
+        { view: 'event', sequence: 2, contains: 'x' },
+        /contains is only supported with the events, turn_events, and messages views/u,
+      ],
+      [
+        'event with eventKinds',
+        { view: 'event', sequence: 2, eventKinds: ['model_output'] },
+        /eventKinds is only supported with the events and turn_events views/u,
+      ],
+      [
+        'trace with contains',
+        { view: 'trace', turnId: TRN_A, contains: 'x' },
+        /contains is only supported with the events, turn_events, and messages views/u,
+      ],
+      [
+        'empty eventKinds',
+        { view: 'events', eventKinds: [] },
+        /eventKinds must contain at least one event kind/u,
+      ],
+      [
+        'duplicate eventKinds',
+        { view: 'events', eventKinds: ['model_output', 'model_output'] },
+        /eventKinds must not contain duplicates/u,
+      ],
+      [
+        'blank contains',
+        { view: 'events', contains: '  \t ' },
+        /contains must not be blank or whitespace-only/u,
+      ],
+      [
+        'oversized contains',
+        { view: 'events', contains: 'x'.repeat(201) },
+        /contains must be 1 to 200 characters after trimming/u,
+      ],
+    ];
+    for (const [label, args, pattern] of typedCases) {
+      let caught: unknown;
+      try {
+        await tool.execute({ agentId: AGT_A, ...args }, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, label).toBeInstanceOf(OmnaraInvalidArgumentError);
+      expect((caught as Error).message, label).toMatch(pattern);
+    }
+    // Harness-level schema validation rejects wrong types/members before execute.
+    for (const args of [
+      { eventKinds: 'model_output' },
+      { eventKinds: ['bogus'] },
+      { contains: 7 },
+    ]) {
+      let caught: unknown;
+      try {
+        await tool.execute({ agentId: AGT_A, view: 'events', ...args }, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, JSON.stringify(args)).toBeInstanceOf(Error);
+      expect(['omnara_invalid_argument', 'INVALID_ARGS']).toContain(
+        (caught as { code?: string }).code,
+      );
+    }
+    // Rejected secret-bearing values never appear in errors.
+    for (const args of [
+      { view: 'events', contains: `${'x'.repeat(190)} ${PAT}` },
+      { view: 'events', contains: `${PAT} ${'y'.repeat(200)}` },
+    ]) {
+      let caught: unknown;
+      try {
+        await tool.execute({ agentId: AGT_A, ...args }, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(OmnaraInvalidArgumentError);
+      expect((caught as Error).message).not.toContain(PAT);
+      expect((caught as Error).message).not.toContain('sk-');
+    }
+    for (const args of [
+      { view: 'events', eventKinds: [PAT] },
+      { view: 'messages', eventKinds: [PAT], contains: PAT },
+    ]) {
+      let caught: unknown;
+      try {
+        await tool.execute({ agentId: AGT_A, ...args }, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect((caught as Error).message).not.toContain(PAT);
+    }
+    expect(fetchRecorder.spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+    expect(fakeStream.open).not.toHaveBeenCalled();
+    harness.dispose();
+  });
+
+  it('only matches hidden reasoning with contains when includeReasoning is true', async () => {
+    const log = [
+      rawEvent(1, {
+        eventKind: 'model_output',
+        blocks: [
+          { type: 'reasoning', text: 'hidden-scratchpad' },
+          { type: 'text', text: 'public answer' },
+        ],
+      }),
+    ];
+    const { harness } = createEventHarness({ fetchHandler: createLogPager(log) });
+    const tool = timelineEvents(harness);
+    const hidden = (await tool.execute(
+      { agentId: AGT_A, view: 'events', contains: 'hidden-scratchpad', limit: 5 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, hidden);
+    expect(hidden.events).toEqual([]);
+    expect(hidden.scannedEvents).toBe(1);
+    const shown = (await tool.execute(
+      {
+        agentId: AGT_A,
+        view: 'events',
+        contains: 'hidden-scratchpad',
+        includeReasoning: true,
+        limit: 5,
+      },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, shown);
+    expect(shown.events).toHaveLength(1);
+    expect((shown.events as Array<Record<string, unknown>>)[0]?.reasoning).toBe(
+      'hidden-scratchpad',
+    );
+    harness.dispose();
+  });
+
+  it('enforces maxResponseBytes on filtered scans with an accurate byte_budget cursor', async () => {
+    const config = Config({
+      defaultOrgId: ORG_A,
+      defaultProjectId: PROJ_A,
+      maxResponseBytes: 1_400,
+    });
+    const log = [
+      rawEvent(1, { eventKind: 'agent_input', text: 'q'.repeat(80) }),
+      rawEvent(2, { eventKind: 'model_output', text: 'a'.repeat(450) }),
+      rawEvent(3, { eventKind: 'model_output', text: 'b'.repeat(450) }),
+      rawEvent(4, { eventKind: 'model_output', text: 'c'.repeat(450) }),
+    ];
+    const { harness } = createEventHarness({
+      config,
+      fetchHandler: createLogPager(log),
+    });
+    const tool = timelineEvents(harness);
+    const first = (await tool.execute(
+      { agentId: AGT_A, view: 'messages', limit: 10 },
+      execFor(),
+    )) as Record<string, unknown>;
+    validateOutput(tool, first);
+    expect(first).toMatchObject({
+      view: 'messages',
+      partial: true,
+      stopReason: 'byte_budget',
+      truncated: true,
+      hasMore: true,
+      latestOverallSequence: 4,
+    });
+    const firstEvents = first.events as Array<Record<string, unknown>>;
+    expect(firstEvents.length).toBeGreaterThan(0);
+    expect(firstEvents.at(-1)?.sequence).toBe(4);
+    expect(first.nextBeforeSequence).toBe(firstEvents[0]?.sequence);
+    const seen = new Set<number>(firstEvents.map((event) => event.sequence as number));
+    let cursor = first.nextBeforeSequence as number | null;
+    let rounds = 0;
+    while (cursor !== null && rounds < 5) {
+      rounds += 1;
+      const next = (await tool.execute(
+        { agentId: AGT_A, view: 'messages', limit: 10, beforeSequence: cursor },
+        execFor(),
+      )) as Record<string, unknown>;
+      validateOutput(tool, next);
+      for (const event of next.events as Array<Record<string, unknown>>) {
+        const sequence = event.sequence as number;
+        expect(seen.has(sequence), `duplicate sequence ${sequence}`).toBe(false);
+        seen.add(sequence);
+      }
+      cursor = (next.nextBeforeSequence as number | null | undefined) ?? null;
+    }
+    expect(rounds).toBeGreaterThan(0);
+    expect(cursor).toBeNull();
+    expect([...seen].sort((a, b) => a - b)).toEqual([1, 2, 3, 4]);
+    harness.dispose();
+  });
+
+  it('adjusts the byte_budget continuation cursor when the wrapper cap trims matched events', () => {
+    const events: TimelineEvent[] = [1, 2, 3, 4].map((sequence) => ({
+      id: EVT_1,
+      sequence,
+      eventKind: 'model_output' as const,
+      agentId: AGT_A,
+      createdAt: CREATED,
+      text: `${sequence} ${'m'.repeat(450)}`,
+      truncated: false,
+      blockCount: 1,
+    }));
+    const base: TimelineReadResult = {
+      view: 'messages',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events,
+      latestOverallSequence: 4,
+      scannedEvents: 4,
+      scannedPages: 1,
+      partial: true,
+      stopReason: 'byte_budget',
+      nextBeforeSequence: 1,
+      hasMore: true,
+      truncated: true,
+    };
+    const backward = capFilteredResult(base, 1_500, 'backward', 0);
+    expect(backward.stopReason).toBe('byte_budget');
+    expect(backward.partial).toBe(true);
+    expect(backward.truncated).toBe(true);
+    expect(backward.events.length).toBeGreaterThan(0);
+    expect(backward.events.length).toBeLessThan(4);
+    expect(backward.events.at(-1)?.sequence).toBe(4);
+    expect(backward.nextBeforeSequence).toBe(backward.events[0]?.sequence);
+    expect(backward.nextBeforeSequence).not.toBe(1);
+    const forward = capFilteredResult(
+      {
+        ...base,
+        nextBeforeSequence: undefined,
+        nextAfterSequence: 4,
+      },
+      1_500,
+      'forward',
+      0,
+    );
+    expect(forward.stopReason).toBe('byte_budget');
+    expect(forward.events.length).toBeGreaterThan(0);
+    expect(forward.events.length).toBeLessThan(4);
+    expect(forward.events[0]?.sequence).toBe(1);
+    expect(forward.nextAfterSequence).toBe(forward.events.at(-1)?.sequence);
+    expect(forward.nextAfterSequence).not.toBe(4);
+    const empty = capFilteredResult(
+      { ...base, events: [], nextBeforeSequence: null },
+      100,
+      'backward',
+      7,
+    );
+    expect(empty.events).toEqual([]);
+    expect(empty.stopReason).toBe('byte_budget');
+    expect(empty.nextBeforeSequence).toBe(7);
+  });
+
+  it('renders filtered scans with latest seq, showing summary, redacted filter echo, and 4096 bound', async () => {
+    const log = [
+      rawEvent(1, { eventKind: 'tool_result', text: 'tool step' }),
+      rawEvent(2, { eventKind: 'model_output', text: 'needle answer with detail' }),
+      rawEvent(3, { eventKind: 'tool_result', text: 'tool after' }),
+    ];
+    const { harness, config } = createEventHarness({
+      fetchHandler: createLogPager(log),
+    });
+    const tool = timelineEvents(harness);
+    const args = { agentId: AGT_A, view: 'messages', contains: 'needle', limit: 5 };
+    const result = (await tool.execute(args, execFor())) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      latestOverallSequence: 3,
+      partial: false,
+      stopReason: 'end_of_log',
+    });
+    const rendered = renderText(tool, args, result, config.maxRenderTextChars);
+    const lines = rendered.split('\n');
+    expect(lines[0]).toBe('Latest overall seq: 3');
+    expect(lines[1]).toBe('Showing 1 (scanned 3 events across 1 page(s))');
+    expect(lines[2]).toBe('Filter: eventKinds: agent_input, model_output; contains: "needle"');
+    expect(rendered).toContain('- #2 [model_output] needle answer with detail');
+    expect(rendered.length).toBeLessThanOrEqual(config.maxRenderTextChars);
+
+    const filteredValue: TimelineReadResult = {
+      view: 'messages',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [
+        {
+          id: EVT_1,
+          sequence: 40,
+          eventKind: 'model_output',
+          agentId: AGT_A,
+          createdAt: CREATED,
+          text: 'needle text',
+          truncated: false,
+          blockCount: 1,
+        },
+      ],
+      latestOverallSequence: 120,
+      scannedEvents: 37,
+      scannedPages: 3,
+      partial: true,
+      stopReason: 'scan_cap',
+      nextBeforeSequence: 39,
+      hasMore: true,
+      truncated: true,
+    };
+    const filterSummary = describeTimelineFilter({ contains: `Bearer ${PAT}` });
+    const partialRender = renderTimeline(filteredValue, 4_096, filterSummary)
+      .map((block) => (block.type === 'text' ? block.text : ''))
+      .join('');
+    expect(partialRender).toMatch(/^Latest overall seq: 120$/m);
+    expect(partialRender).toMatch(
+      /^Showing 1 \(scanned 37 events across 3 page\(s\), partial — continue with beforeSequence 39\)$/m,
+    );
+    expect(partialRender).toContain('Filter: contains: "Bearer [REDACTED]"');
+    expect(partialRender).not.toContain(PAT);
+
+    const manyEvents: TimelineEvent[] = Array.from({ length: 30 }, (_, index) => ({
+      id: EVT_2,
+      sequence: index + 1,
+      eventKind: 'model_output' as const,
+      agentId: AGT_A,
+      createdAt: CREATED,
+      text: `event ${index + 1} ${'z'.repeat(380)}`,
+      truncated: false,
+      blockCount: 1,
+    }));
+    const bounded = renderTimeline(
+      { ...filteredValue, events: manyEvents, nextBeforeSequence: 1, partial: false },
+      4_096,
+    )
+      .map((block) => (block.type === 'text' ? block.text : ''))
+      .join('');
+    expect(bounded.length).toBeLessThanOrEqual(4_096);
+    expect(bounded).toContain('[truncated]');
+    harness.dispose();
+  });
+
+  it('validates strict output schemas for the messages view and scan metadata', () => {
+    const { harness } = createEventHarness();
+    const tool = timelineEvents(harness);
+    const event = {
+      id: EVT_1,
+      sequence: 1,
+      eventKind: 'model_output',
+      agentId: AGT_A,
+      createdAt: CREATED,
+      text: 'answer',
+      truncated: false,
+      blockCount: 1,
+    };
+    const messagesResult = {
+      view: 'messages',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [event],
+      latestOverallSequence: 4,
+      scannedEvents: 3,
+      scannedPages: 1,
+      partial: false,
+      stopReason: 'end_of_log',
+      nextBeforeSequence: null,
+      hasMore: false,
+      truncated: false,
+    };
+    expect(validateJsonSchemaValue(tool.output.schema, messagesResult)).toEqual([]);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, {
+        ...messagesResult,
+        nextBeforeSequence: '7',
+      }).length,
+    ).toBeGreaterThan(0);
+    const forward = {
+      view: 'messages',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      agentId: AGT_A,
+      events: [event],
+      latestOverallSequence: null,
+      scannedEvents: 3,
+      scannedPages: 1,
+      partial: false,
+      stopReason: 'end_of_log',
+      nextAfterSequence: null,
+      hasMore: false,
+      truncated: false,
+    };
+    expect(validateJsonSchemaValue(tool.output.schema, forward)).toEqual([]);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, { ...messagesResult, stopReason: 'bogus' }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, {
+        ...messagesResult,
+        latestOverallSequence: 'x',
+      }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateJsonSchemaValue(tool.output.schema, { ...messagesResult, secret: PAT }).length,
+    ).toBeGreaterThan(0);
     harness.dispose();
   });
 });

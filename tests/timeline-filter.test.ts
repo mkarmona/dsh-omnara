@@ -1194,3 +1194,30 @@ describe('scanTimelineBounded', () => {
     expect(calls).toBe(1);
   });
 });
+
+describe('response-budget hoist of reasoning drop and event shrink (F5)', () => {
+  const read = (path: string): string =>
+    readFileSync(join(import.meta.dirname, '..', path), 'utf8');
+
+  it('exports dropEventReasoning and shrinkTimelineEventToFit from response-budget', () => {
+    const budget = read('src/response-budget.ts');
+    expect(budget).toMatch(/export function dropEventReasoning\(/u);
+    expect(budget).toMatch(/export function shrinkTimelineEventToFit\(/u);
+  });
+
+  it('imports the hoisted helpers in timeline.ts and timeline-filter.ts without local copies', () => {
+    for (const file of ['src/tools/timeline.ts', 'src/tools/timeline-filter.ts']) {
+      const source = read(file);
+      expect(source, file).toMatch(
+        /import \{[^}]*dropEventReasoning[^}]*\} from '\.\.\/response-budget\.js'/u,
+      );
+      expect(source, file).toMatch(
+        /import \{[^}]*shrinkTimelineEventToFit[^}]*\} from '\.\.\/response-budget\.js'/u,
+      );
+      expect(source, file).not.toMatch(/function dropEventReasoning\(/u);
+      expect(source, file).not.toMatch(/function shrinkTimelineEventToFit\(/u);
+      expect(source, file).not.toMatch(/function dropReasoning\(/u);
+      expect(source, file).not.toMatch(/function shrinkEventToFit\(/u);
+    }
+  });
+});
