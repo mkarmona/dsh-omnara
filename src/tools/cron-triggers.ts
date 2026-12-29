@@ -82,7 +82,8 @@ export type CronTriggerTargetSummary =
       integrationId: string;
       settingsPreview: string;
       settingsTruncated: boolean;
-    };
+    }
+  | { type: 'unknown' };
 
 export interface CronFailureReportSummary {
   message: string;
@@ -252,33 +253,46 @@ function settingsPreview(value: unknown): { text: string; truncated: boolean } {
   return previewText(serialized, MAX_CRON_PREVIEW_BYTES);
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
 function mapTarget(raw: unknown): CronTriggerTargetSummary {
   const source = isRecord(raw) ? raw : {};
   if (source.type === 'profile') {
+    const agentProfileId = nonEmptyString(source.agent_profile_id);
+    if (agentProfileId === undefined) return { type: 'unknown' };
     return {
       type: 'profile',
-      agentProfileId: metadataString(source.agent_profile_id),
+      agentProfileId: metadataString(agentProfileId),
     };
   }
   if (source.type === 'integration') {
+    const integrationId = nonEmptyString(source.integration_id);
+    if (integrationId === undefined) return { type: 'unknown' };
     const preview = settingsPreview(source.settings);
     return {
       type: 'integration',
-      integrationId: metadataString(source.integration_id),
+      integrationId: metadataString(integrationId),
       settingsPreview: preview.text,
       settingsTruncated: preview.truncated,
     };
   }
-  const deliveryMode =
-    typeof source.delivery_mode === 'string' &&
-    (DELIVERY_MODES as readonly string[]).includes(source.delivery_mode)
-      ? (source.delivery_mode as 'queued' | 'steering')
-      : undefined;
-  return {
-    type: 'agent',
-    agentId: metadataString(source.agent_id),
-    ...(deliveryMode !== undefined ? { deliveryMode } : {}),
-  };
+  if (source.type === 'agent') {
+    const agentId = nonEmptyString(source.agent_id);
+    if (agentId === undefined) return { type: 'unknown' };
+    const deliveryMode =
+      typeof source.delivery_mode === 'string' &&
+      (DELIVERY_MODES as readonly string[]).includes(source.delivery_mode)
+        ? (source.delivery_mode as 'queued' | 'steering')
+        : undefined;
+    return {
+      type: 'agent',
+      agentId: metadataString(agentId),
+      ...(deliveryMode !== undefined ? { deliveryMode } : {}),
+    };
+  }
+  return { type: 'unknown' };
 }
 
 function mapFailureReport(raw: unknown): CronFailureReportSummary | null {
@@ -294,12 +308,15 @@ function mapFailureReport(raw: unknown): CronFailureReportSummary | null {
 
 function mapLastRun(raw: unknown): CronLastRunSummary | null {
   if (!isRecord(raw)) return null;
-  const state =
-    typeof raw.state === 'string' && (LAST_RUN_STATES as readonly string[]).includes(raw.state)
-      ? (raw.state as CronLastRunSummary['state'])
-      : 'failed';
+  if (
+    typeof raw.state !== 'string' ||
+    !(LAST_RUN_STATES as readonly string[]).includes(raw.state)
+  ) {
+    // Never fabricate a 'failed' outcome for an unrecognized/future state.
+    return null;
+  }
   return {
-    state,
+    state: raw.state as CronLastRunSummary['state'],
     createdAt: metadataString(raw.created_at),
     updatedAt: metadataString(raw.updated_at),
     failureMessage:
@@ -308,7 +325,7 @@ function mapLastRun(raw: unknown): CronLastRunSummary | null {
 }
 
 /** Map one SDK CronTrigger into a bounded, schema-stable row (redaction is applied to the final result). */
-function mapTrigger(raw: unknown): CronTriggerRow {
+export function mapCronTrigger(raw: unknown): CronTriggerRow {
   const source = isRecord(raw) ? raw : {};
   const row: CronTriggerRow = {
     id: metadataString(source.id),
@@ -410,7 +427,8 @@ function targetSummary(target: CronTriggerTargetSummary): string {
     return `agent ${target.agentId}${target.deliveryMode !== undefined ? ` (${target.deliveryMode})` : ''}`;
   }
   if (target.type === 'profile') return `profile ${target.agentProfileId}`;
-  return `integration ${target.integrationId}`;
+  if (target.type === 'integration') return `integration ${target.integrationId}`;
+  return 'unknown target';
 }
 
 function triggerLines(trigger: CronTriggerRow): string[] {
@@ -478,7 +496,7 @@ function targetOutputSchema() {
     properties: {
       type: {
         type: 'string' as const,
-        enum: ['agent', 'profile', 'integration'],
+        enum: ['agent', 'profile', 'integration', 'unknown'],
         required: true as const,
       },
       agentId: { type: 'string' as const },
@@ -716,7 +734,7 @@ export function registerCronTriggerTools(
             projectId: redactSecrets(projectId),
           };
           const mapped = (Array.isArray(data?.data) ? data.data : []).map((item) =>
-            mapTrigger(item),
+            mapCronTrigger(item),
           );
           const rawNextCursor = nextCursorOf(data?.next_cursor);
           const kept = trimToBudget(mapped, {
@@ -759,7 +777,7 @@ export function registerCronTriggerTools(
           orgId: redactSecrets(orgId),
           projectId: redactSecrets(projectId),
         };
-        const trigger = mapTrigger(response.data);
+        const trigger = mapCronTrigger(response.data);
         const kept = trimToBudget([trigger], {
           maxBytes: config.maxResponseBytes,
           cursorOf: () => undefined,

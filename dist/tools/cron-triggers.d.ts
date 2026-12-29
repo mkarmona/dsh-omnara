@@ -15,6 +15,8 @@ export type CronTriggerTargetSummary = {
     integrationId: string;
     settingsPreview: string;
     settingsTruncated: boolean;
+} | {
+    type: 'unknown';
 };
 export interface CronFailureReportSummary {
     message: string;
@@ -58,6 +60,8 @@ export type CronTriggersResult = {
     trigger: CronTriggerRow;
     truncated: boolean;
 };
+/** Map one SDK CronTrigger into a bounded, schema-stable row (redaction is applied to the final result). */
+export declare function mapCronTrigger(raw: unknown): CronTriggerRow;
 /** Register the read-only omnara_cron_triggers tool (list, get) and return its disposer. */
 export declare function registerCronTriggerTools(ctx: Context, config: Config, service: OmnaraService): () => void;
 //# sourceMappingURL=cron-triggers.d.ts.map

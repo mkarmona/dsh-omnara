@@ -325,7 +325,8 @@ and `allowArchiveWithoutAsk`/`permissionMode` stay user-only.
 - Scope uses standard precedence (explicit arg > `/omnara use` session default > configured default > sole visible auto-select); ambiguous orgs/projects list every visible `{ id, name }` and never guess.
 - `list` maps `name` (case-insensitive glob `*`, `?`, `\` escapes, 1-200 chars), `agentId` (`agent_id`), `agentProfileId` (`agent_profile_id`), `integrationId` (`integration_id`), `sort`, `cursor`, and `limit` (1-100, default 50); IDs and the name bound reject before credentials/network without echoing input.
 - `get` requires `cronTriggerId` matching `^cron_[a-z2-7]{26}$` and rejects invalid/missing IDs pre-network.
-- Maps all three target types: `agent` (`agentId`, optional `deliveryMode`), `profile` (`agentProfileId`), and `integration` (`integrationId` plus redacted `settingsPreview`/`settingsTruncated`).
+- Maps all three target types: `agent` (`agentId`, optional `deliveryMode`), `profile` (`agentProfileId`), and `integration` (`integrationId` plus redacted `settingsPreview`/`settingsTruncated`); unrecognized/malformed targets map to `{ type: "unknown" }` and are never reported as an empty agent.
+- Unrecognized/future `last_run.state` values map to `lastRun: null` (never fabricated as `failed`).
 - `messageTemplatePreview` and integration `settingsPreview` are redacted before truncation and capped at 512 UTF-8 bytes with `messageTemplateTruncated`/`settingsTruncated` flags; `failureReport` and `lastRun` are separate fields and never merged.
 - List results are trimmed by `trimToBudget` against `maxResponseBytes` (131,072 default) after the 512-byte preview cap, so 50 triggers × 64 KiB templates stay bounded; `get` shrinks previews to fit the same budget.
 - Renders are redacted and bounded by `maxRenderTextChars`; `404`/`422` responses normalize through `normalizeToolError`; zero local filesystem I/O.
