@@ -612,9 +612,10 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
       name: 'empty-agent',
       target: { type: 'agent', agent_id: '' },
     });
-    const malformedBodies = [futureBody, noTargetBody, emptyAgentBody];
 
-    const rows = [skippedBody, canceledBody, ...malformedBodies].map((body) => mapCronTrigger(body));
+    const rows = [skippedBody, canceledBody, futureBody, noTargetBody, emptyAgentBody].map((body) =>
+      mapCronTrigger(body),
+    );
     expect(rows[0]?.lastRun).toBeNull();
     expect(rows[1]?.lastRun).toBeNull();
     expect(rows[0]?.failureReport).toBeNull();
@@ -624,12 +625,48 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
       expect(JSON.stringify(row.target)).not.toContain('"agentId":""');
     }
 
-    // Exercise the full execute path with a fake SDK client returning the
-    // malformed rows (the real SDK response validator rejects these values,
-    // so this pins the mapper/render defense-in-depth directly).
+    // Real SDK fetch path: the SDK relaxedResponseValidator tolerates unknown
+    // enum values and unknown string discriminators, so unknown target.type and
+    // last_run.state reach mapCronTrigger in production. Only a missing target
+    // and an empty/invalid agent_id (brand regex) are rejected upstream with
+    // ZodError, so those two shapes use the fake-client block below instead.
+    const realFetch = createRecordingFetch(() =>
+      jsonResponse({
+        data: [skippedBody, canceledBody, futureBody],
+        next_cursor: null,
+      }),
+    );
+    const realHarness = createCronHarness({ deps: { fetch: realFetch.fetchImpl } });
+    const realTool = realHarness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    const realResult = (await realTool.execute({ action: 'list' }, execFor())) as {
+      action: string;
+      orgId: string;
+      projectId: string;
+      items: typeof rows;
+      nextCursor: null;
+      truncated: boolean;
+    };
+    validateOutput(realTool, realResult);
+    expect(realFetch.requests).toHaveLength(1);
+    expect(realResult.items).toEqual(rows.slice(0, 3));
+    expect(realResult.items[0]?.lastRun).toBeNull();
+    expect(realResult.items[1]?.lastRun).toBeNull();
+    expect(realResult.items[2]?.target).toEqual({ type: 'unknown' });
+    const realJson = JSON.stringify(realResult);
+    expect(realJson.toLowerCase()).not.toContain('failed');
+    expect(realJson).not.toContain('"agentId":""');
+    const realRendered = renderText(realTool, { action: 'list' }, realResult, 4_096);
+    expect(realRendered).not.toContain('Last run: failed');
+    expect(realRendered.toLowerCase()).not.toContain('failed');
+    expect(realRendered).not.toMatch(/\bagent\s*[,)]/u);
+    expect(realRendered).toContain('Last run: none');
+    expect(realRendered).toContain('unknown target');
+
+    // Fake SDK client for the two shapes the real response validator rejects
+    // upstream (missing target, empty agent_id), pinning mapper/render directly.
     const fakeClient = {
       get: vi.fn(async () => ({
-        data: { data: [skippedBody, canceledBody, ...malformedBodies], next_cursor: null },
+        data: { data: [noTargetBody, emptyAgentBody], next_cursor: null },
       })),
     };
     vi.spyOn(harness.service, 'resolveClient').mockResolvedValue(fakeClient as never);
@@ -642,7 +679,7 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
       truncated: boolean;
     };
     validateOutput(tool, result);
-    expect(result.items).toEqual(rows);
+    expect(result.items).toEqual(rows.slice(3));
     expect(fakeClient.get).toHaveBeenCalledTimes(1);
     const json = JSON.stringify(result);
     expect(json.toLowerCase()).not.toContain('failed');
@@ -652,7 +689,6 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
     expect(rendered).not.toContain('Last run: failed');
     expect(rendered.toLowerCase()).not.toContain('failed');
     expect(rendered).not.toMatch(/\bagent\s*[,)]/u);
-    expect(rendered).toContain('Last run: none');
     expect(rendered).toContain('unknown target');
   });
 
