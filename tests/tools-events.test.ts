@@ -4027,6 +4027,102 @@ describe('v0.16.0 timeline filters: messages view, eventKinds, and contains', ()
     harness.dispose();
   });
 
+  it('scans view messages forward from afterSequence to end of log without before_sequence requests', async () => {
+    const { harness, fetchRecorder, config } = createEventHarness({
+      fetchHandler: createLogPager(conversationLog(), { maxPageSize: 2 }),
+    });
+    const tool = timelineEvents(harness);
+    const args = { agentId: AGT_A, view: 'messages', afterSequence: 1, limit: 10 };
+    const result = (await tool.execute(args, execFor())) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      view: 'messages',
+      latestOverallSequence: null,
+      scannedEvents: 7,
+      scannedPages: 4,
+      partial: false,
+      stopReason: 'end_of_log',
+      nextAfterSequence: null,
+      hasMore: false,
+      truncated: false,
+    });
+    expect(result.nextBeforeSequence).toBeUndefined();
+    const events = result.events as Array<Record<string, unknown>>;
+    expect(events.map((event) => event.sequence)).toEqual([3, 5, 7]);
+    expect(events.map((event) => event.eventKind)).toEqual([
+      'model_output',
+      'agent_input',
+      'model_output',
+    ]);
+    expect(events.map((event) => event.text)).toEqual([
+      'answer one',
+      'question two',
+      'answer two',
+    ]);
+    expect(fetchRecorder.requests).toHaveLength(4);
+    const queries = fetchRecorder.requests.map((request) => pathAndQuery(request).query);
+    expect(queries.map((query) => query.get('after_sequence'))).toEqual(['1', '3', '5', '7']);
+    expect(queries.every((query) => query.get('before_sequence') === null)).toBe(true);
+    expect(queries.every((query) => query.get('limit') === '100')).toBe(true);
+    const rendered = renderText(tool, args, result, config.maxRenderTextChars);
+    expect(rendered).toMatch(/^Showing 3 \(scanned 7 events across 4 page\(s\)\)$/m);
+    expect(rendered).not.toContain('Latest overall seq:');
+    expect(rendered).not.toContain('beforeSequence');
+    expect(rendered).not.toContain('afterSequence');
+    harness.dispose();
+  });
+
+  it('renders forward-partial filtered scans with an afterSequence continuation and no latest seq', async () => {
+    const log = Array.from({ length: 24 }, (_, index) => {
+      const eventKind = index % 2 === 0 ? 'agent_input' : 'model_output';
+      return rawEvent(index + 1, { eventKind, text: `message ${index + 1}` });
+    });
+    const { harness, fetchRecorder, config } = createEventHarness({
+      fetchHandler: createLogPager(log, { maxPageSize: 1 }),
+    });
+    const tool = timelineEvents(harness);
+    const args = { agentId: AGT_A, view: 'messages', afterSequence: 0, limit: 20 };
+    const result = (await tool.execute(args, execFor())) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      view: 'messages',
+      latestOverallSequence: null,
+      scannedEvents: 10,
+      scannedPages: 10,
+      partial: true,
+      stopReason: 'scan_cap',
+      nextAfterSequence: 10,
+      hasMore: true,
+      truncated: true,
+    });
+    expect(result.nextBeforeSequence).toBeUndefined();
+    expect(
+      (result.events as Array<Record<string, unknown>>).map((event) => event.sequence),
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    const queries = fetchRecorder.requests.map((request) => pathAndQuery(request).query);
+    expect(queries.map((query) => query.get('after_sequence'))).toEqual([
+      '0',
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+      '7',
+      '8',
+      '9',
+    ]);
+    expect(queries.every((query) => query.get('before_sequence') === null)).toBe(true);
+    const rendered = renderText(tool, args, result, config.maxRenderTextChars);
+    expect(rendered).toMatch(
+      /^Showing 10 \(scanned 10 events across 10 page\(s\), partial — continue with afterSequence 10\)$/m,
+    );
+    expect(rendered).not.toContain('Latest overall seq:');
+    expect(rendered).not.toContain('beforeSequence');
+    expect(rendered).not.toContain('More results:');
+    harness.dispose();
+  });
+
   it('filters turn_events through the scanner and confirms before_sequence 0 wiring', async () => {
     const turnLog = [
       rawEvent(1, { eventKind: 'agent_input', text: 'kickoff' }),
