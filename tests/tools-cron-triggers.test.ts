@@ -475,6 +475,7 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
       expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers/${CRON_A}`);
       return jsonResponse(
         triggerBody({
+          name: `nightly-${PAT}`,
           target: { type: 'integration', integration_id: ITG_A, settings },
           message_template: `${'m'.repeat(MAX_CRON_PREVIEW_BYTES + 100)} ${PAT}`,
           failure_report: {
@@ -503,6 +504,8 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
     });
     const trigger = (result as { trigger: Record<string, unknown> }).trigger;
     expect(trigger['id']).toBe(CRON_A);
+    expect(trigger['name']).toBe('nightly-[REDACTED]');
+    expect(JSON.stringify(result)).not.toContain(PAT);
     expect(trigger['messageTemplateTruncated']).toBe(true);
     const preview = trigger['messageTemplatePreview'] as string;
     expect(Buffer.byteLength(preview, 'utf8')).toBeLessThanOrEqual(MAX_CRON_PREVIEW_BYTES);
