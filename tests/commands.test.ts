@@ -6,7 +6,8 @@ import { CommandRuntime, parseCommand } from '@deepseek-ai/dsh-commands';
 import type { CommandDefinition, CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands';
 import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials';
 import { Config } from '../src/config.js';
-import type { Config as ConfigType } from '../src/config.js';
+import type { Config as ConfigType, LiveConfig } from '../src/config.js';
+import { plainUrlConfig, testConfig } from './helpers/config.js';
 import { apply, inject, name, Config as exportedConfig } from '../src/index.js';
 import { OmnaraService } from '../src/service.js';
 import type { OmnaraServiceDeps } from '../src/service.js';
@@ -105,13 +106,13 @@ function invocation(rawInput: string, signal = new AbortController().signal): Co
 
 function createCommandHarness(
   options: {
-    config?: ConfigType;
+    config?: LiveConfig;
     stored?: { value: string; source: string };
     writable?: boolean;
     deps?: OmnaraServiceDeps;
   } = {},
 ) {
-  const config = options.config ?? Config({});
+  const config = options.config ? plainUrlConfig(options.config) : testConfig();
   const fake = createFakeCredentials({ stored: options.stored, writable: options.writable });
   const service = new OmnaraService(config, {
     now: () => NOW,

@@ -6,7 +6,8 @@ import { Context } from '@deepseek-ai/cordis';
 import type { Fiber } from '@deepseek-ai/cordis';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { Config } from '../../src/config.js';
-import type { Config as ConfigType } from '../../src/config.js';
+import type { Config as ConfigType, LiveConfig } from '../../src/config.js';
+import { plainUrlConfig } from './config.js';
 import { apply, inject, name as pluginName } from '../../src/index.js';
 import type { OmnaraService } from '../../src/service.js';
 
@@ -351,7 +352,7 @@ export async function mountPluginWithCordis(options: MountOptions): Promise<Moun
       : {}),
     ...(options.streamIdleTtlMs !== undefined ? { streamIdleTtlMs: options.streamIdleTtlMs } : {}),
   };
-  const config = Config(rawConfig);
+  const config = plainUrlConfig(Config(rawConfig) as unknown as LiveConfig);
   const plugin = { name: pluginName, inject, Config, apply };
   // Cordis validates and parses the raw config through the schema, producing
   // live volatile refs for the plugin; pass raw values rather than refs.

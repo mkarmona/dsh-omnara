@@ -1,5 +1,5 @@
 import { Config } from '../../src/config.js';
-import type { Config as ConfigType } from '../../src/config.js';
+import type { Config as ConfigType, LiveConfig } from '../../src/config.js';
 import type { OmnaraService } from '../../src/service.js';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { registerProjectTools } from '../../src/tools/projects.js';
@@ -185,7 +185,7 @@ export interface FuzzContext {
 export async function createFuzzContext(
   options: {
     handler?: (request: Request, init?: RequestInit) => Response | Promise<Response>;
-    config?: ConfigType;
+    config?: LiveConfig;
   } = {},
 ): Promise<FuzzContext> {
   let currentHandler =

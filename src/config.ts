@@ -15,6 +15,8 @@ export type LiveConfigValue<T> = T | VolatileConfigRef<T>;
  * `.default(...)` calls and in runtime helper fallbacks so they cannot drift.
  */
 export const CONFIG_FALLBACKS = {
+  apiBaseUrl: 'https://api.omnara.com/v1',
+  issuerUrl: 'https://app.omnara.com',
   permissionMode: 'ask-destructive',
   allowArchiveWithoutAsk: false,
   allowCronDeleteWithoutAsk: false,
@@ -25,6 +27,11 @@ export const CONFIG_FALLBACKS = {
   streamDeltas: false,
 } as const;
 
+/**
+ * Plain boot-time config snapshot consumed by `OmnaraService`, tool
+ * registrars, `src/client.ts`, and `src/auth.ts`. `apply()` freezes this shape
+ * after reading the live `.volatile()` URL refs exactly once at boot.
+ */
 export interface Config {
   apiBaseUrl: string;
   issuerUrl: string;
@@ -48,6 +55,22 @@ export interface Config {
   allowInsecureHttp: boolean;
   notifyDebounceMs: LiveConfigValue<number>;
   maxAutoWakesPerHour: LiveConfigValue<number>;
+}
+
+/**
+ * Live config accepted by `apply()`: `.volatile()` fields (including both URL
+ * fields) may arrive as `VolatileConfigRef<T>` refs or plain test values.
+ */
+export type LiveConfig = Omit<Config, 'apiBaseUrl' | 'issuerUrl'> & {
+  apiBaseUrl: LiveConfigValue<string>;
+  issuerUrl: LiveConfigValue<string>;
+};
+
+/** Plain-string snapshot validated by `assertSecureUrls()`. */
+export interface UrlSnapshot {
+  apiBaseUrl: string;
+  issuerUrl: string;
+  allowInsecureHttp: boolean;
 }
 
 function isVolatileRef(value: unknown): value is VolatileConfigRef<unknown> {
@@ -118,16 +141,14 @@ function assertSecureUrl(raw: string, name: string, allowInsecureHttp: boolean):
 }
 
 /** Enforce HTTPS unless the loopback-only test opt-in is explicitly enabled. */
-export function assertSecureUrls(
-  config: Pick<Config, 'apiBaseUrl' | 'issuerUrl' | 'allowInsecureHttp'>,
-): void {
+export function assertSecureUrls(config: UrlSnapshot): void {
   assertSecureUrl(config.apiBaseUrl, 'apiBaseUrl', config.allowInsecureHttp);
   assertSecureUrl(config.issuerUrl, 'issuerUrl', config.allowInsecureHttp);
 }
 
 export const Config = z.object({
-  apiBaseUrl: z.string().default('https://api.omnara.com/v1'),
-  issuerUrl: z.string().default('https://app.omnara.com'),
+  apiBaseUrl: z.string().default(CONFIG_FALLBACKS.apiBaseUrl).volatile(),
+  issuerUrl: z.string().default(CONFIG_FALLBACKS.issuerUrl).volatile(),
   credentialRefName: z
     .string()
     .pattern(/^[A-Za-z_][A-Za-z0-9_]*$/)

@@ -4,7 +4,8 @@ import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials';
 import { Config } from '../src/config.js';
-import type { Config as ConfigType } from '../src/config.js';
+import type { Config as ConfigType, LiveConfig } from '../src/config.js';
+import { plainUrlConfig, testConfig } from './helpers/config.js';
 import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import { renderTextBlock } from '../src/tool-helpers.js';
 import { OmnaraService } from '../src/service.js';
@@ -81,13 +82,13 @@ function createRecordingFetch(handler: (request: Request) => Response | Promise<
 
 function createHarness(
   options: {
-    config?: ConfigType;
+    config?: LiveConfig;
     stored?: { value: string; source: string };
     writable?: boolean;
     deps?: AuthFlowDeps;
   } = {},
 ) {
-  const config = options.config ?? Config({});
+  const config = options.config ? plainUrlConfig(options.config) : testConfig();
   const fake = createFakeCredentials({ stored: options.stored, writable: options.writable });
   const tools: ToolDefinition[] = [];
   const disposers: Array<ReturnType<typeof vi.fn>> = [];
@@ -1091,7 +1092,7 @@ describe('auth tool output schemas are strict', () => {
 
 describe('OmnaraService disposal', () => {
   it('clears pending logins and unregisters device codes on dispose', () => {
-    const service = new OmnaraService(Config({}), {
+    const service = new OmnaraService(testConfig(), {
       now: () => 1_700_000_000_000,
       generateId: () => 'login_dispose',
     });

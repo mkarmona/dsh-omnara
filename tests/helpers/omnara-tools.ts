@@ -2,8 +2,8 @@ import { expect, vi } from 'vitest';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials';
-import { Config } from '../../src/config.js';
-import type { Config as ConfigType } from '../../src/config.js';
+import type { Config as ConfigType, LiveConfig } from '../../src/config.js';
+import { plainUrlConfig, testConfig } from './config.js';
 import { OmnaraService } from '../../src/service.js';
 
 export const PAT = 'omnara_pat_v1_AbCdEf1234567890_-~+=';
@@ -91,13 +91,13 @@ export type RegisterToolsFn = (
 ) => () => void;
 
 export interface HarnessOptions {
-  config?: ConfigType;
+  config?: LiveConfig;
   stored?: { value: string; source: string };
   deps?: NonNullable<ConstructorParameters<typeof OmnaraService>[1]>;
 }
 
 export function createHarness(registerFn: RegisterToolsFn, options: HarnessOptions = {}) {
-  const config = options.config ?? Config({});
+  const config = options.config ? plainUrlConfig(options.config) : testConfig();
   const fake = createFakeCredentials({ stored: options.stored });
   const tools: ToolDefinition[] = [];
   const disposers: Array<ReturnType<typeof vi.fn>> = [];

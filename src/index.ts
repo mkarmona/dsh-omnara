@@ -1,7 +1,7 @@
 import type { Context, Inject } from '@deepseek-ai/cordis';
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
-import { Config, assertSecureUrls } from './config.js';
-import type { Config as ConfigType } from './config.js';
+import { CONFIG_FALLBACKS, Config, assertSecureUrls, readLiveConfigValue } from './config.js';
+import type { Config as ConfigType, LiveConfig } from './config.js';
 import { OmnaraService } from './service.js';
 import type { OmnaraServiceDeps } from './service.js';
 import { registerPermissionGate } from './permissions.js';
@@ -32,9 +32,13 @@ export const inject: Inject = ['tools', 'credentials'];
  * opens zero timers, streams, or network listeners; every registration is
  * disposed with the owning Cordis fiber.
  */
-export function apply(ctx: Context, config: ConfigType): void {
-  assertSecureUrls(config);
-  credentialRef(config.credentialRefName);
+export function apply(ctx: Context, config: LiveConfig): void {
+  // Read one boot-time plain-string URL snapshot; backend switching is reload-gated.
+  const apiBaseUrl = readLiveConfigValue(config.apiBaseUrl) ?? CONFIG_FALLBACKS.apiBaseUrl;
+  const issuerUrl = readLiveConfigValue(config.issuerUrl) ?? CONFIG_FALLBACKS.issuerUrl;
+  assertSecureUrls({ apiBaseUrl, issuerUrl, allowInsecureHttp: config.allowInsecureHttp });
+  const bootConfig: ConfigType = Object.freeze({ ...config, apiBaseUrl, issuerUrl });
+  credentialRef(bootConfig.credentialRefName);
   const serviceDeps: OmnaraServiceDeps = {
     subscribeAgentDisposed: (listener) => {
       const dispose = ctx.on('agent/disposed', ({ agent }) => {
@@ -45,23 +49,23 @@ export function apply(ctx: Context, config: ConfigType): void {
       };
     },
   };
-  const service = new OmnaraService(config, serviceDeps);
+  const service = new OmnaraService(bootConfig, serviceDeps);
   ctx.provide('omnara', service);
   ctx.effect(() => {
-    const disposeGate = registerPermissionGate(ctx, config);
-    const disposeProjects = registerProjectTools(ctx, config, service);
-    const disposeAgents = registerAgentTools(ctx, config, service);
-    const disposeEvents = registerEventTools(ctx, config, service);
-    const disposeInteractions = registerInteractionTools(ctx, config, service);
-    const disposeArtifacts = registerArtifactTools(ctx, config, service);
-    const disposeMemory = registerMemoryTools(ctx, config, service);
-    const disposeAuth = registerAuthTools(ctx, config, service);
-    const disposeTokens = registerTokenTool(ctx, config, service);
-    const disposeAgentConfig = registerAgentConfigTool(ctx, config, service);
-    const disposeAgentProfiles = registerAgentProfileTools(ctx, config, service);
-    const disposeSkills = registerSkillTools(ctx, config, service);
-    const disposeCronTriggers = registerCronTriggerTools(ctx, config, service);
-    const disposeUsage = registerUsageTool(ctx, config, service);
+    const disposeGate = registerPermissionGate(ctx, bootConfig);
+    const disposeProjects = registerProjectTools(ctx, bootConfig, service);
+    const disposeAgents = registerAgentTools(ctx, bootConfig, service);
+    const disposeEvents = registerEventTools(ctx, bootConfig, service);
+    const disposeInteractions = registerInteractionTools(ctx, bootConfig, service);
+    const disposeArtifacts = registerArtifactTools(ctx, bootConfig, service);
+    const disposeMemory = registerMemoryTools(ctx, bootConfig, service);
+    const disposeAuth = registerAuthTools(ctx, bootConfig, service);
+    const disposeTokens = registerTokenTool(ctx, bootConfig, service);
+    const disposeAgentConfig = registerAgentConfigTool(ctx, bootConfig, service);
+    const disposeAgentProfiles = registerAgentProfileTools(ctx, bootConfig, service);
+    const disposeSkills = registerSkillTools(ctx, bootConfig, service);
+    const disposeCronTriggers = registerCronTriggerTools(ctx, bootConfig, service);
+    const disposeUsage = registerUsageTool(ctx, bootConfig, service);
     return () => {
       disposeUsage();
       disposeCronTriggers();
@@ -84,7 +88,7 @@ export function apply(ctx: Context, config: ConfigType): void {
   // activate this child fiber; headless/ACP profiles skip it gracefully.
   if (typeof (ctx as { inject?: unknown }).inject === 'function') {
     ctx.inject(['commands'], (commandCtx) => {
-      commandCtx.effect(() => registerOmnaraCommand(commandCtx, ctx, config, service));
+      commandCtx.effect(() => registerOmnaraCommand(commandCtx, ctx, bootConfig, service));
     });
   }
 }
