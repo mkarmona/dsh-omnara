@@ -1133,6 +1133,30 @@ describe('v0.12.0 P2 omnara_skills read-only tool', () => {
     expect(paths[4]).toBe('f'.repeat(512));
   });
 
+  it('redacts skill file paths before slicing', async () => {
+    const secret = 'SECRETVALUE123';
+    const rawPath = `${'p'.repeat(508)}${secret}tail.md`;
+    const { fetchImpl } = createRecordingFetch((request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/skills/${SKL_A}`);
+      return jsonResponse(skillDetailBody({ files: [{ path: rawPath, size: 1 }] }));
+    });
+    const harness = createSkillHarness({ deps: { fetch: fetchImpl } });
+    const tool = harness.byName.get('omnara_skills') as ToolDefinition;
+    const disposeSecret = registerEphemeralSecret(secret);
+    let result: unknown;
+    try {
+      result = await tool.execute({ action: 'get', skillId: SKL_A }, execFor());
+    } finally {
+      disposeSecret();
+    }
+    validateOutput(tool, result);
+    const path = (result as { skill: { files: Array<{ path: string }> } }).skill.files[0]?.path;
+    expect(path).toBe(`${'p'.repeat(508)}[RED`);
+    expect(path).not.toContain('SECR');
+    expect(path).not.toContain(secret);
+  });
+
   it('truncates grant target project names without splitting surrogate pairs', async () => {
     // The SDK response schema caps raw target_project.name at 64 Unicode chars, so exceed
     // the 256-code-unit cap through redaction expansion: each 'z' becomes '[REDACTED]'
