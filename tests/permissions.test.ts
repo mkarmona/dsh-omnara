@@ -57,6 +57,8 @@ const READ_ONLY_NAMES: Array<[string, Record<string, unknown>]> = [
   ['omnara_skills', { action: 'list_project' }],
   ['omnara_skills', { action: 'get', skillId: 'skl_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
   ['omnara_skills', { action: 'list_grants', skillId: 'skl_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
+  ['omnara_cron_triggers', { action: 'list' }],
+  ['omnara_cron_triggers', { action: 'get', cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
   ['omnara_usage', { target: 'project' }],
   ['omnara_list_resources', { resource: 'machines', action: 'get', machineId: 'mch_123' }],
   [
@@ -466,6 +468,7 @@ const ALL_TOOL_NAMES = [
   'omnara_agent_config',
   'omnara_agent_profiles',
   'omnara_skills',
+  'omnara_cron_triggers',
   'omnara_usage',
 ] as const;
 
@@ -568,16 +571,25 @@ const EXHAUSTIVE_MATRIX: MatrixCase[] = [
   { tool: 'omnara_skills', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_skills', args: { action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_skills', args: {}, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 'list' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_cron_triggers', args: { action: 'get', cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_cron_triggers', args: { action: 'create' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 'update' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 'delete' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 'run' }, askDestructive: 'allow', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: {}, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_usage', args: { target: 'project' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_usage', args: { target: 'org', view: 'timeseries' }, askDestructive: 'allow', askMutating: 'allow' },
 ];
 
 describe('v0.4.0 ask-destructive default permission matrix', () => {
-  it('covers all 25 shipped tools across every action variant', () => {
+  it('covers all 26 shipped tools across every action variant', () => {
     expect(new Set(EXHAUSTIVE_MATRIX.map((entry) => entry.tool))).toEqual(new Set(ALL_TOOL_NAMES));
   });
 
-  it('asks only for archive, memory delete, token revoke, and unknown tools/actions under ask-destructive', () => {
+  it('asks only for archive, cron trigger delete, memory delete, profile delete, token revoke, and unknown tools/actions under ask-destructive', () => {
     for (const entry of EXHAUSTIVE_MATRIX) {
       expect(
         classifyPermission(entry.tool, entry.args, 'ask-destructive'),
@@ -857,6 +869,7 @@ describe('v0.10.0 allowArchiveWithoutAsk opt-in', () => {
     registerPermissionGate({ on } as never, {
       permissionMode: { get: () => currentMode },
       allowArchiveWithoutAsk: { get: () => currentAllowArchive },
+      allowCronDeleteWithoutAsk: { get: () => false },
     });
     const listener = on.mock.calls[0]?.[1] as GateListener;
     const exec = (name: string, args: unknown = {}): GateExec => ({
@@ -1284,5 +1297,327 @@ describe('v0.12.0 P2 omnara_skills permissions', () => {
       expect(missing.reason).not.toContain('ShouldNotAppearInPrompt');
       expect(missing.reason).not.toContain('Destructive action');
     }
+  });
+});
+
+describe('v0.13.0 C2 omnara_cron_triggers permissions and allowCronDeleteWithoutAsk', () => {
+  const readOnlyCases: Array<[string, Record<string, unknown>]> = [
+    ['list', { action: 'list' }],
+    ['get', { action: 'get', cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
+  ];
+  const cronMutationCases: Array<[string, Record<string, unknown>]> = [
+    ['create', { action: 'create' }],
+    ['update', { action: 'update' }],
+    ['run', { action: 'run' }],
+  ];
+  const cronDeleteArgs = { action: 'delete', cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa' };
+
+  it('allows list/get under both approval modes, asks under ask-all, and allows under allow-all', () => {
+    for (const [action, args] of readOnlyCases) {
+      expect(classifyPermission('omnara_cron_triggers', args, 'ask-destructive'), action).toBe('allow');
+      expect(classifyPermission('omnara_cron_triggers', args, 'ask-mutating'), action).toBe('allow');
+      expect(classifyPermission('omnara_cron_triggers', args, 'ask-all'), action).toBe('ask');
+      expect(classifyPermission('omnara_cron_triggers', args, 'allow-all'), action).toBe('allow');
+      expect(isDestructiveAction('omnara_cron_triggers', args), action).toBe(false);
+    }
+  });
+
+  it('allows create/update/run under ask-destructive, asks under ask-mutating/ask-all, and never marks them destructive', () => {
+    for (const [action, args] of cronMutationCases) {
+      expect(classifyPermission('omnara_cron_triggers', args, 'ask-destructive'), action).toBe('allow');
+      expect(classifyPermission('omnara_cron_triggers', args, 'ask-mutating'), action).toBe('ask');
+      expect(classifyPermission('omnara_cron_triggers', args, 'ask-all'), action).toBe('ask');
+      expect(classifyPermission('omnara_cron_triggers', args, 'allow-all'), action).toBe('allow');
+      expect(isDestructiveAction('omnara_cron_triggers', args), action).toBe(false);
+    }
+  });
+
+  it('keeps delete strictly ask in every mode, destructive-classified, and allows it under allow-all', () => {
+    expect(classifyPermission('omnara_cron_triggers', cronDeleteArgs, 'ask-destructive')).toBe('ask');
+    expect(classifyPermission('omnara_cron_triggers', cronDeleteArgs, 'ask-mutating')).toBe('ask');
+    expect(classifyPermission('omnara_cron_triggers', cronDeleteArgs, 'ask-all')).toBe('ask');
+    expect(classifyPermission('omnara_cron_triggers', cronDeleteArgs, 'allow-all')).toBe('allow');
+    expect(isDestructiveAction('omnara_cron_triggers', cronDeleteArgs)).toBe(true);
+    expect(isDestructiveAction('omnara_cron_triggers', { action: 'delete' })).toBe(true);
+  });
+
+  it('fails closed for unknown, missing, and non-string actions in both approval modes', () => {
+    for (const mode of ['ask-destructive', 'ask-mutating'] as const) {
+      for (const action of ['bogus', 'archive', 'list ', 'delete_all']) {
+        expect(classifyPermission('omnara_cron_triggers', { action }, mode), action).toBe('ask');
+      }
+      expect(classifyPermission('omnara_cron_triggers', {}, mode)).toBe('ask');
+      expect(classifyPermission('omnara_cron_triggers', { action: 42 }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_cron_triggers', { action: null }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_cron_triggers', { action: ['delete'] }, mode)).toBe('ask');
+    }
+    expect(classifyPermission('omnara_cron_triggers', { action: 'bogus' }, 'allow-all')).toBe('allow');
+  });
+
+  it('adds a spend-cost displayReason for create/update/run under ask-mutating and ask-all without leaking args', async () => {
+    for (const mode of ['ask-mutating', 'ask-all'] as const) {
+      const { listener, next, exec } = setupGate(mode);
+      for (const [action, args] of cronMutationCases) {
+        const result = await listener(
+          exec('omnara_cron_triggers', {
+            ...args,
+            secretLookingArg: 'ShouldNotAppearInPrompt',
+          }),
+          next,
+        );
+        expect(result.kind, `${mode} ${action}`).toBe('ask');
+        if (result.kind === 'ask') {
+          expect(result.reason, `${mode} ${action}`).toContain('requires approval');
+          expect(result.reason, `${mode} ${action}`).toMatch(/token/i);
+          expect(result.reason, `${mode} ${action}`).toMatch(/launch.*agent|spend/i);
+          expect(result.reason, `${mode} ${action}`).not.toContain('ShouldNotAppearInPrompt');
+          expect(result.displayReason?.en, `${mode} ${action}`).toMatch(/token/i);
+          expect(result.displayReason?.en, `${mode} ${action}`).toMatch(
+            /launch.*agent|spend/i,
+          );
+          expect(result.displayReason?.en, `${mode} ${action}`).not.toContain(
+            'ShouldNotAppearInPrompt',
+          );
+          expect(result.displayReason?.en, `${mode} ${action}`).not.toContain('allowCronDeleteWithoutAsk');
+          expect(result.displayReason?.en, `${mode} ${action}`).not.toContain('allowArchiveWithoutAsk');
+        }
+      }
+      expect(next).not.toHaveBeenCalled();
+    }
+  });
+
+  it('uses separate cron delete guidance without changing the archive/delete guidance', async () => {
+    for (const mode of ['ask-destructive', 'ask-mutating'] as const) {
+      const { listener, next, exec } = setupGate(mode);
+      const cronResult = await listener(
+        exec('omnara_cron_triggers', {
+          ...cronDeleteArgs,
+          secretLookingArg: 'ShouldNotAppearInPrompt',
+        }),
+        next,
+      );
+      expect(cronResult.kind).toBe('ask');
+      if (cronResult.kind === 'ask') {
+        expect(cronResult.reason).toContain(
+          'Destructive action: this permanently deletes the Omnara cron trigger.',
+        );
+        expect(cronResult.reason).toContain('allowCronDeleteWithoutAsk: true');
+        expect(cronResult.reason).toMatch(/cron-delete-only/i);
+        expect(cronResult.reason).not.toContain('allowArchiveWithoutAsk: true is an archive-only opt-in');
+        expect(cronResult.reason).toMatch(/permissionMode: allow-all/);
+        expect(cronResult.reason).toMatch(/Fish Pocket/);
+        expect(cronResult.reason).not.toContain('ShouldNotAppearInPrompt');
+        expect(cronResult.displayReason?.en).toContain('allowCronDeleteWithoutAsk: true');
+        expect(cronResult.displayReason?.en).not.toContain('ShouldNotAppearInPrompt');
+      }
+
+      const archiveResult = await listener(exec('omnara_archive_agent', { agentId: 'agt_123' }), next);
+      expect(archiveResult.kind).toBe('ask');
+      if (archiveResult.kind === 'ask') {
+        expect(archiveResult.reason).toContain(
+          'allowArchiveWithoutAsk: true is an archive-only opt-in',
+        );
+        expect(archiveResult.reason).not.toContain('allowCronDeleteWithoutAsk');
+      }
+
+      const profileDelete = await listener(
+        exec('omnara_agent_profiles', { action: 'delete', agentProfileId: 'aprf_123' }),
+        next,
+      );
+      expect(profileDelete.kind).toBe('ask');
+      if (profileDelete.kind === 'ask') {
+        expect(profileDelete.reason).toContain(
+          'allowArchiveWithoutAsk: true is an archive-only opt-in',
+        );
+        expect(profileDelete.reason).not.toContain('allowCronDeleteWithoutAsk');
+      }
+      expect(next).not.toHaveBeenCalled();
+    }
+  });
+
+  it('strictly isolates allowArchiveWithoutAsk and allowCronDeleteWithoutAsk across tools and modes', () => {
+    const cronOn = { allowCronDeleteWithoutAsk: true } as const;
+    const archiveOn = { allowArchiveWithoutAsk: true } as const;
+    const bothOn = { allowArchiveWithoutAsk: true, allowCronDeleteWithoutAsk: true } as const;
+
+    expect(
+      classifyPermission('omnara_cron_triggers', cronDeleteArgs, 'ask-destructive', cronOn),
+    ).toBe('allow');
+    expect(
+      classifyPermission('omnara_cron_triggers', cronDeleteArgs, 'ask-destructive', archiveOn),
+    ).toBe('ask');
+    expect(
+      classifyPermission('omnara_cron_triggers', cronDeleteArgs, 'ask-destructive', {
+        allowCronDeleteWithoutAsk: false,
+      }),
+    ).toBe('ask');
+    expect(
+      classifyPermission('omnara_cron_triggers', cronDeleteArgs, 'ask-mutating', cronOn),
+    ).toBe('ask');
+    expect(classifyPermission('omnara_cron_triggers', cronDeleteArgs, 'ask-all', cronOn)).toBe('ask');
+
+    for (const options of [cronOn, archiveOn, bothOn]) {
+      for (const [action, args] of cronMutationCases) {
+        expect(
+          classifyPermission('omnara_cron_triggers', args, 'ask-destructive', options),
+          `ask-destructive ${action}`,
+        ).toBe('allow');
+        expect(
+          classifyPermission('omnara_cron_triggers', args, 'ask-mutating', options),
+          `ask-mutating ${action}`,
+        ).toBe('ask');
+      }
+      expect(
+        classifyPermission('omnara_archive_agent', { agentId: 'agt_123' }, 'ask-destructive', cronOn),
+      ).toBe('ask');
+      expect(
+        classifyPermission(
+          'omnara_memory_stores',
+          { action: 'delete', memoryStoreId: 'mst_123' },
+          'ask-destructive',
+          cronOn,
+        ),
+      ).toBe('ask');
+      expect(
+        classifyPermission(
+          'omnara_memory_files',
+          { action: 'delete', path: 'notes.txt' },
+          'ask-destructive',
+          cronOn,
+        ),
+      ).toBe('ask');
+      expect(
+        classifyPermission(
+          'omnara_agent_profiles',
+          { action: 'delete', agentProfileId: 'aprf_123' },
+          'ask-destructive',
+          cronOn,
+        ),
+      ).toBe('ask');
+      expect(
+        classifyPermission(
+          'omnara_tokens',
+          { action: 'revoke', tokenId: 'pat_123' },
+          'ask-destructive',
+          cronOn,
+        ),
+      ).toBe('ask');
+      expect(classifyPermission('omnara_future_tool', {}, 'ask-destructive', cronOn)).toBe('ask');
+      expect(
+        classifyPermission('omnara_cron_triggers', { action: 'bogus' }, 'ask-destructive', cronOn),
+      ).toBe('ask');
+    }
+    expect(
+      classifyPermission('omnara_archive_agent', { agentId: 'agt_123' }, 'ask-destructive', archiveOn),
+    ).toBe('allow');
+    expect(
+      classifyPermission('omnara_archive_agent', { agentId: 'agt_123' }, 'ask-destructive', bothOn),
+    ).toBe('allow');
+  });
+
+  it('passes only cron delete through the gate with allowCronDeleteWithoutAsk true', async () => {
+    const config = Config({
+      permissionMode: 'ask-destructive',
+      allowCronDeleteWithoutAsk: true,
+    });
+    const { listener, next, exec } = setupGate('ask-destructive', config);
+    const allowNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+    const deleteResult = await listener(exec('omnara_cron_triggers', cronDeleteArgs), allowNext);
+    expect(deleteResult).toEqual({ kind: 'allow' });
+    expect(allowNext).toHaveBeenCalledTimes(1);
+
+    for (const [name, args] of [
+      ['omnara_archive_agent', { agentId: 'agt_123' }],
+      ['omnara_memory_stores', { action: 'delete', memoryStoreId: 'mst_123' }],
+      ['omnara_memory_files', { action: 'delete', path: 'notes.txt' }],
+      ['omnara_agent_profiles', { action: 'delete', agentProfileId: 'aprf_123' }],
+      ['omnara_tokens', { action: 'revoke', tokenId: 'pat_123' }],
+      ['omnara_cron_triggers', { action: 'create' }],
+      ['omnara_cron_triggers', { action: 'update' }],
+      ['omnara_cron_triggers', { action: 'run' }],
+      ['omnara_cron_triggers', { action: 'bogus' }],
+      ['omnara_cron_triggers', {}],
+    ] as const) {
+      const askNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+      if (name === 'omnara_cron_triggers' && ['create', 'update', 'run'].includes(String(args.action))) {
+        const result = await listener(exec(name, args), askNext);
+        expect(result, `${name} ${JSON.stringify(args)}`).toEqual({ kind: 'allow' });
+        expect(askNext).toHaveBeenCalledTimes(1);
+        continue;
+      }
+      const result = await listener(exec(name, args), next);
+      expect(result.kind, `${name} ${JSON.stringify(args)}`).toBe('ask');
+      expect(askNext).not.toHaveBeenCalled();
+    }
+    expect(next).not.toHaveBeenCalled();
+
+    const mutating = setupGate(
+      'ask-mutating',
+      Config({ permissionMode: 'ask-mutating', allowCronDeleteWithoutAsk: true }),
+    );
+    const mutatingResult = await mutating.listener(
+      mutating.exec('omnara_cron_triggers', cronDeleteArgs),
+      mutating.next,
+    );
+    expect(mutatingResult.kind).toBe('ask');
+    expect(mutating.next).not.toHaveBeenCalled();
+  });
+
+  it('reads allowCronDeleteWithoutAsk live on every call and keeps allowArchiveWithoutAsk live separately', async () => {
+    let currentMode: PermissionMode = 'ask-destructive';
+    let currentArchive = false;
+    let currentCron = false;
+    const off = vi.fn(() => true);
+    const on = vi.fn((_event: string, _listener: GateListener) => off);
+    registerPermissionGate({ on } as never, {
+      permissionMode: { get: () => currentMode },
+      allowArchiveWithoutAsk: { get: () => currentArchive },
+      allowCronDeleteWithoutAsk: { get: () => currentCron },
+    });
+    const listener = on.mock.calls[0]?.[1] as GateListener;
+    const exec = (name: string, args: unknown = {}): GateExec => ({
+      name,
+      arguments: args,
+      signal: new AbortController().signal,
+    });
+    const next = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+
+    expect((await listener(exec('omnara_cron_triggers', cronDeleteArgs), next)).kind).toBe('ask');
+    expect((await listener(exec('omnara_archive_agent', { agentId: 'agt_123' }), next)).kind).toBe(
+      'ask',
+    );
+
+    currentCron = true;
+    const cronAllowed = await listener(
+      exec('omnara_cron_triggers', cronDeleteArgs),
+      vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' })),
+    );
+    expect(cronAllowed).toEqual({ kind: 'allow' });
+    expect((await listener(exec('omnara_archive_agent', { agentId: 'agt_123' }), next)).kind).toBe(
+      'ask',
+    );
+
+    currentArchive = true;
+    currentCron = false;
+    expect((await listener(exec('omnara_cron_triggers', cronDeleteArgs), next)).kind).toBe('ask');
+    expect(
+      (
+        await listener(
+          exec('omnara_archive_agent', { agentId: 'agt_123' }),
+          vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' })),
+        )
+      ).kind,
+    ).toBe('allow');
+
+    currentCron = true;
+    currentMode = 'ask-mutating';
+    expect((await listener(exec('omnara_cron_triggers', cronDeleteArgs), next)).kind).toBe('ask');
+    currentMode = 'ask-destructive';
+    const finalNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+    expect((await listener(exec('omnara_cron_triggers', cronDeleteArgs), finalNext)).kind).toBe(
+      'allow',
+    );
+    expect(finalNext).toHaveBeenCalledTimes(1);
+    expect(next).not.toHaveBeenCalled();
   });
 });

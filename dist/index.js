@@ -13,6 +13,7 @@ import { registerTokenTool } from './tools/tokens.js';
 import { registerAgentConfigTool } from './tools/agent-config.js';
 import { registerAgentProfileTools } from './tools/agent-profiles.js';
 import { registerSkillTools } from './tools/skills.js';
+import { registerCronTriggerTools } from './tools/cron-triggers.js';
 import { registerUsageTool } from './tools/usage.js';
 import { registerOmnaraCommand } from './commands.js';
 export { Config };
@@ -53,9 +54,11 @@ export function apply(ctx, config) {
         const disposeAgentConfig = registerAgentConfigTool(ctx, config, service);
         const disposeAgentProfiles = registerAgentProfileTools(ctx, config, service);
         const disposeSkills = registerSkillTools(ctx, config, service);
+        const disposeCronTriggers = registerCronTriggerTools(ctx, config, service);
         const disposeUsage = registerUsageTool(ctx, config, service);
         return () => {
             disposeUsage();
+            disposeCronTriggers();
             disposeSkills();
             disposeAgentProfiles();
             disposeAgentConfig();

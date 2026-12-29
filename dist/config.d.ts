@@ -13,6 +13,7 @@ export type LiveConfigValue<T> = T | VolatileConfigRef<T>;
 export declare const CONFIG_FALLBACKS: {
     readonly permissionMode: "ask-destructive";
     readonly allowArchiveWithoutAsk: false;
+    readonly allowCronDeleteWithoutAsk: false;
     readonly maxEventsPerRead: 50;
     readonly defaultWaitTimeoutMs: 30000;
     readonly notifyDebounceMs: 1500;
@@ -28,6 +29,7 @@ export interface Config {
     tokenName?: string;
     permissionMode: LiveConfigValue<PermissionMode>;
     allowArchiveWithoutAsk: LiveConfigValue<boolean>;
+    allowCronDeleteWithoutAsk: LiveConfigValue<boolean>;
     maxEventsPerRead: LiveConfigValue<number>;
     maxEventTextBytes: number;
     maxRenderTextChars: number;
@@ -64,6 +66,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     tokenName: z<string, string, "plain">;
     permissionMode: z<"ask-destructive" | "ask-mutating" | "ask-all" | "allow-all", "ask-destructive" | "ask-mutating" | "ask-all" | "allow-all", "volatile-defined">;
     allowArchiveWithoutAsk: z<boolean, boolean, "volatile-defined">;
+    allowCronDeleteWithoutAsk: z<boolean, boolean, "volatile-defined">;
     maxEventsPerRead: z<number, number, "volatile-defined">;
     maxEventTextBytes: z<number, number, "defined">;
     maxRenderTextChars: z<number, number, "defined">;
@@ -86,6 +89,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     tokenName: z<string, string, "plain">;
     permissionMode: z<"ask-destructive" | "ask-mutating" | "ask-all" | "allow-all", "ask-destructive" | "ask-mutating" | "ask-all" | "allow-all", "volatile-defined">;
     allowArchiveWithoutAsk: z<boolean, boolean, "volatile-defined">;
+    allowCronDeleteWithoutAsk: z<boolean, boolean, "volatile-defined">;
     maxEventsPerRead: z<number, number, "volatile-defined">;
     maxEventTextBytes: z<number, number, "defined">;
     maxRenderTextChars: z<number, number, "defined">;

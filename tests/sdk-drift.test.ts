@@ -183,6 +183,7 @@ const REQUIRED_SDK_METHODS = [
   'getAgentProfile',
   'getAgentProfileUsage',
   'getAgentUsage',
+  'getCronTrigger',
   'getArtifact',
   'getArtifactContent',
   'getCurrentUser',
@@ -198,6 +199,7 @@ const REQUIRED_SDK_METHODS = [
   'listAgentProfiles',
   'listAgentSubagents',
   'listAgents',
+  'listCronTriggers',
   'listEvents',
   'listMachinePools',
   'listMemoryFiles',
@@ -295,6 +297,10 @@ describe('v0.8.0 SDK drift guard', () => {
       "url: '/orgs/{orgID}/projects/{projectID}/skills';",
       "url: '/orgs/{orgID}/skills/{skillID}';",
       "url: '/orgs/{orgID}/skills/{skillID}/grants';",
+      'type CronTrigger = {',
+      'type CronTriggerTarget =',
+      "url: '/orgs/{orgID}/projects/{projectID}/cron-triggers';",
+      "url: '/orgs/{orgID}/projects/{projectID}/cron-triggers/{cronTriggerID}';",
     ]) {
       expect(sdkGenDts, `verified sdk.gen .d.ts snippet ${snippet}`).toContain(snippet);
     }
@@ -314,6 +320,120 @@ describe('v0.8.0 SDK drift guard', () => {
     expect(Array.isArray(apiError.issues)).toBe(true);
     expect(apiError.currentDigest).toBeUndefined();
     expect(apiError.retryAfterMs).toBeUndefined();
+  });
+
+  it('pins the cron trigger SDK surface and Idempotency-Key header shapes', () => {
+    const sdk = omSdk.sdk as unknown as Record<string, unknown>;
+    for (const method of [
+      'listCronTriggers',
+      'getCronTrigger',
+      'createCronTrigger',
+      'updateCronTrigger',
+      'deleteCronTrigger',
+      'runCronTrigger',
+    ]) {
+      expect(typeof sdk[method], `sdk.${method}`).toBe('function');
+    }
+    const sdkGenDts = readFileSync(
+      join(repoRoot, 'node_modules', '@omnara', 'sdk', 'dist', 'sdk.gen-h0DJOX-c.d.ts'),
+      'utf8',
+    );
+    for (const snippet of [
+      'declare const listCronTriggers:',
+      'declare const getCronTrigger:',
+      'declare const createCronTrigger:',
+      'declare const updateCronTrigger:',
+      'declare const deleteCronTrigger:',
+      'declare const runCronTrigger:',
+      'type ListCronTriggersData = {',
+      'type GetCronTriggerData = {',
+      'type CreateCronTriggerData = {',
+      'type UpdateCronTriggerData = {',
+      'type DeleteCronTriggerData = {',
+      'type RunCronTriggerData = {',
+      'type CreateCronTriggerRequest = {',
+      'type UpdateCronTriggerRequest = {',
+      'type RunCronTriggerResponse = {',
+      'type CronTrigger = {',
+      'type CronTriggerTarget =',
+      'type CronTriggerLastRun = {',
+      'type CronTriggerFailureReport = {',
+      'next_cursor: string | null;',
+      'failure_report: CronTriggerFailureReport | null;',
+      'last_run: CronTriggerLastRun | null;',
+      "url: '/orgs/{orgID}/projects/{projectID}/cron-triggers';",
+      "url: '/orgs/{orgID}/projects/{projectID}/cron-triggers/{cronTriggerID}';",
+      "url: '/orgs/{orgID}/projects/{projectID}/cron-triggers/{cronTriggerID}/run';",
+    ]) {
+      expect(sdkGenDts, `verified cron .d.ts snippet ${snippet}`).toContain(snippet);
+    }
+    const dataBlock = (name: string): string => {
+      const startIndex = sdkGenDts.indexOf(`type ${name} = {`);
+      const endIndex = sdkGenDts.indexOf(`type ${name.replace(/Data$/u, '')}Errors = {`, startIndex);
+      expect(startIndex, `missing ${name}`).toBeGreaterThan(-1);
+      expect(endIndex, `missing ${name}Errors`).toBeGreaterThan(startIndex);
+      return sdkGenDts.slice(startIndex, endIndex);
+    };
+    for (const name of ['CreateCronTriggerData', 'RunCronTriggerData']) {
+      const block = dataBlock(name);
+      expect(block, `${name} headers block`).toContain('headers?: {');
+      expect(block, `${name} Idempotency-Key header`).toContain("'Idempotency-Key'?: string;");
+    }
+    for (const name of ['UpdateCronTriggerData', 'DeleteCronTriggerData']) {
+      const block = dataBlock(name);
+      expect(block, `${name} must not expose headers`).not.toContain('headers');
+      expect(block, `${name} must not expose Idempotency-Key`).not.toContain('Idempotency-Key');
+    }
+    const createRequest = sdkGenDts.slice(
+      sdkGenDts.indexOf('type CreateCronTriggerRequest = {'),
+      sdkGenDts.indexOf('type UpdateCronTriggerRequest = {'),
+    );
+    for (const field of [
+      'name: ResourceName;',
+      'target: CronTriggerTarget;',
+      'cron: CronExpression;',
+      'timezone?: CronTimezone;',
+      'message_template?: CronMessageTemplate;',
+      'enabled?: boolean;',
+    ]) {
+      expect(createRequest, `CreateCronTriggerRequest field ${field}`).toContain(field);
+    }
+    const updateRequest = sdkGenDts.slice(
+      sdkGenDts.indexOf('type UpdateCronTriggerRequest = {'),
+      sdkGenDts.indexOf('type CronTriggerLastRunState ='),
+    );
+    for (const field of [
+      'target?: CronTriggerTarget;',
+      'name?: ResourceName;',
+      'cron?: CronExpression;',
+      'timezone?: CronTimezone;',
+      'message_template?: CronMessageTemplate;',
+      'enabled?: boolean;',
+    ]) {
+      expect(updateRequest, `UpdateCronTriggerRequest field ${field}`).toContain(field);
+    }
+    expect(sdkGenDts).toContain('agent_id: AgentId | null;');
+    // C2 surface: every SDK-exact action is wired in src/tools/cron-triggers.ts.
+    const source = readFileSync(join(repoRoot, 'src/tools/cron-triggers.ts'), 'utf8');
+    for (const required of [
+      'omnaraSdk.listCronTriggers(',
+      'omnaraSdk.getCronTrigger(',
+      'omnaraSdk.createCronTrigger(',
+      'omnaraSdk.updateCronTrigger(',
+      'omnaraSdk.deleteCronTrigger(',
+      'omnaraSdk.runCronTrigger(',
+      "'Idempotency-Key'",
+    ]) {
+      expect(source, `cron-triggers.ts must contain ${required}`).toContain(required);
+    }
+    for (const forbidden of [
+      'allowArchiveWithoutAsk',
+      'allowCronDeleteWithoutAsk',
+      'permissionMode',
+      'isDestructiveAction',
+    ]) {
+      expect(source, `cron-triggers.ts must not contain ${forbidden}`).not.toContain(forbidden);
+    }
   });
 
   it('fails cleanly on version, export, and method drift', () => {

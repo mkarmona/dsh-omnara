@@ -139,6 +139,12 @@
           max: 1000,
           advanced: true,
         },
+        {
+          name: 'allowCronDeleteWithoutAsk',
+          kind: 'boolean',
+          defaultValue: false,
+          advanced: true,
+        },
       ];
 
       const EN: Dictionary = {
@@ -156,6 +162,9 @@
         readOnly: 'Read-only: this configuration profile is not writable.',
         'field.allowArchiveWithoutAsk.label': 'Allow archive without asking',
         'field.allowArchiveWithoutAsk.hint': `allowArchiveWithoutAsk is a one-way setting: it applies only to omnara_archive_agent under permissionMode 'ask-destructive'. ${SDK_TAG} has no unarchive API; memory delete and token revoke remain ask-gated.`,
+        'field.allowCronDeleteWithoutAsk.label': 'Allow delete cron trigger without asking',
+        'field.allowCronDeleteWithoutAsk.hint':
+          "allowCronDeleteWithoutAsk is a cron-delete-only setting: it applies only to omnara_cron_triggers action 'delete' under permissionMode 'ask-destructive'. It does not affect archive, memory, profile delete, or token revoke, nor cron create/update/run, and never applies under ask-mutating or ask-all.",
         'field.permissionMode.label': 'Permission mode',
         'field.permissionMode.hint':
           'permissionMode controls which Omnara actions ask for approval before running.',
@@ -216,6 +225,9 @@
         readOnly: 'Solo lectura: este perfil de configuración no se puede modificar.',
         'field.allowArchiveWithoutAsk.label': 'Permitir archivar sin preguntar',
         'field.allowArchiveWithoutAsk.hint': `allowArchiveWithoutAsk es unilateral: solo se aplica a omnara_archive_agent con permissionMode 'ask-destructive'. ${SDK_TAG} no tiene API para desarchivar; borrar memoria y revocar tokens siguen con confirmación (ask).`,
+        'field.allowCronDeleteWithoutAsk.label': 'Permitir borrar cron trigger sin preguntar',
+        'field.allowCronDeleteWithoutAsk.hint':
+          "allowCronDeleteWithoutAsk es una opción solo para borrar cron triggers: se aplica únicamente a la acción 'delete' de omnara_cron_triggers con permissionMode 'ask-destructive'. No afecta archivar, borrar memoria o perfiles ni revocar tokens, ni a create/update/run, y nunca se aplica con ask-mutating o ask-all.",
         'field.permissionMode.label': 'Modo de permisos',
         'field.permissionMode.hint':
           'permissionMode controla qué acciones de Omnara piden aprobación antes de ejecutarse.',
@@ -274,6 +286,9 @@
         readOnly: '只读：此配置档案不可写入。',
         'field.allowArchiveWithoutAsk.label': '允许无需询问即归档',
         'field.allowArchiveWithoutAsk.hint': `allowArchiveWithoutAsk 是单向设置：仅对 permissionMode 为 'ask-destructive' 时的 omnara_archive_agent 生效。${SDK_TAG} 没有取消归档 API；删除记忆和撤销令牌仍需询问（ask）。`,
+        'field.allowCronDeleteWithoutAsk.label': '允许无需询问即删除 cron 触发器',
+        'field.allowCronDeleteWithoutAsk.hint':
+          "allowCronDeleteWithoutAsk 是仅用于 cron 删除的设置：仅对 permissionMode 为 'ask-destructive' 时的 omnara_cron_triggers 'delete' 操作生效。它不影响归档、删除记忆或配置档案、撤销令牌，也不影响 create/update/run，且在 ask-mutating 或 ask-all 下永不生效。",
         'field.permissionMode.label': '权限模式',
         'field.permissionMode.hint': 'permissionMode 决定哪些 Omnara 操作在执行前需要批准。',
         'permissionMode.ask-destructive': '破坏性操作前询问（ask-destructive）',
