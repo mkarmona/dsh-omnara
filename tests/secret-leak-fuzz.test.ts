@@ -1044,6 +1044,8 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
     ['omnara_memory_stores', { action: 'update', memoryStoreId: MST, description: 'updated' }],
     ['omnara_memory_stores', { action: 'delete', memoryStoreId: MST }],
     ['omnara_memory_files', { action: 'list', memoryStoreId: MST }],
+    ['omnara_cron_triggers', { action: 'list' }],
+    ['omnara_cron_triggers', { action: 'get', cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
     ['omnara_memory_files', { action: 'read', memoryStoreId: MST, path: 'notes.txt' }],
     [
       'omnara_memory_files',
@@ -1102,6 +1104,8 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
         ['omnara_artifact', { action: 'get', agentId: AGT, artifactId: ART }],
         ['omnara_memory_stores', { action: 'list' }],
         ['omnara_memory_files', { action: 'list', memoryStoreId: MST }],
+    ['omnara_cron_triggers', { action: 'list' }],
+    ['omnara_cron_triggers', { action: 'get', cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
       ];
       for (const [name, args] of calls) {
         ctx.setHandler(() =>
@@ -1134,11 +1138,11 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
     }
   });
 
-  it('redacts presentCall/presentResult views for all 25 tools including memory write content', async () => {
+  it('redacts presentCall/presentResult views for all 26 tools including memory write content', async () => {
     const ctx = await createFuzzContext();
     const harness = ctx.harness;
     try {
-      expect(harness.tools).toHaveLength(25);
+      expect(harness.tools).toHaveLength(26);
       const argsByTool: Record<string, Record<string, unknown>> = {
         omnara_auth_status: {},
         omnara_login_start: {},
@@ -1245,6 +1249,19 @@ describe('Batch 5 secret-leak fuzz: HTTP errors, malformed data, and presenters'
           ownerKind: 'project',
           ownerProjectId: PROJ,
           availabilitySource: 'grant',
+          sort: 'name',
+          cursor: DEVICE_FUZZ,
+          limit: 5,
+        },
+        omnara_cron_triggers: {
+          action: 'get',
+          orgId: PAT_FUZZ,
+          projectId: ORG_FUZZ,
+          cronTriggerId: `cron-${PAT_FUZZ}`,
+          name: `name ${ORG_FUZZ}`,
+          agentId: `agt-${PAT_FUZZ}`,
+          agentProfileId: `aprf-${DEVICE_FUZZ}`,
+          integrationId: `itg-${PAT_FUZZ}`,
           sort: 'name',
           cursor: DEVICE_FUZZ,
           limit: 5,

@@ -57,6 +57,8 @@ const READ_ONLY_NAMES: Array<[string, Record<string, unknown>]> = [
   ['omnara_skills', { action: 'list_project' }],
   ['omnara_skills', { action: 'get', skillId: 'skl_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
   ['omnara_skills', { action: 'list_grants', skillId: 'skl_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
+  ['omnara_cron_triggers', { action: 'list' }],
+  ['omnara_cron_triggers', { action: 'get', cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
   ['omnara_usage', { target: 'project' }],
   ['omnara_list_resources', { resource: 'machines', action: 'get', machineId: 'mch_123' }],
   [
@@ -466,6 +468,7 @@ const ALL_TOOL_NAMES = [
   'omnara_agent_config',
   'omnara_agent_profiles',
   'omnara_skills',
+  'omnara_cron_triggers',
   'omnara_usage',
 ] as const;
 
@@ -568,12 +571,21 @@ const EXHAUSTIVE_MATRIX: MatrixCase[] = [
   { tool: 'omnara_skills', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_skills', args: { action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_skills', args: {}, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 'list' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_cron_triggers', args: { action: 'get', cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa' }, askDestructive: 'allow', askMutating: 'allow' },
+  { tool: 'omnara_cron_triggers', args: { action: 'create' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 'update' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 'delete' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 'run' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 'bogus' }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: { action: 42 }, askDestructive: 'ask', askMutating: 'ask' },
+  { tool: 'omnara_cron_triggers', args: {}, askDestructive: 'ask', askMutating: 'ask' },
   { tool: 'omnara_usage', args: { target: 'project' }, askDestructive: 'allow', askMutating: 'allow' },
   { tool: 'omnara_usage', args: { target: 'org', view: 'timeseries' }, askDestructive: 'allow', askMutating: 'allow' },
 ];
 
 describe('v0.4.0 ask-destructive default permission matrix', () => {
-  it('covers all 25 shipped tools across every action variant', () => {
+  it('covers all 26 shipped tools across every action variant', () => {
     expect(new Set(EXHAUSTIVE_MATRIX.map((entry) => entry.tool))).toEqual(new Set(ALL_TOOL_NAMES));
   });
 
@@ -1283,6 +1295,76 @@ describe('v0.12.0 P2 omnara_skills permissions', () => {
       expect(missing.reason).toContain('requires approval');
       expect(missing.reason).not.toContain('ShouldNotAppearInPrompt');
       expect(missing.reason).not.toContain('Destructive action');
+    }
+  });
+});
+
+describe('v0.13.0 C1 omnara_cron_triggers permissions', () => {
+  const readOnlyCases: Array<[string, Record<string, unknown>]> = [
+    ['list', { action: 'list' }],
+    ['get', { action: 'get', cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
+  ];
+
+  it('allows list/get under ask-destructive and ask-mutating, asks under ask-all, and allows under allow-all', () => {
+    for (const [action, args] of readOnlyCases) {
+      expect(classifyPermission('omnara_cron_triggers', args, 'ask-destructive'), action).toBe('allow');
+      expect(classifyPermission('omnara_cron_triggers', args, 'ask-mutating'), action).toBe('allow');
+      expect(classifyPermission('omnara_cron_triggers', args, 'ask-all'), action).toBe('ask');
+      expect(classifyPermission('omnara_cron_triggers', args, 'allow-all'), action).toBe('allow');
+      expect(isDestructiveAction('omnara_cron_triggers', args), action).toBe(false);
+    }
+  });
+
+  it('fails closed for unknown, missing, non-string, and not-yet-shipped mutation actions', () => {
+    for (const mode of ['ask-destructive', 'ask-mutating'] as const) {
+      for (const action of ['create', 'update', 'delete', 'run', 'bogus']) {
+        expect(classifyPermission('omnara_cron_triggers', { action }, mode), action).toBe('ask');
+      }
+      expect(classifyPermission('omnara_cron_triggers', {}, mode)).toBe('ask');
+      expect(classifyPermission('omnara_cron_triggers', { action: 42 }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_cron_triggers', { action: null }, mode)).toBe('ask');
+      expect(classifyPermission('omnara_cron_triggers', { action: 'list' }, mode)).toBe('allow');
+    }
+    expect(classifyPermission('omnara_cron_triggers', { action: 'delete' }, 'allow-all')).toBe('allow');
+  });
+
+  it('stays read-only with allowArchiveWithoutAsk true and passes through the gate for list/get only', async () => {
+    const options = { allowArchiveWithoutAsk: true } as const;
+    for (const [action, args] of readOnlyCases) {
+      expect(
+        classifyPermission('omnara_cron_triggers', args, 'ask-destructive', options),
+        action,
+      ).toBe('allow');
+      expect(classifyPermission('omnara_cron_triggers', args, 'ask-mutating', options), action).toBe(
+        'allow',
+      );
+      expect(isDestructiveAction('omnara_cron_triggers', args), action).toBe(false);
+    }
+    expect(
+      classifyPermission('omnara_cron_triggers', { action: 'delete' }, 'ask-destructive', options),
+    ).toBe('ask');
+
+    const { listener, next, exec } = setupGate('ask-destructive');
+    for (const [action, args] of readOnlyCases) {
+      const allowNext = vi.fn(async (): Promise<PreToolDecision> => ({ kind: 'allow' }));
+      const result = await listener(
+        exec('omnara_cron_triggers', { ...args, secretLookingArg: 'ShouldNotAppearInPrompt' }),
+        allowNext,
+      );
+      expect(result, action).toEqual({ kind: 'allow' });
+      expect(allowNext, action).toHaveBeenCalledTimes(1);
+    }
+    expect(next).not.toHaveBeenCalled();
+
+    const unknown = await listener(
+      exec('omnara_cron_triggers', { action: 'delete', secretLookingArg: 'ShouldNotAppearInPrompt' }),
+      next,
+    );
+    expect(unknown.kind).toBe('ask');
+    if (unknown.kind === 'ask') {
+      expect(unknown.reason).toContain('requires approval');
+      expect(unknown.reason).not.toContain('ShouldNotAppearInPrompt');
+      expect(unknown.reason).not.toContain('Destructive action');
     }
   });
 });

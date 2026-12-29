@@ -18,6 +18,7 @@ const TOOL_NAMES = [
   'omnara_artifact',
   'omnara_auth_status',
   'omnara_cancel_agent',
+  'omnara_cron_triggers',
   'omnara_get_agent',
   'omnara_interactions',
   'omnara_launch_agent',
@@ -58,6 +59,7 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   omnara_agent_config: { action: 'get', agentConfigId: 'acfg_aaaaaaaaaaaaaaaaaaaaaaaaaa' },
   omnara_agent_profiles: { action: 'get', agentProfileId: 'aprf_aaaaaaaaaaaaaaaaaaaaaaaaaa' },
   omnara_skills: { action: 'get', skillId: 'skl_aaaaaaaaaaaaaaaaaaaaaaaaaa' },
+  omnara_cron_triggers: { action: 'get', cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa' },
   omnara_usage: { target: 'project' },
   omnara_launch_agent: { profile: 'aprf_aaaaaaaaaaaaaaaaaaaaaaaaaa' },
   omnara_send_message: { agentId: AGT_A, message: 'hello' },
@@ -297,6 +299,23 @@ describe('presentation presentCall', () => {
     expect(JSON.stringify(leakedNotify)).toContain('[REDACTED]');
     expect(JSON.stringify(leakedNotify)).not.toContain(PAT);
 
+    const cronListTitle = presentCall('omnara_cron_triggers', { action: 'list' })!;
+    expect(cronListTitle.title).toBe('List Omnara cron triggers');
+    expect(cronListTitle.kind).toBe('search');
+    const cronGetTitle = presentCall('omnara_cron_triggers', {
+      action: 'get',
+      cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+    })!;
+    expect(cronGetTitle.title).toBe('Read Omnara cron trigger cron_aaaaaaaaaaaaaaaaaaaaaaaaaa');
+    expect(cronGetTitle.kind).toBe('read');
+    const leakedCron = presentCall('omnara_cron_triggers', {
+      action: 'get',
+      cronTriggerId: `cron_${PAT}`,
+      name: `Bearer ${PAT}`,
+    })!;
+    expect(JSON.stringify(leakedCron)).toContain('[REDACTED]');
+    expect(JSON.stringify(leakedCron)).not.toContain(PAT);
+
     const violations = presentCall('omnara_send_message', {
       agentId: AGT_A,
       message: `please use Bearer ${PAT}`,
@@ -531,10 +550,10 @@ describe('presentation purity and wiring', () => {
     }
   });
 
-  it('wires pure presenters into all 25 registered tools with each tool honoring maxRenderTextChars', () => {
+  it('wires pure presenters into all 26 registered tools with each tool honoring maxRenderTextChars', () => {
     const narrow = createApplyCapture();
     apply(narrow.ctx as never, Config({ maxRenderTextChars: 40 }));
-    expect(narrow.tools).toHaveLength(25);
+    expect(narrow.tools).toHaveLength(26);
     expect(narrow.tools.map((tool) => tool.name).sort()).toEqual([...TOOL_NAMES].sort());
 
     const wide = createApplyCapture();

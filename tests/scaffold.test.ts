@@ -341,7 +341,7 @@ describe('batch 0 bundle manifest', () => {
     }>;
     expect(parsed[0]?.filename).toBe('dsh-omnara-0.12.2.tgz');
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBe(163);
+    expect(packedPaths.length).toBe(167);
 
     for (const required of [
       'cordis.patch.yml',
@@ -363,6 +363,8 @@ describe('batch 0 bundle manifest', () => {
       'dist/tools/artifacts.js',
       'dist/tools/memory.js',
       'dist/tools/agent-config.js',
+      'dist/tools/cron-triggers.js',
+      'dist/tools/cron-triggers.d.ts',
       'dist/tools/usage.js',
       'dist/wake-bridge.js',
       'dist/commands.js',
@@ -760,7 +762,7 @@ describe('batch 0 config schema', () => {
     expect(local.issuerUrl).toBe('http://localhost:4011');
     const fake = createApplyFakeContext();
     expect(apply(fake.ctx as never, local)).toBeUndefined();
-    expect(fake.register).toHaveBeenCalledTimes(25);
+    expect(fake.register).toHaveBeenCalledTimes(26);
   });
 });
 
@@ -986,7 +988,7 @@ describe('batch 0 iOS R1 constraints', () => {
       expect(result).toBeUndefined();
       for (const spy of timerAndNetworkSpies) expect(spy).not.toHaveBeenCalled();
 
-      expect(fake.register).toHaveBeenCalledTimes(25);
+      expect(fake.register).toHaveBeenCalledTimes(26);
       expect(fake.registeredTools.map((tool) => tool.name).sort()).toEqual([
         'omnara_agent_backlog',
         'omnara_agent_config',
@@ -995,6 +997,7 @@ describe('batch 0 iOS R1 constraints', () => {
         'omnara_artifact',
         'omnara_auth_status',
         'omnara_cancel_agent',
+        'omnara_cron_triggers',
         'omnara_get_agent',
         'omnara_interactions',
         'omnara_launch_agent',

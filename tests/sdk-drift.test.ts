@@ -183,6 +183,7 @@ const REQUIRED_SDK_METHODS = [
   'getAgentProfile',
   'getAgentProfileUsage',
   'getAgentUsage',
+  'getCronTrigger',
   'getArtifact',
   'getArtifactContent',
   'getCurrentUser',
@@ -198,6 +199,7 @@ const REQUIRED_SDK_METHODS = [
   'listAgentProfiles',
   'listAgentSubagents',
   'listAgents',
+  'listCronTriggers',
   'listEvents',
   'listMachinePools',
   'listMemoryFiles',
@@ -295,6 +297,10 @@ describe('v0.8.0 SDK drift guard', () => {
       "url: '/orgs/{orgID}/projects/{projectID}/skills';",
       "url: '/orgs/{orgID}/skills/{skillID}';",
       "url: '/orgs/{orgID}/skills/{skillID}/grants';",
+      'type CronTrigger = {',
+      'type CronTriggerTarget =',
+      "url: '/orgs/{orgID}/projects/{projectID}/cron-triggers';",
+      "url: '/orgs/{orgID}/projects/{projectID}/cron-triggers/{cronTriggerID}';",
     ]) {
       expect(sdkGenDts, `verified sdk.gen .d.ts snippet ${snippet}`).toContain(snippet);
     }
@@ -314,6 +320,44 @@ describe('v0.8.0 SDK drift guard', () => {
     expect(Array.isArray(apiError.issues)).toBe(true);
     expect(apiError.currentDigest).toBeUndefined();
     expect(apiError.retryAfterMs).toBeUndefined();
+  });
+
+  it('pins the read-only cron trigger SDK surface (listCronTriggers, getCronTrigger)', () => {
+    const sdk = omSdk.sdk as unknown as Record<string, unknown>;
+    expect(typeof sdk['listCronTriggers']).toBe('function');
+    expect(typeof sdk['getCronTrigger']).toBe('function');
+    const sdkGenDts = readFileSync(
+      join(repoRoot, 'node_modules', '@omnara', 'sdk', 'dist', 'sdk.gen-h0DJOX-c.d.ts'),
+      'utf8',
+    );
+    for (const snippet of [
+      'declare const listCronTriggers:',
+      'declare const getCronTrigger:',
+      'type ListCronTriggersData = {',
+      'type GetCronTriggerData = {',
+      'type CronTrigger = {',
+      'type CronTriggerTarget =',
+      'type CronTriggerLastRun = {',
+      'type CronTriggerFailureReport = {',
+      'next_cursor: string | null;',
+      'failure_report: CronTriggerFailureReport | null;',
+      'last_run: CronTriggerLastRun | null;',
+    ]) {
+      expect(sdkGenDts, `verified cron .d.ts snippet ${snippet}`).toContain(snippet);
+    }
+    // Read-only C1 surface: mutation methods exist in the SDK but stay unused by src/tools/cron-triggers.ts.
+    const source = readFileSync(join(repoRoot, 'src/tools/cron-triggers.ts'), 'utf8');
+    for (const required of ['omnaraSdk.listCronTriggers(', 'omnaraSdk.getCronTrigger(']) {
+      expect(source, `cron-triggers.ts must call ${required}`).toContain(required);
+    }
+    for (const forbidden of [
+      'createCronTrigger',
+      'updateCronTrigger',
+      'deleteCronTrigger',
+      'runCronTrigger',
+    ]) {
+      expect(source, `cron-triggers.ts must not call ${forbidden}`).not.toContain(forbidden);
+    }
   });
 
   it('fails cleanly on version, export, and method drift', () => {
