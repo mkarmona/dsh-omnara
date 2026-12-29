@@ -1326,6 +1326,26 @@ describe('v0.12.2 fix round 2: tight-budget fallback guidance and whole-batch pr
     expect(text).toContain('- 3 hidden events not shown; read omnara_read_timeline afterSequence 0');
   });
 
+  it('keeps zero-shown accounting and the hidden-events cursor in the tiny-budget fallback', () => {
+    const signals = [
+      signalOf({ sequence: 1, afterSequence: 0, summary: 'first' }),
+      signalOf({ sequence: 2, afterSequence: 1, summary: 'second' }),
+      signalOf({ sequence: 3, afterSequence: 2, summary: 'third' }),
+    ];
+    const text = buildWakeMessageText(AGT_A, signals, 360, {
+      dropped: 4,
+      droppedDurable: 3,
+      droppedEphemeral: 1,
+    });
+    expect(text.length).toBeLessThanOrEqual(360);
+    expect(text.split('\n')[0]).toBe(WAKE_UNTRUSTED_TAG);
+    expect(text).toContain('Events: 7 (0 shown)');
+    expect(text).not.toMatch(/Events: 7 \([1-9]\d* shown\)/u);
+    expect(text).toContain('hidden events not shown');
+    expect(text).toContain('[truncated]');
+    expect(text).not.toContain('- model_output:');
+  });
+
   it('labels the preview kind like source.summary for a mixed batch', () => {
     const { bridge, clock } = directBridge({ debounceMs: 500, maxRenderTextChars: 480 });
     const agent = fakeAgent();

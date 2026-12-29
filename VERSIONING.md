@@ -153,7 +153,11 @@ While the major version is `0`, the public surface is still settling:
   with a different `afterSequence`/`bufferedEvents` collapse to one wake (terminal `stream_error` keys
   keep the per-cursor error scope), and the wake notice gains a redacted bounded `source.summary`
   (`Omnara · <shortAgentId> · <kind>`) plus a preview-first header that puts the event kind and bounded
-  snippet inside the first ~100–120 characters while `WAKE_UNTRUSTED_TAG` stays verbatim on line 1. It
+  snippet inside the first ~100–120 characters while `WAKE_UNTRUSTED_TAG` stays verbatim on line 1; the
+  preview always describes the whole delivered batch and its kind label agrees with `source.summary`,
+  and when `maxRenderTextChars` is too small to fit even a zero-shown render the `truncateText`
+  fallback leads with the tag, the untrusted-data warning and the `Read full detail:` cursor instead
+  (dropping the preview line) so the warning and recovery cursor can never be severed. It
   adds no tools (still 25), keeps `DEFAULT_NOTIFY_EVENTS` (`model_output`, `interaction`,
   `stream_error`), and changes no tool input/output schemas, config fields, permission
   classifications, prompt tokens (`40,241` chars / `10,069` estimated tokens), or wire behavior;

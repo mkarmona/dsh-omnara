@@ -7220,7 +7220,7 @@ describe('docs parity', () => {
     expect(currentLine, 'current v0.12.2 release bullet').not.toBe('');
     expect(currentLine).toContain('**163 files**');
     expect(currentLine).toContain('`dsh-omnara-0.12.2.tgz`');
-    expect(currentLine).toContain('**1165 tests across 35 files**');
+    expect(currentLine).toContain('**1166 tests across 35 files**');
     expect(currentLine).toContain('**152 tracked LF files**');
     expect(currentLine).toContain('**272/272** descriptions');
     expect(currentLine).toContain('**40,241 / 10,069** prompt tokens');
@@ -9588,8 +9588,8 @@ describe('docs parity', () => {
       '4,031 chars / 65-char headroom',
       '272/272',
       '0.12.1` → `0.12.2`',
-      'README metric at this v0.12.2 bump: `200,529 chars / 1,219 lines`',
-      '1165 tests across 35 files',
+      'README metric at this v0.12.2 bump: `201,532 chars / 1,222 lines`',
+      '1166 tests across 35 files',
       '**163 files** `dsh-omnara-0.12.2.tgz`',
       '152 tracked LF files',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
@@ -9599,6 +9599,8 @@ describe('docs parity', () => {
       'stream:<agentId>:reconnecting:<epoch>',
       'Omnara · <shortAgentId> · <kind>',
       'WAKE_UNTRUSTED_TAG',
+      'the preview always describes the whole delivered batch so its kind label agrees with `source.summary` (`multiple events` for a mixed batch) even when the budget hides every event line (`Events: N (0 shown)`)',
+      'When `maxRenderTextChars` is too small to fit even that zero-shown render, the `truncateText` fallback instead leads with the tag, the untrusted-data warning, and the `Read full detail:` cursor (dropping the preview line)',
       '`1.0.0` still waits on the full live checklist',
       'UNVERIFIED',
     ]) {
@@ -9613,6 +9615,8 @@ describe('docs parity', () => {
       '`v0.12.1` is tagged on `main` at `2d08c330958cdef7fa1e1dfde6c38d6ba29f8620`',
       'was published to npm 2026-12-28T08:56:30Z as `latest` (gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets)',
       '`0.12.2` is unpublished at PR time with no GitHub Release and no `v0.12.2` tag on this branch',
+      'preview always describes the whole delivered batch and its kind label agrees with `source.summary`',
+      'fallback leads with the tag, the untrusted-data warning and the `Read full detail:` cursor instead',
     ]) {
       expect(versioning, `VERSIONING v0.12.2 record must mention ${required}`).toContain(required);
     }
@@ -9629,6 +9633,14 @@ describe('docs parity', () => {
     const unchecked = checklist.split(/\r?\n/u).filter((line) => line.startsWith('- [ ] '));
     expect(unchecked.length, 'LIVE-CHECKLIST unchecked items (all gates UNVERIFIED)').toBe(39);
 
+    for (const required of [
+      'On the normal render the text leads with the tag `[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]` followed immediately by a preview line',
+      'The preview always describes the whole delivered batch, so its kind label agrees with the notice `source.summary` (`multiple events` for a mixed batch) even when the budget hides every event line (`Events: N (0 shown)`)',
+      'When `maxRenderTextChars` is too small to fit even that zero-shown render, the `truncateText` fallback instead leads with the tag, the untrusted-data warning, and the `Read full detail:` cursor (dropping the preview line)',
+    ]) {
+      expect(readme, `README v0.12.2 wake notice text must mention ${required}`).toContain(required);
+    }
+
     const plan = readFileSync(join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'), 'utf8');
     const planV0122Start = plan.indexOf('### v0.12.2 Patch Release — ');
     expect(planV0122Start, 'plan v0.12.2 record heading').toBeGreaterThan(-1);
@@ -9636,8 +9648,8 @@ describe('docs parity', () => {
     for (const required of [
       'fix/v0.12.2-wake-bridge-dedupe',
       'base v0.12.1 release `2d08c33`',
-      'current README metric after v0.12.2 edits: `200,529 chars / 1,219 lines`',
-      '1165 tests across 35 files',
+      'current README metric after v0.12.2 edits: `201,532 chars / 1,222 lines`',
+      '1166 tests across 35 files',
       'dsh-omnara-0.12.2.tgz',
       '40,241 serialized chars / 10,069 estimated tokens',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',

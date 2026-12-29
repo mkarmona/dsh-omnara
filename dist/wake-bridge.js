@@ -250,7 +250,11 @@ export function buildWakeMessageText(agentId, signals, maxChars, overflow) {
         if (candidate.length <= maxChars)
             return candidate;
     }
-    return truncateText(render(signals.length, true), maxChars);
+    // The fallback shows no event lines (they would be cut mid-line and make the
+    // `Events: N (M shown)` header overstate what survived), so it renders the
+    // zero-shown guidance-first body: tag, warning, read cursor, then honest
+    // `(0 shown)` accounting and the hidden-events cursor.
+    return truncateText(render(0, true), maxChars);
 }
 function isWakeAgent(value) {
     if (value === null || typeof value !== 'object')
