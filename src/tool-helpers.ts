@@ -11,7 +11,7 @@ import {
   OmnaraApiError,
   sanitizeErrorCode,
 } from './client.js';
-import { redactSecrets } from './redact.js';
+import { redactSecrets, setOwn } from './redact.js';
 import { sliceCharsSafe } from './event-projection.js';
 
 export const READ_TIMEOUT_MS = 30_000;
@@ -62,7 +62,7 @@ export function redactDeep<T>(value: T): T {
     const source = value as Record<string, unknown>;
     const output: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(source)) {
-      output[key] = redactDeep(item);
+      setOwn(output, key, redactDeep(item));
     }
     return output as T;
   }

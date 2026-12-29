@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   appendDeltaPreview,
+  canonicalJson,
+  jsonByteLength,
   projectAgentEvent,
   projectBlocks,
   trimSnippetToBoundary,
@@ -24,6 +26,19 @@ describe('projectAgentEvent', () => {
     expect(event.eventKind).toBe('context_checkpoint');
     expect(event.text).toContain('opaque checkpoint summary');
     expect(event.text).not.toContain('must not be used as agent input');
+  });
+});
+
+describe('canonicalJson own-property safety', () => {
+  it('keeps own __proto__ keys so jsonByteLength matches the outbound JSON body', () => {
+    const value = JSON.parse('{"__proto__":{"blob":"xxxx"},"channel":"C1"}') as Record<
+      string,
+      unknown
+    >;
+    const canonical = canonicalJson(value);
+    expect(canonical).toContain('"__proto__"');
+    expect(canonical).toContain('"blob"');
+    expect(jsonByteLength(value)).toBe(Buffer.byteLength(canonical, 'utf8'));
   });
 });
 

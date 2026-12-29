@@ -1,7 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { sdk as omnaraSdk } from '@omnara/sdk';
 import { redactSecrets } from '../redact.js';
-import { truncateToBytes } from '../event-projection.js';
+import { sliceCharsSafe, truncateToBytes } from '../event-projection.js';
 import { READ_TIMEOUT_MS, RESOURCE_SORTS, OmnaraInvalidArgumentError, assertNotAborted, moreResultsLine, nextCursorOf, normalizeToolError, nullableStringSchema, paginationQuery, parseCursor, parsePageLimit, redactDeep, renderTextBlock, resolveOrgId, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
 import { presentersFor } from '../presentation.js';
 const SKILL_ACTIONS = ['list', 'list_project', 'get', 'list_grants'];
@@ -72,7 +72,7 @@ function rejectIrrelevantArgs(args, action) {
     const allowed = ALLOWED_ARG_KEYS[action];
     for (const key of Object.keys(args)) {
         if (!ALL_ARG_KEYS.includes(key)) {
-            throw invalid(`unknown argument "${redactSecrets(key).slice(0, 64)}" is not supported for omnara_skills.`);
+            throw invalid(`unknown argument "${sliceCharsSafe(redactSecrets(key), 64)}" is not supported for omnara_skills.`);
         }
         if (allowed.includes(key))
             continue;
@@ -224,7 +224,7 @@ function mapSkillDetail(raw, maxEventTextBytes) {
             const record = isRecord(entry) ? entry : {};
             return {
                 path: typeof record.path === 'string'
-                    ? redactSecrets(record.path).slice(0, MAX_SKILL_FILE_PATH_CHARS)
+                    ? sliceCharsSafe(redactSecrets(record.path), MAX_SKILL_FILE_PATH_CHARS)
                     : '',
                 size: nonNegativeInteger(record.size),
             };
@@ -264,7 +264,7 @@ function mapSkillGrantItem(raw) {
             ? redactSecrets(targetProject.id)
             : '';
     const targetProjectName = targetProject !== undefined && typeof targetProject.name === 'string'
-        ? redactSecrets(targetProject.name).slice(0, MAX_TARGET_PROJECT_NAME_CHARS)
+        ? sliceCharsSafe(redactSecrets(targetProject.name), MAX_TARGET_PROJECT_NAME_CHARS)
         : undefined;
     return {
         grantId: stringOrEmpty(grant.id),

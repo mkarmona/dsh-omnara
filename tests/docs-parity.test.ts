@@ -16,8 +16,8 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
-const EXPECTED_CHARS = 42_712;
-const EXPECTED_TOTAL_TOKENS = 10_687;
+const EXPECTED_CHARS = 42_775;
+const EXPECTED_TOTAL_TOKENS = 10_703;
 const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
 const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
@@ -116,6 +116,7 @@ const KNOWN_DOC_SHAS = new Set<string>([
   'a3c74347',
   '2d08c33',
   'fac957f',
+  '9db3abb',
 ]);
 
 const B8_GUARDS = {
@@ -128,6 +129,7 @@ const B8_GUARDS = {
 } as const;
 const LIVE_MANUAL_PUBLISH_RUN_ID = '51967483701';
 const KNOWN_TAG_OBJECTS = {
+  'v0.13.0': 'b8517be0121fb103780f5c7797c4cdb7fef489f1',
   'v0.12.2': '0576559fd902f9924d5ba4febcd2810a4e9ec6f5',
   'v0.12.1': 'afdfb0c44e5260a428b455b2807e832651f57545',
   'v0.12.0': 'bf94398f0e226846d003747e33b0f6115e1ed69c',
@@ -146,6 +148,7 @@ const KNOWN_TAG_OBJECTS = {
   'v0.2.0': '41e2cda7ce66d9c1dd01f4fc708e76c6e3cb2c4a',
 } as const;
 const ALLOWED_NON_TAG_40_HEX = new Set<string>([
+  '9db3abb400b6b00643cad893f34702d0cf3084a9',
   'fac957f5a54a2ee003ee0afcd526a57d2ac50a3a',
   '2d08c330958cdef7fa1e1dfde6c38d6ba29f8620',
   '157664111feae49880898e7da5073f6f84e4332c',
@@ -257,7 +260,11 @@ function assertDualRangePolicy(
         if (token === CURRENT_DSH_RANGE) continue;
         if (token === '^4.1.0' || token === '^3.19.0') continue;
         if (token === '^0.3.0' && /plain `\^0\.3\.0` range would exclude/.test(line)) continue;
-        if (token === '^agt_[a-z2-7]{26}$' || token === '^cron_[a-z2-7]{26}$') continue;
+        if (
+          token === '^agt_[a-z2-7]{26}$' ||
+          token === '^cron_[a-z2-7]{26}$' ||
+          token === '^itg_[a-z2-7]{26}$'
+        ) continue;
         throw new Error(`${label} contains unexpected/stale caret range token: ${token}`);
       }
       if (line.includes('engines.dsh') && line.includes('^0.3.0-rc.4') && !line.includes('||')) {
@@ -408,7 +415,7 @@ describe('docs parity', () => {
       readme.indexOf('## Install (use in dsh)'),
       readme.indexOf('## Development install'),
     );
-    expect(installSection).toMatch(/\*\*v0\.13\.0\*\*[^\n]*current release/i);
+    expect(installSection).toMatch(/\*\*v0\.14\.0\*\*[^\n]*current release/i);
     expect(installSection).toContain(
       '`v0.9.2` is tagged on `main` at `3280884` and published to npm via maintainer-dispatched OIDC trusted publishing (`npm install dsh-omnara@0.9.2`; `0.12.1` is npm latest), with no GitHub Release',
     );
@@ -418,13 +425,14 @@ describe('docs parity', () => {
     expect(installSection).toContain('`v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0`');
     expect(installSection).toContain('`v0.11.0` is tagged on `main` at `82a6ef81` and unpublished on npm at PR time (no GitHub Release)');
     expect(installSection).toContain('`v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release)');
-    expect(installSection).toContain('`0.13.0` has not been published to npm');
+    expect(installSection).toContain('`0.14.0` has not been published to npm');
+    expect(installSection).toContain('`v0.13.0` is tagged on `main` at `9db3abb` and is unpublished on npm at PR time (no GitHub Release)');
     expect(installSection).toContain('`v0.12.2` is tagged on `main` at `fac957f` and is unpublished on npm at PR time (no GitHub Release)');
-    expect(installSection).toContain('install `0.13.0` from git or a local checkout/tarball, or `npm install dsh-omnara@0.12.1` (npm latest)');
+    expect(installSection).toContain('install `0.14.0` from git or a local checkout/tarball, or `npm install dsh-omnara@0.12.1` (npm latest)');
     expect(installSection).toContain('`v0.12.1` is tagged on `main` at `2d08c33` and was published to npm 2026-12-28T08:56:30Z as `latest` (gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets)');
     expect(installSection).toContain('`v0.12.0` is tagged on `main` at `15766411` and was published to npm 2026-12-27T19:59:41Z (gitHead `15766411`, 163 files, no GitHub Release)');
-    expect(installSection).toContain('# git spec (supported; v0.12.1 is npm latest, v0.12.2 and v0.13.0 unpublished)');
-    expect(installSection).toContain('# npm install (v0.12.1 published via maintainer-dispatched OIDC; v0.12.2 and v0.13.0 unpublished)');
+    expect(installSection).toContain('# git spec (supported; v0.12.1 is npm latest, v0.12.2/v0.13.0/v0.14.0 unpublished)');
+    expect(installSection).toContain('# npm install (v0.12.1 published via maintainer-dispatched OIDC; v0.12.2/v0.13.0/v0.14.0 unpublished)');
     expect(installSection).toContain('\nnpm install dsh-omnara@0.12.1\n');
     expect(installSection).not.toContain('`npm install dsh-omnara@0.9.2` / latest');
     expect(installSection).not.toMatch(/`npm install dsh-omnara@0\.9\.\d+`\s*\/\s*latest/u);
@@ -489,7 +497,10 @@ describe('docs parity', () => {
 
   it('states the truthful live implementation status and exact 26-tool table in the README', () => {
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.13\.0 — current release on this branch; the annotated `v0\.13\.0` tag is applied on the release commit on `main` post-merge\.$/m,
+      /^\*\*Version:\*\* v0\.14\.0 — current release on this branch; the annotated `v0\.14\.0` tag is applied on the release commit on `main` post-merge\.$/m,
+    );
+    expect(readme).toContain(
+      'Previous release `v0.13.0` is tagged on `main` at `9db3abb` (annotated tag object `b8517be0121fb103780f5c7797c4cdb7fef489f1`; unpublished on npm at PR time with no GitHub Release);',
     );
     expect(readme).toContain(
       'Previous release `v0.12.2` is tagged on `main` at `fac957f` (annotated tag object `0576559fd902f9924d5ba4febcd2810a4e9ec6f5`; unpublished on npm at PR time with no GitHub Release);',
@@ -520,9 +531,10 @@ describe('docs parity', () => {
     expect(readme).toContain('published manually to npm by the maintainer');
     expect(readme).toContain(`run \`${LIVE_MANUAL_PUBLISH_RUN_ID}\``);
     const releaseTable = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']);
-    expect(releaseTable.rows).toHaveLength(20);
+    expect(releaseTable.rows).toHaveLength(21);
     expect(readme).toContain('PR #11–#13');
-    expect(readme).toMatch(/\*\*v0\.13\.0\*\* is the current release/);
+    expect(readme).toMatch(/\*\*v0\.14\.0\*\* is the current release/);
+    expect(readme).not.toMatch(/\*\*v0\.13\.0\*\* is the current release/);
     expect(readme).not.toMatch(/\*\*v0\.12\.2\*\* is the current release/);
     expect(readme).not.toMatch(/\*\*v0\.12\.0\*\* is the current release/);
     expect(readme).not.toMatch(/\*\*v0\.11\.0\*\* is the current release/);
@@ -916,9 +928,12 @@ describe('docs parity', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
-    expect(pkg.version).toBe('0.13.0');
+    expect(pkg.version).toBe('0.14.0');
     expect(readme).toMatch(
-      /^\*\*Version:\*\* v0\.13\.0 — current release on this branch; the annotated `v0\.13\.0` tag is applied on the release commit on `main` post-merge\.$/m,
+      /^\*\*Version:\*\* v0\.14\.0 — current release on this branch; the annotated `v0\.14\.0` tag is applied on the release commit on `main` post-merge\.$/m,
+    );
+    expect(readme).toContain(
+      'Previous release `v0.13.0` is tagged on `main` at `9db3abb` (annotated tag object `b8517be0121fb103780f5c7797c4cdb7fef489f1`; unpublished on npm at PR time with no GitHub Release);',
     );
     expect(readme).toContain(
       'Previous release `v0.12.2` is tagged on `main` at `fac957f` (annotated tag object `0576559fd902f9924d5ba4febcd2810a4e9ec6f5`; unpublished on npm at PR time with no GitHub Release);',
@@ -940,7 +955,8 @@ describe('docs parity', () => {
     );
     expect(readme).toMatch(/`v0\.8\.0` (?:is tagged )?at `5e4b330`/);
     expect(readme).not.toContain('tag is created on `main` at merge');
-    expect(readme).toMatch(/\*\*Version:\*\* v0\.13\.0 — current release/);
+    expect(readme).toMatch(/\*\*Version:\*\* v0\.14\.0 — current release/);
+    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.13\.0 — current release/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.12\.0 — current release/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.11\.0 — current release/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.10\.0 — current release/);
@@ -979,14 +995,16 @@ describe('docs parity', () => {
     expect(highlight('v0.7.0')).toMatch(/Backlog\/tokens/);
     expect(highlight('v0.8.0')).toMatch(/config\/usage\/trace\/slash-commands minor release/);
     expect(highlight('v0.9.0')).toMatch(/Minor release: B1/);
-    expect(highlight('v0.13.0')).toMatch(/Current minor release/);
+    expect(highlight('v0.14.0')).toMatch(/Current minor release/);
+    expect(highlight('v0.13.0')).toMatch(/Previous minor release/);
     expect(highlight('v0.12.2')).toMatch(/Previous patch release/);
     expect(highlight('v0.12.0')).toMatch(/Previous release/);
     expect(highlight('v0.11.0')).toMatch(/Previous minor release/);
     expect(highlight('v0.10.0')).toMatch(/allowArchiveWithoutAsk/);
     expect(highlight('v0.9.2')).toMatch(/Previous patch release/);
     expect(highlight('v0.9.1')).toMatch(/Patch release: three dogfooding bug fixes/);
-    expect(readme).toMatch(/\*\*v0\.13\.0\*\* is the current release/);
+    expect(readme).toMatch(/\*\*v0\.14\.0\*\* is the current release/);
+    expect(readme).not.toMatch(/\*\*v0\.13\.0\*\* is the current release/);
     expect(readme).not.toMatch(/\*\*v0\.12\.2\*\* is the current release/);
     expect(readme).not.toMatch(/\*\*v0\.12\.0\*\* is the current release/);
     expect(readme).not.toMatch(/\*\*v0\.11\.0\*\* is the current release/);
@@ -1029,7 +1047,7 @@ describe('docs parity', () => {
         }
       >;
     };
-    expect(pkg.version).toBe('0.13.0');
+    expect(pkg.version).toBe('0.14.0');
     expect(lock.version).toBe(pkg.version);
     const root = lock.packages?.[''] ?? {};
     expect(root.version).toBe(pkg.version);
@@ -1131,7 +1149,7 @@ describe('docs parity', () => {
     expect(pkg.engines?.dsh).toBe('^0.2.2-rc.5 || ^0.3.0-rc.4');
   });
 
-  it('records the released 0.13.0, 0.12.2, 0.12.0, 0.11.0, 0.10.0, 0.9.2, 0.9.1, 0.9.0, 0.8.0, 0.7.0, 0.6.0, 0.5.1, 0.5.0, 0.4.0, 0.3.0, 0.2.2, 0.2.1, 0.2.0, and 0.1.0 entries in CHANGELOG.md', () => {
+  it('records the released 0.14.0, 0.13.0, 0.12.2, 0.12.0, 0.11.0, 0.10.0, 0.9.2, 0.9.1, 0.9.0, 0.8.0, 0.7.0, 0.6.0, 0.5.1, 0.5.0, 0.4.0, 0.3.0, 0.2.2, 0.2.1, 0.2.0, and 0.1.0 entries in CHANGELOG.md', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
       version?: string;
     };
@@ -1141,49 +1159,52 @@ describe('docs parity', () => {
     expect(changelog).toContain('## [Unreleased]');
     const releasedHeading = /^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - (\d{4}-\d{2}-\d{2})$/gm;
     const released = [...changelog.matchAll(releasedHeading)];
-    expect(released.length).toBe(20);
+    expect(released.length).toBe(21);
     expect(released[0]?.[1]).toBe(pkg.version);
-    expect(released[0]?.[1]).toBe('0.13.0');
+    expect(released[0]?.[1]).toBe('0.14.0');
     expect(released[0]?.[2]).toBe('2026-12-29');
-    expect(released[1]?.[1]).toBe('0.12.2');
+    expect(released[1]?.[1]).toBe('0.13.0');
     expect(released[1]?.[2]).toBe('2026-12-29');
-    expect(released[2]?.[1]).toBe('0.12.1');
-    expect(released[2]?.[2]).toBe('2026-12-27');
-    expect(released[3]?.[1]).toBe('0.12.0');
+    expect(released[2]?.[1]).toBe('0.12.2');
+    expect(released[2]?.[2]).toBe('2026-12-29');
+    expect(released[3]?.[1]).toBe('0.12.1');
     expect(released[3]?.[2]).toBe('2026-12-27');
-    expect(released[4]?.[1]).toBe('0.11.0');
+    expect(released[4]?.[1]).toBe('0.12.0');
     expect(released[4]?.[2]).toBe('2026-12-27');
-    expect(released[5]?.[1]).toBe('0.10.0');
+    expect(released[5]?.[1]).toBe('0.11.0');
     expect(released[5]?.[2]).toBe('2026-12-27');
-    expect(released[6]?.[1]).toBe('0.9.2');
-    expect(released[6]?.[2]).toBe('2026-12-26');
-    expect(released[7]?.[1]).toBe('0.9.1');
+    expect(released[6]?.[1]).toBe('0.10.0');
+    expect(released[6]?.[2]).toBe('2026-12-27');
+    expect(released[7]?.[1]).toBe('0.9.2');
     expect(released[7]?.[2]).toBe('2026-12-26');
-    expect(released[8]?.[1]).toBe('0.9.0');
+    expect(released[8]?.[1]).toBe('0.9.1');
     expect(released[8]?.[2]).toBe('2026-12-26');
-    expect(released[9]?.[1]).toBe('0.8.0');
+    expect(released[9]?.[1]).toBe('0.9.0');
     expect(released[9]?.[2]).toBe('2026-12-26');
-    expect(released[10]?.[1]).toBe('0.7.0');
-    expect(released[10]?.[2]).toBe('2026-12-25');
-    expect(released[11]?.[1]).toBe('0.6.0');
+    expect(released[10]?.[1]).toBe('0.8.0');
+    expect(released[10]?.[2]).toBe('2026-12-26');
+    expect(released[11]?.[1]).toBe('0.7.0');
     expect(released[11]?.[2]).toBe('2026-12-25');
-    expect(released[12]?.[1]).toBe('0.5.1');
+    expect(released[12]?.[1]).toBe('0.6.0');
     expect(released[12]?.[2]).toBe('2026-12-25');
-    expect(released[13]?.[1]).toBe('0.5.0');
+    expect(released[13]?.[1]).toBe('0.5.1');
     expect(released[13]?.[2]).toBe('2026-12-25');
-    expect(released[14]?.[1]).toBe('0.4.0');
+    expect(released[14]?.[1]).toBe('0.5.0');
     expect(released[14]?.[2]).toBe('2026-12-25');
-    expect(released[15]?.[1]).toBe('0.3.0');
+    expect(released[15]?.[1]).toBe('0.4.0');
     expect(released[15]?.[2]).toBe('2026-12-25');
-    expect(released[16]?.[1]).toBe('0.2.2');
+    expect(released[16]?.[1]).toBe('0.3.0');
     expect(released[16]?.[2]).toBe('2026-12-25');
-    expect(released[17]?.[1]).toBe('0.2.1');
+    expect(released[17]?.[1]).toBe('0.2.2');
     expect(released[17]?.[2]).toBe('2026-12-25');
-    expect(released[18]?.[1]).toBe('0.2.0');
+    expect(released[18]?.[1]).toBe('0.2.1');
     expect(released[18]?.[2]).toBe('2026-12-25');
-    expect(released[19]?.[1]).toBe('0.1.0');
+    expect(released[19]?.[1]).toBe('0.2.0');
     expect(released[19]?.[2]).toBe('2026-12-25');
+    expect(released[20]?.[1]).toBe('0.1.0');
+    expect(released[20]?.[2]).toBe('2026-12-25');
     const unreleasedStart = changelog.indexOf('## [Unreleased]');
+    const v0140Start = changelog.indexOf('## [0.14.0]');
     const v0130Start = changelog.indexOf('## [0.13.0]');
     const v0122Start = changelog.indexOf('## [0.12.2]');
     const v0121Start = changelog.indexOf('## [0.12.1]');
@@ -1205,7 +1226,8 @@ describe('docs parity', () => {
     const v020Start = changelog.indexOf('## [0.2.0]');
     const v010Start = changelog.indexOf('## [0.1.0]');
     expect(unreleasedStart).toBeGreaterThan(0);
-    expect(v0130Start).toBeGreaterThan(unreleasedStart);
+    expect(v0140Start).toBeGreaterThan(unreleasedStart);
+    expect(v0130Start).toBeGreaterThan(v0140Start);
     expect(v0122Start).toBeGreaterThan(v0130Start);
     expect(v0121Start).toBeGreaterThan(v0122Start);
     expect(v0120Start).toBeGreaterThan(v0121Start);
@@ -1226,9 +1248,10 @@ describe('docs parity', () => {
     expect(v020Start).toBeGreaterThan(v021Start);
     expect(v010Start).toBeGreaterThan(v020Start);
 
-    const unreleased = changelog.slice(unreleasedStart, v0130Start);
+    const unreleased = changelog.slice(unreleasedStart, v0140Start);
     expect(unreleased).toMatch(/future/i);
-    expect(unreleased).toMatch(/v0\.13\.0[^\n]*current release/);
+    expect(unreleased).toMatch(/v0\.14\.0[^\n]*current release/);
+    expect(unreleased).not.toMatch(/v0\.13\.0[^\n]*current release/);
     expect(unreleased).not.toMatch(/v0\.12\.2[^\n]*current release/);
     expect(unreleased).not.toMatch(/v0\.12\.0[^\n]*current release/);
     expect(unreleased).not.toMatch(/v0\.11\.0[^\n]*current release/);
@@ -1245,6 +1268,31 @@ describe('docs parity', () => {
     expect(unreleased).not.toMatch(/^## \[0\.2\.0\]/m);
 
 
+
+    const v0140 = changelog.slice(v0140Start, v0130Start);
+    for (const required of [
+      'Minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules',
+      '26 → 26 tools',
+      'type: \'integration\'',
+      'narrow captain-approved boundary override for integration-target cron writes',
+      'sliceCharsSafe',
+      'setOwn',
+      '42,775 serialized chars / 10,703 estimated tokens',
+      'full suite **1230 tests across 36 files**',
+      'dsh-omnara-0.14.0.tgz',
+      'README metric at this v0.14.0 bump: `222,925 chars / 1,311 lines`',
+      'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+      'UNVERIFIED',
+    ]) {
+      expect(v0140, `0.14.0 entry must mention ${required}`).toContain(required);
+    }
+    expect(v0140).toMatch(/### Added/);
+    expect(v0140).toMatch(/### Fixed/);
+    expect(v0140).toMatch(/### Changed/);
+    expect(v0140).toMatch(/### Verification/);
+    expect(v0140).toContain('this is **`0.14.0`**');
+    expect(v0140).not.toContain('this is **`0.13.1`**');
+    expect(v0140).not.toContain('still **25 tools**');
 
     const v0130 = changelog.slice(v0130Start, v0122Start);
     for (const required of [
@@ -1277,7 +1325,7 @@ describe('docs parity', () => {
       '272/272',
       '0.12.2` → `0.13.0`',
       'README metric at this v0.13.0 bump: `215,688 chars / 1,285 lines`',
-      '1214 tests across 36 files',
+      'full suite **1214 tests across 36 files**',
       '167 files',
       'dsh-omnara-0.13.0.tgz',
       '156 tracked LF files',
@@ -1303,7 +1351,7 @@ describe('docs parity', () => {
       'Patch release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules',
       'still **25 tools**',
       '40,241 serialized chars / 10,069 estimated tokens',
-      '1166 tests across 35 files',
+      'full suite **1166 tests across 35 files**',
       '163 files',
       'dsh-omnara-0.12.2.tgz',
       '152 tracked LF files',
@@ -1350,7 +1398,7 @@ describe('docs parity', () => {
       'package.json',
       'package-lock.json',
       'README metric at this v0.12.1 bump:',
-      '1152 tests across 35 files',
+      'full suite **1152 tests across 35 files**',
       '163 files',
       'dsh-omnara-0.12.1.tgz',
       '152 tracked LF files',
@@ -1446,7 +1494,7 @@ describe('docs parity', () => {
       '0.11.0` → `0.12.0`',
       'README metric at this v0.12.0 bump:',
       '1106 tests across 35 files',
-      '1110 tests across 35 files',
+      '**1110 tests across 35 files** after the final partial-failure error-bound fix',
       '1110/1110 tests across 35 files',
       'dec157b9',
       '4 partial-failure error-bound tests',
@@ -1545,6 +1593,7 @@ describe('docs parity', () => {
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       '1.0.0` still waits',
       '1064 tests across 33 files',
+      'suite **1064 tests',
       '163eba282cf03b1fa74333b37d5d5d19c96fa174',
       '155 files',
       'dsh-omnara-0.11.0.tgz',
@@ -1654,7 +1703,8 @@ describe('docs parity', () => {
       'workflow_dispatch',
       'OIDC trusted publishing',
       'no repository secret',
-      '1018 tests across 33 files',
+      'Branch live record: **1018 tests across 33 files** at B3 head',
+      'full suite **1018 tests across 33 files**',
       '24a782a2',
       '155',
       'dsh-omnara-0.10.0.tgz',
@@ -1715,7 +1765,8 @@ describe('docs parity', () => {
       'blocked on `@omnara/sdk@0.1.67`',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       'npm view @omnara/sdk version',
-      '970 tests across 31 files',
+      'suite **970 tests across 31 files**.',
+      'full suite **970 tests across 31 files**',
       '151 files',
       'dsh-omnara-0.9.2.tgz',
       '140 tracked LF files',
@@ -1806,7 +1857,8 @@ describe('docs parity', () => {
       'blocked on `@omnara/sdk@0.1.67`',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       'npm view @omnara/sdk version',
-      '963 tests across 31 files',
+      'suite **963 tests across 31 files**.',
+      'full suite **963 tests across 31 files**',
       '151 files',
       'dsh-omnara-0.9.1.tgz',
       '140 tracked LF files',
@@ -3467,8 +3519,8 @@ describe('docs parity', () => {
       'no fs/child_process',
       'suspended/resumed',
       'tokenizer',
-      '42,712',
-      '10,687',
+      '42,775',
+      '10,703',
       'CI/pnpm peer',
       'pnpm peers check',
       'No peer dependency issues found',
@@ -3491,13 +3543,13 @@ describe('docs parity', () => {
       .split(/\r?\n/u)
       .filter((line) => line.includes('tests/sdk-drift.test.ts') && line.includes('B4_MEDIA_REF_GATE'));
     expect(checklist, 'LIVE-CHECKLIST current verify step must pin packed file count').toContain(
-      '`npm pack --dry-run`: 167 files, `dsh-omnara-0.13.0.tgz`, no checklist/scripts',
+      '`npm pack --dry-run`: 167 files, `dsh-omnara-0.14.0.tgz`, no checklist/scripts',
     );
     expect(checklist, 'LIVE-CHECKLIST release-gate step must pin packed file count').toContain(
-      'inspect `npm pack --dry-run` (167 files, `dsh-omnara-0.13.0.tgz`',
+      'inspect `npm pack --dry-run` (167 files, `dsh-omnara-0.14.0.tgz`',
     );
     expect(checklist).toContain(
-      'dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.13.0.tgz',
+      'dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.14.0.tgz',
     );
     expect(checklist).not.toContain('dsh-omnara-0.12.0.tgz');
     for (const required of [
@@ -3620,12 +3672,14 @@ describe('docs parity', () => {
     const statusBlock = statusLine.join(' ');
     expect(statusBlock, 'status line must exist').not.toBe('');
     expect(statusBlock).toContain('all planned v0.1.0 batches (0–6) and v0.2.0 batches (7–9) are complete');
-    expect(statusBlock).toContain('**v0.13.0** is the current release');
+    expect(statusBlock).toContain('**v0.14.0** is the current release');
+    expect(statusBlock).not.toContain('**v0.13.0** is the current release');
     expect(statusBlock).not.toContain('**v0.12.2** is the current release');
     expect(statusBlock).not.toContain('**v0.12.0** is the current release');
     expect(statusBlock).not.toContain('**v0.11.0** is the current release');
     expect(statusBlock).not.toContain('**v0.10.0** is the current release');
-    expect(statusBlock).toContain('`v0.12.2` tagged `fac957f` is the previous release (unpublished on npm at PR time; no GitHub Release)');
+    expect(statusBlock).toContain('`v0.13.0` tagged `9db3abb` is the previous release (unpublished on npm at PR time; no GitHub Release)');
+    expect(statusBlock).toContain('`v0.12.2` tagged `fac957f` is also unpublished on npm at PR time (no GitHub Release)');
     expect(statusBlock).toContain('`v0.12.1` tagged `2d08c33` is npm `latest` (published 2026-12-28T08:56:30Z; GitHub Release `v0.12.1`)');
     expect(statusBlock).toContain('`v0.12.0` tagged `15766411` was published to npm 2026-12-27T19:59:41Z (no GitHub Release)');
     expect(statusBlock).toContain('`v0.11.0` tagged `82a6ef81`');
@@ -3816,7 +3870,7 @@ describe('docs parity', () => {
     );
     expect(roadmap).toMatch(/^\| \*\*Batch 9\*\* .*merged on `main` in PR #13 \(`a4b76c7`\); tagged `v0\.2\.0`\*\* \|$/m);
 
-    expect(readme).toMatch(/dsh compatibility \(v0\.13\.0\)/i);
+    expect(readme).toMatch(/dsh compatibility \(v0\.14\.0\)/i);
     expect(readme).toMatch(/semver-verified in tests/i);
     expect(readme).toContain('**Actual verification:**');
     expect(readme).toMatch(/peer-clean/i);
@@ -4060,8 +4114,8 @@ describe('docs parity', () => {
     };
     const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
-    expect(pkg.version).toBe('0.13.0');
-    expect(lock.version).toBe('0.13.0');
+    expect(pkg.version).toBe('0.14.0');
+    expect(lock.version).toBe('0.14.0');
 
     // README copy-paste cordis.patch.yml snippet, scope precedence, sole config file, fallback, permission default.
     for (const snippet of [
@@ -4589,7 +4643,8 @@ describe('docs parity', () => {
   it('documents v0.8.0 config/usage/trace/slash additions, permissions matrix, media_ref SDK limitation, and out-of-scope boundary', () => {
     const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
-    expect(readme).toMatch(/\*\*Version:\*\* v0\.13\.0 — current release/);
+    expect(readme).toMatch(/\*\*Version:\*\* v0\.14\.0 — current release/);
+    expect(readme).not.toMatch(/\*\*Version:\*\* v0\.13\.0 — current release/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.12\.0 — current release/);
     expect(readme).not.toMatch(/\*\*Version:\*\* v0\.9\.2 — current release/);
     expect(readme).toContain('## Shipped tools (26 of the planned 26)');
@@ -4855,7 +4910,8 @@ describe('docs parity', () => {
       expect(readmeSection, `README /omnara section must contain ${required}`).toContain(required);
     }
     expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.9.2'))?.[2]).toContain('Previous patch release');
-    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.13.0'))?.[2]).toContain('Current minor release');
+    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.14.0'))?.[2]).toContain('Current minor release');
+    expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.13.0'))?.[2]).toContain('Previous minor release');
     expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.12.2'))?.[2]).toContain('Previous patch release');
     expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.12.1'))?.[2]).toContain('Previous patch release');
     expect(findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows.find((row) => row[0]?.includes('v0.12.0'))?.[2]).toContain('Previous release');
@@ -5496,9 +5552,9 @@ describe('docs parity', () => {
       version?: string;
       packages?: Record<string, { version?: string }>;
     };
-    expect(pkg.version).toBe('0.13.0');
-    expect(lock.version).toBe('0.13.0');
-    expect(lock.packages?.['']?.version).toBe('0.13.0');
+    expect(pkg.version).toBe('0.14.0');
+    expect(lock.version).toBe('0.14.0');
+    expect(lock.packages?.['']?.version).toBe('0.14.0');
     const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
     expect(changelog).toContain('## [0.9.2] - 2026-12-26');
     expect(changelog).toContain('## [0.9.1] - 2026-12-26');
@@ -5591,7 +5647,8 @@ describe('docs parity', () => {
     expect(b5Log).not.toContain('(live Omnara API)');
     expect(b5Log).not.toContain('(rendered `/omnara` command cards)');
 
-    expect(readme).toContain('**v0.13.0** is the current release');
+    expect(readme).toContain('**v0.14.0** is the current release');
+    expect(readme).not.toContain('**v0.13.0** is the current release');
     expect(readme).not.toContain('**v0.12.2** is the current release');
     expect(readme).not.toContain('**v0.12.0** is the current release');
     expect(readme).not.toContain('**v0.11.0** is the current release');
@@ -5599,7 +5656,7 @@ describe('docs parity', () => {
     expect(readme).not.toContain('**v0.9.2** is the current release');
     expect(readme).not.toContain('**v0.9.1** is the current release');
     expect(readme).not.toContain('**v0.9.0** is the current release');
-    expect(readme).toContain('`package.json` is at `0.13.0`, the current minor release');
+    expect(readme).toContain('`package.json` is at `0.14.0`, the current minor release');
     expect(readme).not.toContain('`package.json` is at `0.12.0`, the current minor release');
     expect(readme).toMatch(/`v0\.9\.0`[^\n]*released\/tagged (?:on `main` )?at `628f271`/);
     expect(readme).not.toContain('Only the `v0.9.0` release has been published to npm');
@@ -5660,7 +5717,7 @@ describe('docs parity', () => {
     expect(versioning).toContain('a9a755a');
     expect(versioning).toContain('publish.yml');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
-    expect(checklist).toContain('dsh-omnara-0.13.0.tgz');
+    expect(checklist).toContain('dsh-omnara-0.14.0.tgz');
     expect(checklist).not.toContain('dsh-omnara-0.12.0.tgz');
     expect(checklist).not.toContain('dsh-omnara-0.11.0.tgz');
     expect(checklist).not.toContain('dsh-omnara-0.10.0.tgz');
@@ -5812,7 +5869,8 @@ describe('docs parity', () => {
   it('documents the B8 compact README structure, tools, commands, config, tokens, limits, and post-tag release facts', () => {
     const releaseTable = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']);
     const expectedReleases: Record<string, string> = {
-      'v0.13.0': 'post-merge (`main`)',
+      'v0.14.0': 'post-merge (`main`)',
+      'v0.13.0': '9db3abb',
       'v0.12.2': 'fac957f',
       'v0.12.1': '2d08c33',
       'v0.12.0': '15766411',
@@ -5833,19 +5891,24 @@ describe('docs parity', () => {
       'v0.2.0': 'a4b76c7',
       'v0.1.0': '4b00de5',
     };
-    expect(releaseTable.rows).toHaveLength(20);
+    expect(releaseTable.rows).toHaveLength(21);
     const releaseVersions = releaseTable.rows.map((row) => row[0]?.replace(/`/gu, ''));
     expect(releaseVersions).toEqual(Object.keys(expectedReleases));
     for (const row of releaseTable.rows) {
       const version = row[0]?.replace(/`/gu, '') ?? '';
       expect(row[1], `${version} tag/SHA cell`).toContain(expectedReleases[version] ?? '__missing__');
       expect(row[1], `${version} tag cell`).toContain(version);
-      if (version === 'v0.13.0') {
+      if (version === 'v0.14.0') {
         expect(row[1], `${version} tag cell marks post-merge`).toContain('post-merge');
         expect(row[2], `${version} highlight cell`).toContain('Current minor release');
-        expect(row[2], `${version} highlight cell`).toContain('omnara_cron_triggers');
-        expect(row[2], `${version} highlight cell`).toContain('allowCronDeleteWithoutAsk');
+        expect(row[2], `${version} highlight cell`).toContain('integration');
+        expect(row[2], `${version} highlight cell`).toContain('surrogate-safe');
       } else {
+        if (version === 'v0.13.0') {
+          expect(row[2], `${version} highlight cell`).toContain('Previous minor release');
+          expect(row[2], `${version} highlight cell`).toContain('omnara_cron_triggers');
+          expect(row[1], `${version} tag cell`).not.toContain('post-merge');
+        }
         expect(row[1], `${version} immutable SHA cell`).toContain(expectedReleases[version] ?? '__missing__');
         expect(row[1], `${version} tag cell is immutable`).not.toContain('post-merge');
         if (version === 'v0.12.2') {
@@ -5869,7 +5932,8 @@ describe('docs parity', () => {
       expect((row[2]?.length ?? 0), `${version} highlight cell`).toBeGreaterThan(10);
     }
     assertTagObjectPairings('README.md', readme, Object.keys(KNOWN_TAG_OBJECTS));
-    expect(readme).toContain('**v0.13.0** is the current release');
+    expect(readme).toContain('**v0.14.0** is the current release');
+    expect(readme).not.toContain('**v0.13.0** is the current release');
     expect(readme).not.toContain('**v0.12.2** is the current release');
     expect(readme).not.toContain('**v0.12.0** is the current release');
     expect(readme).not.toContain('**v0.11.0** is the current release');
@@ -5877,8 +5941,8 @@ describe('docs parity', () => {
     expect(readme).not.toContain('**v0.9.2** is the current release');
     expect(readme).not.toContain('**v0.9.1** is the current release');
     expect(readme).not.toContain('**v0.9.0** is the current release');
-    expect(readme).toContain('`package.json` is at `0.13.0`, the current minor release');
-    expect(readme).toContain('`v0.13.0` is the current release on this branch');
+    expect(readme).toContain('`package.json` is at `0.14.0`, the current minor release');
+    expect(readme).toContain('`v0.14.0` is the current release on this branch');
     expect(readme).toContain('**1110 tests across 35 files**');
     expect(readme).toContain('**1064 tests across 33 files**');
     expect(readme).toContain('**1018 tests across 33 files**');
@@ -6180,7 +6244,7 @@ describe('docs parity', () => {
       'Backlog & tokens': '609',
       Memory: '806',
       Usage: '694',
-      'Cron triggers': '618',
+      'Cron triggers': '634',
     };
     expect(tokenTable.rows).toHaveLength(9);
     for (const row of tokenTable.rows) {
@@ -6188,8 +6252,8 @@ describe('docs parity', () => {
       expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
       expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
     }
-    expect(tokenSection).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
-    expect(tokenSection).toContain('family totals sum to the same 10,687');
+    expect(tokenSection).toContain('**Total: 42,775 serialized chars → 10,703 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 10,703');
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
@@ -6246,7 +6310,7 @@ describe('docs parity', () => {
       'v0.9.0 B7 declarative `/omnara` subcommand registry and `/omnara help [command]` (UNVERIFIED live)',
       'v0.9.0 B6 localized Plugin Manager metadata (UNVERIFIED live)',
       'v0.9.0 release consolidation (UNVERIFIED live)',
-      'v0.13.0` is the current release on this branch',
+      'v0.14.0` is the current release on this branch',
       'v0.12.0` is the previous release, tagged on `main` at `15766411`',
       'v0.11.0` is the previous release, tagged on `main` at `82a6ef81`',
       'v0.10.0` is the previous release, tagged on `main` at `a3c74347`',
@@ -6453,7 +6517,10 @@ describe('docs parity', () => {
       return block.join(' ');
     };
     const readmeLiveStatusLine = readmeBlock('- **Current live status:**');
-    expect(readmeLiveStatusLine).toContain('**v0.13.0** is the current release on this branch');
+    expect(readmeLiveStatusLine).toContain('**v0.14.0** is the current release on this branch');
+    expect(readmeLiveStatusLine).toContain(
+      '`v0.13.0` is tagged on `main` at `9db3abb` (annotated tag object `b8517be0121fb103780f5c7797c4cdb7fef489f1`) and is unpublished on npm at PR time with no GitHub Release',
+    );
     expect(readmeLiveStatusLine).toContain(
       '`v0.12.2` is tagged on `main` at `fac957f` (annotated tag object `0576559fd902f9924d5ba4febcd2810a4e9ec6f5`) and is unpublished on npm at PR time with no GitHub Release',
     );
@@ -6476,7 +6543,7 @@ describe('docs parity', () => {
       '`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)',
     );
     expect(readmeLiveStatusLine).toContain(
-      '`0.13.0` has not been published to npm, has no GitHub Release, and has no tag on this branch yet',
+      '`0.14.0` has not been published to npm, has no GitHub Release, and has no tag on this branch yet',
     );
     expect(readmeLiveStatusLine).not.toContain('`0.9.2` has not been published to npm');
     expect(readmeLiveStatusLine).not.toContain('`v0.9.1` is tagged at `7f095a2` (no npm publish');
@@ -6527,8 +6594,9 @@ describe('docs parity', () => {
     expect(readmeOidcLine).toContain('no repository secret');
     expect(readmeOidcLine).toContain('npm publish --access public --provenance');
     const readmeInstallLine =
-      readmeLines.find((line) => line.startsWith('This is **v0.13.0**, ')) ?? '';
-    const readmeInstallBlock = readmeBlock('This is **v0.13.0**, ');
+      readmeLines.find((line) => line.startsWith('This is **v0.14.0**, ')) ?? '';
+    const readmeInstallBlock = readmeBlock('This is **v0.14.0**, ');
+    expect(readmeInstallBlock).toContain('`v0.13.0` is tagged on `main` at `9db3abb` and is unpublished on npm at PR time (no GitHub Release)');
     expect(readmeInstallBlock).toContain('`v0.12.2` is tagged on `main` at `fac957f` and is unpublished on npm at PR time (no GitHub Release)');
     expect(readmeInstallBlock).toContain('`v0.12.1` is tagged on `main` at `2d08c33` and was published to npm 2026-12-28T08:56:30Z as `latest` (gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets)');
     expect(readmeInstallBlock).toContain('`v0.12.0` is tagged on `main` at `15766411` and was published to npm 2026-12-27T19:59:41Z (gitHead `15766411`, 163 files, no GitHub Release)');
@@ -6539,14 +6607,14 @@ describe('docs parity', () => {
     expect(readmeInstallBlock).toContain('`npm install dsh-omnara@0.9.2`; `0.12.1` is npm latest');
     expect(readmeInstallBlock).not.toContain('`npm install dsh-omnara@0.9.2` / latest');
     expect(readmeInstallBlock).toContain('with no GitHub Release');
-    expect(readmeInstallLine).not.toContain('`0.13.0` has not been published to npm');
+    expect(readmeInstallLine).not.toContain('`0.14.0` has not been published to npm');
     expect(readmeInstallLine).not.toContain('unpublished, no GitHub Release');
     const readmeInstallNextLine =
       readmeLines.find((line) => line.startsWith('`v0.9.1` is tagged at `7f095a2`')) ?? '';
     expect(readmeInstallNextLine).toContain('`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)');
     expect(readmeInstallNextLine).toContain('`v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0`');
-    expect(readmeInstallNextLine).toContain('`0.13.0` has not been published to npm');
-    expect(readmeInstallNextLine).toContain('install `0.13.0` from git or a local checkout/tarball, or `npm install dsh-omnara@0.12.1` (npm latest)');
+    expect(readmeInstallNextLine).toContain('`0.14.0` has not been published to npm');
+    expect(readmeInstallNextLine).toContain('install `0.14.0` from git or a local checkout/tarball, or `npm install dsh-omnara@0.12.1` (npm latest)');
     const readmeInstallV090Line =
       readmeLines.find((line) => line.startsWith('- `v0.9.0` was published manually')) ?? '';
     expect(readmeInstallV090Line).toContain('published manually to npm by the maintainer');
@@ -7258,9 +7326,9 @@ describe('docs parity', () => {
       version?: string;
       packages?: Record<string, { version?: string }>;
     };
-    expect(pkg.version).toBe('0.13.0');
-    expect(lock.version).toBe('0.13.0');
-    expect(lock.packages?.['']?.version).toBe('0.13.0');
+    expect(pkg.version).toBe('0.14.0');
+    expect(lock.version).toBe('0.14.0');
+    expect(lock.packages?.['']?.version).toBe('0.14.0');
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
     assertTagObjectPairings('VERSIONING.md', versioning);
     expect(versioning).toContain('Likewise `0.12.1` is a **patch** release (not `0.13.0`/`1.0.0`)');
@@ -7288,7 +7356,8 @@ describe('docs parity', () => {
     expect(versioning).not.toContain('applied on the release commit on `main` by the controller after the release PR merges');
     expect(readme).not.toContain('applied on `main` by the controller post-merge');
     expect(readme).not.toContain('not on this branch');
-    expect(readme).toContain('**v0.13.0** is the current release');
+    expect(readme).toContain('**v0.14.0** is the current release');
+    expect(readme).not.toContain('**v0.13.0** is the current release');
     expect(readme).not.toContain('**v0.12.2** is the current release');
     expect(readme).not.toContain('**v0.12.0** is the current release');
     expect(readme).not.toContain('**v0.11.0** is the current release');
@@ -7310,14 +7379,14 @@ describe('docs parity', () => {
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
-    expect(readme).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
+    expect(readme).toContain('**Total: 42,775 serialized chars → 10,703 estimated tokens**');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
   });
 
 
-  it('pins the current v0.13.0 release bullet, previous v0.12.2/v0.12.1/v0.12.0/v0.11.0 bullets, and truthful live npm publish facts', () => {
+  it('pins the current v0.14.0 release bullet, previous v0.13.0/v0.12.2/v0.12.1/v0.12.0/v0.11.0 bullets, and truthful live npm publish facts', () => {
     const lines = readme.split(/\r?\n/u);
     const releaseBlock = (prefix: string): string => {
       const index = lines.findIndex((line) => line.startsWith(prefix));
@@ -7330,18 +7399,19 @@ describe('docs parity', () => {
       }
       return block.join(' ');
     };
-    const currentLine = releaseBlock('- `v0.13.0` is the current release on this branch');
-    expect(currentLine, 'current v0.13.0 release bullet').not.toBe('');
+    const currentLine = releaseBlock('- `v0.14.0` is the current release on this branch');
+    expect(currentLine, 'current v0.14.0 release bullet').not.toBe('');
     expect(currentLine).toContain('**167 files**');
-    expect(currentLine).toContain('`dsh-omnara-0.13.0.tgz`');
-    expect(currentLine).toContain('**1214 tests across 36 files**');
+    expect(currentLine).toContain('`dsh-omnara-0.14.0.tgz`');
+    expect(currentLine).toContain('**1230 tests across 36 files**');
     expect(currentLine).toContain('**156 tracked LF files**');
     expect(currentLine).toContain('**272/272** descriptions');
-    expect(currentLine).toContain('**42,712 / 10,687** prompt tokens');
-    expect(currentLine).toContain('omnara_cron_triggers');
-    expect(currentLine).toContain('allowCronDeleteWithoutAsk');
-    expect(currentLine).toContain('0.12.2` → `0.13.0`');
+    expect(currentLine).toContain('**42,775 / 10,703** prompt tokens');
+    expect(currentLine).toContain('integration');
+    expect(currentLine).toContain('surrogate-safe');
+    expect(currentLine).toContain('0.13.0` → `0.14.0`');
     expect(currentLine).toContain('B4 blocked on `@omnara/sdk@0.1.67`');
+    expect(currentLine).not.toContain('dsh-omnara-0.13.0.tgz');
     expect(currentLine).not.toContain('dsh-omnara-0.12.2.tgz');
     expect(currentLine).not.toContain('dsh-omnara-0.12.1.tgz');
     expect(currentLine).not.toContain('dsh-omnara-0.12.0.tgz');
@@ -7350,6 +7420,20 @@ describe('docs parity', () => {
     expect(currentLine).not.toContain('dsh-omnara-0.9.2.tgz');
     expect(currentLine).not.toContain('dsh-omnara-0.9.1.tgz');
     expect(currentLine).not.toContain('dsh-omnara-0.9.0.tgz');
+    const v0130PreviousLine = releaseBlock('- `v0.13.0` is the previous release, tagged on `main` at `9db3abb`');
+    expect(v0130PreviousLine, 'v0.13.0 previous release bullet').not.toBe('');
+    expect(v0130PreviousLine).toContain('b8517be0121fb103780f5c7797c4cdb7fef489f1');
+    expect(v0130PreviousLine).toContain('unpublished on npm at PR time, no GitHub Release');
+    expect(v0130PreviousLine).toContain('**1214 tests across 36 files**');
+    expect(v0130PreviousLine).toContain('**167 files**');
+    expect(v0130PreviousLine).toContain('`dsh-omnara-0.13.0.tgz`');
+    expect(v0130PreviousLine).toContain('**156 tracked LF files**');
+    expect(v0130PreviousLine).toContain('**42,712 / 10,687** prompt tokens');
+    expect(v0130PreviousLine).toContain('omnara_cron_triggers');
+    expect(v0130PreviousLine).toContain('allowCronDeleteWithoutAsk');
+    expect(v0130PreviousLine).toContain('0.12.2` → `0.13.0`');
+    expect(v0130PreviousLine).toContain('B4 blocked on `@omnara/sdk@0.1.67`');
+    expect(v0130PreviousLine).not.toContain('dsh-omnara-0.14.0.tgz');
     const v0122PreviousLine = releaseBlock('- `v0.12.2` is the previous release, tagged on `main` at `fac957f`');
     expect(v0122PreviousLine, 'v0.12.2 previous release bullet').not.toBe('');
     expect(v0122PreviousLine).toContain('0576559fd902f9924d5ba4febcd2810a4e9ec6f5');
@@ -7455,6 +7539,7 @@ describe('docs parity', () => {
     expect(packBulletLine).toContain('`v0.12.1` packs 163 files in `dsh-omnara-0.12.1.tgz`');
     expect(packBulletLine).toContain('`v0.12.2` packs 163 files in `dsh-omnara-0.12.2.tgz`');
     expect(packBulletLine).toContain('`v0.13.0` packs 167 files in `dsh-omnara-0.13.0.tgz`');
+    expect(packBulletLine).toContain('`v0.14.0` packs 167 files in `dsh-omnara-0.14.0.tgz`');
     const watchesDetailLine =
       lines.find((line) => line.startsWith('- `/omnara watches [--prune]` —')) ?? '';
     expect(watchesDetailLine).toContain('appends `, <E> errored` only when errored watches exist');
@@ -8174,7 +8259,7 @@ describe('docs parity', () => {
       'git describe --tags --exact-match HEAD',
       'git status --porcelain',
       'npm view "dsh-omnara@${VERSION}" version',
-      '**Total: 42,712 serialized chars → 10,687 estimated tokens**',
+      '**Total: 42,775 serialized chars → 10,703 estimated tokens**',
     ]) {
       expect(
         docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
@@ -8254,8 +8339,8 @@ describe('docs parity', () => {
       ts.ScriptKind.TS,
     );
     const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(42_712);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_687);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(42_775);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_703);
     const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
     expect(
       expectedTools &&
@@ -8442,7 +8527,7 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('| 3,999 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 42,775 serialized chars → 10,703 estimated tokens**');
 
     const watchStartSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
     for (const required of [
@@ -8557,7 +8642,7 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('| 3,999 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 42,775 serialized chars → 10,703 estimated tokens**');
 
     const agentsReadSrc = readFileSync(join(repoRoot, 'src/tools/agents-read.ts'), 'utf8');
     const unsupported =
@@ -8619,12 +8704,12 @@ describe('docs parity', () => {
       version?: string;
       packages?: Record<string, { version?: string }>;
     };
-    expect(e4Pkg.version).toBe('0.13.0');
-    expect(e4Lock.version).toBe('0.13.0');
-    expect(e4Lock.packages?.['']?.version).toBe('0.13.0');
+    expect(e4Pkg.version).toBe('0.14.0');
+    expect(e4Lock.version).toBe('0.14.0');
+    expect(e4Lock.packages?.['']?.version).toBe('0.14.0');
 
     const e4Changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
-    expect(e4Changelog).toMatch(/Future work is tracked here; `v0\.13\.0` is the current release\./);
+    expect(e4Changelog).toMatch(/Future work is tracked here; `v0\.14\.0` is the current release\./);
     expect(e4Changelog).toContain('## [0.11.0] - 2026-12-27');
     expect(e4Changelog).toContain('## [0.10.0] - 2026-12-27');
     const e4ChangelogEntry = e4Changelog.slice(
@@ -8721,9 +8806,9 @@ describe('docs parity', () => {
     }
 
     for (const required of [
-      '**Version:** v0.13.0 — current release on this branch',
-      '**v0.13.0** is the current release',
-      '`package.json` is at `0.13.0`, the current minor release',
+      '**Version:** v0.14.0 — current release on this branch',
+      '**v0.14.0** is the current release',
+      '`package.json` is at `0.14.0`, the current minor release',
       'v0.12.0` is tagged on `main` at `15766411`',
       'bf94398f0e226846d003747e33b0f6115e1ed69c',
       'v0.11.0` is tagged on `main` at `82a6ef81`',
@@ -8735,13 +8820,14 @@ describe('docs parity', () => {
       '**1152 tests across 35 files**',
       '**163 files** `dsh-omnara-0.12.0.tgz`',
       '**167 files** `dsh-omnara-0.13.0.tgz`',
+      '**167 files** `dsh-omnara-0.14.0.tgz`',
       '**156 tracked LF files**',
       '**40,241 / 10,069** prompt tokens',
       '**1064 tests across 33 files**',
       '**155 files** `dsh-omnara-0.11.0.tgz`',
       '**144 tracked LF files**',
       '**35,030 / 8,766** prompt tokens',
-      '**Total: 42,712 serialized chars → 10,687 estimated tokens**',
+      '**Total: 42,775 serialized chars → 10,703 estimated tokens**',
       '`omnara_list_agents` 470',
       '| 3,999 |',
       '| 1,303 |',
@@ -8753,7 +8839,7 @@ describe('docs parity', () => {
       '["0.0.0-stage","0.9.0","0.9.1","0.9.2"]',
       '["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0"]',
       '`v0.12.0` tag is applied post-merge',
-      '`v0.13.0` tag is applied on the release commit on `main` post-merge',
+      '`v0.14.0` tag is applied on the release commit on `main` post-merge',
     ]) {
       expect(readme, `README E4 release facts must contain ${required}`).toContain(required);
     }
@@ -8763,9 +8849,14 @@ describe('docs parity', () => {
     expect(readme).not.toContain('`0.12.1` has been published to npm');
     expect(readme).not.toContain('`0.11.0` has been published to npm');
     const e4ReleaseRows = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows;
+    const e4V0140Row = e4ReleaseRows.find((row) => row[0]?.includes('v0.14.0')) ?? [];
+    expect(e4V0140Row[1], 'v0.14.0 table tag cell').toContain('post-merge (`main`)');
+    expect(e4V0140Row[2], 'v0.14.0 table highlight').toContain('Current minor release');
+    expect(e4V0140Row[2], 'v0.14.0 table highlight').toContain('integration');
     const e4V0130Row = e4ReleaseRows.find((row) => row[0]?.includes('v0.13.0')) ?? [];
-    expect(e4V0130Row[1], 'v0.13.0 table tag cell').toContain('post-merge (`main`)');
-    expect(e4V0130Row[2], 'v0.13.0 table highlight').toContain('Current minor release');
+    expect(e4V0130Row[1], 'v0.13.0 table tag cell').toContain('9db3abb');
+    expect(e4V0130Row[1], 'v0.13.0 table tag cell').not.toContain('post-merge');
+    expect(e4V0130Row[2], 'v0.13.0 table highlight').toContain('Previous minor release');
     expect(e4V0130Row[2], 'v0.13.0 table highlight').toContain('omnara_cron_triggers');
     const e4V0122Row = e4ReleaseRows.find((row) => row[0]?.includes('v0.12.2')) ?? [];
     expect(e4V0122Row[1], 'v0.12.2 table tag cell').toContain('fac957f');
@@ -8799,9 +8890,9 @@ describe('docs parity', () => {
 
     const e4Checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     for (const required of [
-      '`npm pack --dry-run`: 167 files, `dsh-omnara-0.13.0.tgz`, no checklist/scripts',
-      'dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.13.0.tgz',
-      'inspect `npm pack --dry-run` (167 files, `dsh-omnara-0.13.0.tgz`',
+      '`npm pack --dry-run`: 167 files, `dsh-omnara-0.14.0.tgz`, no checklist/scripts',
+      'dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.14.0.tgz',
+      'inspect `npm pack --dry-run` (167 files, `dsh-omnara-0.14.0.tgz`',
       '- [ ] Gate 1 v0.12.1 `plugins.bundle.config` inline Configure section on `Plugins → dsh-omnara`',
       '- [ ] Gate 1 v0.12.1 row-detail `plugins.row.config` page reached via the clickable row title / `›` chevron under Parts',
       '- [ ] Gate 1 v0.12.1 honest `namespaceMismatch` / `schemaDecodeFailed` diagnostics',
@@ -8813,8 +8904,8 @@ describe('docs parity', () => {
       '- [ ] Gate 1 v0.12.0 read-only `omnara_skills`',
       'Gate 1 v0.12.0 narrow captain-approved admin-boundary override recorded',
       'Confirm the three installed workflows are byte-identical to their templates:',
-      '42,712',
-      '10,687',
+      '42,775',
+      '10,703',
     ]) {
       expect(e4Checklist, `LIVE-CHECKLIST E4 must contain ${required}`).toContain(required);
     }
@@ -9051,7 +9142,7 @@ describe('docs parity', () => {
       '`{ source: "direct" }` or `{ source: "grant", grantId }`',
       '`GET /orgs/{org}/skills/{skillId}`',
       'capped by `maxEventTextBytes`, `skillMdTruncated: true` when cut',
-      'capped at 200 entries (`filesTruncated: true` beyond that, each `path` redacted and bounded to 512 chars, integer `size` preserved)',
+      'capped at 200 entries (`filesTruncated: true` beyond that, each `path` redacted and surrogate-safely bounded to 512 chars (`MAX_SKILL_FILE_PATH_CHARS`, `sliceCharsSafe`), integer `size` preserved)',
       'zero filesystem reads and no archive-byte fetch',
       '`GET /orgs/{org}/skills/{skillId}/grants`',
       'maps `{ grant, target_project }` to `{ grantId, skillId, targetProjectId, targetProjectName?, createdAt }`',
@@ -9075,7 +9166,7 @@ describe('docs parity', () => {
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('v0.12.0 P2 read-only skills (UNVERIFIED live)');
     expect(readme).toContain(
-      '(still 26 tools; 42,712 serialized chars / 10,687 estimated tokens)',
+      '(still 26 tools; 42,775 serialized chars / 10,703 estimated tokens)',
     );
 
     const skillsSrc = readFileSync(join(repoRoot, 'src/tools/skills.ts'), 'utf8');
@@ -9104,7 +9195,7 @@ describe('docs parity', () => {
       '...signal',
       'truncateToBytes(redactSecrets(source.skill_md), maxEventTextBytes)',
       'source.files.slice(0, MAX_SKILL_FILES)',
-      'redactSecrets(record.path).slice(0, MAX_SKILL_FILE_PATH_CHARS)',
+      'sliceCharsSafe(redactSecrets(record.path), MAX_SKILL_FILE_PATH_CHARS)',
       'normalizeToolError(error)',
       'redactDeep(result)',
     ]) {
@@ -9177,13 +9268,13 @@ describe('docs parity', () => {
       version?: string;
       packages?: Record<string, { version?: string }>;
     };
-    expect(pkgP3.version).toBe('0.13.0');
-    expect(lockP3.version).toBe('0.13.0');
-    expect(lockP3.packages?.['']?.version).toBe('0.13.0');
+    expect(pkgP3.version).toBe('0.14.0');
+    expect(lockP3.version).toBe('0.14.0');
+    expect(lockP3.packages?.['']?.version).toBe('0.14.0');
 
     const changelogP3 = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
     expect(changelogP3).toContain('## [0.12.0] - 2026-12-27');
-    expect(changelogP3).toMatch(/Future work is tracked here; `v0\.13\.0` is the current release\./);
+    expect(changelogP3).toMatch(/Future work is tracked here; `v0\.14\.0` is the current release\./);
     expect(changelogP3).toContain('this is **`0.12.0`**');
     expect(changelogP3).toContain('narrow admin-boundary override');
     expect(changelogP3).toContain('never silently injects `all_project_agents: true`');
@@ -9255,9 +9346,9 @@ describe('docs parity', () => {
     assertTagObjectPairings('VERSIONING.md', versioningP3);
 
     for (const required of [
-      '**Version:** v0.13.0 — current release on this branch',
-      '**v0.13.0** is the current release',
-      '`package.json` is at `0.13.0`, the current minor release',
+      '**Version:** v0.14.0 — current release on this branch',
+      '**v0.14.0** is the current release',
+      '`package.json` is at `0.14.0`, the current minor release',
       'v0.12.0` is tagged on `main` at `15766411`',
       'bf94398f0e226846d003747e33b0f6115e1ed69c',
       'v0.11.0` is tagged on `main` at `82a6ef81`',
@@ -9267,9 +9358,10 @@ describe('docs parity', () => {
       '**1152 tests across 35 files**',
       '**163 files** `dsh-omnara-0.12.0.tgz`',
       '**167 files** `dsh-omnara-0.13.0.tgz`',
+      '**167 files** `dsh-omnara-0.14.0.tgz`',
       '**156 tracked LF files**',
       '**40,241 / 10,069** prompt tokens',
-      '**Total: 42,712 serialized chars → 10,687 estimated tokens**',
+      '**Total: 42,775 serialized chars → 10,703 estimated tokens**',
       '`omnara_agent_profiles` 797',
       '`omnara_skills` 506',
       '| Profiles & skills |',
@@ -9284,7 +9376,7 @@ describe('docs parity', () => {
       '["0.0.0-stage","0.9.0","0.9.1","0.9.2"]',
       '["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0"]',
       '`v0.12.0` tag is applied post-merge',
-      '`v0.13.0` tag is applied on the release commit on `main` post-merge',
+      '`v0.14.0` tag is applied on the release commit on `main` post-merge',
       '`0.10.0`/`0.11.0`/`0.12.0` have not been published at PR time',
       '`0.12.1` has not been published to npm at PR time, has no GitHub Release, and has no tag on this branch',
     ]) {
@@ -9341,10 +9433,15 @@ describe('docs parity', () => {
     }
 
     const releaseRowsP3 = findReadmeTable(['Version', 'Tag / SHA', 'Highlights']).rows;
-    expect(releaseRowsP3).toHaveLength(20);
+    expect(releaseRowsP3).toHaveLength(21);
+    const v0140RowP3 = releaseRowsP3.find((row) => row[0]?.includes('v0.14.0')) ?? [];
+    expect(v0140RowP3[1], 'v0.14.0 tag cell').toContain('post-merge (`main`)');
+    expect(v0140RowP3[2], 'v0.14.0 highlight').toContain('Current minor release');
+    expect(v0140RowP3[2], 'v0.14.0 highlight').toContain('integration');
     const v0130RowP3 = releaseRowsP3.find((row) => row[0]?.includes('v0.13.0')) ?? [];
-    expect(v0130RowP3[1], 'v0.13.0 tag cell').toContain('post-merge (`main`)');
-    expect(v0130RowP3[2], 'v0.13.0 highlight').toContain('Current minor release');
+    expect(v0130RowP3[1], 'v0.13.0 tag cell').toContain('9db3abb');
+    expect(v0130RowP3[1], 'v0.13.0 tag cell').not.toContain('post-merge');
+    expect(v0130RowP3[2], 'v0.13.0 highlight').toContain('Previous minor release');
     expect(v0130RowP3[2], 'v0.13.0 highlight').toContain('omnara_cron_triggers');
     const v0122RowP3 = releaseRowsP3.find((row) => row[0]?.includes('v0.12.2')) ?? [];
     expect(v0122RowP3[1], 'v0.12.2 tag cell').toContain('fac957f');
@@ -9381,9 +9478,9 @@ describe('docs parity', () => {
     expect(familyRowsP3.find((row) => row[0] === 'Projects & agents')?.[2]).toBe('3,999');
 
     const checklistP3 = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
-    expect(checklistP3).toContain('`npm pack --dry-run`: 167 files, `dsh-omnara-0.13.0.tgz`, no checklist/scripts');
-    expect(checklistP3).toContain('dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.13.0.tgz');
-    expect(checklistP3).toContain('inspect `npm pack --dry-run` (167 files, `dsh-omnara-0.13.0.tgz`');
+    expect(checklistP3).toContain('`npm pack --dry-run`: 167 files, `dsh-omnara-0.14.0.tgz`, no checklist/scripts');
+    expect(checklistP3).toContain('dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.14.0.tgz');
+    expect(checklistP3).toContain('inspect `npm pack --dry-run` (167 files, `dsh-omnara-0.14.0.tgz`');
     expect(checklistP3).not.toContain('dsh-omnara-0.12.0.tgz');
     expect(checklistP3).toContain('Gate 1 v0.12.0 `omnara_agent_profiles`');
     expect(checklistP3).toContain('Gate 1 v0.12.0 read-only `omnara_skills`');
@@ -9510,9 +9607,9 @@ describe('docs parity', () => {
       version?: string;
       packages?: Record<string, { version?: string }>;
     };
-    expect(pkg.version).toBe('0.13.0');
-    expect(lock.version).toBe('0.13.0');
-    expect(lock.packages?.['']?.version).toBe('0.13.0');
+    expect(pkg.version).toBe('0.14.0');
+    expect(lock.version).toBe('0.14.0');
+    expect(lock.packages?.['']?.version).toBe('0.14.0');
 
     const configureSection = readmeSection(
       '### Plugin Manager Configure page (dsh-web)',
@@ -9543,7 +9640,7 @@ describe('docs parity', () => {
     expect(v0121).toContain('schemaDecodeFailed');
     expect(v0121).toContain('namespaceMismatch');
     expect(v0121).toContain('0.12.0` → `0.12.1`');
-    expect(changelog).toMatch(/Future work is tracked here; `v0\.13\.0` is the current release\./);
+    expect(changelog).toMatch(/Future work is tracked here; `v0\.14\.0` is the current release\./);
     expect(changelog.slice(changelog.indexOf('## [0.12.0]'), changelog.indexOf('## [0.11.0]'))).toContain(
       'README metric at this v0.12.0 bump: `188,541 chars / 1,173 lines`',
     );
@@ -9559,7 +9656,7 @@ describe('docs parity', () => {
     expect(versioning).toContain('Likewise `0.12.0` is a **minor** release (not `0.11.1`/`1.0.0`)');
 
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
-    expect(checklist).toContain('dsh-omnara-0.13.0.tgz');
+    expect(checklist).toContain('dsh-omnara-0.14.0.tgz');
     expect(checklist).not.toContain('dsh-omnara-0.12.0.tgz');
     const v0121GateItems = checklist
       .split(/\r?\n/u)
@@ -9716,7 +9813,7 @@ describe('docs parity', () => {
     expect(plan).toContain('current README metric after v0.9.1 edits: `150,792 chars / 1,018 lines`');
     expect(plan).toContain('current README metric after v0.10.0 edits: `166,271 chars / 1,079 lines`');
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as Record<string, any>;
-    expect(pkg.version).toBe('0.13.0');
+    expect(pkg.version).toBe('0.14.0');
     expect(pkg.engines).toEqual({ node: '>=22', dsh: '^0.2.2-rc.5 || ^0.3.0-rc.4' });
     expect(pkg.dependencies).toEqual({ '@omnara/sdk': '0.1.67' });
     expect(pkg.dsh?.client).toEqual({
@@ -9745,7 +9842,7 @@ describe('docs parity', () => {
       '272/272',
       '0.12.1` → `0.12.2`',
       'README metric at this v0.12.2 bump: `202,263 chars / 1,225 lines`',
-      '1166 tests across 35 files',
+      'full suite **1166 tests across 35 files**',
       '**163 files** `dsh-omnara-0.12.2.tgz`',
       '**1166/1166 tests across 35 files**',
       '152 tracked LF files',
@@ -9789,12 +9886,12 @@ describe('docs parity', () => {
       '- [ ] Gate 1 v0.12.2 live wake notice',
       'source.summary` = `Omnara · <shortAgentId> · <kind>`',
       'notifyEvents: ["model_output", "interaction"]',
-      '`dsh-omnara-0.13.0.tgz`',
+      '`dsh-omnara-0.14.0.tgz`',
     ]) {
       expect(checklist, `LIVE-CHECKLIST v0.12.2 record must mention ${required}`).toContain(required);
     }
     const unchecked = checklist.split(/\r?\n/u).filter((line) => line.startsWith('- [ ] '));
-    expect(unchecked.length, 'LIVE-CHECKLIST unchecked items (all gates UNVERIFIED)').toBe(42);
+    expect(unchecked.length, 'LIVE-CHECKLIST unchecked items (all gates UNVERIFIED)').toBe(43);
 
     for (const required of [
       'On the normal render the text leads with the tag `[UNTRUSTED EXTERNAL DATA: OMNARA WAKE]` followed immediately by a preview line',
@@ -9863,27 +9960,15 @@ describe('docs parity', () => {
     );
   });
 
-  it('documents the v0.13.0 crons release across README, CHANGELOG, VERSIONING, LIVE-CHECKLIST, and package metadata', () => {
+  it('documents the historical v0.13.0 crons release record across CHANGELOG, VERSIONING, README history, LIVE-CHECKLIST, and the plan log', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as Record<string, any>;
     const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
       version?: string;
       packages?: Record<string, { version?: string }>;
     };
-    expect(pkg.version).toBe('0.13.0');
-    expect(lock.version).toBe('0.13.0');
-    expect(lock.packages?.['']?.version).toBe('0.13.0');
     expect(pkg.engines).toEqual({ node: '>=22', dsh: '^0.2.2-rc.5 || ^0.3.0-rc.4' });
     expect(pkg.dependencies).toEqual({ '@omnara/sdk': '0.1.67' });
     expect(pkg.optionalDependencies).toBeUndefined();
-
-    const readmeBody = readme.endsWith('\n') ? readme.slice(0, -1) : readme;
-    const liveMetric = `${readmeBody.length.toLocaleString('en-US')} chars / ${readmeBody
-      .split(/\r?\n/u)
-      .length.toLocaleString('en-US')} lines`;
-    const v0122HistoricalMetric = '202,263 chars / 1,225 lines';
-    const v0130Metric = '215,688 chars / 1,285 lines';
-    expect(liveMetric, 'current README metric for v0.13.0').toBe(v0130Metric);
-    expect(liveMetric).not.toBe(v0122HistoricalMetric);
 
     const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
     const v0130Start = changelog.indexOf('## [0.13.0]');
@@ -9902,7 +9987,7 @@ describe('docs parity', () => {
       '42,712 serialized chars / 10,687 estimated tokens',
       '4,031 chars / 65-char headroom',
       '272/272',
-      '1214 tests across 36 files',
+      'full suite **1214 tests across 36 files**',
       '**167 files** `dsh-omnara-0.13.0.tgz`',
       '`npm pack --dry-run` **167 files** `dsh-omnara-0.13.0.tgz`',
       '`rc25`/`rc4`/`rc30` pnpm-without-npm tarball installs (manual proofs run at release time; not test-pinned)',
@@ -9927,7 +10012,8 @@ describe('docs parity', () => {
     ).toBe(3);
     expect(entry).not.toContain('**163 files** `dsh-omnara-0.13.0.tgz`');
 
-    expect(readme).toContain('**Version:** v0.13.0 — current release on this branch');
+    expect(readme).not.toContain('**Version:** v0.13.0 — current release on this branch');
+    expect(readme).toContain('Previous release `v0.13.0` is tagged on `main` at `9db3abb`');
     expect(readme).toContain('## Shipped tools (26 of the planned 26)');
     expect(readme).toContain('### Exhaustive permission matrix (26 tools/actions × 4 modes)');
     for (const required of [
@@ -9939,8 +10025,8 @@ describe('docs parity', () => {
       '# allowCronDeleteWithoutAsk: true # cron-delete-only opt-in (ask-destructive); archive/memory/token unaffected',
       '**5 Core + 5 Advanced = 10 controls**',
       '**10 `.volatile()` live fields**',
-      '| Cron triggers | `omnara_cron_triggers` 618 | 618 |',
-      '**Total: 42,712 serialized chars → 10,687 estimated tokens**',
+      '| Cron triggers | `omnara_cron_triggers` 634 | 634 |',
+      '**Total: 42,775 serialized chars → 10,703 estimated tokens**',
       "For a one-shot delayed run use `omnara_send_message`'s `scheduledFor`",
       'both branches render a `Retry key:` line and no watch is started automatically',
       'narrow captain-approved boundary override for project-scoped `cron-triggers` only (`v0.13.0`)',
@@ -9973,17 +10059,14 @@ describe('docs parity', () => {
 
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     for (const required of [
-      '`npm pack --dry-run`: 167 files, `dsh-omnara-0.13.0.tgz`',
-      'dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.13.0.tgz',
       '- [ ] Gate 1 v0.13.0 `omnara_cron_triggers` rendered cards and live tool loop',
       '- [ ] Gate 1 v0.13.0 Configure UI Advanced `allowCronDeleteWithoutAsk` switch',
       '- [ ] Gate 2 v0.13.0 live cron-trigger endpoints',
-      '`42,712` serialized chars → `10,687` estimated tokens',
     ]) {
       expect(checklist, `LIVE-CHECKLIST v0.13.0 record must mention ${required}`).toContain(required);
     }
     const unchecked = checklist.split(/\r?\n/u).filter((line) => line.startsWith('- [ ] '));
-    expect(unchecked.length, 'LIVE-CHECKLIST unchecked items (all gates UNVERIFIED)').toBe(42);
+    expect(unchecked.length, 'LIVE-CHECKLIST unchecked items (all gates UNVERIFIED)').toBe(43);
     expect(checklist, 'no LIVE-CHECKLIST item may be pre-checked').not.toMatch(/^\s*- \[[xX]\]/m);
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
@@ -10028,6 +10111,208 @@ describe('docs parity', () => {
     expect(planTail).not.toMatch(/@@[A-Z_]+@@/u);
     expect(planTail).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
     expect(planTail).not.toContain('plus the plan-record/pin commit');
+    expect(plan.endsWith('\n')).toBe(true);
+  });
+
+  it('documents the v0.14.0 release across README, CHANGELOG, VERSIONING, LIVE-CHECKLIST, the plan log, and package metadata', () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as Record<string, any>;
+    const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
+      version?: string;
+      packages?: Record<string, { version?: string }>;
+    };
+    expect(pkg.version).toBe('0.14.0');
+    expect(lock.version).toBe('0.14.0');
+    expect(lock.packages?.['']?.version).toBe('0.14.0');
+    expect(pkg.engines).toEqual({ node: '>=22', dsh: '^0.2.2-rc.5 || ^0.3.0-rc.4' });
+    expect(pkg.dependencies).toEqual({ '@omnara/sdk': '0.1.67' });
+    expect(pkg.optionalDependencies).toBeUndefined();
+
+    const readmeBody = readme.endsWith('\n') ? readme.slice(0, -1) : readme;
+    const liveMetric = `${readmeBody.length.toLocaleString('en-US')} chars / ${readmeBody
+      .split(/\r?\n/u)
+      .length.toLocaleString('en-US')} lines`;
+    const v0130HistoricalMetric = '215,688 chars / 1,285 lines';
+    const v0140Metric = '222,925 chars / 1,311 lines';
+    expect(liveMetric, 'current README metric for v0.14.0').toBe(v0140Metric);
+    expect(liveMetric).not.toBe(v0130HistoricalMetric);
+
+    const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
+    const v0140Start = changelog.indexOf('## [0.14.0]');
+    const v0130Start = changelog.indexOf('## [0.13.0]');
+    expect(v0140Start, 'CHANGELOG [0.14.0] entry').toBeGreaterThan(-1);
+    expect(v0130Start, 'CHANGELOG [0.13.0] entry').toBeGreaterThan(v0140Start);
+    const entry = changelog.slice(v0140Start, v0130Start);
+    for (const required of [
+      'Minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules',
+      'this is **`0.14.0`**',
+      '26 → 26 tools',
+      "type: 'integration'",
+      'narrow captain-approved boundary override for integration-target cron writes',
+      'sliceCharsSafe',
+      'setOwn',
+      '42,775 serialized chars / 10,703 estimated tokens',
+      '4,031 chars / 65-char headroom',
+      '272/272',
+      'full suite **1230 tests across 36 files**',
+      '**167 files** `dsh-omnara-0.14.0.tgz`',
+      '`npm pack --dry-run` **167 files** `dsh-omnara-0.14.0.tgz`',
+      '`rc25`/`rc4`/`rc30` pnpm-without-npm tarball installs (manual proofs run at release time; not test-pinned)',
+      '**1230/1230 tests across 36 files**',
+      '156 tracked LF files',
+      'README metric at this v0.14.0 bump: `222,925 chars / 1,311 lines`',
+      'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+      '`v0.14.0` tag is applied post-merge',
+      '`1.0.0` still waits on the full live checklist',
+      'the new `settings` parameter plus 10 clarified pre-existing descriptions (`integrationId`, `messageTemplate`, `enabled`, `deliveryMode`, `sort`, `cronTriggerId`, `cron`, `timezone`, `name`, and `idempotencyKey`)',
+      'UNVERIFIED',
+    ]) {
+      expect(entry, `0.14.0 entry must mention ${required}`).toContain(required);
+    }
+    expect(entry).not.toContain('two cron parameter descriptions clarified');
+    expect(entry).toMatch(/### Added/);
+    expect(entry).toMatch(/### Fixed/);
+    expect(entry).toMatch(/### Changed/);
+    expect(entry).toMatch(/### Verification/);
+    expect(entry).not.toContain('still **25 tools**');
+    expect(entry).not.toContain('this is **`0.13.1`**');
+    expect(
+      entry.split('**167 files** `dsh-omnara-0.14.0.tgz`').length - 1,
+      '0.14.0 CHANGELOG bullets pin the 167-file pack',
+    ).toBe(3);
+    expect(entry).not.toContain('**163 files** `dsh-omnara-0.14.0.tgz`');
+
+    expect(readme).toContain('**Version:** v0.14.0 — current release on this branch');
+    expect(readme).toContain('**v0.14.0** is the current release');
+    expect(readme).toContain('`package.json` is at `0.14.0`, the current minor release');
+    expect(readme).toContain('## Shipped tools (26 of the planned 26)');
+    expect(readme).toContain('### Exhaustive permission matrix (26 tools/actions × 4 modes)');
+    for (const required of [
+      '| `omnara_cron_triggers` | reads only | list/get: allow / allow; create/update/run: allow / ask; delete: ask / ask |',
+      '| `omnara_cron_triggers` list/get | allow | allow | ask | allow |',
+      '| `omnara_cron_triggers` create/update/run | allow | ask | ask | allow |',
+      '| `omnara_cron_triggers` delete | ask | ask | ask | allow |',
+      '| `allowCronDeleteWithoutAsk` | `false` |',
+      '# allowCronDeleteWithoutAsk: true # cron-delete-only opt-in (ask-destructive); archive/memory/token unaffected',
+      '**5 Core + 5 Advanced = 10 controls**',
+      '**10 `.volatile()` live fields**',
+      '| Cron triggers | `omnara_cron_triggers` 634 | 634 |',
+      '**Total: 42,775 serialized chars → 10,703 estimated tokens**',
+      "For a one-shot delayed run use `omnara_send_message`'s `scheduledFor`",
+      'both branches render a `Retry key:` line and no watch is started automatically',
+      'accepts `agent`, `profile`, or `integration` targets',
+      "`type: 'integration'` targets",
+      '`MAX_INTEGRATION_SETTINGS_BYTES`',
+      '`messageTemplate` (max 65,536 chars; required for `agent`/`profile`, rejected when the target is `integration`)',
+      '`deliveryMode` (accepted for `agent` targets and rejected for `profile`/`integration` targets)',
+      '`integrationId` and `settings` are required together and sent as `{ type: "integration", integration_id, settings }`',
+      'target type/ID are immutable (it reads the trigger first and rejects retargeting before any update call)',
+      '`idempotencyKey` is rejected on `update`',
+      '`redactedSettingsPreview`, `MAX_SETTINGS_PREVIEW_BYTES = 512`',
+      '`400`/`409`/`422` server schema-validation errors keep redacted/bounded `issues` through `normalizeToolError`',
+      'own `__proto__` keys are preserved via `setOwn`',
+      'surrogate-safely bounded to 512 chars (`MAX_SKILL_FILE_PATH_CHARS`, `sliceCharsSafe`)',
+      '`targetProjectName` redacted and surrogate-safely bounded to 256 chars (`MAX_TARGET_PROJECT_NAME_CHARS`, `sliceCharsSafe`)',
+      'Surrogate-safe previews: unknown argument keys (64 code units), skill file paths (512 chars), and grant target project names (256 chars) are redacted before `sliceCharsSafe` truncation',
+      'narrow captain-approved boundary override addendum for integration-target cron writes (`v0.14.0`)',
+      'v0.14.0 narrow captain-approved boundary override record (integration-target cron writes; UNVERIFIED live)',
+      'integrations CRUD, OAuth, GitHub App setup, credentials, subscriptions, and webhooks remain permanently out of scope',
+      '**1230 tests across 36 files**',
+      '**167 files** `dsh-omnara-0.14.0.tgz`',
+      '`v0.14.0` packs 167 files in `dsh-omnara-0.14.0.tgz`',
+      'pnpm-without-npm proof consumers (manual proofs run at release time; not test-pinned)',
+      '`v0.13.0` is the previous release, tagged on `main` at `9db3abb`',
+      'b8517be0121fb103780f5c7797c4cdb7fef489f1',
+      'cron triggers recur on `cron`/`timezone` (all target types) and are paused with `enabled: false`',
+    ]) {
+      expect(readme, `README v0.14.0 release surface must contain ${required}`).toContain(required);
+    }
+    expect(readme).not.toContain('(both target types)');
+
+    const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
+    for (const required of [
+      'Likewise `0.14.0` is a **minor** release (not `0.13.1`/`1.0.0`)',
+      '**v0.14.0 narrow captain-approved boundary override record:**',
+      '**v0.14.0 tag and publish policy note:**',
+      '**v0.14.0 current-release addendum:**',
+      '**v0.14.0 publish addendum:**',
+      'the bot does not publish',
+      'integrations CRUD, OAuth, GitHub App setup, credentials, subscriptions, and webhooks remain permanently out of scope',
+      '`v0.13.0` stays immutable and tagged on `main`',
+      '9db3abb400b6b00643cad893f34702d0cf3084a9',
+      'b8517be0121fb103780f5c7797c4cdb7fef489f1',
+      '`0.14.0` is unpublished at PR time with no GitHub Release and no `v0.14.0` tag on this branch',
+      'the new `settings` parameter plus 10 clarified pre-existing descriptions (`integrationId`, `messageTemplate`, `enabled`, `deliveryMode`, `sort`, `cronTriggerId`, `cron`, `timezone`, `name`, and `idempotencyKey`)',
+    ]) {
+      expect(versioning, `VERSIONING v0.14.0 record must mention ${required}`).toContain(required);
+    }
+    expect(versioning).not.toContain('two cron parameter descriptions clarified');
+
+    const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
+    for (const required of [
+      '`npm pack --dry-run`: 167 files, `dsh-omnara-0.14.0.tgz`',
+      'dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.14.0.tgz',
+      'inspect `npm pack --dry-run` (167 files, `dsh-omnara-0.14.0.tgz`',
+      '- [ ] Gate 2 v0.14.0 live integration-target cron `create`/`update` (paired `integrationId` + plain-object `settings` validated against the integration\'s published schema; `message_template` omitted/rejected for integration targets; 400/422 diagnostics) UNVERIFIED',
+      '`42,775` serialized chars → `10,703` estimated tokens',
+    ]) {
+      expect(checklist, `LIVE-CHECKLIST v0.14.0 record must mention ${required}`).toContain(required);
+    }
+    const unchecked = checklist.split(/\r?\n/u).filter((line) => line.startsWith('- [ ] '));
+    expect(unchecked.length, 'LIVE-CHECKLIST unchecked items (all gates UNVERIFIED)').toBe(43);
+    expect(checklist, 'no LIVE-CHECKLIST item may be pre-checked').not.toMatch(/^\s*- \[[xX]\]/m);
+    expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
+    expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
+
+    const planV0140Start = plan.indexOf('### v0.14.0 Minor Release — ');
+    expect(planV0140Start, 'plan v0.14.0 record heading').toBeGreaterThan(-1);
+    const planTail = plan.slice(planV0140Start);
+    for (const required of [
+      'feat/v0.14.0-skills-integration-crons',
+      'base v0.13.0 release `9db3abb`',
+      'closing batch `F3` at base `c8b32bb`',
+      'current README metric after v0.14.0 edits: `222,925 chars / 1,311 lines`',
+      '1230 tests across 36 files',
+      '167 files',
+      'dsh-omnara-0.14.0.tgz',
+      '156 tracked LF files',
+      '42,775 serialized chars / 10,703 estimated tokens',
+      'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
+      '43 unchecked / 0 checked',
+      'manual proofs run at release time; not test-pinned',
+      'truncateUtf8Bytes',
+      'truncateToBytes',
+      'remaining bare string `.slice(0, ...)` preview sites outside `src/tools/skills.ts`',
+      'v0.14.1',
+      '`752184c` (`chore(release): bump version to 0.14.0`)',
+      '`e163a6cf6a2deea8abf28ffabebe19c7bc1a16cf` (`docs(release): record v0.14.0 verification, pnpm proofs, and probe ledger`)',
+      'the F3 fix-round-1 docs/pins commit named by subject only',
+      'F3 fix round 1 (Atlas spec review at `e163a6cf6a2deea8abf28ffabebe19c7bc1a16cf`; 2 WARNINGs S1–S2, 0 CRITICAL',
+      '10 changed, 1 added, 0 removed',
+      '53 mixed array/string sites',
+      '3 applied / 3 killed / 0 survivors',
+      'from the round-0 snapshot `222,926 chars / 1,311 lines`',
+      '`b04212b497c1cd2bba78ba963513918092557fab` (`docs(release): consolidate v0.14.0 release docs and current-release pins`)',
+      'installed 0.14.0',
+      'lifecycle `[]`',
+      'No peer dependency issues found',
+      'rc25',
+      'rc4',
+      'rc30',
+      '11 applied / 11 killed / 0 survivors',
+      'P1 restore the pre-F2 README cron restriction line',
+      'P11 duplicate the LIVE-CHECKLIST B4 pointer line',
+      'hash-checked',
+      '`7e1d013` (`fix(skills): use surrogate-safe truncation in error and summary previews`)',
+      '`b4bf07d` (`feat(crons): allow integration targets on omnara_cron_triggers create/update`)',
+      '`28a58e0` (`fix(crons): preserve own __proto__ settings keys and restore v0.13.0 release token record`)',
+      '`c8b32bb` (`test(presentation): pin own __proto__ key preservation in presenter rawInput`)',
+      'UNVERIFIED',
+    ]) {
+      expect(planTail, `v0.14.0 plan record must mention ${required}`).toContain(required);
+    }
+    expect(planTail).not.toMatch(/__[A-Z_]+__/u);
+    expect(planTail).not.toMatch(/@@[A-Z_]+@@/u);
+    expect(planTail).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
     expect(plan.endsWith('\n')).toBe(true);
   });
 

@@ -10,8 +10,8 @@ All gates remain UNVERIFIED until signed off.
 
 **Procedure / commands:**
 
-1. `rm -rf dist && npm run verify` (typecheck, build, tests, `npm pack --dry-run`: 167 files, `dsh-omnara-0.13.0.tgz`, no checklist/scripts).
-2. Build the tarball with `npm pack` and install it into a real `dsh` profile: `dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.13.0.tgz` (or the checkout path per README), then run `dsh --profile web --dump-config` and confirm the `dsh-omnara` row/config defaults.
+1. `rm -rf dist && npm run verify` (typecheck, build, tests, `npm pack --dry-run`: 167 files, `dsh-omnara-0.14.0.tgz`, no checklist/scripts).
+2. Build the tarball with `npm pack` and install it into a real `dsh` profile: `dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.14.0.tgz` (or the checkout path per README), then run `dsh --profile web --dump-config` and confirm the `dsh-omnara` row/config defaults.
 3. Start `dsh` and open the Plugin Manager: verify name, description, icon/detail, links, and permission defaults (including es/zh Plugin Manager metadata fallback where the host locale selects them; English `docs/DETAIL.md` detail fallback).
 4. Exercise rendered tool cards for the 26 tools and rendered command cards for `/omnara` commands: `/omnara status`, `/omnara projects`, `/omnara use`, `/omnara poll`, `/omnara agents --subagents --archived --state <running|idle|waiting_on_interaction|archived> --name <glob> --cursor <c>`, `/omnara archive <agentId>`, `/omnara interactions [agentId]`, `/omnara watches`, `/omnara unwatch <agentId>`, and `/omnara help [command]`.
 5. Confirm `/omnara login` → approve in browser → `/omnara poll` works on the host and that archive/delete remain approval-gated unless `permissionMode: allow-all` is deliberately set.
@@ -66,6 +66,7 @@ All gates remain UNVERIFIED until signed off.
 - [ ] Gate 2 v0.6–v0.7 endpoints (wake stop reasons/acknowledgement, backlog/tokens/scheduling) UNVERIFIED
 - [ ] Gate 2 v0.8 endpoints (config/trace/usage/machine-pool/interactions/archive) UNVERIFIED
 - [ ] Gate 2 v0.13.0 live cron-trigger endpoints (`listCronTriggers`/`getCronTrigger`/`createCronTrigger`/`updateCronTrigger`/`deleteCronTrigger`/`runCronTrigger` against a test project, including `run` with an integration target returning `agent_id: null` and 404/422 normalization) UNVERIFIED
+- [ ] Gate 2 v0.14.0 live integration-target cron `create`/`update` (paired `integrationId` + plain-object `settings` validated against the integration's published schema; `message_template` omitted/rejected for integration targets; 400/422 diagnostics) UNVERIFIED
 - [ ] Gate 2 `--live --allow-mutations` cleanup + manual hints UNVERIFIED
 - [ ] Gate 2 secret redaction and no-local-file behavior UNVERIFIED
 
@@ -92,11 +93,11 @@ All gates remain UNVERIFIED until signed off.
 
 **Procedure / commands:**
 
-1. Run `npx vitest run tests/tool-prompt-budget.test.ts` and record the current `chars / 4` heuristic total `42,712` serialized chars → `10,687` estimated tokens.
+1. Run `npx vitest run tests/tool-prompt-budget.test.ts` and record the current `chars / 4` heuristic total `42,775` serialized chars → `10,703` estimated tokens.
 2. Measure the same 26 projected tool schemas with a real provider tokenizer (record provider, model, tokenizer version, and per-tool counts) and compare against the heuristic.
 3. Only after measurement, update README/plan pins with the measured evidence; do not claim real tokenizer counts before this gate passes.
 
-**Evidence to capture:** tokenizer name/version, per-tool and total counts, comparison to `42,712`/`10,687`, and the exact command output.
+**Evidence to capture:** tokenizer name/version, per-tool and total counts, comparison to `42,775`/`10,703`, and the exact command output.
 
 **Status:**
 - [ ] Gate 4 real provider tokenizer measurement UNVERIFIED
@@ -119,8 +120,8 @@ All gates remain UNVERIFIED until signed off.
 
 **Procedure / commands:**
 
-1. Wait until Gates 1–5 are checked and the maintainer gives explicit manual sign-off; never automate publishing. The maintainer's `.github/workflows/publish.yml` (PR #34, OIDC trusted publishing in PR #38) is a manual-only `workflow_dispatch` workflow that was not modified by the v0.9.0, v0.9.1, v0.9.2, v0.10.0, v0.11.0, v0.12.0, v0.12.1, v0.12.2, or v0.13.0 releases; no publish automation is added.
-2. Run `npm run verify` and inspect `npm pack --dry-run` (167 files, `dsh-omnara-0.13.0.tgz`; tests, scripts, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; `CHANGELOG.md`, `README.md`, `LICENSE`, `docs/DETAIL.md`, `docs/preview.svg`, and the `en`/`es`/`zh` locale metadata intentionally packed).
+1. Wait until Gates 1–5 are checked and the maintainer gives explicit manual sign-off; never automate publishing. The maintainer's `.github/workflows/publish.yml` (PR #34, OIDC trusted publishing in PR #38) is a manual-only `workflow_dispatch` workflow that was not modified by the v0.9.0, v0.9.1, v0.9.2, v0.10.0, v0.11.0, v0.12.0, v0.12.1, v0.12.2, v0.13.0, or v0.14.0 releases; no publish automation is added.
+2. Run `npm run verify` and inspect `npm pack --dry-run` (167 files, `dsh-omnara-0.14.0.tgz`; tests, scripts, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; `CHANGELOG.md`, `README.md`, `LICENSE`, `docs/DETAIL.md`, `docs/preview.svg`, and the `en`/`es`/`zh` locale metadata intentionally packed).
 3. Confirm the release tag matches the `package.json` version and `CHANGELOG.md` heading; publish manually only after explicit sign-off and record the approver, time, version, tarball sha256, and registry result.
 
 **Evidence to capture:** explicit maintainer sign-off record (approver/time), version/tag pair, tarball sha256, `npm pack --dry-run` list, and npm publish output.

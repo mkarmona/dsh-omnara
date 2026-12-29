@@ -3,6 +3,12 @@ import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
 export declare const MAX_CRON_PREVIEW_BYTES = 512;
 export declare const MAX_CRON_FAILURE_TEXT_BYTES = 512;
+/**
+ * Outbound cap on canonical-JSON UTF-8 bytes for integration target `settings`
+ * (64 KiB, matching the repo's other 64 KiB text/template bounds). Server-side
+ * schema validation still owns per-integration field semantics.
+ */
+export declare const MAX_INTEGRATION_SETTINGS_BYTES = 65536;
 export type CronTriggerTargetSummary = {
     type: 'agent';
     agentId: string;

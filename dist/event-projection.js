@@ -1,4 +1,4 @@
-import { redactSecrets } from './redact.js';
+import { redactSecrets, setOwn } from './redact.js';
 export const EVENT_KINDS = [
     'agent_input',
     'model_output',
@@ -39,7 +39,7 @@ function normalizeForJson(value) {
         const item = source[key];
         if (item === undefined || typeof item === 'function' || typeof item === 'symbol')
             continue;
-        output[key] = normalizeForJson(item);
+        setOwn(output, key, normalizeForJson(item));
     }
     return output;
 }
