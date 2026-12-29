@@ -10013,6 +10013,13 @@ describe('docs parity', () => {
       '`S1` S5 negative assertion:',
       '4 applied / 3 killed / 1 intentionally unfailing',
       'manual proofs run at release time; not test-pinned',
+      '`eebdcf1` (`chore(release): bump version to 0.13.0`)',
+      '`1bc4cb3` (`docs(crons): consolidate v0.13.0 release docs and current-release pins`)',
+      '`d4c6b65` (`docs(crons): record v0.13.0 verification, pnpm proofs, and probe ledger`)',
+      '`dda80c7` (`docs(crons): C3 fix round 1 — S5 negative pin, scope supersede wording, matrix title, manual-proof labels`); final C3 head at review `dda80c7afc8f3c323e091faac5966dafc70b99b7`',
+      'C3 fix round 1 (Atlas spec review at `d4c6b65`; fix head `dda80c7`; 4 SUGGESTIONs S1–S4',
+      'C3 fix round 2 (Atlas quality review at `dda80c7`; 1 SUGGESTION F1, 0 WARNING/CRITICAL',
+      '4 applied / 4 killed / 0 survivors',
       'UNVERIFIED',
     ]) {
       expect(planTail, `v0.13.0 plan record must mention ${required}`).toContain(required);
@@ -10020,6 +10027,7 @@ describe('docs parity', () => {
     expect(planTail).not.toMatch(/__[A-Z_]+__/u);
     expect(planTail).not.toMatch(/@@[A-Z_]+@@/u);
     expect(planTail).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
+    expect(planTail).not.toContain('plus the plan-record/pin commit');
     expect(plan.endsWith('\n')).toBe(true);
   });
 
