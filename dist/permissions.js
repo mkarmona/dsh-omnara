@@ -110,6 +110,10 @@ const ACTION_TOOLS = {
             list_grants: 'allow',
         },
     },
+    omnara_cron_triggers: {
+        destructive: { list: 'allow', get: 'allow' },
+        mutating: { list: 'allow', get: 'allow' },
+    },
 };
 /** Explicit classifications for shipped tools without an `action` argument. */
 const PLAIN_TOOLS = {

@@ -1,0 +1,63 @@
+import type { Context } from '@deepseek-ai/cordis';
+import type { Config } from '../config.js';
+import type { OmnaraService } from '../service.js';
+export declare const MAX_CRON_PREVIEW_BYTES = 512;
+export declare const MAX_CRON_FAILURE_TEXT_BYTES = 512;
+export type CronTriggerTargetSummary = {
+    type: 'agent';
+    agentId: string;
+    deliveryMode?: 'queued' | 'steering';
+} | {
+    type: 'profile';
+    agentProfileId: string;
+} | {
+    type: 'integration';
+    integrationId: string;
+    settingsPreview: string;
+    settingsTruncated: boolean;
+};
+export interface CronFailureReportSummary {
+    message: string;
+    willRetry: boolean;
+    failedAt: string;
+    code?: string;
+}
+export interface CronLastRunSummary {
+    state: 'queued' | 'processing' | 'completed' | 'failed';
+    createdAt: string;
+    updatedAt: string;
+    failureMessage: string | null;
+}
+export interface CronTriggerRow {
+    id: string;
+    name: string;
+    target: CronTriggerTargetSummary;
+    cron: string;
+    timezone: string;
+    enabled: boolean;
+    messageTemplatePreview?: string;
+    messageTemplateTruncated: boolean;
+    lastFiredAt: string | null;
+    nextFireAt: string | null;
+    failureReport: CronFailureReportSummary | null;
+    lastRun: CronLastRunSummary | null;
+    createdAt: string;
+    updatedAt: string;
+}
+export type CronTriggersResult = {
+    action: 'list';
+    orgId: string;
+    projectId: string;
+    items: CronTriggerRow[];
+    nextCursor: string | null;
+    truncated: boolean;
+} | {
+    action: 'get';
+    orgId: string;
+    projectId: string;
+    trigger: CronTriggerRow;
+    truncated: boolean;
+};
+/** Register the read-only omnara_cron_triggers tool (list, get) and return its disposer. */
+export declare function registerCronTriggerTools(ctx: Context, config: Config, service: OmnaraService): () => void;
+//# sourceMappingURL=cron-triggers.d.ts.map

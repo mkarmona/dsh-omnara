@@ -1,0 +1,793 @@
+import type { Context } from '@deepseek-ai/cordis';
+import { defineTool } from '@deepseek-ai/dsh-tools';
+import { sdk as omnaraSdk } from '@omnara/sdk';
+import type { Config } from '../config.js';
+import type { OmnaraService } from '../service.js';
+import { redactSecrets } from '../redact.js';
+import { jsonByteLength, truncateToBytes } from '../event-projection.js';
+import { trimToBudget } from '../response-budget.js';
+import {
+  READ_TIMEOUT_MS,
+  RESOURCE_SORTS,
+  OmnaraInvalidArgumentError,
+  assertNotAborted,
+  moreResultsLine,
+  nextCursorOf,
+  normalizeToolError,
+  nullableStringSchema,
+  paginationQuery,
+  parseCursor,
+  parsePageLimit,
+  redactDeep,
+  renderTextBlock,
+  resolveScope,
+  validateScopeArgs,
+} from '../tool-helpers.js';
+import type { RenderBlock } from '../tool-helpers.js';
+import { presentersFor } from '../presentation.js';
+
+const CRON_ACTIONS = ['list', 'get'] as const;
+type CronAction = (typeof CRON_ACTIONS)[number];
+
+export const MAX_CRON_PREVIEW_BYTES = 512;
+export const MAX_CRON_FAILURE_TEXT_BYTES = 512;
+
+const MAX_NAME_FILTER_CHARS = 200;
+const MAX_METADATA_TEXT_CHARS = 256;
+
+const CRON_TRIGGER_ID_PATTERN = /^cron_[a-z2-7]{26}$/u;
+const AGENT_ID_PATTERN = /^agt_[a-z2-7]{26}$/u;
+const AGENT_PROFILE_ID_PATTERN = /^aprf_[a-z2-7]{26}$/u;
+const INTEGRATION_ID_PATTERN = /^itg_[a-z2-7]{26}$/u;
+const CONTROL_CHARS_PATTERN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+
+const DELIVERY_MODES = ['queued', 'steering'] as const;
+const LAST_RUN_STATES = ['queued', 'processing', 'completed', 'failed'] as const;
+
+const ALL_ARG_KEYS = [
+  'action',
+  'orgId',
+  'projectId',
+  'name',
+  'agentId',
+  'agentProfileId',
+  'integrationId',
+  'sort',
+  'cursor',
+  'limit',
+  'cronTriggerId',
+] as const;
+
+const ALLOWED_ARG_KEYS: Record<CronAction, readonly string[]> = {
+  list: [
+    'action',
+    'orgId',
+    'projectId',
+    'name',
+    'agentId',
+    'agentProfileId',
+    'integrationId',
+    'sort',
+    'cursor',
+    'limit',
+  ],
+  get: ['action', 'orgId', 'projectId', 'cronTriggerId'],
+};
+
+export type CronTriggerTargetSummary =
+  | { type: 'agent'; agentId: string; deliveryMode?: 'queued' | 'steering' }
+  | { type: 'profile'; agentProfileId: string }
+  | {
+      type: 'integration';
+      integrationId: string;
+      settingsPreview: string;
+      settingsTruncated: boolean;
+    };
+
+export interface CronFailureReportSummary {
+  message: string;
+  willRetry: boolean;
+  failedAt: string;
+  code?: string;
+}
+
+export interface CronLastRunSummary {
+  state: 'queued' | 'processing' | 'completed' | 'failed';
+  createdAt: string;
+  updatedAt: string;
+  failureMessage: string | null;
+}
+
+export interface CronTriggerRow {
+  id: string;
+  name: string;
+  target: CronTriggerTargetSummary;
+  cron: string;
+  timezone: string;
+  enabled: boolean;
+  messageTemplatePreview?: string;
+  messageTemplateTruncated: boolean;
+  lastFiredAt: string | null;
+  nextFireAt: string | null;
+  failureReport: CronFailureReportSummary | null;
+  lastRun: CronLastRunSummary | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CronTriggersResult =
+  | {
+      action: 'list';
+      orgId: string;
+      projectId: string;
+      items: CronTriggerRow[];
+      nextCursor: string | null;
+      truncated: boolean;
+    }
+  | {
+      action: 'get';
+      orgId: string;
+      projectId: string;
+      trigger: CronTriggerRow;
+      truncated: boolean;
+    };
+
+function invalid(message: string): OmnaraInvalidArgumentError {
+  return new OmnaraInvalidArgumentError(message);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseAction(value: unknown): CronAction {
+  if (typeof value === 'string' && (CRON_ACTIONS as readonly string[]).includes(value)) {
+    return value as CronAction;
+  }
+  throw invalid('action must be one of list or get.');
+}
+
+/** Reject unknown and cross-action arguments before any credential or network work. */
+function rejectIrrelevantArgs(args: Record<string, unknown>, action: CronAction): void {
+  const allowed = ALLOWED_ARG_KEYS[action];
+  for (const key of Object.keys(args)) {
+    if (!(ALL_ARG_KEYS as readonly string[]).includes(key)) {
+      throw invalid(
+        `unknown argument "${redactSecrets(key).slice(0, 64)}" is not supported for omnara_cron_triggers.`,
+      );
+    }
+    if (allowed.includes(key)) continue;
+    if (args[key] !== undefined) {
+      throw invalid(`"${key}" is not supported for action "${action}".`);
+    }
+  }
+}
+
+/** Validate a required cron trigger ID without echoing the rejected value. */
+function requireCronTriggerId(value: unknown): string {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw invalid(
+      'cronTriggerId is required for get and must be a non-empty cron_... ID from action list.',
+    );
+  }
+  if (!CRON_TRIGGER_ID_PATTERN.test(value)) {
+    throw invalid(
+      'cronTriggerId must be a cron_... ID from action list; the provided value is not a valid ID.',
+    );
+  }
+  return value;
+}
+
+/** Validate an optional filter ID against its prefix and base32 body. */
+function parseOptionalFilterId(
+  value: unknown,
+  label: string,
+  pattern: RegExp,
+  example: string,
+): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw invalid(`${label} must be a non-empty ${example} ID when provided for action list.`);
+  }
+  if (!pattern.test(value)) {
+    throw invalid(
+      `${label} must be a ${example} ID from action list; the provided value is not a valid ID.`,
+    );
+  }
+  return value;
+}
+
+function parseNameFilter(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw invalid('name filter must be a non-empty string when provided for action list.');
+  }
+  const trimmed = value.trim();
+  if (Array.from(trimmed).length > MAX_NAME_FILTER_CHARS) {
+    throw invalid(`name filter must be at most ${MAX_NAME_FILTER_CHARS} characters.`);
+  }
+  if (CONTROL_CHARS_PATTERN.test(trimmed)) {
+    throw invalid('name filter must not contain control characters.');
+  }
+  return trimmed;
+}
+
+function parseSort(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !(RESOURCE_SORTS as readonly string[]).includes(value)) {
+    throw invalid(`sort must be one of ${RESOURCE_SORTS.join(', ')}.`);
+  }
+  return value;
+}
+
+function metadataString(value: unknown): string {
+  return typeof value === 'string' ? value.slice(0, MAX_METADATA_TEXT_CHARS) : '';
+}
+
+function nullableTimestamp(value: unknown): string | null {
+  return typeof value === 'string' ? value.slice(0, MAX_METADATA_TEXT_CHARS) : null;
+}
+
+function previewText(text: string, maxBytes: number): { text: string; truncated: boolean } {
+  const redacted = redactSecrets(text);
+  const clipped = truncateToBytes(redacted, maxBytes);
+  return { text: clipped.text, truncated: clipped.truncated };
+}
+
+function boundedFailureText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const redacted = redactSecrets(value);
+  return truncateToBytes(redacted, MAX_CRON_FAILURE_TEXT_BYTES).text;
+}
+
+/** Serialize integration settings safely after redacting before truncation. */
+function settingsPreview(value: unknown): { text: string; truncated: boolean } {
+  let serialized: string;
+  try {
+    const redacted = redactDeep(value ?? {});
+    serialized = JSON.stringify(redacted) ?? 'null';
+  } catch {
+    return { text: '[unserializable settings]', truncated: true };
+  }
+  return previewText(serialized, MAX_CRON_PREVIEW_BYTES);
+}
+
+function mapTarget(raw: unknown): CronTriggerTargetSummary {
+  const source = isRecord(raw) ? raw : {};
+  if (source.type === 'profile') {
+    return {
+      type: 'profile',
+      agentProfileId: metadataString(source.agent_profile_id),
+    };
+  }
+  if (source.type === 'integration') {
+    const preview = settingsPreview(source.settings);
+    return {
+      type: 'integration',
+      integrationId: metadataString(source.integration_id),
+      settingsPreview: preview.text,
+      settingsTruncated: preview.truncated,
+    };
+  }
+  const deliveryMode =
+    typeof source.delivery_mode === 'string' &&
+    (DELIVERY_MODES as readonly string[]).includes(source.delivery_mode)
+      ? (source.delivery_mode as 'queued' | 'steering')
+      : undefined;
+  return {
+    type: 'agent',
+    agentId: metadataString(source.agent_id),
+    ...(deliveryMode !== undefined ? { deliveryMode } : {}),
+  };
+}
+
+function mapFailureReport(raw: unknown): CronFailureReportSummary | null {
+  if (!isRecord(raw)) return null;
+  const code = metadataString(raw.code);
+  return {
+    message: boundedFailureText(raw.message),
+    willRetry: raw.will_retry === true,
+    failedAt: metadataString(raw.failed_at),
+    ...(code.length > 0 ? { code } : {}),
+  };
+}
+
+function mapLastRun(raw: unknown): CronLastRunSummary | null {
+  if (!isRecord(raw)) return null;
+  const state =
+    typeof raw.state === 'string' && (LAST_RUN_STATES as readonly string[]).includes(raw.state)
+      ? (raw.state as CronLastRunSummary['state'])
+      : 'failed';
+  return {
+    state,
+    createdAt: metadataString(raw.created_at),
+    updatedAt: metadataString(raw.updated_at),
+    failureMessage:
+      typeof raw.failure_message === 'string' ? boundedFailureText(raw.failure_message) : null,
+  };
+}
+
+/** Map one SDK CronTrigger into a bounded, schema-stable row (redaction is applied to the final result). */
+function mapTrigger(raw: unknown): CronTriggerRow {
+  const source = isRecord(raw) ? raw : {};
+  const row: CronTriggerRow = {
+    id: metadataString(source.id),
+    name: metadataString(source.name),
+    target: mapTarget(source.target),
+    cron: metadataString(source.cron),
+    timezone: metadataString(source.timezone),
+    enabled: source.enabled === true,
+    messageTemplateTruncated: false,
+    lastFiredAt: nullableTimestamp(source.last_fired_at),
+    nextFireAt: nullableTimestamp(source.next_fire_at),
+    failureReport: mapFailureReport(source.failure_report),
+    lastRun: mapLastRun(source.last_run),
+    createdAt: metadataString(source.created_at),
+    updatedAt: metadataString(source.updated_at),
+  };
+  if (typeof source.message_template === 'string') {
+    const preview = previewText(source.message_template, MAX_CRON_PREVIEW_BYTES);
+    row.messageTemplatePreview = preview.text;
+    row.messageTemplateTruncated = preview.truncated;
+  }
+  return row;
+}
+
+/** Clip every free-text preview on a trigger to at most targetBytes and mark truncation. */
+function shrinkTriggerTexts(trigger: CronTriggerRow, targetBytes: number): CronTriggerRow {
+  const clip = (text: string, alreadyTruncated: boolean): { text: string; truncated: boolean } => {
+    const clipped = truncateToBytes(text, targetBytes);
+    return { text: clipped.text, truncated: alreadyTruncated || clipped.truncated };
+  };
+  const next: CronTriggerRow = { ...trigger };
+  if (trigger.messageTemplatePreview !== undefined) {
+    const clipped = clip(trigger.messageTemplatePreview, trigger.messageTemplateTruncated);
+    next.messageTemplatePreview = clipped.text;
+    next.messageTemplateTruncated = clipped.truncated;
+  }
+  if (trigger.failureReport !== null) {
+    next.failureReport = {
+      ...trigger.failureReport,
+      message: clip(trigger.failureReport.message, false).text,
+    };
+  }
+  if (trigger.lastRun !== null && trigger.lastRun.failureMessage !== null) {
+    next.lastRun = {
+      ...trigger.lastRun,
+      failureMessage: clip(trigger.lastRun.failureMessage, false).text,
+    };
+  }
+  if (trigger.target.type === 'integration') {
+    const clipped = clip(trigger.target.settingsPreview, trigger.target.settingsTruncated);
+    next.target = {
+      ...trigger.target,
+      settingsPreview: clipped.text,
+      settingsTruncated: clipped.truncated,
+    };
+  }
+  return next;
+}
+
+function previewTextFieldsOf(trigger: CronTriggerRow): string[] {
+  const texts: string[] = [];
+  if (trigger.messageTemplatePreview !== undefined) texts.push(trigger.messageTemplatePreview);
+  if (trigger.failureReport !== null) texts.push(trigger.failureReport.message);
+  if (trigger.lastRun !== null && trigger.lastRun.failureMessage !== null) {
+    texts.push(trigger.lastRun.failureMessage);
+  }
+  if (trigger.target.type === 'integration') texts.push(trigger.target.settingsPreview);
+  return texts;
+}
+
+function shrinkTriggerToFit(
+  trigger: CronTriggerRow,
+  fits: (candidate: CronTriggerRow) => boolean,
+): CronTriggerRow | undefined {
+  const maxBytes = Math.max(
+    0,
+    ...previewTextFieldsOf(trigger).map((text) => text.length),
+  );
+  const zero = shrinkTriggerTexts(trigger, 0);
+  if (!fits(zero)) return undefined;
+  let best = zero;
+  let lo = 0;
+  let hi = maxBytes;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const candidate = shrinkTriggerTexts(trigger, mid);
+    if (fits(candidate)) {
+      best = candidate;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
+}
+
+function targetSummary(target: CronTriggerTargetSummary): string {
+  if (target.type === 'agent') {
+    return `agent ${target.agentId}${target.deliveryMode !== undefined ? ` (${target.deliveryMode})` : ''}`;
+  }
+  if (target.type === 'profile') return `profile ${target.agentProfileId}`;
+  return `integration ${target.integrationId}`;
+}
+
+function triggerLines(trigger: CronTriggerRow): string[] {
+  const lines = [
+    `- ${trigger.name} (${trigger.id}) — ${targetSummary(trigger.target)}, ${trigger.enabled ? 'enabled' : 'disabled'}`,
+    `  Cron: ${trigger.cron} (${trigger.timezone}); next fire: ${trigger.nextFireAt ?? 'none'}; last fired: ${trigger.lastFiredAt ?? 'never'}`,
+  ];
+  if (trigger.messageTemplatePreview !== undefined) {
+    lines.push(
+      `  Message template${trigger.messageTemplateTruncated ? ' (truncated)' : ''}: ${trigger.messageTemplatePreview}`,
+    );
+  }
+  if (trigger.target.type === 'integration') {
+    lines.push(
+      `  Integration settings${trigger.target.settingsTruncated ? ' (truncated)' : ''}: ${trigger.target.settingsPreview}`,
+    );
+  }
+  if (trigger.failureReport !== null) {
+    const code = trigger.failureReport.code !== undefined ? ` [${trigger.failureReport.code}]` : '';
+    lines.push(
+      `  Failure report: ${trigger.failureReport.message}${code} (willRetry: ${trigger.failureReport.willRetry ? 'true' : 'false'}, failedAt: ${trigger.failureReport.failedAt})`,
+    );
+  } else {
+    lines.push('  Failure report: none');
+  }
+  if (trigger.lastRun !== null) {
+    const failureMessage =
+      trigger.lastRun.failureMessage !== null
+        ? `, failureMessage: ${trigger.lastRun.failureMessage}`
+        : '';
+    lines.push(
+      `  Last run: ${trigger.lastRun.state} (createdAt: ${trigger.lastRun.createdAt}, updatedAt: ${trigger.lastRun.updatedAt}${failureMessage})`,
+    );
+  } else {
+    lines.push('  Last run: none');
+  }
+  return lines;
+}
+
+function renderCronTriggers(value: CronTriggersResult, maxChars: number): RenderBlock[] {
+  let lines: string[];
+  if (value.action === 'list') {
+    lines = [`Cron triggers in project ${value.projectId} (${value.items.length}):`];
+    if (value.items.length === 0) lines.push('No cron triggers found.');
+    for (const item of value.items) lines.push(...triggerLines(item));
+    if (value.truncated) lines.push('Output truncated by maxResponseBytes; narrow the filters or limit.');
+    if (value.nextCursor !== null) {
+      lines.push(moreResultsLine('omnara_cron_triggers', value.nextCursor));
+    }
+  } else {
+    lines = [
+      `Cron trigger ${value.trigger.name} (${value.trigger.id}) in project ${value.projectId}:`,
+      ...triggerLines(value.trigger).map((line) => line.replace(/^- /u, '')),
+    ];
+    if (value.truncated) lines.push('Output truncated by maxResponseBytes.');
+  }
+  return renderTextBlock(lines.join('\n'), maxChars);
+}
+
+function targetOutputSchema() {
+  return {
+    type: 'object' as const,
+    additionalProperties: false,
+    required: true as const,
+    properties: {
+      type: {
+        type: 'string' as const,
+        enum: ['agent', 'profile', 'integration'],
+        required: true as const,
+      },
+      agentId: { type: 'string' as const },
+      deliveryMode: { type: 'string' as const, enum: DELIVERY_MODES },
+      agentProfileId: { type: 'string' as const },
+      integrationId: { type: 'string' as const },
+      settingsPreview: { type: 'string' as const },
+      settingsTruncated: { type: 'boolean' as const },
+    },
+  };
+}
+
+function failureReportOutputSchema() {
+  return {
+    oneOf: [
+      {
+        type: 'object' as const,
+        additionalProperties: false,
+        properties: {
+          message: { type: 'string' as const, required: true as const },
+          willRetry: { type: 'boolean' as const, required: true as const },
+          failedAt: { type: 'string' as const, required: true as const },
+          code: { type: 'string' as const },
+        },
+      },
+      { type: 'null' as const },
+    ] as const,
+  };
+}
+
+function lastRunOutputSchema() {
+  return {
+    oneOf: [
+      {
+        type: 'object' as const,
+        additionalProperties: false,
+        properties: {
+          state: { type: 'string' as const, enum: LAST_RUN_STATES, required: true as const },
+          createdAt: { type: 'string' as const, required: true as const },
+          updatedAt: { type: 'string' as const, required: true as const },
+          failureMessage: { ...nullableStringSchema(), required: true as const },
+        },
+      },
+      { type: 'null' as const },
+    ] as const,
+  };
+}
+
+function triggerOutputSchema(required = true) {
+  return {
+    type: 'object' as const,
+    additionalProperties: false,
+    ...(required ? { required: true as const } : {}),
+    properties: {
+      id: { type: 'string' as const, required: true as const },
+      name: { type: 'string' as const, required: true as const },
+      target: targetOutputSchema(),
+      cron: { type: 'string' as const, required: true as const },
+      timezone: { type: 'string' as const, required: true as const },
+      enabled: { type: 'boolean' as const, required: true as const },
+      messageTemplatePreview: { type: 'string' as const },
+      messageTemplateTruncated: { type: 'boolean' as const, required: true as const },
+      lastFiredAt: { ...nullableStringSchema(), required: true as const },
+      nextFireAt: { ...nullableStringSchema(), required: true as const },
+      failureReport: { ...failureReportOutputSchema(), required: true as const },
+      lastRun: { ...lastRunOutputSchema(), required: true as const },
+      createdAt: { type: 'string' as const, required: true as const },
+      updatedAt: { type: 'string' as const, required: true as const },
+    },
+  };
+}
+
+function outputBase(action: CronAction) {
+  return {
+    action: { type: 'string' as const, const: action, required: true as const },
+    orgId: { type: 'string' as const, required: true as const },
+    projectId: { type: 'string' as const, required: true as const },
+  };
+}
+
+/** Register the read-only omnara_cron_triggers tool (list, get) and return its disposer. */
+export function registerCronTriggerTools(
+  ctx: Context,
+  config: Config,
+  service: OmnaraService,
+): () => void {
+  const cronTriggersTool = defineTool({
+    name: 'omnara_cron_triggers',
+    ...presentersFor('omnara_cron_triggers', config.maxRenderTextChars),
+    description:
+      "Read-only Omnara cron triggers: list project triggers (name/agent/profile/integration filters, pagination) or get one by cronTriggerId, with bounded, redacted message_template and settings previews. No create/update/delete/run yet.",
+    parameters: {
+      action: {
+        type: 'string',
+        enum: CRON_ACTIONS,
+        required: true,
+        description: 'list triggers or get one by cronTriggerId.',
+      },
+      orgId: {
+        type: 'string',
+        description:
+          'Org ID (org_...). Overrides /omnara use session default and defaultOrgId; else session/configured default or only visible org.',
+      },
+      projectId: {
+        type: 'string',
+        description:
+          'Project ID (proj_...). Overrides /omnara use session default and defaultProjectId; list via omnara_list_projects.',
+      },
+      name: {
+        type: 'string',
+        description:
+          'list only: case-insensitive name glob (* and ?; \\ escapes), 1-200 chars.',
+      },
+      agentId: {
+        type: 'string',
+        description: 'list only: filter by target agent (agt_...).',
+      },
+      agentProfileId: {
+        type: 'string',
+        description: 'list only: filter by target profile (aprf_...).',
+      },
+      integrationId: {
+        type: 'string',
+        description: 'list only: filter by target integration (itg_...).',
+      },
+      sort: {
+        type: 'string',
+        enum: RESOURCE_SORTS,
+        description: 'list only: sort order; prefix with - for descending (default newest first).',
+      },
+      limit: {
+        type: 'integer',
+        description: '1-100, default 50.',
+      },
+      cursor: {
+        type: 'string',
+        description: 'Cursor from nextCursor.',
+      },
+      cronTriggerId: {
+        type: 'string',
+        description: 'get only: cron trigger ID (cron_...) from action list.',
+      },
+    },
+    timeoutMs: READ_TIMEOUT_MS,
+    isConcurrencySafe: () => true,
+    output: {
+      schema: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              ...outputBase('list'),
+              items: {
+                type: 'array',
+                required: true,
+                items: triggerOutputSchema(false),
+              },
+              nextCursor: { ...nullableStringSchema(), required: true },
+              truncated: { type: 'boolean', required: true },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              ...outputBase('get'),
+              trigger: triggerOutputSchema(true),
+              truncated: { type: 'boolean', required: true },
+            },
+          },
+        ],
+      },
+      render(_args, value) {
+        return renderCronTriggers(value as CronTriggersResult, config.maxRenderTextChars);
+      },
+    },
+    async execute(args, exec) {
+      try {
+        assertNotAborted(exec.signal);
+        validateScopeArgs(args);
+        const rawArgs = args as unknown as Record<string, unknown>;
+        const action = parseAction(args.action);
+        rejectIrrelevantArgs(rawArgs, action);
+        const signal = exec.signal !== undefined ? { signal: exec.signal } : {};
+
+        if (action === 'list') {
+          const nameFilter = parseNameFilter(args.name);
+          const agentId = parseOptionalFilterId(
+            args.agentId,
+            'agentId',
+            AGENT_ID_PATTERN,
+            'agt_...',
+          );
+          const agentProfileId = parseOptionalFilterId(
+            args.agentProfileId,
+            'agentProfileId',
+            AGENT_PROFILE_ID_PATTERN,
+            'aprf_...',
+          );
+          const integrationId = parseOptionalFilterId(
+            args.integrationId,
+            'integrationId',
+            INTEGRATION_ID_PATTERN,
+            'itg_...',
+          );
+          const sort = parseSort(args.sort);
+          const cursor = parseCursor(args.cursor);
+          const limit = parsePageLimit(args.limit);
+          const client = await service.resolveClient(ctx);
+          const { orgId, projectId } = await resolveScope(
+            client,
+            config,
+            args,
+            exec.signal,
+            service.getSessionScope(),
+          );
+          const response = await omnaraSdk.listCronTriggers({
+            client,
+            path: { orgID: orgId, projectID: projectId },
+            query: {
+              ...paginationQuery(cursor, limit),
+              ...(nameFilter !== undefined ? { name: nameFilter } : {}),
+              ...(agentId !== undefined ? { agent_id: agentId } : {}),
+              ...(agentProfileId !== undefined ? { agent_profile_id: agentProfileId } : {}),
+              ...(integrationId !== undefined ? { integration_id: integrationId } : {}),
+              ...(sort !== undefined ? { sort: sort as (typeof RESOURCE_SORTS)[number] } : {}),
+            },
+            ...signal,
+          });
+          const data = response.data;
+          const base = {
+            action: 'list' as const,
+            orgId: redactSecrets(orgId),
+            projectId: redactSecrets(projectId),
+          };
+          const mapped = (Array.isArray(data?.data) ? data.data : []).map((item) =>
+            mapTrigger(item),
+          );
+          const rawNextCursor = nextCursorOf(data?.next_cursor);
+          const kept = trimToBudget(mapped, {
+            maxBytes: config.maxResponseBytes,
+            popBack: true,
+            cursorOf: () => undefined,
+            serialize: (items) => ({
+              ...base,
+              items,
+              nextCursor: items.length === mapped.length ? rawNextCursor : null,
+              truncated: items.length !== mapped.length,
+            }),
+          });
+          const truncated = kept.length !== mapped.length;
+          const result: CronTriggersResult = {
+            ...base,
+            items: kept,
+            nextCursor: truncated ? null : rawNextCursor,
+            truncated,
+          };
+          return redactDeep(result);
+        }
+
+        const cronTriggerId = requireCronTriggerId(args.cronTriggerId);
+        const client = await service.resolveClient(ctx);
+        const { orgId, projectId } = await resolveScope(
+          client,
+          config,
+          args,
+          exec.signal,
+          service.getSessionScope(),
+        );
+        const response = await omnaraSdk.getCronTrigger({
+          client,
+          path: { orgID: orgId, projectID: projectId, cronTriggerID: cronTriggerId },
+          ...signal,
+        });
+        const base = {
+          action: 'get' as const,
+          orgId: redactSecrets(orgId),
+          projectId: redactSecrets(projectId),
+        };
+        const trigger = mapTrigger(response.data);
+        const kept = trimToBudget([trigger], {
+          maxBytes: config.maxResponseBytes,
+          cursorOf: () => undefined,
+          serialize: (items) => ({
+            ...base,
+            trigger: items[0],
+            truncated: true,
+          }),
+          shrinkLastToFit: (item, fits) => shrinkTriggerToFit(item, fits),
+        });
+        const fitted = kept[0];
+        if (fitted === undefined) {
+          throw invalid(
+            'maxResponseBytes is too small to fit this cron trigger; raise maxResponseBytes.',
+          );
+        }
+        const result: CronTriggersResult = {
+          ...base,
+          trigger: fitted,
+          truncated: fitted !== trigger,
+        };
+        return redactDeep(result);
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') throw error;
+        throw normalizeToolError(error);
+      }
+    },
+  });
+
+  return ctx.tools.register(cronTriggersTool);
+}

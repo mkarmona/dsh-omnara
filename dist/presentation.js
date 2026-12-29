@@ -11,6 +11,7 @@ const KNOWN_TOOLS = new Set([
     'omnara_artifact',
     'omnara_auth_status',
     'omnara_cancel_agent',
+    'omnara_cron_triggers',
     'omnara_get_agent',
     'omnara_interactions',
     'omnara_launch_agent',
@@ -425,6 +426,17 @@ function describeCall(toolName, args) {
                     return { title: 'Inspect Omnara agent profiles', kind: 'read' };
             }
         }
+        case 'omnara_cron_triggers': {
+            const action = textOf(args.action);
+            const cronTriggerId = textOf(args.cronTriggerId);
+            if (action === 'get') {
+                return {
+                    title: `Read Omnara cron trigger${cronTriggerId ? ` ${cronTriggerId}` : ''}`,
+                    kind: 'read',
+                };
+            }
+            return { title: 'List Omnara cron triggers', kind: 'search' };
+        }
         case 'omnara_skills': {
             const action = textOf(args.action);
             const skillId = textOf(args.skillId);
@@ -636,6 +648,20 @@ function rawInputFor(toolName, args) {
                 ['sourceFormat', textOf(args.sourceFormat)],
                 ['expectedCurrentConfigId', textOf(args.expectedCurrentConfigId)],
                 ['idempotencyKey', textOf(args.idempotencyKey)],
+            ]);
+        case 'omnara_cron_triggers':
+            return compact([
+                ['action', textOf(args.action)],
+                ['orgId', textOf(args.orgId)],
+                ['projectId', textOf(args.projectId)],
+                ['cronTriggerId', textOf(args.cronTriggerId)],
+                ['name', textOf(args.name)],
+                ['agentId', textOf(args.agentId)],
+                ['agentProfileId', textOf(args.agentProfileId)],
+                ['integrationId', textOf(args.integrationId)],
+                ['sort', textOf(args.sort)],
+                ['cursor', textOf(args.cursor)],
+                ['limit', args.limit],
             ]);
         case 'omnara_skills':
             return compact([
