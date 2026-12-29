@@ -464,6 +464,89 @@ describe('scanTimelineBounded', () => {
     expect(result.latestOverallSequence).toBe(12);
   });
 
+  it('keeps the newest pageLimit events when a backward page over-returns', async () => {
+    const log = Array.from({ length: 150 }, (_, index) =>
+      rawEvent(index + 1, 'model_output', `answer ${index + 1}`),
+    );
+    let calls = 0;
+    const overReturning: FetchTimelinePage = async (request) => {
+      calls += 1;
+      expect(request.direction).toBe('backward');
+      expect(request.limit).toBe(100);
+      return { events: log, nextBeforeSequence: null, hasMore: false };
+    };
+    const result = await scanTimelineBounded({
+      fetchPage: overReturning,
+      filter: MESSAGES,
+      limit: 2,
+    });
+    expect(calls).toBe(1);
+    expect(result.events.map((event) => event.sequence)).toEqual([149, 150]);
+    expect(result.events.map((event) => event.text)).toEqual(['answer 149', 'answer 150']);
+    expect(result.latestOverallSequence).toBe(150);
+    expect(result.nextBeforeSequence).toBe(149);
+    expect(result.stopReason).toBe('limit_reached');
+    expect(result.scannedEvents).toBe(2);
+
+    const { fetchPage: pager } = createLogPager(log);
+    const next = await scanTimelineBounded({
+      fetchPage: pager,
+      filter: MESSAGES,
+      limit: 2,
+      startCursor: result.nextBeforeSequence ?? 0,
+    });
+    expect(next.events.map((event) => event.sequence)).toEqual([147, 148]);
+    expect(next.nextBeforeSequence).toBe(147);
+  });
+
+  it('keeps the oldest pageLimit events when a forward page over-returns', async () => {
+    const log = Array.from({ length: 150 }, (_, index) =>
+      rawEvent(index + 1, 'model_output', `answer ${index + 1}`),
+    );
+    let calls = 0;
+    const overReturning: FetchTimelinePage = async (request) => {
+      calls += 1;
+      expect(request.direction).toBe('forward');
+      expect(request.limit).toBe(100);
+      return { events: log, nextAfterSequence: 150, hasMore: false };
+    };
+    const result = await scanTimelineBounded({
+      fetchPage: overReturning,
+      direction: 'forward',
+      filter: MESSAGES,
+      limit: 2,
+    });
+    expect(calls).toBe(1);
+    expect(result.events.map((event) => event.sequence)).toEqual([1, 2]);
+    expect(result.events.map((event) => event.text)).toEqual(['answer 1', 'answer 2']);
+    expect(result.latestOverallSequence).toBeNull();
+    expect(result.nextAfterSequence).toBe(2);
+    expect(result.stopReason).toBe('limit_reached');
+    expect(result.scannedEvents).toBe(2);
+  });
+
+  it('reports the oldest inspected boundary for a backward over-returned page that hits scan_cap', async () => {
+    const log = Array.from({ length: 150 }, (_, index) =>
+      rawEvent(index + 1, 'tool_result', `tool ${index + 1}`),
+    );
+    const fetchPage: FetchTimelinePage = async () => ({
+      events: log,
+      nextBeforeSequence: 1,
+      hasMore: true,
+    });
+    const result = await scanTimelineBounded({
+      fetchPage,
+      filter: { eventKinds: ['model_output'] },
+      limit: 5,
+      maxPages: 1,
+    });
+    expect(result.events).toEqual([]);
+    expect(result.stopReason).toBe('scan_cap');
+    expect(result.scannedEvents).toBe(100);
+    expect(result.latestOverallSequence).toBe(150);
+    expect(result.nextBeforeSequence).toBe(51);
+  });
+
   it('never matches contains against raw unredacted event content during a scan', async () => {
     const secret = 'sk-live-SCAN-SECRET-0123456789';
     const log = [

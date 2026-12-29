@@ -284,7 +284,13 @@ export async function scanTimelineBounded(params) {
         });
         throwIfAborted(signal);
         scannedPages += 1;
-        const rawEvents = Array.isArray(page.events) ? page.events.slice(0, pageLimit) : [];
+        // Defensive: page events are chronological (ascending); keep the scan-priority
+        // end when a page over-returns so the newest events are never sliced off.
+        const rawEvents = Array.isArray(page.events)
+            ? direction === 'backward'
+                ? page.events.slice(-pageLimit)
+                : page.events.slice(0, pageLimit)
+            : [];
         // Page events arrive chronologically (ascending); inspect newest-first when
         // scanning backward so `limit` keeps the most recent matches.
         const ordered = direction === 'backward' ? [...rawEvents].reverse() : rawEvents;
