@@ -37,7 +37,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
   const apiBaseUrl = readLiveConfigValue(config.apiBaseUrl) ?? CONFIG_FALLBACKS.apiBaseUrl;
   const issuerUrl = readLiveConfigValue(config.issuerUrl) ?? CONFIG_FALLBACKS.issuerUrl;
   assertSecureUrls({ apiBaseUrl, issuerUrl, allowInsecureHttp: config.allowInsecureHttp });
-  const bootConfig = Object.freeze({ ...config, apiBaseUrl, issuerUrl }) as ConfigType;
+  const bootConfig: ConfigType = Object.freeze({ ...config, apiBaseUrl, issuerUrl });
   credentialRef(bootConfig.credentialRefName);
   const serviceDeps: OmnaraServiceDeps = {
     subscribeAgentDisposed: (listener) => {

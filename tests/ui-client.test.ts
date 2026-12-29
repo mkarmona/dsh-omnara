@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { CONFIG_FALLBACKS } from '../src/config.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const srcClientPath = join(repoRoot, 'src/ui/client.ts');
@@ -1347,6 +1348,32 @@ describe('Configure page editing, validation, and mutation', () => {
     editField(view, 'apiBaseUrl', 'http://localhost:4010/v2');
     expect(findAll(fieldRow(view.tree, 'apiBaseUrl'), (el) => el.props.role === 'alert').length).toBeGreaterThan(0);
     expect(saveButton(view).props.disabled).toBe(true);
+  });
+
+  it('pins apiBaseUrl and issuerUrl defaults and Reset fallbacks to CONFIG_FALLBACKS', async () => {
+    for (const field of ['apiBaseUrl', 'issuerUrl'] as const) {
+      const fallback = CONFIG_FALLBACKS[field];
+      const unset = mountPage({ value: {}, user: {}, revision: 2 });
+      expect(controlFor(unset.view.tree, field).props.value, `${field} rendered default`).toBe(
+        fallback,
+      );
+
+      const mutate = vi.fn((..._args: any[]) => Promise.resolve(true));
+      const custom = mountPage({
+        value: { [field]: 'https://custom.example.test/x' },
+        user: { [field]: 'https://custom.example.test/x' },
+        revision: 3,
+        mutate,
+      });
+      expect(controlFor(custom.view.tree, field).props.value).toBe(
+        'https://custom.example.test/x',
+      );
+      await clickReset(custom.view, field);
+      expect(mutate.mock.calls[0]?.[0]).toEqual([{ op: 'unset', path: [field] }]);
+      expect(controlFor(custom.view.tree, field).props.value, `${field} Reset fallback`).toBe(
+        fallback,
+      );
+    }
   });
 
   it('resets apiBaseUrl and issuerUrl to the https defaults via explicit unset control', async () => {

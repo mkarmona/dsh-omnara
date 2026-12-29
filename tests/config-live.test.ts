@@ -630,3 +630,30 @@ describe('apply() boot-time URL snapshot and reload gating', () => {
     boot.dispose();
   });
 });
+
+describe('assertSecureUrls userinfo parity with the Configure UI contract', () => {
+  it('accepts userinfo URLs in assertSecureUrls, matching the Configure UI contract', async () => {
+    const { assertSecureUrls } = await import('../src/config.js');
+    expect(() =>
+      assertSecureUrls({
+        apiBaseUrl: 'https://user:pass@api.example.test/v1',
+        issuerUrl: 'https://user:pass@app.example.test',
+        allowInsecureHttp: false,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertSecureUrls({
+        apiBaseUrl: 'http://user:pass@api.example.test/v1',
+        issuerUrl: 'https://app.example.test',
+        allowInsecureHttp: false,
+      }),
+    ).toThrow(/https/i);
+    expect(() =>
+      assertSecureUrls({
+        apiBaseUrl: 'https://api.example.test/v1',
+        issuerUrl: 'http://user:pass@app.example.test',
+        allowInsecureHttp: true,
+      }),
+    ).toThrow(/loopback|https/i);
+  });
+});
