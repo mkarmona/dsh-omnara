@@ -1205,4 +1205,100 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
       expect(narrow.length).toBeLessThanOrEqual(20);
     }
   });
+  it('pins the C1 S4 boundary: a content-identical shrink cannot flip truncated at budget = size - 1', async () => {
+    const body = triggerBody({
+      name: 'boundary-row',
+      message_template: 'm'.repeat(1_000),
+    });
+    const mapped = mapCronTrigger(body);
+    const wideFetch = createRecordingFetch(() =>
+      jsonResponse({ data: [body], next_cursor: null }),
+    );
+    const wideHarness = createCronHarness({ deps: { fetch: wideFetch.fetchImpl } });
+    const wideTool = wideHarness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    const full = (await wideTool.execute({ action: 'list' }, execFor())) as {
+      items: Array<Record<string, unknown>>;
+      truncated: boolean;
+    };
+    validateOutput(wideTool, full);
+    expect(full.truncated).toBe(false);
+    const fullSize = byteLength(full);
+
+    const exactFetch = createRecordingFetch(() =>
+      jsonResponse({ data: [body], next_cursor: null }),
+    );
+    const exactHarness = createCronHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxResponseBytes: fullSize,
+      }),
+      deps: { fetch: exactFetch.fetchImpl },
+    });
+    const exactTool = exactHarness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    const exact = (await exactTool.execute({ action: 'list' }, execFor())) as {
+      items: Array<Record<string, unknown>>;
+      truncated: boolean;
+    };
+    validateOutput(exactTool, exact);
+    expect(exact.truncated).toBe(false);
+    expect(exact.items[0]).toEqual(mapped);
+
+    const budget = fullSize - 1;
+    const narrowFetch = createRecordingFetch(() =>
+      jsonResponse({ data: [body], next_cursor: null }),
+    );
+    const narrowHarness = createCronHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxResponseBytes: budget,
+      }),
+      deps: { fetch: narrowFetch.fetchImpl },
+    });
+    const narrowTool = narrowHarness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    const narrow = (await narrowTool.execute({ action: 'list' }, execFor())) as {
+      items: Array<Record<string, unknown>>;
+      truncated: boolean;
+      rowsDropped: boolean;
+    };
+    validateOutput(narrowTool, narrow);
+    expect(byteLength(narrow)).toBeLessThanOrEqual(budget);
+    expect(narrow.truncated).toBe(true);
+    expect(narrow.items).toHaveLength(1);
+    expect(narrow.rowsDropped).toBe(false);
+
+    const previewTextsOf = (row: Record<string, unknown>): Array<string | null> => [
+      typeof row['messageTemplatePreview'] === 'string'
+        ? (row['messageTemplatePreview'] as string)
+        : null,
+      row['failureReport'] !== null && typeof row['failureReport'] === 'object'
+        ? ((row['failureReport'] as Record<string, unknown>)['message'] as string) ?? null
+        : null,
+      row['lastRun'] !== null && typeof row['lastRun'] === 'object'
+        ? (((row['lastRun'] as Record<string, unknown>)['failureMessage'] as string | null) ??
+          null)
+        : null,
+      row['target'] !== null &&
+      typeof row['target'] === 'object' &&
+      (row['target'] as Record<string, unknown>)['type'] === 'integration'
+        ? ((row['target'] as Record<string, unknown>)['settingsPreview'] as string) ?? null
+        : null,
+    ];
+    const original = previewTextsOf(mapped as unknown as Record<string, unknown>);
+    const shrunk = previewTextsOf(narrow.items[0]!);
+    const strictlyShorter = shrunk.some((text, index) => {
+      const before = original[index];
+      return (
+        typeof text === 'string' &&
+        typeof before === 'string' &&
+        Buffer.byteLength(text, 'utf8') < Buffer.byteLength(before, 'utf8')
+      );
+    });
+    expect(
+      strictlyShorter,
+      'truncated: true at budget = size - 1 must reflect strictly shorter preview/failure text',
+    ).toBe(true);
+  });
+
 });

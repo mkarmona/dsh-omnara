@@ -388,6 +388,25 @@ function shrinkTriggerTexts(trigger: CronTriggerRow, targetBytes: number): CronT
   return next;
 }
 
+/**
+ * Content-based identity for shrink detection: two rows are equivalent when
+ * every shrinkable preview/failure field matches, regardless of object
+ * identity. Comparing content (not references) prevents a content-identical
+ * copy from being reported as shrunk just because `truncated` serializes one
+ * byte shorter than its original value.
+ */
+function previewKey(trigger: CronTriggerRow): string {
+  return JSON.stringify([
+    trigger.messageTemplatePreview ?? null,
+    trigger.messageTemplateTruncated,
+    trigger.failureReport?.message ?? null,
+    trigger.lastRun?.failureMessage ?? null,
+    trigger.target.type === 'integration'
+      ? [trigger.target.settingsPreview, trigger.target.settingsTruncated]
+      : null,
+  ]);
+}
+
 function previewTextFieldsOf(trigger: CronTriggerRow): string[] {
   const texts: string[] = [];
   if (trigger.messageTemplatePreview !== undefined) texts.push(trigger.messageTemplatePreview);
@@ -753,7 +772,11 @@ export function registerCronTriggerTools(
             cursorOf: () => undefined,
             serialize: (items) => {
               const dropped = items.length !== mapped.length;
-              const shrunk = items.some((row, index) => row !== mapped[index]);
+              const shrunk = items.some(
+                (row, index) =>
+                  index < mapped.length &&
+                  previewKey(row) !== previewKey(mapped[index] as CronTriggerRow),
+              );
               return {
                 ...base,
                 items,
@@ -768,7 +791,11 @@ export function registerCronTriggerTools(
             throw invalid(MAX_RESPONSE_BYTES_ERROR);
           }
           const dropped = kept.length !== mapped.length;
-          const shrunk = kept.some((row, index) => row !== mapped[index]);
+          const shrunk = kept.some(
+            (row, index) =>
+              index < mapped.length &&
+              previewKey(row) !== previewKey(mapped[index] as CronTriggerRow),
+          );
           const result: CronTriggersResult = {
             ...base,
             items: kept,
