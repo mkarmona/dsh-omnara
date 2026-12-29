@@ -475,6 +475,20 @@ describe('presentation presentCall', () => {
     expect(raw).not.toContain(PAT);
   });
 
+  it('keeps own __proto__ keys in presenter rawInput values while redacting nested secrets', () => {
+    const view = presentCall(
+      'omnara_watch_agent',
+      JSON.parse(
+        `{"action":"start","agentId":"agt_aaaaaaaaaaaaaaaaaaaaaaaaaa","notify":"followup","notifyEvents":[{"__proto__":{"text":"Bearer ${PAT}"},"safe":"v"}]}`,
+      ),
+    )!;
+    const serialized = JSON.stringify(view);
+    expect(serialized).toContain('"__proto__"');
+    expect(serialized).toContain('"safe":"v"');
+    expect(serialized).toContain('Bearer [REDACTED]');
+    expect(serialized).not.toContain(PAT);
+  });
+
   it('handles missing and odd arguments without throwing or leaking secrets', () => {
     const oddArgs: unknown[] = [undefined, null, 42, 'text', [], { action: 5 }, { agentId: {} }];
     for (const name of TOOL_NAMES) {
