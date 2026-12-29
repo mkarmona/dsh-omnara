@@ -28,7 +28,7 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     omnara_logout: { tokens: 48, chars: 192 },
     omnara_memory_files: { tokens: 419, chars: 1_674 },
     omnara_memory_stores: { tokens: 387, chars: 1_548 },
-    omnara_read_timeline: { tokens: 527, chars: 2_107 },
+    omnara_read_timeline: { tokens: 557, chars: 2_226 },
     omnara_send_message: { tokens: 684, chars: 2_736 },
     omnara_skills: { tokens: 506, chars: 2_023 },
     omnara_tokens: { tokens: 183, chars: 730 },
@@ -40,7 +40,7 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     Auth: 259,
     'Projects & agents': 3_999,
     'Profiles & skills': 1_303,
-    'Timeline, watch & wait': 1_481,
+    'Timeline, watch & wait': 1_511,
     'Interactions & artifact': 918,
     'Backlog & tokens': 609,
     Memory: 806,
@@ -72,8 +72,8 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     Usage: ['omnara_usage'],
     'Cron triggers': ['omnara_cron_triggers'],
   };
-  const EXPECTED_CHARS = 42_775;
-  const EXPECTED_TOTAL_TOKENS = 10_703;
+  const EXPECTED_CHARS = 42_894;
+  const EXPECTED_TOTAL_TOKENS = 10_733;
   const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
   const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
   const EXPECTED_TOTAL_SENTENCE = `**Total: ${EXPECTED_CHARS_LABEL} serialized chars → ${EXPECTED_TOKENS_LABEL} estimated tokens**`;
@@ -144,7 +144,7 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     }
     const statusLine = statusParts.join(' ');
     expect(statusLine, 'README status line token total').toContain(
-      `and first-turn tool prompt tokens stay at ${EXPECTED_CHARS_LABEL} chars / ${EXPECTED_TOKENS_LABEL} estimated tokens.`,
+      `and first-turn tool prompt tokens move to ${EXPECTED_CHARS_LABEL} chars / ${EXPECTED_TOKENS_LABEL} estimated tokens.`,
     );
     const commandSection = readme.slice(
       readme.indexOf('When the host composes `@deepseek-ai/dsh-commands`'),
