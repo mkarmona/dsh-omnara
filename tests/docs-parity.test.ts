@@ -1315,7 +1315,7 @@ describe('docs parity', () => {
       '42,894 serialized chars / 10,733 estimated tokens',
       '4,031 chars',
       '`dsh-omnara-0.15.1.tgz`',
-      'README metric at this v0.15.1 bump: `231,885 chars / 1,347 lines`',
+      'README metric at this v0.15.1 bump: `231,928 chars / 1,347 lines`',
       'full suite **1243 tests across 36 files**',
       'manual proofs run at release time; not test-pinned',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
@@ -10479,7 +10479,7 @@ describe('docs parity', () => {
     // historical v0.14.0 value ('222,925 chars / 1,311 lines') stays pinned in
     // the historical release/CHANGELOG assertions and in the v0.14.0 plan-record
     // assertion — never here.
-    const currentReadmeMetric = '231,885 chars / 1,347 lines';
+    const currentReadmeMetric = '231,928 chars / 1,347 lines';
     expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
       currentReadmeMetric,
     );
@@ -10691,7 +10691,7 @@ describe('docs parity', () => {
     const liveMetric = `${readmeBody.length.toLocaleString('en-US')} chars / ${readmeBody
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
-    const currentReadmeMetric = '231,885 chars / 1,347 lines';
+    const currentReadmeMetric = '231,928 chars / 1,347 lines';
     expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
       currentReadmeMetric,
     );
@@ -10715,10 +10715,14 @@ describe('docs parity', () => {
       'omit or pass 0 for newest turns',
       'before_sequence: 0',
       'before_turn_sequence: 0',
+      'nothing strips falsy `0`. **SDK documentation (`@omnara/sdk@0.1.67`):**',
+      '"chronological within the page"',
+      'ordered chronologically within the page',
+      'these server-side latest/newest semantics and the within-page chronological ordering remain UNVERIFIED against `api.omnara.com`.',
       '42,894 serialized chars / 10,733 estimated tokens',
       '4,031 chars',
       '`dsh-omnara-0.15.1.tgz`',
-      'README metric at this v0.15.1 bump: `231,885 chars / 1,347 lines`',
+      'README metric at this v0.15.1 bump: `231,928 chars / 1,347 lines`',
       'full suite **1243 tests across 36 files**',
       'manual proofs run at release time; not test-pinned',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
@@ -10731,6 +10735,7 @@ describe('docs parity', () => {
     expect(entry).toMatch(/### Verification/);
     expect(entry).not.toContain('this is **`0.16.0`**');
     expect(entry).not.toContain('this is **`0.14.1`**');
+    expect(entry).not.toContain('nothing strips falsy `0`. `@omnara/sdk@0.1.67` documents');
     expect(
       changelog.slice(v0150Start, changelog.indexOf('## [0.14.0]')),
       'CHANGELOG [0.15.0] entry stays verbatim',
@@ -10755,6 +10760,7 @@ describe('docs parity', () => {
       '- `v0.15.1` is the current release on this branch (annotated tag applied post-merge; patch: `omnara_read_timeline` `beforeSequence`/`beforeTurnSequence` parameter descriptions now state that `0` means the latest/newest page',
       '- `v0.15.0` is the previous release, tagged on `main` at `890520f` (annotated tag object `fd887e68b27a4ce54637b570319dac2584fa25b3`; minor:',
       '- **v0.15.1 timeline boundary `0` description fix (UNVERIFIED live):**',
+      'the server-side latest/newest page semantics and the within-page chronological ordering come from the `@omnara/sdk@0.1.67` type docs and remain UNVERIFIED against `api.omnara.com`.',
       '**1243 tests across 36 files**',
       '**167 files** `dsh-omnara-0.15.1.tgz`',
       '`v0.15.1` packs 167 files in `dsh-omnara-0.15.1.tgz`',
@@ -10795,6 +10801,7 @@ describe('docs parity', () => {
       'inspect `npm pack --dry-run` (167 files, `dsh-omnara-0.15.1.tgz`',
       '`42,894` serialized chars → `10,733` estimated tokens',
       'comparison to `42,894`/`10,733`',
+      'v0.13.0, v0.14.0, v0.15.0, or v0.15.1 releases; no publish automation is added.',
     ]) {
       expect(checklist, `LIVE-CHECKLIST v0.15.1 record must mention ${required}`).toContain(required);
     }
@@ -10828,7 +10835,7 @@ describe('docs parity', () => {
       'fix/v0.15.1-timeline-before-docs',
       'base v0.15.0 release `890520f`',
       '890520f245430a78fba70f1b8b14750c2ab9c0e8',
-      'current README metric after v0.15.1 edits: `231,885 chars / 1,347 lines`',
+      'current README metric after v0.15.1 edits: `231,928 chars / 1,347 lines`',
       '1243 tests across 36 files',
       '167 files',
       'dsh-omnara-0.15.1.tgz',

@@ -121,7 +121,7 @@ All gates remain UNVERIFIED until signed off.
 
 **Procedure / commands:**
 
-1. Wait until Gates 1–5 are checked and the maintainer gives explicit manual sign-off; never automate publishing. The maintainer's `.github/workflows/publish.yml` (PR #34, OIDC trusted publishing in PR #38) is a manual-only `workflow_dispatch` workflow that was not modified by the v0.9.0, v0.9.1, v0.9.2, v0.10.0, v0.11.0, v0.12.0, v0.12.1, v0.12.2, v0.13.0, v0.14.0, or v0.15.0 releases; no publish automation is added.
+1. Wait until Gates 1–5 are checked and the maintainer gives explicit manual sign-off; never automate publishing. The maintainer's `.github/workflows/publish.yml` (PR #34, OIDC trusted publishing in PR #38) is a manual-only `workflow_dispatch` workflow that was not modified by the v0.9.0, v0.9.1, v0.9.2, v0.10.0, v0.11.0, v0.12.0, v0.12.1, v0.12.2, v0.13.0, v0.14.0, v0.15.0, or v0.15.1 releases; no publish automation is added.
 2. Run `npm run verify` and inspect `npm pack --dry-run` (167 files, `dsh-omnara-0.15.1.tgz`; tests, scripts, internal docs, `docs/ci`, `VERSIONING.md`, `docs/LIVE-CHECKLIST.md`, and secrets excluded; `CHANGELOG.md`, `README.md`, `LICENSE`, `docs/DETAIL.md`, `docs/preview.svg`, and the `en`/`es`/`zh` locale metadata intentionally packed).
 3. Confirm the release tag matches the `package.json` version and `CHANGELOG.md` heading; publish manually only after explicit sign-off and record the approver, time, version, tarball sha256, and registry result.
 
