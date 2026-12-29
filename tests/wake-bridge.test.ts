@@ -7,6 +7,7 @@ import {
   WAKE_RATE_WINDOW_MS,
   WAKE_UNTRUSTED_TAG,
   WakeBridge,
+  buildWakeMessageText,
 } from '../src/wake-bridge.js';
 import { AGT_A, AGT_B, PAT } from './helpers/omnara-tools.js';
 import { INT_A } from './helpers/stream.js';
@@ -1158,7 +1159,9 @@ describe('v0.12.2 wake-bridge dedupe and notice readability', () => {
     const message = wakeMessage(secretAgent.followup);
     const summary = (message.source as { summary: string }).summary;
     expect(summary).toBe('Omnara · [REDACTED] · model_output');
-    expect(summary.length).toBeLessThanOrEqual(72);
+    // Structural bound: 12-char agent label + `…` + the longest kind label
+    // (`tool_result_failed`, pinned below); the 72-char ceiling is defensive.
+    expect(summary.length).toBeLessThanOrEqual(43);
     const text = messageText(message);
     expect(text).not.toContain(PAT);
     expect(text.split('\n')[0]).toBe(WAKE_UNTRUSTED_TAG);
@@ -1187,5 +1190,105 @@ describe('v0.12.2 wake-bridge dedupe and notice readability', () => {
       summary: 'Omnara · agt_aaaaaaaa… · multiple events',
     });
     mixed.bridge.dispose();
+  });
+});
+
+describe('v0.12.2 fix round 1: summary ceiling, preview bounding, and truncation fallback', () => {
+  it('pins the worst-case composed source.summary shape for a 200-char agent id', () => {
+    const longAgentId = `agt_${'a'.repeat(200)}`;
+    const toolFailure = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
+    const toolAgent = fakeAgent();
+    toolFailure.bridge.arm({
+      agentId: longAgentId,
+      mode: 'followup',
+      events: ['tool_result_failed'],
+      agent: toolAgent,
+      baselineSequence: 0,
+    });
+    toolFailure.bridge.handleSignal(
+      signalOf({
+        agentId: longAgentId,
+        kind: 'tool_result_failed',
+        sequence: 1,
+        afterSequence: 0,
+        stopReason: undefined,
+        outcome: 'failed',
+      }),
+    );
+    const worstCase = (wakeMessage(toolAgent.followup).source as { summary: string }).summary;
+    expect(worstCase).toBe('Omnara · agt_aaaaaaaa… · tool_result_failed');
+    expect(worstCase.length).toBe(43);
+    toolFailure.bridge.dispose();
+
+    const model = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
+    const modelAgent = fakeAgent();
+    model.bridge.arm({
+      agentId: longAgentId,
+      mode: 'followup',
+      events: ALL_EVENTS,
+      agent: modelAgent,
+      baselineSequence: 0,
+    });
+    model.bridge.handleSignal(signalOf({ agentId: longAgentId, sequence: 2, afterSequence: 1 }));
+    expect((wakeMessage(modelAgent.followup).source as { summary: string }).summary).toBe(
+      'Omnara · agt_aaaaaaaa… · model_output',
+    );
+    model.bridge.dispose();
+  });
+
+  it('bounds and redacts the preview line built from a raw buildWakeMessageText signal', () => {
+    const long = buildWakeMessageText(
+      AGT_A,
+      [signalOf({ sequence: 7, afterSequence: 6, summary: 'x'.repeat(5_000) })],
+      20_000,
+    );
+    const previewLine = long.split('\n')[1] ?? '';
+    expect(previewLine.startsWith('model_output · ')).toBe(true);
+    expect(previewLine.length).toBeLessThanOrEqual('model_output · '.length + MAX_WAKE_SNIPPET_CHARS);
+    expect(long).toContain('Summary: x');
+    expect(long.length).toBeLessThanOrEqual(1_200);
+
+    const secret = buildWakeMessageText(
+      AGT_A,
+      [signalOf({ sequence: 8, afterSequence: 7, summary: `Bearer ${PAT} tail` })],
+      4_096,
+    );
+    expect(secret).toContain('[REDACTED]');
+    expect(secret).not.toContain(PAT);
+    const secretPreview = secret.split('\n')[1] ?? '';
+    expect(secretPreview).toContain('[REDACTED]');
+    expect(secretPreview).not.toContain(PAT);
+  });
+
+  it('redacts the composed summary and the rendered text as whole strings, not only their parts', () => {
+    const { bridge } = directBridge({ debounceMs: 0, maxRenderTextChars: 4_096 });
+    const agent = fakeAgent();
+    bridge.arm({ agentId: 'Bearer', mode: 'followup', events: ALL_EVENTS, agent });
+    bridge.handleSignal(signalOf({ agentId: 'Bearer', sequence: 1, afterSequence: 0, summary: 'ok' }));
+    const message = wakeMessage(agent.followup);
+    // Assembled-summary pass: `shortAgentLabel` alone leaves a bare `Bearer`,
+    // which only becomes a token shape once the `·` separator and kind label
+    // are appended, so the composed summary must be redacted as a whole.
+    const summary = (message.source as { summary: string }).summary;
+    expect(summary).toBe('Omnara · Bearer [REDACTED] model_output');
+    // Whole-text pass: the same shape only completes across the `Agent:` line
+    // break against the warning line, so the joined text is redacted again.
+    const text = messageText(message);
+    expect(text).toContain('Agent: Bearer [REDACTED] this content');
+    expect(text).not.toMatch(/Bearer\s*(?:\n|$)/u);
+    bridge.dispose();
+  });
+
+  it('falls back to the truncated zero-shown render when the budget is below it', () => {
+    const text = buildWakeMessageText(
+      AGT_A,
+      [signalOf({ sequence: 9, afterSequence: 8, summary: 'over budget' })],
+      120,
+    );
+    expect(text.length).toBeLessThanOrEqual(120);
+    expect(text).toContain('[truncated]');
+    expect(text.endsWith('[truncated]')).toBe(true);
+    expect(text.startsWith(WAKE_UNTRUSTED_TAG)).toBe(true);
+    expect(text).toContain('Events: 1');
   });
 });

@@ -110,7 +110,12 @@ export interface WakeBridgeDeps extends WakeBridgeTimers {
     dedupeLimit?: number;
     subscribeAgentDisposed?: (listener: (disposedAgentId: string) => void) => () => void;
 }
-/** Hard bound for the redacted notice `source.summary` (well under 80 chars). */
+/**
+ * Defensive ceiling for the redacted notice `source.summary`. The composed
+ * shape is structurally bounded at 43 chars (`Omnara · ` + 12-char label + `…`
+ * + ` · ` + the longest kind label `tool_result_failed`), so this ceiling only
+ * guards future label growth; the structural bound is pinned in tests.
+ */
 export declare const MAX_WAKE_SUMMARY_CHARS = 72;
 /** Metadata for wake signals dropped before delivery (pending cap overflow). */
 export interface WakeBatchOverflow {

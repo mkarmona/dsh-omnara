@@ -77,7 +77,12 @@ function safeInteger(value) {
 }
 /** Longest agent-id head kept in notice summaries and previews (`agt_xxxxxxxx…`). */
 const MAX_WAKE_AGENT_LABEL_CHARS = 12;
-/** Hard bound for the redacted notice `source.summary` (well under 80 chars). */
+/**
+ * Defensive ceiling for the redacted notice `source.summary`. The composed
+ * shape is structurally bounded at 43 chars (`Omnara · ` + 12-char label + `…`
+ * + ` · ` + the longest kind label `tool_result_failed`), so this ceiling only
+ * guards future label growth; the structural bound is pinned in tests.
+ */
 export const MAX_WAKE_SUMMARY_CHARS = 72;
 function shortAgentLabel(agentId) {
     const safe = redactSecrets(agentId).trim();
@@ -111,7 +116,13 @@ function previewSnippetOf(signals) {
     for (const signal of signals) {
         if (signal.summary === undefined)
             continue;
-        const collapsed = signal.summary.replace(/\s+/g, ' ').trim();
+        // Same redact-then-bound path as the per-event `Summary:` lines so a raw
+        // signal handed to the exported builder cannot emit an unbounded or
+        // unredacted preview.
+        const bounded = boundSnippet(signal.summary);
+        if (bounded === undefined)
+            continue;
+        const collapsed = bounded.replace(/\s+/g, ' ').trim();
         if (collapsed.length > 0)
             return collapsed;
     }
