@@ -114,6 +114,20 @@ function byteLength(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), 'utf8');
 }
 
+function hasLoneSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
   it('registers one read-only tool with strict action enum, lean description, and no mutation SDK surface', () => {
     const harness = createCronHarness();
@@ -864,6 +878,102 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
     validateOutput(tinyGetTool, tinyGetResult);
     expect(byteLength(tinyGetResult)).toBeLessThanOrEqual(900);
     expect((tinyGetResult as { truncated: boolean }).truncated).toBe(true);
+  });
+
+  it('keeps list within maxResponseBytes or fails with the typed maxResponseBytes error', async () => {
+    const fetch = createRecordingFetch(() =>
+      jsonResponse({
+        data: [triggerBody({ message_template: 'x'.repeat(4_000) })],
+        next_cursor: null,
+      }),
+    );
+    for (const maxBytes of [600, 400]) {
+      const harness = createCronHarness({
+        config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxResponseBytes: maxBytes }),
+        deps: { fetch: fetch.fetchImpl },
+      });
+      const tool = harness.byName.get('omnara_cron_triggers') as ToolDefinition;
+      let result: unknown;
+      let caught: unknown;
+      try {
+        result = await tool.execute({ action: 'list' }, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      if (caught !== undefined) {
+        expect((caught as Error).name, `maxBytes ${maxBytes}`).toBe('OmnaraInvalidArgumentError');
+        expect((caught as { code?: string }).code, `maxBytes ${maxBytes}`).toBe(
+          'omnara_invalid_argument',
+        );
+        expect((caught as Error).message, `maxBytes ${maxBytes}`).toContain(
+          'maxResponseBytes is too small to fit this cron trigger',
+        );
+      } else {
+        expect(result, `maxBytes ${maxBytes}`).toBeDefined();
+        validateOutput(tool, result);
+        expect(byteLength(result), `maxBytes ${maxBytes}`).toBeLessThanOrEqual(maxBytes);
+      }
+    }
+  });
+
+  it('keeps metadata fields and unknown-argument echoes surrogate-clean and bounded', async () => {
+    for (const emoji of ['😀'.repeat(300), `a${'😀'.repeat(300)}`]) {
+      const row = mapCronTrigger(
+        triggerBody({
+          name: emoji,
+          created_at: emoji,
+          updated_at: emoji,
+          last_fired_at: emoji,
+          next_fire_at: emoji,
+        }),
+      );
+      for (const field of [
+        row.name,
+        row.createdAt,
+        row.updatedAt,
+        row.lastFiredAt ?? '',
+        row.nextFireAt ?? '',
+      ]) {
+        expect(field.length).toBeLessThanOrEqual(256);
+        expect(hasLoneSurrogate(field)).toBe(false);
+        expect(JSON.parse(JSON.stringify(field))).toBe(field);
+      }
+      expect(row.name.length).toBeGreaterThan(0);
+    }
+
+    const harness = createCronHarness();
+    const tool = harness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    let caught: unknown;
+    try {
+      await tool.execute(
+        { action: 'list', [`a${'😀'.repeat(100)}`]: true } as Record<string, unknown>,
+        execFor(),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).name).toBe('OmnaraInvalidArgumentError');
+    expect(hasLoneSurrogate((caught as Error).message)).toBe(false);
+    expect((caught as Error).message).toContain('unknown argument');
+  });
+
+  it('uses the maxResponseBytes budget for multibyte CJK previews without exceeding it', async () => {
+    const fetch = createRecordingFetch(() =>
+      jsonResponse(triggerBody({ message_template: '漢'.repeat(300) })),
+    );
+    const harness = createCronHarness({
+      config: Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxResponseBytes: 900 }),
+      deps: { fetch: fetch.fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    const result = await tool.execute({ action: 'get', cronTriggerId: CRON_A }, execFor());
+    validateOutput(tool, result);
+    const bytes = byteLength(result);
+    expect(bytes).toBeLessThanOrEqual(900);
+    expect(bytes, 'CJK preview should use the byte budget, not a UTF-16 fraction').toBeGreaterThanOrEqual(
+      892,
+    );
   });
 
   it('resolves credentials per call, forwards aborts on every SDK call, and normalizes 404/422 errors', async () => {

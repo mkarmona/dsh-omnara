@@ -1,7 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { sdk as omnaraSdk } from '@omnara/sdk';
 import { redactSecrets } from '../redact.js';
-import { jsonByteLength, truncateToBytes } from '../event-projection.js';
+import { jsonByteLength, sliceCharsSafe, truncateToBytes, utf8ByteLength } from '../event-projection.js';
 import { trimToBudget } from '../response-budget.js';
 import { READ_TIMEOUT_MS, RESOURCE_SORTS, OmnaraInvalidArgumentError, assertNotAborted, moreResultsLine, nextCursorOf, normalizeToolError, nullableStringSchema, paginationQuery, parseCursor, parsePageLimit, redactDeep, renderTextBlock, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
 import { presentersFor } from '../presentation.js';
@@ -10,6 +10,7 @@ export const MAX_CRON_PREVIEW_BYTES = 512;
 export const MAX_CRON_FAILURE_TEXT_BYTES = 512;
 const MAX_NAME_FILTER_CHARS = 200;
 const MAX_METADATA_TEXT_CHARS = 256;
+const MAX_RESPONSE_BYTES_ERROR = 'maxResponseBytes is too small to fit this cron trigger; raise maxResponseBytes.';
 const CRON_TRIGGER_ID_PATTERN = /^cron_[a-z2-7]{26}$/u;
 const AGENT_ID_PATTERN = /^agt_[a-z2-7]{26}$/u;
 const AGENT_PROFILE_ID_PATTERN = /^aprf_[a-z2-7]{26}$/u;
@@ -62,7 +63,7 @@ function rejectIrrelevantArgs(args, action) {
     const allowed = ALLOWED_ARG_KEYS[action];
     for (const key of Object.keys(args)) {
         if (!ALL_ARG_KEYS.includes(key)) {
-            throw invalid(`unknown argument "${redactSecrets(key).slice(0, 64)}" is not supported for omnara_cron_triggers.`);
+            throw invalid(`unknown argument "${sliceCharsSafe(redactSecrets(key), 64)}" is not supported for omnara_cron_triggers.`);
         }
         if (allowed.includes(key))
             continue;
@@ -117,10 +118,10 @@ function parseSort(value) {
     return value;
 }
 function metadataString(value) {
-    return typeof value === 'string' ? value.slice(0, MAX_METADATA_TEXT_CHARS) : '';
+    return typeof value === 'string' ? sliceCharsSafe(value, MAX_METADATA_TEXT_CHARS) : '';
 }
 function nullableTimestamp(value) {
-    return typeof value === 'string' ? value.slice(0, MAX_METADATA_TEXT_CHARS) : null;
+    return typeof value === 'string' ? sliceCharsSafe(value, MAX_METADATA_TEXT_CHARS) : null;
 }
 function previewText(text, maxBytes) {
     const redacted = redactSecrets(text);
@@ -286,7 +287,7 @@ function previewTextFieldsOf(trigger) {
     return texts;
 }
 function shrinkTriggerToFit(trigger, fits) {
-    const maxBytes = Math.max(0, ...previewTextFieldsOf(trigger).map((text) => text.length));
+    const maxBytes = Math.max(0, ...previewTextFieldsOf(trigger).map((text) => utf8ByteLength(text)));
     const zero = shrinkTriggerTexts(trigger, 0);
     if (!fits(zero))
         return undefined;
@@ -591,7 +592,11 @@ export function registerCronTriggerTools(ctx, config, service) {
                             nextCursor: items.length === mapped.length ? rawNextCursor : null,
                             truncated: items.length !== mapped.length,
                         }),
+                        shrinkLastToFit: (item, fits) => shrinkTriggerToFit(item, fits),
                     });
+                    if (mapped.length > 0 && kept.length === 0) {
+                        throw invalid(MAX_RESPONSE_BYTES_ERROR);
+                    }
                     const truncated = kept.length !== mapped.length;
                     const result = {
                         ...base,
@@ -599,7 +604,11 @@ export function registerCronTriggerTools(ctx, config, service) {
                         nextCursor: truncated ? null : rawNextCursor,
                         truncated,
                     };
-                    return redactDeep(result);
+                    const redacted = redactDeep(result);
+                    if (jsonByteLength(redacted) > config.maxResponseBytes) {
+                        throw invalid(MAX_RESPONSE_BYTES_ERROR);
+                    }
+                    return redacted;
                 }
                 const cronTriggerId = requireCronTriggerId(args.cronTriggerId);
                 const client = await service.resolveClient(ctx);
@@ -627,7 +636,7 @@ export function registerCronTriggerTools(ctx, config, service) {
                 });
                 const fitted = kept[0];
                 if (fitted === undefined) {
-                    throw invalid('maxResponseBytes is too small to fit this cron trigger; raise maxResponseBytes.');
+                    throw invalid(MAX_RESPONSE_BYTES_ERROR);
                 }
                 const result = {
                     ...base,

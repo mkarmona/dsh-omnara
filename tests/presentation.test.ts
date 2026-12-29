@@ -308,6 +308,12 @@ describe('presentation presentCall', () => {
     })!;
     expect(cronGetTitle.title).toBe('Read Omnara cron trigger cron_aaaaaaaaaaaaaaaaaaaaaaaaaa');
     expect(cronGetTitle.kind).toBe('read');
+    const cronDeleteTitle = presentCall('omnara_cron_triggers', { action: 'delete' })!;
+    expect(cronDeleteTitle.title).toBe('Inspect Omnara cron triggers');
+    expect(cronDeleteTitle.kind).toBe('read');
+    const cronMissingActionTitle = presentCall('omnara_cron_triggers', {})!;
+    expect(cronMissingActionTitle.title).toBe('Inspect Omnara cron triggers');
+    expect(cronMissingActionTitle.kind).toBe('read');
     const leakedCron = presentCall('omnara_cron_triggers', {
       action: 'get',
       cronTriggerId: `cron_${PAT}`,

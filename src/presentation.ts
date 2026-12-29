@@ -443,13 +443,17 @@ function describeCall(
     case 'omnara_cron_triggers': {
       const action = textOf(args.action);
       const cronTriggerId = textOf(args.cronTriggerId);
-      if (action === 'get') {
-        return {
-          title: `Read Omnara cron trigger${cronTriggerId ? ` ${cronTriggerId}` : ''}`,
-          kind: 'read',
-        };
+      switch (action) {
+        case 'list':
+          return { title: 'List Omnara cron triggers', kind: 'search' };
+        case 'get':
+          return {
+            title: `Read Omnara cron trigger${cronTriggerId ? ` ${cronTriggerId}` : ''}`,
+            kind: 'read',
+          };
+        default:
+          return { title: 'Inspect Omnara cron triggers', kind: 'read' };
       }
-      return { title: 'List Omnara cron triggers', kind: 'search' };
     }
     case 'omnara_skills': {
       const action = textOf(args.action);

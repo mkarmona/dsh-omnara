@@ -4,7 +4,7 @@ import { sdk as omnaraSdk } from '@omnara/sdk';
 import type { Config } from '../config.js';
 import type { OmnaraService } from '../service.js';
 import { redactSecrets } from '../redact.js';
-import { jsonByteLength, truncateToBytes } from '../event-projection.js';
+import { jsonByteLength, sliceCharsSafe, truncateToBytes, utf8ByteLength } from '../event-projection.js';
 import { trimToBudget } from '../response-budget.js';
 import {
   READ_TIMEOUT_MS,
@@ -34,6 +34,8 @@ export const MAX_CRON_FAILURE_TEXT_BYTES = 512;
 
 const MAX_NAME_FILTER_CHARS = 200;
 const MAX_METADATA_TEXT_CHARS = 256;
+const MAX_RESPONSE_BYTES_ERROR =
+  'maxResponseBytes is too small to fit this cron trigger; raise maxResponseBytes.';
 
 const CRON_TRIGGER_ID_PATTERN = /^cron_[a-z2-7]{26}$/u;
 const AGENT_ID_PATTERN = /^agt_[a-z2-7]{26}$/u;
@@ -154,7 +156,7 @@ function rejectIrrelevantArgs(args: Record<string, unknown>, action: CronAction)
   for (const key of Object.keys(args)) {
     if (!(ALL_ARG_KEYS as readonly string[]).includes(key)) {
       throw invalid(
-        `unknown argument "${redactSecrets(key).slice(0, 64)}" is not supported for omnara_cron_triggers.`,
+        `unknown argument "${sliceCharsSafe(redactSecrets(key), 64)}" is not supported for omnara_cron_triggers.`,
       );
     }
     if (allowed.includes(key)) continue;
@@ -222,11 +224,11 @@ function parseSort(value: unknown): string | undefined {
 }
 
 function metadataString(value: unknown): string {
-  return typeof value === 'string' ? value.slice(0, MAX_METADATA_TEXT_CHARS) : '';
+  return typeof value === 'string' ? sliceCharsSafe(value, MAX_METADATA_TEXT_CHARS) : '';
 }
 
 function nullableTimestamp(value: unknown): string | null {
-  return typeof value === 'string' ? value.slice(0, MAX_METADATA_TEXT_CHARS) : null;
+  return typeof value === 'string' ? sliceCharsSafe(value, MAX_METADATA_TEXT_CHARS) : null;
 }
 
 function previewText(text: string, maxBytes: number): { text: string; truncated: boolean } {
@@ -402,7 +404,7 @@ function shrinkTriggerToFit(
 ): CronTriggerRow | undefined {
   const maxBytes = Math.max(
     0,
-    ...previewTextFieldsOf(trigger).map((text) => text.length),
+    ...previewTextFieldsOf(trigger).map((text) => utf8ByteLength(text)),
   );
   const zero = shrinkTriggerTexts(trigger, 0);
   if (!fits(zero)) return undefined;
@@ -747,7 +749,11 @@ export function registerCronTriggerTools(
               nextCursor: items.length === mapped.length ? rawNextCursor : null,
               truncated: items.length !== mapped.length,
             }),
+            shrinkLastToFit: (item, fits) => shrinkTriggerToFit(item, fits),
           });
+          if (mapped.length > 0 && kept.length === 0) {
+            throw invalid(MAX_RESPONSE_BYTES_ERROR);
+          }
           const truncated = kept.length !== mapped.length;
           const result: CronTriggersResult = {
             ...base,
@@ -755,7 +761,11 @@ export function registerCronTriggerTools(
             nextCursor: truncated ? null : rawNextCursor,
             truncated,
           };
-          return redactDeep(result);
+          const redacted = redactDeep(result);
+          if (jsonByteLength(redacted) > config.maxResponseBytes) {
+            throw invalid(MAX_RESPONSE_BYTES_ERROR);
+          }
+          return redacted;
         }
 
         const cronTriggerId = requireCronTriggerId(args.cronTriggerId);
@@ -790,9 +800,7 @@ export function registerCronTriggerTools(
         });
         const fitted = kept[0];
         if (fitted === undefined) {
-          throw invalid(
-            'maxResponseBytes is too small to fit this cron trigger; raise maxResponseBytes.',
-          );
+          throw invalid(MAX_RESPONSE_BYTES_ERROR);
         }
         const result: CronTriggersResult = {
           ...base,

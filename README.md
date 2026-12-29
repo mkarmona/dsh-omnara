@@ -328,7 +328,7 @@ and `allowArchiveWithoutAsk`/`permissionMode` stay user-only.
 - Maps all three target types: `agent` (`agentId`, optional `deliveryMode`), `profile` (`agentProfileId`), and `integration` (`integrationId` plus redacted `settingsPreview`/`settingsTruncated`); unrecognized/malformed targets map to `{ type: "unknown" }` and are never reported as an empty agent.
 - Unrecognized/future `last_run.state` values map to `lastRun: null` (never fabricated as `failed`).
 - `messageTemplatePreview` and integration `settingsPreview` are redacted before truncation and capped at 512 UTF-8 bytes with `messageTemplateTruncated`/`settingsTruncated` flags; `failureReport` and `lastRun` are separate fields and never merged.
-- List results are trimmed by `trimToBudget` against `maxResponseBytes` (131,072 default) after the 512-byte preview cap, so 50 triggers × 64 KiB templates stay bounded; `get` shrinks previews to fit the same budget.
+- List results are trimmed by `trimToBudget` against `maxResponseBytes` (131,072 default) after the 512-byte preview cap, so 50 triggers × 64 KiB templates stay bounded; if one row cannot fit even after shrinking previews, `list` fails with the same typed `maxResponseBytes` error as `get` rather than returning an over-budget payload.
 - Renders are redacted and bounded by `maxRenderTextChars`; `404`/`422` responses normalize through `normalizeToolError`; zero local filesystem I/O.
 - Permissions: `list`/`get` are `allow` in `ask-destructive`/`ask-mutating`, `ask` in `ask-all`, `allow` in `allow-all`; unknown/not-yet-supported actions fail closed to `ask`.
 
