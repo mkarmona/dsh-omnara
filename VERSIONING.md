@@ -168,6 +168,32 @@ While the major version is `0`, the public surface is still settling:
   classifications, prompt tokens (`40,241` chars / `10,069` estimated tokens), or wire behavior;
   `1.0.0` still waits on the full live checks listed below, and B4 remains blocked on
   `@omnara/sdk@0.1.67`.
+  Likewise `0.13.0` is a **minor** release (not `0.12.3`/`1.0.0`): it adds **one new tool**,
+  `omnara_cron_triggers`, with the six SDK-exact actions (`list`, `get`, `create`, `update`, `delete`,
+  `run`), moving the shipped surface **25 → 26 tools** under a **narrow captain-approved
+  admin-boundary override for project-scoped `cron-triggers` only** (org/RBAC/billing/budgets/
+  webhooks/integrations/model-providers/MCP/OTel/secrets/`omnara_tool_calls` remain out of scope); it
+  adds the config key `allowCronDeleteWithoutAsk` (`LiveConfigValue<boolean>`, `default: false`,
+  `.volatile()`, strict boolean, user-only, read live on every gate call), the matching Configure UI
+  Advanced switch (**5 Core + 5 Advanced = 10 controls** in `en`/`es`/`zh`), and new permission
+  classifications (`list`/`get` → `allow`/`allow`/`ask`; `create`/`update`/`run` → `allow`/`ask`/`ask`
+  with a spend-cost `displayReason`; `delete` → `ask`/`ask`/`ask` with `isDestructiveAction = true` and
+  `CRON_DELETE_APPROVALS_GUIDANCE`, while `DESTRUCTIVE_APPROVALS_GUIDANCE` and `allowArchiveWithoutAsk`
+  are unchanged). First-turn prompt tokens move to `42,712` chars / `10,687` estimated tokens across 9
+  families (new `Cron triggers` family 618; `omnara_cron_triggers` 2,471 chars / 618 tokens, description
+  170 chars / 1 sentence); `/omnara help` stays `4,031` chars (`OMNARA_COMMAND_USAGE` untouched);
+  `1.0.0` still waits on the full live checks listed below, and B4 remains blocked on
+  `@omnara/sdk@0.1.67`.
+- **v0.13.0 config-key and UI-control record:** `allowCronDeleteWithoutAsk` is the 10th `.volatile()`
+  live field of the 22-key Cordis config row and flips `omnara_cron_triggers(action: 'delete')` from
+  `ask` to `allow` under `permissionMode: 'ask-destructive'`; under `ask-mutating`/`ask-all` it does
+  not apply, and `allowArchiveWithoutAsk` stays archive-only. It is user-only configuration (no LLM
+  tool or `/omnara` command path), and the `dsh-web` Configure page renders **5 Core + 5 Advanced = 10
+  controls** with `allowCronDeleteWithoutAsk` as the fifth Advanced control.
+- **v0.13.0 tag and publish policy note:** the bot does not publish: `0.13.0` is unpublished at PR time
+  with no GitHub Release and no `v0.13.0` tag on this branch, and the annotated `v0.13.0` tag is
+  applied on the release commit on `main` post-merge. Any npm publish remains manual maintainer
+  dispatch (`workflow_dispatch` OIDC trusted publishing) with explicit sign-off.
 - `package.json` and `package-lock.json` move together; dependency pins only change when verified.
 - **v0.12.0 captain-approved narrow admin-boundary override record:** the override covers only profiles CRUD
   (`omnara_agent_profiles`) plus its `createAgentConfig` compile prerequisite and the
@@ -202,6 +228,7 @@ While the major version is `0`, the public surface is still settling:
 
 - **v0.12.1 current-release addendum:** `0.12.1` is the current patch release on branch `fix/v0.12.1-ui-bundle-config` (`package.json`/`package-lock.json` at `0.12.1`); the annotated `v0.12.1` tag is not created on this branch (applied on the release commit on `main` post-merge), and `0.12.1` is unpublished with no GitHub Release at PR time. `v0.12.0` is tagged on `main` at `157664111feae49880898e7da5073f6f84e4332c` (annotated tag object `bf94398f0e226846d003747e33b0f6115e1ed69c`) and was published to npm 2026-12-27T19:59:41Z as `latest` (gitHead `15766411`, 163 files, no GitHub Release); `0.11.0` and `0.10.0` remain unpublished on npm at PR time. The `- The current release is \`0.12.0\` ...` bullet above is preserved as the historical v0.12.0 release record.
 - **v0.12.2 current-release addendum:** `0.12.2` is the current patch release on branch `fix/v0.12.2-wake-bridge-dedupe` (`package.json`/`package-lock.json` at `0.12.2`); the annotated `v0.12.2` tag is not created on this branch (applied on the release commit on `main` post-merge), and `0.12.2` is unpublished with no GitHub Release at PR time. `v0.12.1` is tagged on `main` at `2d08c330958cdef7fa1e1dfde6c38d6ba29f8620` (annotated tag object `afdfb0c44e5260a428b455b2807e832651f57545`) and was published to npm 2026-12-28T08:56:30Z as `latest` (gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets); `v0.12.0` is tagged on `main` at `157664111feae49880898e7da5073f6f84e4332c` (published 2026-12-27T19:59:41Z, no GitHub Release); `0.11.0` and `0.10.0` remain unpublished on npm at PR time. The `- The current release is \`0.12.0\` ...` bullet and the v0.12.1 addendum above are preserved as historical records.
+- **v0.13.0 current-release addendum:** `0.13.0` is the current minor release on branch `feat/v0.13.0-cron-triggers` (`package.json`/`package-lock.json` at `0.13.0`); the annotated `v0.13.0` tag is not created on this branch (applied on the release commit on `main` post-merge), and `0.13.0` is unpublished with no GitHub Release at PR time. `v0.12.2` is tagged on `main` at `fac957f5a54a2ee003ee0afcd526a57d2ac50a3a` (annotated tag object `0576559fd902f9924d5ba4febcd2810a4e9ec6f5`) and is unpublished on npm at PR time with no GitHub Release; `v0.12.1` is tagged on `main` at `2d08c330958cdef7fa1e1dfde6c38d6ba29f8620` (annotated tag object `afdfb0c44e5260a428b455b2807e832651f57545`, published to npm 2026-12-28T08:56:30Z as `latest`, gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets); `0.11.0` and `0.10.0` remain unpublished on npm at PR time. The `- The current release is \`0.12.0\` ...` bullet and the v0.12.1/v0.12.2 addenda above are preserved as historical records.
 - Do not force-push or rewrite history that a tag points at.
 
 ## `engines.dsh` rules
@@ -276,6 +303,7 @@ keeps listing what is unverified.
 
 - **v0.12.1 publish addendum:** `dsh-omnara@0.12.0` (gitHead `15766411`, 163 files) was published to npm 2026-12-27T19:59:41Z as `latest` via maintainer-dispatched OIDC trusted publishing with no GitHub Release, and `v0.12.0` stays at `15766411` (annotated tag object `bf94398f0e226846d003747e33b0f6115e1ed69c`); registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0"]` with `dist-tags.latest = "0.12.0"`; `0.10.0` and `0.11.0` remain unpublished on npm at PR time, and `0.12.1` is unpublished at PR time with no GitHub Release and no `v0.12.1` tag on this branch (the annotated `v0.12.1` tag is applied post-merge); GitHub Releases exist only for `0.9.0`. The earlier `- **Manual publish record:**` bullet above stays the historical per-release record.
 - **v0.12.2 publish addendum:** `dsh-omnara@0.12.1` (gitHead `2d08c33`, 163 files) was published to npm 2026-12-28T08:56:30Z as `latest` via maintainer-dispatched OIDC trusted publishing with GitHub Release `v0.12.1` (no assets), and `v0.12.1` stays at `2d08c330958cdef7fa1e1dfde6c38d6ba29f8620` (annotated tag object `afdfb0c44e5260a428b455b2807e832651f57545`); `dsh-omnara@0.12.0` (gitHead `15766411`, 163 files) was published 2026-12-27T19:59:41Z with no GitHub Release; registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0","0.12.1"]` with `dist-tags.latest = "0.12.1"`; `0.10.0` and `0.11.0` remain unpublished on npm at PR time, and `0.12.2` is unpublished at PR time with no GitHub Release and no `v0.12.2` tag on this branch (the annotated `v0.12.2` tag is applied post-merge); GitHub Releases exist for `v0.12.1` and `0.9.0`. The earlier publish bullets above stay the historical per-release records.
+- **v0.13.0 publish addendum:** `dsh-omnara@0.12.1` (gitHead `2d08c33`, 163 files) was published to npm 2026-12-28T08:56:30Z as `latest` via maintainer-dispatched OIDC trusted publishing with GitHub Release `v0.12.1` (no assets), and `v0.12.1` stays at `2d08c330958cdef7fa1e1dfde6c38d6ba29f8620` (annotated tag object `afdfb0c44e5260a428b455b2807e832651f57545`); `v0.12.2` is tagged on `main` at `fac957f5a54a2ee003ee0afcd526a57d2ac50a3a` (annotated tag object `0576559fd902f9924d5ba4febcd2810a4e9ec6f5`) and is unpublished on npm at PR time with no GitHub Release; `dsh-omnara@0.12.0` (gitHead `15766411`, 163 files) was published 2026-12-27T19:59:41Z with no GitHub Release; registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0","0.12.1"]` with `dist-tags.latest = "0.12.1"`; `0.10.0` and `0.11.0` remain unpublished on npm at PR time, and `0.13.0` is unpublished at PR time with no GitHub Release and no `v0.13.0` tag on this branch (the annotated `v0.13.0` tag is applied post-merge); GitHub Releases exist for `v0.12.1` and `0.9.0`. The earlier publish bullets above stay the historical per-release records.
 - Before publishing, run `npm run verify` (typecheck + build + tests + `npm pack --dry-run`) and inspect the
   pack list. The `files` whitelist in `package.json` must pack only runtime/metadata files: no tests, no
   helpers, no `docs/superpowers/`, no `docs/ci/`, no secrets, and no repo-only policy docs such as
