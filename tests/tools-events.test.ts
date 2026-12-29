@@ -280,6 +280,14 @@ describe('registerEventTools metadata', () => {
       .properties!;
     expect(readProps.agentId?.description).toMatch(/agent/i);
     expect(readProps.afterSequence?.description).toMatch(/sequence|cursor/i);
+    expect(readProps.beforeSequence?.description).toContain('pass 0 for latest');
+    expect(readProps.beforeSequence?.description).toBe(
+      'Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest (turn_events also accepts omitting it); events and turn_events views only.',
+    );
+    expect(readProps.beforeTurnSequence?.description).toContain('omit or pass 0 for newest turns');
+    expect(readProps.beforeTurnSequence?.description).toBe(
+      'Exclusive turn-sequence boundary: older turns before this sequence; omit or pass 0 for newest turns; turns view only.',
+    );
     expect(readProps.limit?.description).toMatch(/1.*50|50/);
     expect(readProps.view?.description).toMatch(/events|turns/i);
     const waitProps = (wait.parameters as { properties?: Record<string, { description?: string }> })
@@ -303,6 +311,52 @@ describe('registerEventTools metadata', () => {
     expect(watchProps.notifyEvents?.description).toMatch(/default/i);
     expect(watchProps.notifyEvents?.description).toMatch(/model_output.*interaction.*tool_result_failed.*stream_error/i);
 
+    harness.dispose();
+  });
+
+  it('passes beforeSequence: 0 and beforeTurnSequence: 0 through as explicit zero query values', async () => {
+    const { harness, fetchRecorder } = createEventHarness({
+      fetchHandler: (request) => {
+        const path = new URL(request.url).pathname;
+        if (path.endsWith('/turns')) {
+          return jsonResponse({ data: [], next_before_turn_sequence: null });
+        }
+        if (path.includes('/turns/')) {
+          return jsonResponse({ data: [], next_before_sequence: null });
+        }
+        return jsonResponse(eventsBody([], { nextBefore: null }));
+      },
+    });
+    const tool = timelineEvents(harness);
+
+    const eventsResult = await tool.execute(
+      { agentId: AGT_A, beforeSequence: 0, limit: 5 },
+      execFor(),
+    );
+    validateOutput(tool, eventsResult);
+    const eventsQuery = pathAndQuery(fetchRecorder.requests[0]!).query;
+    expect(eventsQuery.get('before_sequence')).toBe('0');
+    expect(eventsQuery.get('limit')).toBe('5');
+
+    const turnEventsResult = await tool.execute(
+      { agentId: AGT_A, view: 'turn_events', turnId: TRN_A, beforeSequence: 0, limit: 5 },
+      execFor(),
+    );
+    validateOutput(tool, turnEventsResult);
+    const turnEventsQuery = pathAndQuery(fetchRecorder.requests[1]!).query;
+    expect(turnEventsQuery.get('before_sequence')).toBe('0');
+    expect(turnEventsQuery.get('limit')).toBe('5');
+
+    const turnsResult = await tool.execute(
+      { agentId: AGT_A, view: 'turns', beforeTurnSequence: 0, limit: 5 },
+      execFor(),
+    );
+    validateOutput(tool, turnsResult);
+    const turnsQuery = pathAndQuery(fetchRecorder.requests[2]!).query;
+    expect(turnsQuery.get('before_turn_sequence')).toBe('0');
+    expect(turnsQuery.get('limit')).toBe('5');
+
+    expect(fetchRecorder.requests).toHaveLength(3);
     harness.dispose();
   });
 
