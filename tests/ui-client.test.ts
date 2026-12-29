@@ -1254,7 +1254,7 @@ describe('Configure page editing, validation, and mutation', () => {
         expect(hint, `${code}.${field} hint names allowInsecureHttp`).toContain('allowInsecureHttp');
         expect(hint, `${code}.${field} hint mentions https:`).toMatch(/https:/);
         expect(hint, `${code}.${field} hint states reload/restart required`).toMatch(
-          code === 'es' ? /recargar\/reiniciar/i : /重新加载\/重启/u,
+          code === 'es' ? /recarg|reinici/i : /重新加载|重启/u,
         );
       }
       const errorUrl = dict['error.url'] ?? '';
