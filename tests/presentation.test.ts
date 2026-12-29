@@ -308,9 +308,46 @@ describe('presentation presentCall', () => {
     })!;
     expect(cronGetTitle.title).toBe('Read Omnara cron trigger cron_aaaaaaaaaaaaaaaaaaaaaaaaaa');
     expect(cronGetTitle.kind).toBe('read');
-    const cronDeleteTitle = presentCall('omnara_cron_triggers', { action: 'delete' })!;
-    expect(cronDeleteTitle.title).toBe('Inspect Omnara cron triggers');
-    expect(cronDeleteTitle.kind).toBe('read');
+    const cronCreateTitle = presentCall('omnara_cron_triggers', {
+      action: 'create',
+      name: 'nightly-report',
+    })!;
+    expect(cronCreateTitle.title).toBe('Create Omnara cron trigger nightly-report');
+    expect(cronCreateTitle.kind).toBe('edit');
+    expect(cronCreateTitle.rawInput).toMatchObject({ action: 'create', name: 'nightly-report' });
+    const cronUpdateTitle = presentCall('omnara_cron_triggers', {
+      action: 'update',
+      cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+      name: 'renamed',
+    })!;
+    expect(cronUpdateTitle.title).toBe('Update Omnara cron trigger cron_aaaaaaaaaaaaaaaaaaaaaaaaaa');
+    expect(cronUpdateTitle.kind).toBe('edit');
+    const cronDeleteTitle = presentCall('omnara_cron_triggers', {
+      action: 'delete',
+      cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+    })!;
+    expect(cronDeleteTitle.title).toBe(
+      'Delete Omnara cron trigger cron_aaaaaaaaaaaaaaaaaaaaaaaaaa (destructive)',
+    );
+    expect(cronDeleteTitle.kind).toBe('delete');
+    expect(resultText(cronDeleteTitle)).toMatch(/destructive|permanently deletes/i);
+    expect(cronDeleteTitle.content?.[0]).toMatchObject({
+      type: 'text',
+      text: 'Destructive action: permanently deletes this cron trigger (irreversible).',
+    });
+    const cronDeleteNoId = presentCall('omnara_cron_triggers', { action: 'delete' })!;
+    expect(cronDeleteNoId.title).toBe('Delete Omnara cron trigger (destructive)');
+    expect(cronDeleteNoId.kind).toBe('delete');
+    const cronRunTitle = presentCall('omnara_cron_triggers', {
+      action: 'run',
+      cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+    })!;
+    expect(cronRunTitle.title).toBe('Run Omnara cron trigger cron_aaaaaaaaaaaaaaaaaaaaaaaaaa');
+    expect(cronRunTitle.kind).toBe('execute');
+    expect(cronRunTitle.rawInput).toMatchObject({
+      action: 'run',
+      cronTriggerId: 'cron_aaaaaaaaaaaaaaaaaaaaaaaaaa',
+    });
     const cronMissingActionTitle = presentCall('omnara_cron_triggers', {})!;
     expect(cronMissingActionTitle.title).toBe('Inspect Omnara cron triggers');
     expect(cronMissingActionTitle.kind).toBe('read');

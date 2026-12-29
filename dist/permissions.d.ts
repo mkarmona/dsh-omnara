@@ -10,6 +10,7 @@ export type PermissionDecision = 'allow' | 'ask';
  */
 export declare function classifyPermission(toolName: string, args: unknown, mode: PermissionMode, options?: {
     allowArchiveWithoutAsk?: boolean;
+    allowCronDeleteWithoutAsk?: boolean;
 }): PermissionDecision;
 /** True when a memory delete action needs an explicit destructive warning. */
 export declare function isDestructiveMemoryAction(toolName: string, args: unknown): boolean;
@@ -21,5 +22,5 @@ export declare function isDestructiveAction(toolName: string, args: unknown): bo
  * `ask` decision that dsh denies automatically when no approval service is
  * available (fail closed).
  */
-export declare function registerPermissionGate(ctx: Pick<Context, 'on'>, config: Pick<Config, 'permissionMode' | 'allowArchiveWithoutAsk'>): () => void;
+export declare function registerPermissionGate(ctx: Pick<Context, 'on'>, config: Pick<Config, 'permissionMode' | 'allowArchiveWithoutAsk' | 'allowCronDeleteWithoutAsk'>): () => void;
 //# sourceMappingURL=permissions.d.ts.map

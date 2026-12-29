@@ -60,9 +60,31 @@ export type CronTriggersResult = {
     projectId: string;
     trigger: CronTriggerRow;
     truncated: boolean;
+} | {
+    action: 'create';
+    orgId: string;
+    projectId: string;
+    trigger: CronTriggerRow;
+} | {
+    action: 'update';
+    orgId: string;
+    projectId: string;
+    trigger: CronTriggerRow;
+} | {
+    action: 'delete';
+    orgId: string;
+    projectId: string;
+    cronTriggerId: string;
+    deleted: true;
+} | {
+    action: 'run';
+    orgId: string;
+    projectId: string;
+    cronTriggerId: string;
+    agentId: string | null;
 };
 /** Map one SDK CronTrigger into a bounded, schema-stable row (redaction is applied to the final result). */
 export declare function mapCronTrigger(raw: unknown): CronTriggerRow;
-/** Register the read-only omnara_cron_triggers tool (list, get) and return its disposer. */
+/** Register the omnara_cron_triggers tool (list, get, create, update, delete, run). */
 export declare function registerCronTriggerTools(ctx: Context, config: Config, service: OmnaraService): () => void;
 //# sourceMappingURL=cron-triggers.d.ts.map

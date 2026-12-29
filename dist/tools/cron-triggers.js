@@ -3,14 +3,22 @@ import { sdk as omnaraSdk } from '@omnara/sdk';
 import { redactSecrets } from '../redact.js';
 import { jsonByteLength, sliceCharsSafe, truncateToBytes, utf8ByteLength } from '../event-projection.js';
 import { trimToBudget } from '../response-budget.js';
-import { READ_TIMEOUT_MS, RESOURCE_SORTS, OmnaraInvalidArgumentError, assertNotAborted, moreResultsLine, nextCursorOf, normalizeToolError, nullableStringSchema, paginationQuery, parseCursor, parsePageLimit, redactDeep, renderTextBlock, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
+import { MAX_IDEMPOTENCY_KEY_LENGTH, READ_TIMEOUT_MS, RESOURCE_SORTS, OmnaraInvalidArgumentError, assertNotAborted, moreResultsLine, nextCursorOf, normalizeToolError, nullableStringSchema, paginationQuery, parseCursor, parsePageLimit, redactDeep, renderTextBlock, resolveScope, validateScopeArgs, } from '../tool-helpers.js';
 import { presentersFor } from '../presentation.js';
-const CRON_ACTIONS = ['list', 'get'];
+const CRON_ACTIONS = ['list', 'get', 'create', 'update', 'delete', 'run'];
 export const MAX_CRON_PREVIEW_BYTES = 512;
 export const MAX_CRON_FAILURE_TEXT_BYTES = 512;
 const MAX_NAME_FILTER_CHARS = 200;
+const MAX_RESOURCE_NAME_CHARS = 64;
+const MIN_CRON_EXPRESSION_CHARS = 9;
+const MAX_CRON_EXPRESSION_CHARS = 256;
+const MAX_TIMEZONE_CHARS = 64;
+const MAX_MESSAGE_TEMPLATE_CHARS = 65_536;
 const MAX_METADATA_TEXT_CHARS = 256;
 const MAX_RESPONSE_BYTES_ERROR = 'maxResponseBytes is too small to fit this response; raise maxResponseBytes.';
+const TZ_PREFIX_PATTERN = /^\s*(?:TZ|CRON_TZ)\s*=/iu;
+const RESOURCE_NAME_INVISIBLE_PATTERN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+const NON_ORDINARY_SPACE_PATTERN = /[^\S ]/u;
 const CRON_TRIGGER_ID_PATTERN = /^cron_[a-z2-7]{26}$/u;
 const AGENT_ID_PATTERN = /^agt_[a-z2-7]{26}$/u;
 const AGENT_PROFILE_ID_PATTERN = /^aprf_[a-z2-7]{26}$/u;
@@ -30,6 +38,12 @@ const ALL_ARG_KEYS = [
     'cursor',
     'limit',
     'cronTriggerId',
+    'cron',
+    'timezone',
+    'messageTemplate',
+    'enabled',
+    'deliveryMode',
+    'idempotencyKey',
 ];
 const ALLOWED_ARG_KEYS = {
     list: [
@@ -45,6 +59,38 @@ const ALLOWED_ARG_KEYS = {
         'limit',
     ],
     get: ['action', 'orgId', 'projectId', 'cronTriggerId'],
+    create: [
+        'action',
+        'orgId',
+        'projectId',
+        'name',
+        'agentId',
+        'agentProfileId',
+        'integrationId',
+        'cron',
+        'timezone',
+        'messageTemplate',
+        'enabled',
+        'deliveryMode',
+        'idempotencyKey',
+    ],
+    update: [
+        'action',
+        'orgId',
+        'projectId',
+        'cronTriggerId',
+        'name',
+        'agentId',
+        'agentProfileId',
+        'integrationId',
+        'cron',
+        'timezone',
+        'messageTemplate',
+        'enabled',
+        'deliveryMode',
+    ],
+    delete: ['action', 'orgId', 'projectId', 'cronTriggerId'],
+    run: ['action', 'orgId', 'projectId', 'cronTriggerId', 'idempotencyKey'],
 };
 function invalid(message) {
     return new OmnaraInvalidArgumentError(message);
@@ -56,7 +102,7 @@ function parseAction(value) {
     if (typeof value === 'string' && CRON_ACTIONS.includes(value)) {
         return value;
     }
-    throw invalid('action must be one of list or get.');
+    throw invalid('action must be one of list, get, create, update, delete, or run.');
 }
 /** Reject unknown and cross-action arguments before any credential or network work. */
 function rejectIrrelevantArgs(args, action) {
@@ -75,7 +121,7 @@ function rejectIrrelevantArgs(args, action) {
 /** Validate a required cron trigger ID without echoing the rejected value. */
 function requireCronTriggerId(value) {
     if (typeof value !== 'string' || value.trim().length === 0) {
-        throw invalid('cronTriggerId is required for get and must be a non-empty cron_... ID from action list.');
+        throw invalid('cronTriggerId is required for get, update, delete, and run and must be a non-empty cron_... ID from action list.');
     }
     if (!CRON_TRIGGER_ID_PATTERN.test(value)) {
         throw invalid('cronTriggerId must be a cron_... ID from action list; the provided value is not a valid ID.');
@@ -116,6 +162,181 @@ function parseSort(value) {
         throw invalid(`sort must be one of ${RESOURCE_SORTS.join(', ')}.`);
     }
     return value;
+}
+/** Mirror the SDK ResourceName policy: 1-64 Unicode chars, no edge spaces or invisible chars. */
+function parseResourceName(value) {
+    if (typeof value !== 'string') {
+        throw invalid('name must be a string.');
+    }
+    const chars = Array.from(value).length;
+    if (chars < 1 || chars > MAX_RESOURCE_NAME_CHARS) {
+        throw invalid(`name must be 1-${MAX_RESOURCE_NAME_CHARS} characters.`);
+    }
+    if (value !== value.trim()) {
+        throw invalid('name must not start or end with whitespace.');
+    }
+    if (RESOURCE_NAME_INVISIBLE_PATTERN.test(value) || NON_ORDINARY_SPACE_PATTERN.test(value)) {
+        throw invalid('name must not contain control characters or non-ordinary whitespace.');
+    }
+    return value;
+}
+function parseCronExpression(value) {
+    if (typeof value !== 'string') {
+        throw invalid('cron must be a string.');
+    }
+    if (value.length < MIN_CRON_EXPRESSION_CHARS || value.length > MAX_CRON_EXPRESSION_CHARS) {
+        throw invalid(`cron must be ${MIN_CRON_EXPRESSION_CHARS}-${MAX_CRON_EXPRESSION_CHARS} characters.`);
+    }
+    if (TZ_PREFIX_PATTERN.test(value)) {
+        throw invalid('cron must not use a TZ= or CRON_TZ= prefix; set timezone instead.');
+    }
+    return value;
+}
+function parseTimezone(value) {
+    if (value === undefined)
+        return undefined;
+    if (typeof value !== 'string') {
+        throw invalid('timezone must be a string.');
+    }
+    if (value.length > MAX_TIMEZONE_CHARS) {
+        throw invalid(`timezone must be at most ${MAX_TIMEZONE_CHARS} characters.`);
+    }
+    return value;
+}
+function parseMessageTemplate(value, required) {
+    if (value === undefined) {
+        if (required)
+            throw invalid('messageTemplate is required for create.');
+        return undefined;
+    }
+    if (typeof value !== 'string') {
+        throw invalid('messageTemplate must be a string.');
+    }
+    if (value.length > MAX_MESSAGE_TEMPLATE_CHARS) {
+        throw invalid(`messageTemplate must be at most ${MAX_MESSAGE_TEMPLATE_CHARS} characters.`);
+    }
+    return value;
+}
+function parseEnabled(value) {
+    if (value === undefined)
+        return undefined;
+    if (typeof value !== 'boolean') {
+        throw invalid('enabled must be a boolean.');
+    }
+    return value;
+}
+function parseDeliveryMode(value) {
+    if (value === undefined)
+        return undefined;
+    if (typeof value !== 'string' || !DELIVERY_MODES.includes(value)) {
+        throw invalid('deliveryMode must be one of queued or steering.');
+    }
+    return value;
+}
+function parseOptionalIdempotencyKey(value) {
+    if (value === undefined)
+        return undefined;
+    if (typeof value !== 'string' ||
+        value.length < 1 ||
+        value.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+        throw invalid(`idempotencyKey must be between 1 and ${MAX_IDEMPOTENCY_KEY_LENGTH} characters.`);
+    }
+    return value;
+}
+function parseActionTargetId(value, label, pattern, example, action) {
+    if (value === undefined)
+        return undefined;
+    if (typeof value !== 'string' || value.trim().length === 0) {
+        throw invalid(`${label} must be a non-empty ${example} ID for action ${action}.`);
+    }
+    if (!pattern.test(value)) {
+        throw invalid(`${label} must be a ${example} ID; the provided value is not a valid ID.`);
+    }
+    return value;
+}
+function rejectIntegrationTarget() {
+    throw invalid('integration targets are not supported for create or update; integrations management is out of scope.');
+}
+function parseCreateArgs(args) {
+    if (args.integrationId !== undefined)
+        rejectIntegrationTarget();
+    const agentId = parseActionTargetId(args.agentId, 'agentId', AGENT_ID_PATTERN, 'agt_...', 'create');
+    const agentProfileId = parseActionTargetId(args.agentProfileId, 'agentProfileId', AGENT_PROFILE_ID_PATTERN, 'aprf_...', 'create');
+    if (agentId !== undefined && agentProfileId !== undefined) {
+        throw invalid('provide only one of agentId or agentProfileId for create.');
+    }
+    if (agentId === undefined && agentProfileId === undefined) {
+        throw invalid('create requires an agentId (agent target) or agentProfileId (profile target).');
+    }
+    const deliveryMode = parseDeliveryMode(args.deliveryMode);
+    if (agentProfileId !== undefined && deliveryMode !== undefined) {
+        throw invalid('deliveryMode is only supported for agent targets.');
+    }
+    const name = parseResourceName(args.name);
+    const cron = parseCronExpression(args.cron);
+    const timezone = parseTimezone(args.timezone);
+    const messageTemplate = parseMessageTemplate(args.messageTemplate, true);
+    if (messageTemplate === undefined)
+        throw invalid('messageTemplate is required for create.');
+    const enabled = parseEnabled(args.enabled) ?? true;
+    const idempotencyKey = parseOptionalIdempotencyKey(args.idempotencyKey);
+    const target = agentId !== undefined
+        ? {
+            type: 'agent',
+            agent_id: agentId,
+            ...(deliveryMode !== undefined ? { delivery_mode: deliveryMode } : {}),
+        }
+        : { type: 'profile', agent_profile_id: agentProfileId };
+    return {
+        name,
+        target,
+        cron,
+        ...(timezone !== undefined ? { timezone } : {}),
+        messageTemplate,
+        enabled,
+        ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+    };
+}
+function parseUpdateArgs(args) {
+    const cronTriggerId = requireCronTriggerId(args.cronTriggerId);
+    if (args.integrationId !== undefined)
+        rejectIntegrationTarget();
+    const agentId = parseActionTargetId(args.agentId, 'agentId', AGENT_ID_PATTERN, 'agt_...', 'update');
+    const agentProfileId = parseActionTargetId(args.agentProfileId, 'agentProfileId', AGENT_PROFILE_ID_PATTERN, 'aprf_...', 'update');
+    if (agentId !== undefined && agentProfileId !== undefined) {
+        throw invalid('provide only one of agentId or agentProfileId for update.');
+    }
+    const deliveryMode = parseDeliveryMode(args.deliveryMode);
+    if (agentProfileId !== undefined && deliveryMode !== undefined) {
+        throw invalid('deliveryMode is only supported for agent targets.');
+    }
+    const name = args.name !== undefined ? parseResourceName(args.name) : undefined;
+    const cron = args.cron !== undefined ? parseCronExpression(args.cron) : undefined;
+    const timezone = parseTimezone(args.timezone);
+    const messageTemplate = parseMessageTemplate(args.messageTemplate, false);
+    const enabled = parseEnabled(args.enabled);
+    if (name === undefined &&
+        cron === undefined &&
+        timezone === undefined &&
+        messageTemplate === undefined &&
+        enabled === undefined &&
+        deliveryMode === undefined) {
+        throw invalid('update requires at least one mutable field (name, cron, timezone, messageTemplate, enabled, or deliveryMode); nothing to update.');
+    }
+    return {
+        cronTriggerId,
+        ...(name !== undefined ? { name } : {}),
+        ...(cron !== undefined ? { cron } : {}),
+        ...(timezone !== undefined ? { timezone } : {}),
+        ...(messageTemplate !== undefined ? { messageTemplate } : {}),
+        ...(enabled !== undefined ? { enabled } : {}),
+        ...(deliveryMode !== undefined ? { deliveryMode } : {}),
+        ...(agentId !== undefined
+            ? { declaredTarget: { type: 'agent', agentId } }
+            : agentProfileId !== undefined
+                ? { declaredTarget: { type: 'profile', agentProfileId } }
+                : {}),
+    };
 }
 function metadataString(value) {
     return typeof value === 'string' ? sliceCharsSafe(value, MAX_METADATA_TEXT_CHARS) : '';
@@ -364,30 +585,68 @@ function triggerLines(trigger) {
     }
     return lines;
 }
+function triggerDetailLines(trigger) {
+    return triggerLines(trigger).map((line) => line.replace(/^- /u, ''));
+}
 function renderCronTriggers(value, maxChars) {
     let lines;
-    if (value.action === 'list') {
-        lines = [`Cron triggers in project ${value.projectId} (${value.items.length}):`];
-        if (value.items.length === 0)
-            lines.push('No cron triggers found.');
-        for (const item of value.items)
-            lines.push(...triggerLines(item));
-        if (value.truncated) {
-            lines.push(value.rowsDropped
-                ? 'Output truncated by maxResponseBytes; narrow the filters or limit.'
-                : 'Output truncated by maxResponseBytes.');
-        }
-        if (value.nextCursor !== null) {
-            lines.push(moreResultsLine('omnara_cron_triggers', value.nextCursor));
-        }
-    }
-    else {
-        lines = [
-            `Cron trigger ${value.trigger.name} (${value.trigger.id}) in project ${value.projectId}:`,
-            ...triggerLines(value.trigger).map((line) => line.replace(/^- /u, '')),
-        ];
-        if (value.truncated)
-            lines.push('Output truncated by maxResponseBytes.');
+    switch (value.action) {
+        case 'list':
+            lines = [`Cron triggers in project ${value.projectId} (${value.items.length}):`];
+            if (value.items.length === 0)
+                lines.push('No cron triggers found.');
+            for (const item of value.items)
+                lines.push(...triggerLines(item));
+            if (value.truncated) {
+                lines.push(value.rowsDropped
+                    ? 'Output truncated by maxResponseBytes; narrow the filters or limit.'
+                    : 'Output truncated by maxResponseBytes.');
+            }
+            if (value.nextCursor !== null) {
+                lines.push(moreResultsLine('omnara_cron_triggers', value.nextCursor));
+            }
+            break;
+        case 'get':
+            lines = [
+                `Cron trigger ${value.trigger.name} (${value.trigger.id}) in project ${value.projectId}:`,
+                ...triggerDetailLines(value.trigger),
+            ];
+            if (value.truncated)
+                lines.push('Output truncated by maxResponseBytes.');
+            break;
+        case 'create':
+            lines = [
+                `Created cron trigger ${value.trigger.name} (${value.trigger.id}) in project ${value.projectId}:`,
+                ...triggerDetailLines(value.trigger),
+            ];
+            if (!value.trigger.enabled) {
+                lines.push('Paused: enabled: false pauses future firings (reversible); set enabled: true to resume. The action delete removes the trigger permanently.');
+            }
+            break;
+        case 'update':
+            lines = [
+                `Updated cron trigger ${value.trigger.name} (${value.trigger.id}) in project ${value.projectId}:`,
+                ...triggerDetailLines(value.trigger),
+            ];
+            if (!value.trigger.enabled) {
+                lines.push('Paused: enabled: false pauses future firings (reversible); set enabled: true to resume. The action delete removes the trigger permanently.');
+            }
+            break;
+        case 'delete':
+            lines = [
+                `Deleted cron trigger ${value.cronTriggerId} in project ${value.projectId}. This is permanent and cannot be undone; agents it already launched keep running and active watches on those agents are unaffected (use omnara_watch_agent or omnara_cancel_agent for those agents).`,
+            ];
+            break;
+        case 'run':
+            lines =
+                value.agentId !== null
+                    ? [
+                        `Ran cron trigger ${value.cronTriggerId}: launched agent ${value.agentId}. Follow up with omnara_watch_agent or omnara_read_timeline; no watch was started automatically.`,
+                    ]
+                    : [
+                        `Ran cron trigger ${value.cronTriggerId} for an integration target: no agent was launched (agentId is null).`,
+                    ];
+            break;
     }
     return renderTextBlock(lines.join('\n'), maxChars);
 }
@@ -475,18 +734,28 @@ function outputBase(action) {
         projectId: { type: 'string', required: true },
     };
 }
-/** Register the read-only omnara_cron_triggers tool (list, get) and return its disposer. */
+function triggerMutationOutputSchema(action) {
+    return {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+            ...outputBase(action),
+            trigger: triggerOutputSchema(true),
+        },
+    };
+}
+/** Register the omnara_cron_triggers tool (list, get, create, update, delete, run). */
 export function registerCronTriggerTools(ctx, config, service) {
     const cronTriggersTool = defineTool({
         name: 'omnara_cron_triggers',
         ...presentersFor('omnara_cron_triggers', config.maxRenderTextChars),
-        description: "Read-only Omnara cron triggers: list project triggers (name/agent/profile/integration filters, pagination) or get one by cronTriggerId, with bounded, redacted message_template and settings previews. No create/update/delete/run yet.",
+        description: 'List, get, create, update, delete, or run Omnara project cron triggers with bounded, redacted previews; delete is permanent and disabling a trigger pauses future firings.',
         parameters: {
             action: {
                 type: 'string',
                 enum: CRON_ACTIONS,
                 required: true,
-                description: 'list triggers or get one by cronTriggerId.',
+                description: 'list, get, create, update, delete, or run a cron trigger.',
             },
             orgId: {
                 type: 'string',
@@ -498,19 +767,19 @@ export function registerCronTriggerTools(ctx, config, service) {
             },
             name: {
                 type: 'string',
-                description: 'list only: case-insensitive name glob (* and ?; \\ escapes), 1-200 chars.',
+                description: 'list: case-insensitive glob (* and ?; \\ escapes), 1-200 chars; create/update: trigger name, 1-64 chars.',
             },
             agentId: {
                 type: 'string',
-                description: 'list only: filter by target agent (agt_...).',
+                description: 'list filter or create/update agent target (agt_...).',
             },
             agentProfileId: {
                 type: 'string',
-                description: 'list only: filter by target profile (aprf_...).',
+                description: 'list filter or create/update profile target (aprf_...).',
             },
             integrationId: {
                 type: 'string',
-                description: 'list only: filter by target integration (itg_...).',
+                description: 'list only: filter by target integration (itg_...); create/update reject integration.',
             },
             sort: {
                 type: 'string',
@@ -527,7 +796,32 @@ export function registerCronTriggerTools(ctx, config, service) {
             },
             cronTriggerId: {
                 type: 'string',
-                description: 'get only: cron trigger ID (cron_...) from action list.',
+                description: 'get/update/delete/run: cron trigger ID (cron_...) from action list.',
+            },
+            cron: {
+                type: 'string',
+                description: 'create/update: 5-field cron expression (9-256 chars); no TZ=/CRON_TZ= prefix.',
+            },
+            timezone: {
+                type: 'string',
+                description: 'create/update: optional IANA time zone (max 64 chars).',
+            },
+            messageTemplate: {
+                type: 'string',
+                description: 'create required/update optional: Go text/template rendered per firing (max 65536 chars).',
+            },
+            enabled: {
+                type: 'boolean',
+                description: 'create/update: false pauses future firings (reversible); create default true.',
+            },
+            deliveryMode: {
+                type: 'string',
+                enum: DELIVERY_MODES,
+                description: 'create/update agent targets only: omitted on update preserves the current mode.',
+            },
+            idempotencyKey: {
+                type: 'string',
+                description: 'create/run only: optional 1-255 char Idempotency-Key; rejected on other actions.',
             },
         },
         timeoutMs: READ_TIMEOUT_MS,
@@ -557,6 +851,26 @@ export function registerCronTriggerTools(ctx, config, service) {
                             ...outputBase('get'),
                             trigger: triggerOutputSchema(true),
                             truncated: { type: 'boolean', required: true },
+                        },
+                    },
+                    triggerMutationOutputSchema('create'),
+                    triggerMutationOutputSchema('update'),
+                    {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                            ...outputBase('delete'),
+                            cronTriggerId: { type: 'string', required: true },
+                            deleted: { type: 'boolean', required: true },
+                        },
+                    },
+                    {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                            ...outputBase('run'),
+                            cronTriggerId: { type: 'string', required: true },
+                            agentId: { ...nullableStringSchema(), required: true },
                         },
                     },
                 ],
@@ -641,38 +955,201 @@ export function registerCronTriggerTools(ctx, config, service) {
                     }
                     return redacted;
                 }
+                if (action === 'get') {
+                    const cronTriggerId = requireCronTriggerId(args.cronTriggerId);
+                    const client = await service.resolveClient(ctx);
+                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
+                    const response = await omnaraSdk.getCronTrigger({
+                        client,
+                        path: { orgID: orgId, projectID: projectId, cronTriggerID: cronTriggerId },
+                        ...signal,
+                    });
+                    const base = {
+                        action: 'get',
+                        orgId: redactSecrets(orgId),
+                        projectId: redactSecrets(projectId),
+                    };
+                    const trigger = mapCronTrigger(response.data);
+                    const kept = trimToBudget([trigger], {
+                        maxBytes: config.maxResponseBytes,
+                        cursorOf: () => undefined,
+                        serialize: (items) => ({
+                            ...base,
+                            trigger: items[0],
+                            truncated: true,
+                        }),
+                        shrinkLastToFit: (item, fits) => shrinkTriggerToFit(item, fits),
+                    });
+                    const fitted = kept[0];
+                    if (fitted === undefined) {
+                        throw invalid(MAX_RESPONSE_BYTES_ERROR);
+                    }
+                    const result = {
+                        ...base,
+                        trigger: fitted,
+                        truncated: fitted !== trigger,
+                    };
+                    const redacted = redactDeep(result);
+                    if (jsonByteLength(redacted) > config.maxResponseBytes) {
+                        throw invalid(MAX_RESPONSE_BYTES_ERROR);
+                    }
+                    return redacted;
+                }
+                if (action === 'create') {
+                    const parsed = parseCreateArgs(rawArgs);
+                    const client = await service.resolveClient(ctx);
+                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
+                    const body = {
+                        name: parsed.name,
+                        target: parsed.target,
+                        cron: parsed.cron,
+                        ...(parsed.timezone !== undefined ? { timezone: parsed.timezone } : {}),
+                        message_template: parsed.messageTemplate,
+                        enabled: parsed.enabled,
+                    };
+                    const response = await omnaraSdk.createCronTrigger({
+                        client,
+                        path: { orgID: orgId, projectID: projectId },
+                        body,
+                        ...(parsed.idempotencyKey !== undefined
+                            ? { headers: { 'Idempotency-Key': parsed.idempotencyKey } }
+                            : {}),
+                        ...signal,
+                    });
+                    const result = {
+                        action: 'create',
+                        orgId: redactSecrets(orgId),
+                        projectId: redactSecrets(projectId),
+                        trigger: mapCronTrigger(response.data),
+                    };
+                    const redacted = redactDeep(result);
+                    if (jsonByteLength(redacted) > config.maxResponseBytes) {
+                        throw invalid(MAX_RESPONSE_BYTES_ERROR);
+                    }
+                    return redacted;
+                }
+                if (action === 'update') {
+                    const parsed = parseUpdateArgs(rawArgs);
+                    const client = await service.resolveClient(ctx);
+                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
+                    const path = {
+                        orgID: orgId,
+                        projectID: projectId,
+                        cronTriggerID: parsed.cronTriggerId,
+                    };
+                    const currentResponse = await omnaraSdk.getCronTrigger({
+                        client,
+                        path,
+                        ...signal,
+                    });
+                    const currentSource = currentResponse.data;
+                    const currentTarget = mapTarget(isRecord(currentSource) ? currentSource.target : undefined);
+                    if (currentTarget.type === 'integration') {
+                        rejectIntegrationTarget();
+                    }
+                    if (parsed.declaredTarget !== undefined) {
+                        const matchesAgent = parsed.declaredTarget.type === 'agent' &&
+                            currentTarget.type === 'agent' &&
+                            currentTarget.agentId === parsed.declaredTarget.agentId;
+                        const matchesProfile = parsed.declaredTarget.type === 'profile' &&
+                            currentTarget.type === 'profile' &&
+                            currentTarget.agentProfileId === parsed.declaredTarget.agentProfileId;
+                        if (!matchesAgent && !matchesProfile) {
+                            throw invalid('cron trigger target type and ID are immutable; update cannot change the target.');
+                        }
+                    }
+                    if (parsed.deliveryMode !== undefined && currentTarget.type !== 'agent') {
+                        throw invalid('deliveryMode is only supported for agent targets.');
+                    }
+                    let updateTarget;
+                    if (parsed.deliveryMode !== undefined && currentTarget.type === 'agent') {
+                        updateTarget = {
+                            type: 'agent',
+                            agent_id: currentTarget.agentId,
+                            delivery_mode: parsed.deliveryMode,
+                        };
+                    }
+                    else if (parsed.declaredTarget?.type === 'agent') {
+                        updateTarget = {
+                            type: 'agent',
+                            agent_id: parsed.declaredTarget.agentId,
+                        };
+                    }
+                    else if (parsed.declaredTarget?.type === 'profile') {
+                        updateTarget = {
+                            type: 'profile',
+                            agent_profile_id: parsed.declaredTarget.agentProfileId,
+                        };
+                    }
+                    const body = {
+                        ...(parsed.name !== undefined ? { name: parsed.name } : {}),
+                        ...(parsed.cron !== undefined ? { cron: parsed.cron } : {}),
+                        ...(parsed.timezone !== undefined ? { timezone: parsed.timezone } : {}),
+                        ...(parsed.messageTemplate !== undefined
+                            ? { message_template: parsed.messageTemplate }
+                            : {}),
+                        ...(parsed.enabled !== undefined ? { enabled: parsed.enabled } : {}),
+                        ...(updateTarget !== undefined ? { target: updateTarget } : {}),
+                    };
+                    const response = await omnaraSdk.updateCronTrigger({
+                        client,
+                        path,
+                        body,
+                        ...signal,
+                    });
+                    const result = {
+                        action: 'update',
+                        orgId: redactSecrets(orgId),
+                        projectId: redactSecrets(projectId),
+                        trigger: mapCronTrigger(response.data),
+                    };
+                    const redacted = redactDeep(result);
+                    if (jsonByteLength(redacted) > config.maxResponseBytes) {
+                        throw invalid(MAX_RESPONSE_BYTES_ERROR);
+                    }
+                    return redacted;
+                }
+                if (action === 'delete') {
+                    const cronTriggerId = requireCronTriggerId(args.cronTriggerId);
+                    const client = await service.resolveClient(ctx);
+                    const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
+                    await omnaraSdk.deleteCronTrigger({
+                        client,
+                        path: { orgID: orgId, projectID: projectId, cronTriggerID: cronTriggerId },
+                        ...signal,
+                    });
+                    const result = {
+                        action: 'delete',
+                        orgId: redactSecrets(orgId),
+                        projectId: redactSecrets(projectId),
+                        cronTriggerId: redactSecrets(cronTriggerId),
+                        deleted: true,
+                    };
+                    const redacted = redactDeep(result);
+                    if (jsonByteLength(redacted) > config.maxResponseBytes) {
+                        throw invalid(MAX_RESPONSE_BYTES_ERROR);
+                    }
+                    return redacted;
+                }
                 const cronTriggerId = requireCronTriggerId(args.cronTriggerId);
+                const idempotencyKey = parseOptionalIdempotencyKey(args.idempotencyKey);
                 const client = await service.resolveClient(ctx);
                 const { orgId, projectId } = await resolveScope(client, config, args, exec.signal, service.getSessionScope());
-                const response = await omnaraSdk.getCronTrigger({
+                const response = await omnaraSdk.runCronTrigger({
                     client,
                     path: { orgID: orgId, projectID: projectId, cronTriggerID: cronTriggerId },
+                    ...(idempotencyKey !== undefined
+                        ? { headers: { 'Idempotency-Key': idempotencyKey } }
+                        : {}),
                     ...signal,
                 });
-                const base = {
-                    action: 'get',
+                const rawAgentId = nonEmptyString(response.data?.agent_id);
+                const result = {
+                    action: 'run',
                     orgId: redactSecrets(orgId),
                     projectId: redactSecrets(projectId),
-                };
-                const trigger = mapCronTrigger(response.data);
-                const kept = trimToBudget([trigger], {
-                    maxBytes: config.maxResponseBytes,
-                    cursorOf: () => undefined,
-                    serialize: (items) => ({
-                        ...base,
-                        trigger: items[0],
-                        truncated: true,
-                    }),
-                    shrinkLastToFit: (item, fits) => shrinkTriggerToFit(item, fits),
-                });
-                const fitted = kept[0];
-                if (fitted === undefined) {
-                    throw invalid(MAX_RESPONSE_BYTES_ERROR);
-                }
-                const result = {
-                    ...base,
-                    trigger: fitted,
-                    truncated: fitted !== trigger,
+                    cronTriggerId: redactSecrets(cronTriggerId),
+                    agentId: rawAgentId !== undefined ? metadataString(rawAgentId) : null,
                 };
                 const redacted = redactDeep(result);
                 if (jsonByteLength(redacted) > config.maxResponseBytes) {

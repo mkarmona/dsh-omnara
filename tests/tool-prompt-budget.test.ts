@@ -16,7 +16,7 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     omnara_artifact: { tokens: 385, chars: 1_537 },
     omnara_auth_status: { tokens: 62, chars: 248 },
     omnara_cancel_agent: { tokens: 197, chars: 785 },
-    omnara_cron_triggers: { tokens: 405, chars: 1_617 },
+    omnara_cron_triggers: { tokens: 618, chars: 2_471 },
     omnara_get_agent: { tokens: 335, chars: 1_340 },
     omnara_interactions: { tokens: 533, chars: 2_130 },
     omnara_launch_agent: { tokens: 1_009, chars: 4_036 },
@@ -45,7 +45,7 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     'Backlog & tokens': 609,
     Memory: 806,
     Usage: 694,
-    'Cron triggers': 405,
+    'Cron triggers': 618,
   };
   const FAMILY_MEMBERS: Record<string, readonly string[]> = {
     Auth: ['omnara_auth_status', 'omnara_login_start', 'omnara_login_poll', 'omnara_logout'],
@@ -72,8 +72,8 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     Usage: ['omnara_usage'],
     'Cron triggers': ['omnara_cron_triggers'],
   };
-  const EXPECTED_CHARS = 41_858;
-  const EXPECTED_TOTAL_TOKENS = 10_474;
+  const EXPECTED_CHARS = 42_712;
+  const EXPECTED_TOTAL_TOKENS = 10_687;
   const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
   const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
   const EXPECTED_TOTAL_SENTENCE = `**Total: ${EXPECTED_CHARS_LABEL} serialized chars → ${EXPECTED_TOKENS_LABEL} estimated tokens**`;
@@ -312,13 +312,20 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
       expect(description('omnara_artifact')).toMatch(/timeline-derived/i);
       expect(description('omnara_artifact')).toMatch(/nothing is written to local files/i);
       expect(prop('omnara_artifact', 'action')).toMatch(/no global artifact list exists/i);
-      expect(description('omnara_cron_triggers')).toMatch(/read-only/i);
       expect(description('omnara_cron_triggers')).toMatch(/cron triggers/i);
       expect(description('omnara_cron_triggers')).toMatch(/bounded, redacted/i);
       expect(description('omnara_cron_triggers')).toMatch(/previews/i);
+      expect(description('omnara_cron_triggers')).toMatch(/delete is permanent/i);
       expect(description('omnara_cron_triggers')).not.toMatch(/allowCronDeleteWithoutAsk|allowArchiveWithoutAsk/i);
       expect(prop('omnara_cron_triggers', 'name')).toMatch(/1-200/);
-      expect(prop('omnara_cron_triggers', 'cronTriggerId')).toMatch(/get only/i);
+      expect(prop('omnara_cron_triggers', 'name')).toMatch(/1-64/);
+      expect(prop('omnara_cron_triggers', 'cronTriggerId')).toMatch(/get\/update\/delete\/run/i);
+      expect(prop('omnara_cron_triggers', 'cron')).toMatch(/9-256/);
+      expect(prop('omnara_cron_triggers', 'timezone')).toMatch(/64/);
+      expect(prop('omnara_cron_triggers', 'messageTemplate')).toMatch(/65536/);
+      expect(prop('omnara_cron_triggers', 'enabled')).toMatch(/reversible/i);
+      expect(prop('omnara_cron_triggers', 'deliveryMode')).toMatch(/omitted on update preserves/i);
+      expect(prop('omnara_cron_triggers', 'idempotencyKey')).toMatch(/create\/run only/i);
 
 
       // omnara_agent_config keeps its return-field cue within the token budget.

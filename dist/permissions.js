@@ -111,8 +111,22 @@ const ACTION_TOOLS = {
         },
     },
     omnara_cron_triggers: {
-        destructive: { list: 'allow', get: 'allow' },
-        mutating: { list: 'allow', get: 'allow' },
+        destructive: {
+            list: 'allow',
+            get: 'allow',
+            create: 'allow',
+            update: 'allow',
+            delete: 'ask',
+            run: 'allow',
+        },
+        mutating: {
+            list: 'allow',
+            get: 'allow',
+            create: 'ask',
+            update: 'ask',
+            delete: 'ask',
+            run: 'ask',
+        },
     },
 };
 /** Explicit classifications for shipped tools without an `action` argument. */
@@ -182,6 +196,12 @@ export function classifyPermission(toolName, args, mode, options) {
         options?.allowArchiveWithoutAsk === true) {
         return 'allow';
     }
+    if (toolName === 'omnara_cron_triggers' &&
+        mode === 'ask-destructive' &&
+        actionOf(args) === 'delete' &&
+        options?.allowCronDeleteWithoutAsk === true) {
+        return 'allow';
+    }
     const actionTool = ACTION_TOOLS[toolName];
     if (actionTool !== undefined) {
         const action = actionOf(args);
@@ -211,6 +231,8 @@ export function isDestructiveAction(toolName, args) {
         return true;
     if (toolName === 'omnara_agent_profiles' && actionOf(args) === 'delete')
         return true;
+    if (toolName === 'omnara_cron_triggers' && actionOf(args) === 'delete')
+        return true;
     return isDestructiveMemoryAction(toolName, args);
 }
 function destructiveActionLabel(toolName) {
@@ -225,9 +247,12 @@ function destructiveActionLabel(toolName) {
         return 'this permanently deletes the Omnara memory store';
     if (toolName === 'omnara_agent_profiles')
         return 'this permanently deletes the Omnara agent profile';
+    if (toolName === 'omnara_cron_triggers')
+        return 'this permanently deletes the Omnara cron trigger';
     return 'this permanently deletes Omnara data';
 }
 const DESTRUCTIVE_APPROVALS_GUIDANCE = 'If interactive approvals are disabled (for example in a chat client such as Fish Pocket without an approval prompt UI), destructive actions fail closed: enable approvals or temporarily set permissionMode: allow-all in cordis.patch.yml (never silently bypass), then revert it. Under the default permissionMode: ask-destructive, archive, permanent delete, and token revoke ask; allowArchiveWithoutAsk: true is an archive-only opt-in (archive is one-way: there is no unarchive API in @omnara/sdk@0.1.67, and memory delete and token revoke remain ask).';
+const CRON_DELETE_APPROVALS_GUIDANCE = 'If interactive approvals are disabled (for example in a chat client such as Fish Pocket without an approval prompt UI), cron trigger deletion fails closed: enable approvals or temporarily set permissionMode: allow-all in cordis.patch.yml (never silently bypass), then revert it. Under the default permissionMode: ask-destructive, cron trigger delete asks; allowCronDeleteWithoutAsk: true is a cron-delete-only opt-in (it does not affect archive, memory delete, profile delete, token revoke, or cron create/update/run, and never applies under ask-mutating or ask-all).';
 /**
  * Register the `tools/pre-execute` waterfall gate. Non-omnara calls pass
  * through unchanged; Omnara calls either delegate as allowed or return an
@@ -242,8 +267,10 @@ export function registerPermissionGate(ctx, config) {
             return { kind: 'cancel' };
         const mode = readLiveConfigValue(config.permissionMode) ?? CONFIG_FALLBACKS.permissionMode;
         const allowArchiveWithoutAsk = readLiveBoolean(config.allowArchiveWithoutAsk, CONFIG_FALLBACKS.allowArchiveWithoutAsk);
+        const allowCronDeleteWithoutAsk = readLiveBoolean(config.allowCronDeleteWithoutAsk, CONFIG_FALLBACKS.allowCronDeleteWithoutAsk);
         const decision = classifyPermission(exec.name, exec.arguments, mode, {
             allowArchiveWithoutAsk,
+            allowCronDeleteWithoutAsk,
         });
         if (decision === 'allow')
             return next();
@@ -292,13 +319,33 @@ export function registerPermissionGate(ctx, config) {
                 },
             };
         }
-        if (destructive) {
-            const actionLabel = destructiveActionLabel(exec.name);
+        const cronAction = exec.name === 'omnara_cron_triggers' ? actionOf(exec.arguments) : undefined;
+        const isCronSpendAction = cronAction === 'create' || cronAction === 'update' || cronAction === 'run';
+        if (isCronSpendAction) {
+            const spendReason = cronAction === 'run'
+                ? 'run can launch an agent and spend model tokens'
+                : 'scheduled firings can spend model tokens later, and run can launch an agent and spend model tokens';
+            const spendDisplay = cronAction === 'run'
+                ? 'Running a trigger can launch an agent and spend model tokens.'
+                : 'Scheduling cron firings can spend model tokens later; run can launch an agent and spend model tokens.';
             return {
                 kind: 'ask',
-                reason: `Omnara tool ${exec.name} requires approval in ${mode} mode. Destructive action: ${actionLabel}. ${DESTRUCTIVE_APPROVALS_GUIDANCE}`,
+                reason: `Omnara tool ${exec.name} requires approval in ${mode} mode. Action "${cronAction}" changes cron triggers: ${spendReason}.`,
                 displayReason: {
-                    en: `Allow Omnara to proceed with ${exec.name}? Destructive action: ${actionLabel}. ${DESTRUCTIVE_APPROVALS_GUIDANCE}`,
+                    en: `Allow ${exec.name} (${cronAction})? ${spendDisplay}`,
+                },
+            };
+        }
+        if (destructive) {
+            const actionLabel = destructiveActionLabel(exec.name);
+            const guidance = exec.name === 'omnara_cron_triggers'
+                ? CRON_DELETE_APPROVALS_GUIDANCE
+                : DESTRUCTIVE_APPROVALS_GUIDANCE;
+            return {
+                kind: 'ask',
+                reason: `Omnara tool ${exec.name} requires approval in ${mode} mode. Destructive action: ${actionLabel}. ${guidance}`,
+                displayReason: {
+                    en: `Allow Omnara to proceed with ${exec.name}? Destructive action: ${actionLabel}. ${guidance}`,
                 },
             };
         }

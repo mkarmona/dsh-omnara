@@ -128,16 +128,17 @@ function hasLoneSurrogate(text: string): boolean {
   return false;
 }
 
-describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
-  it('registers one read-only tool with strict action enum, lean description, and no mutation SDK surface', () => {
+describe('v0.13.0 omnara_cron_triggers tool', () => {
+  it('registers one tool with strict action enum, lean description, and no runtime fs/timer side effects', () => {
     const harness = createCronHarness();
     expect(harness.tools.map((tool) => tool.name)).toEqual(['omnara_cron_triggers']);
     const tool = harness.byName.get('omnara_cron_triggers') as ToolDefinition;
     expect(tool.description.length).toBeLessThanOrEqual(300);
     expect(tool.description.split(/(?<=[.!?])\s+/u).filter((s) => s.length > 0).length).toBeLessThanOrEqual(2);
-    expect(tool.description).toMatch(/read-only/i);
-    expect(tool.description).toMatch(/list/i);
-    expect(tool.description).toMatch(/get/i);
+    expect(tool.description).toMatch(/cron triggers/i);
+    expect(tool.description).toMatch(/bounded, redacted/i);
+    expect(tool.description).toMatch(/previews/i);
+    expect(tool.description).toMatch(/permanent/i);
     expect(tool.description).not.toMatch(/allowArchiveWithoutAsk|allowCronDeleteWithoutAsk|permissionMode/);
     expect(tool.description).not.toMatch(/cron syntax|five-field/i);
 
@@ -145,7 +146,14 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
       properties: Record<string, { enum?: string[]; description?: string }>;
       required?: string[];
     };
-    expect(parameters.properties.action?.enum).toEqual(['list', 'get']);
+    expect(parameters.properties.action?.enum).toEqual([
+      'list',
+      'get',
+      'create',
+      'update',
+      'delete',
+      'run',
+    ]);
     expect(parameters.required).toContain('action');
     expect(parameters.properties.sort?.enum).toEqual([
       'name',
@@ -158,10 +166,6 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
 
     const source = readFileSync(join(import.meta.dirname, '..', 'src/tools/cron-triggers.ts'), 'utf8');
     for (const forbidden of [
-      'createCronTrigger',
-      'updateCronTrigger',
-      'deleteCronTrigger',
-      'runCronTrigger',
       'node:fs',
       'child_process',
       'setTimeout',
@@ -181,7 +185,7 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
     }
     for (const required of [
       "name: 'omnara_cron_triggers'",
-      "const CRON_ACTIONS = ['list', 'get'] as const",
+      "const CRON_ACTIONS = ['list', 'get', 'create', 'update', 'delete', 'run'] as const",
       "const CRON_TRIGGER_ID_PATTERN = /^cron_[a-z2-7]{26}$/u;",
       'const AGENT_ID_PATTERN = /^agt_[a-z2-7]{26}$/u;',
       'const AGENT_PROFILE_ID_PATTERN = /^aprf_[a-z2-7]{26}$/u;',
@@ -189,19 +193,22 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
       'const MAX_NAME_FILTER_CHARS = 200;',
       'omnaraSdk.listCronTriggers(',
       'omnaraSdk.getCronTrigger(',
+      'omnaraSdk.createCronTrigger(',
+      'omnaraSdk.updateCronTrigger(',
+      'omnaraSdk.deleteCronTrigger(',
+      'omnaraSdk.runCronTrigger(',
+      "'Idempotency-Key'",
       'resolveScope(',
       '...signal',
       'assertNotAborted(exec.signal)',
       'redactDeep(result)',
       'trimToBudget(',
       'normalizeToolError(error)',
-      "throw invalid('action must be one of list or get.')",
+      'previewKey(',
+      "throw invalid('action must be one of list, get, create, update, delete, or run.')",
     ]) {
       expect(source, `src/tools/cron-triggers.ts must contain ${required}`).toContain(required);
     }
-    expect(source, 'no mutation SDK calls').not.toMatch(
-      /omnaraSdk\.(?:create|update|delete|run)[A-Za-z]*CronTrigger/u,
-    );
   });
 
   it('lists all three target types with exact wire query mapping and bounded/redacted previews', async () => {
@@ -777,7 +784,7 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
     expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
   });
 
-  it('fails closed for unknown/not-yet-supported actions without echoing input', async () => {
+  it('rejects unsupported actions and missing required mutation fields without echoing input', async () => {
     const { fetchImpl, spy } = createRecordingFetch(() =>
       jsonResponse({ data: [], next_cursor: null }),
     );
@@ -1301,4 +1308,782 @@ describe('v0.13.0 C1 omnara_cron_triggers read-only tool', () => {
     ).toBe(true);
   });
 
+});
+
+describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
+  const agentTarget = { type: 'agent', agent_id: AGT_A } as const;
+  const profileTarget = { type: 'profile', agent_profile_id: APRF_A } as const;
+
+  function mutationHarness(
+    handler: (request: Request) => Response | Promise<Response>,
+    configOverrides: Record<string, unknown> = {},
+  ) {
+    const recorder = createRecordingFetch(handler);
+    const harness = createCronHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        ...configOverrides,
+      }),
+      deps: { fetch: recorder.fetchImpl },
+    });
+    return { ...recorder, harness, tool: harness.byName.get('omnara_cron_triggers') as ToolDefinition };
+  }
+
+  async function expectReject(
+    promise: Promise<unknown>,
+    label: string,
+    pattern: RegExp,
+  ): Promise<void> {
+    let caught: unknown;
+    try {
+      await promise;
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught, label).toBeInstanceOf(Error);
+    expect((caught as Error).name, label).toMatch(
+      /OmnaraInvalidArgumentError|ToolArgsError/,
+    );
+    expect((caught as Error).message, label).toMatch(pattern);
+  }
+
+  function updateHarness(
+    current: Record<string, unknown>,
+    updated: Record<string, unknown>,
+    onPut?: (request: Request, body: Record<string, unknown>) => void,
+  ) {
+    return mutationHarness(async (request) => {
+      const { pathname } = pathAndQuery(request);
+      if (request.method === 'GET') {
+        expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers/${CRON_A}`);
+        return jsonResponse(current);
+      }
+      expect(request.method).toBe('PATCH');
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers/${CRON_A}`);
+      expect(request.headers.get('idempotency-key')).toBeNull();
+      const body = (await request.json()) as Record<string, unknown>;
+      onPut?.(request, body);
+      return jsonResponse(updated);
+    });
+  }
+
+  it('creates an agent-target trigger with exact SDK body, default omission rules, and Idempotency-Key', async () => {
+    const { harness, tool, requests } = mutationHarness(async (request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(request.method).toBe('POST');
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers`);
+      expect(request.headers.get('idempotency-key')).toBe('create-key-1');
+      const body = (await request.json()) as Record<string, unknown>;
+      expect(body).toEqual({
+        name: 'nightly-report',
+        target: { type: 'agent', agent_id: AGT_A, delivery_mode: 'steering' },
+        cron: '0 9 * * *',
+        timezone: 'Europe/Paris',
+        message_template: 'Run {{.trigger.local_date}}',
+        enabled: false,
+      });
+      return jsonResponse(
+        triggerBody({
+          target: { type: 'agent', agent_id: AGT_A, delivery_mode: 'steering' },
+          cron: '0 9 * * *',
+          timezone: 'Europe/Paris',
+          message_template: 'Run {{.trigger.local_date}}',
+          enabled: false,
+          next_fire_at: null,
+        }),
+        201,
+      );
+    });
+    const result = await tool.execute(
+      {
+        action: 'create',
+        name: 'nightly-report',
+        agentId: AGT_A,
+        deliveryMode: 'steering',
+        cron: '0 9 * * *',
+        timezone: 'Europe/Paris',
+        messageTemplate: 'Run {{.trigger.local_date}}',
+        enabled: false,
+        idempotencyKey: 'create-key-1',
+      },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'create',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      trigger: {
+        id: CRON_A,
+        name: 'nightly-report',
+        target: { type: 'agent', agentId: AGT_A, deliveryMode: 'steering' },
+        enabled: false,
+      },
+    });
+    expect(requests).toHaveLength(1);
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+    const rendered = renderText(tool, { action: 'create' }, result, 4_096);
+    expect(rendered).toMatch(/created/i);
+    expect(rendered).toContain('nightly-report');
+    expect(rendered).toMatch(/paus|reversible/i);
+    expect(rendered).toMatch(/delete/i);
+    expect(rendered).toMatch(/permanent/i);
+  });
+
+  it('creates a profile-target trigger with enabled default true and no Idempotency-Key when omitted', async () => {
+    const { tool, requests } = mutationHarness(async (request) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      const generatedKey = request.headers.get('idempotency-key');
+      expect(generatedKey).toMatch(/^[0-9a-f-]{36}$/i);
+      expect(body).toEqual({
+        name: 'profile-launch',
+        target: { type: 'profile', agent_profile_id: APRF_A },
+        cron: '* * * * *',
+        message_template: 'launch {{.trigger.local_date}}',
+        enabled: true,
+      });
+      expect(Object.keys(body).sort()).toEqual([
+        'cron',
+        'enabled',
+        'message_template',
+        'name',
+        'target',
+      ]);
+      return jsonResponse(
+        triggerBody({
+          name: 'profile-launch',
+          target: profileTarget,
+          cron: '* * * * *',
+          message_template: 'launch {{.trigger.local_date}}',
+          enabled: true,
+        }),
+        201,
+      );
+    });
+    const result = await tool.execute(
+      {
+        action: 'create',
+        name: 'profile-launch',
+        agentProfileId: APRF_A,
+        cron: '* * * * *',
+        messageTemplate: 'launch {{.trigger.local_date}}',
+      },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'create',
+      trigger: { target: { type: 'profile', agentProfileId: APRF_A }, enabled: true },
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('accepts create boundary lengths and rejects integration targets and invalid fields pre-network', async () => {
+    const boundaries = mutationHarness(async (request) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      expect(Array.from(body['name'] as string).length).toBe(64);
+      expect((body['name'] as string).length).toBe(128);
+      expect((body['cron'] as string).length).toBe(256);
+      expect((body['timezone'] as string).length).toBe(64);
+      expect((body['message_template'] as string).length).toBe(65_536);
+      return jsonResponse(triggerBody({ name: body['name'] as string }), 201);
+    });
+    const boundaryResult = await boundaries.tool.execute(
+      {
+        action: 'create',
+        name: '😀'.repeat(64),
+        agentId: AGT_A,
+        cron: 'x'.repeat(256),
+        timezone: 'a'.repeat(64),
+        messageTemplate: 'm'.repeat(65_536),
+      },
+      execFor(),
+    );
+    validateOutput(boundaries.tool, boundaryResult);
+    expect(boundaries.requests).toHaveLength(1);
+
+    const { harness, tool, spy } = mutationHarness(() => {
+      throw new Error('create validation must not reach fetch');
+    });
+    const base = {
+      action: 'create',
+      name: 'nightly-report',
+      agentId: AGT_A,
+      cron: '0 9 * * *',
+      messageTemplate: 'Run {{.trigger.local_date}}',
+    };
+    const omit = (record: Record<string, unknown>, ...keys: string[]) =>
+      Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
+    const withoutAgent = omit(base, 'agentId');
+    const invalidCases: Array<[string, Record<string, unknown>, RegExp]> = [
+      ['integration target', { ...withoutAgent, integrationId: ITG_A }, /integration/i],
+      ['integration mixed with agent', { ...base, integrationId: ITG_A }, /integration/i],
+      ['both targets', { ...base, agentProfileId: APRF_A }, /one of|only one|target/i],
+      ['missing target', withoutAgent, /agentId|agentProfileId|target/i],
+      ['bad agentId', { ...base, agentId: 'agt_bad' }, /agentId/i],
+      ['bad agentProfileId', { ...withoutAgent, agentProfileId: 'aprf_bad' }, /agentProfileId/i],
+      ['empty name', { ...base, name: '' }, /name/i],
+      ['whitespace name', { ...base, name: ' padded ' }, /name/i],
+      ['control name', { ...base, name: 'bad\u0000name' }, /name/i],
+      ['zero width name', { ...base, name: 'bad\u200bname' }, /name/i],
+      ['long name', { ...base, name: 'a'.repeat(65) }, /name/i],
+      ['long emoji name', { ...base, name: '😀'.repeat(65) }, /name/i],
+      ['short cron', { ...base, cron: '0 9 * *' }, /cron/i],
+      ['long cron', { ...base, cron: 'x'.repeat(257) }, /cron/i],
+      ['TZ prefix', { ...base, cron: 'TZ=UTC * * * * *' }, /TZ=|timezone/i],
+      ['CRON_TZ prefix', { ...base, cron: 'CRON_TZ=Europe/Paris 0 9 * * *' }, /TZ=|timezone/i],
+      ['long timezone', { ...base, timezone: 'a'.repeat(65) }, /timezone/i],
+      ['missing messageTemplate', omit(base, 'messageTemplate'), /messageTemplate/i],
+      ['long messageTemplate', { ...base, messageTemplate: 'm'.repeat(65_537) }, /messageTemplate/i],
+      ['bad enabled', { ...base, enabled: 'yes' }, /enabled/i],
+      ['bad deliveryMode', { ...base, deliveryMode: 'bogus' }, /deliveryMode/i],
+      ['profile deliveryMode', { ...withoutAgent, agentProfileId: APRF_A, deliveryMode: 'queued' }, /deliveryMode/i],
+      ['empty idempotencyKey', { ...base, idempotencyKey: '' }, /idempotencyKey/i],
+      ['long idempotencyKey', { ...base, idempotencyKey: 'k'.repeat(256) }, /idempotencyKey/i],
+      ['list-only sort', { ...base, sort: 'name' }, /sort/i],
+      ['list-only cursor', { ...base, cursor: 'cur' }, /cursor/i],
+      ['list-only limit', { ...base, limit: 5 }, /limit/i],
+      ['unknown arg', { ...base, bogus: PAT }, /unknown argument/i],
+    ];
+    for (const [label, args, pattern] of invalidCases) {
+      await expectReject(tool.execute(args, execFor()), label, pattern);
+      const error = await tool.execute(args, execFor()).catch((caught: Error) => caught);
+      expect((error as Error).message, label).not.toContain(PAT);
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('updates mutable fields with exact body, omits target/delivery_mode, and keeps matching target declarations', async () => {
+    const current = triggerBody({
+      target: { type: 'agent', agent_id: AGT_A, delivery_mode: 'queued' },
+    });
+    const sets: Array<{
+      label: string;
+      args: Record<string, unknown>;
+      expectBody: Record<string, unknown>;
+    }> = [
+      {
+        label: 'mutable fields only',
+        args: {
+          action: 'update',
+          cronTriggerId: CRON_A,
+          name: 'renamed',
+          cron: '0 10 * * *',
+          timezone: 'UTC',
+          messageTemplate: 'new template',
+          enabled: true,
+        },
+        expectBody: {
+          name: 'renamed',
+          cron: '0 10 * * *',
+          timezone: 'UTC',
+          message_template: 'new template',
+          enabled: true,
+        },
+      },
+      {
+        label: 'matching agent target without delivery_mode',
+        args: {
+          action: 'update',
+          cronTriggerId: CRON_A,
+          agentId: AGT_A,
+          name: 'renamed',
+        },
+        expectBody: { name: 'renamed', target: { type: 'agent', agent_id: AGT_A } },
+      },
+      {
+        label: 'deliveryMode alone on an agent target',
+        args: { action: 'update', cronTriggerId: CRON_A, deliveryMode: 'steering' },
+        expectBody: {
+          target: { type: 'agent', agent_id: AGT_A, delivery_mode: 'steering' },
+        },
+      },
+      {
+        label: 'matching agent target with deliveryMode',
+        args: {
+          action: 'update',
+          cronTriggerId: CRON_A,
+          agentId: AGT_A,
+          enabled: true,
+          deliveryMode: 'steering',
+        },
+        expectBody: {
+          enabled: true,
+          target: { type: 'agent', agent_id: AGT_A, delivery_mode: 'steering' },
+        },
+      },
+    ];
+    for (const { label, args, expectBody } of sets) {
+      const recorder = mutationHarness(async (request) => {
+        const { pathname } = pathAndQuery(request);
+        if (request.method === 'GET') {
+          expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers/${CRON_A}`);
+          return jsonResponse(current);
+        }
+        expect(request.method).toBe('PATCH');
+        expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers/${CRON_A}`);
+        expect(request.headers.get('idempotency-key')).toBeNull();
+        const body = (await request.json()) as Record<string, unknown>;
+        expect(body, label).toEqual(expectBody);
+        const serialized = JSON.stringify(body);
+        if (!JSON.stringify(expectBody).includes('delivery_mode')) {
+          expect(serialized, label).not.toContain('delivery_mode');
+        }
+        if (expectBody['target'] === undefined) {
+          expect(Object.prototype.hasOwnProperty.call(body, 'target'), label).toBe(false);
+        }
+        return jsonResponse(
+          triggerBody({
+            name: (body['name'] as string) ?? 'nightly-report',
+            target: (body['target'] as Record<string, unknown>) ?? current['target'],
+            enabled: (body['enabled'] as boolean | undefined) ?? true,
+          }),
+        );
+      });
+      const result = await recorder.tool.execute(args, execFor());
+      validateOutput(recorder.tool, result);
+      expect(result, label).toMatchObject({ action: 'update', trigger: { id: CRON_A } });
+      expect(recorder.requests.map((request) => request.method), label).toEqual(['GET', 'PATCH']);
+      const rendered = renderText(recorder.tool, args, result, 4_096);
+      expect(rendered, label).toMatch(/updated/i);
+    }
+  });
+
+  it('accepts a matching profile target declaration and rejects deliveryMode on profile targets', async () => {
+    const current = triggerBody({ target: profileTarget });
+    const matching = mutationHarness(async (request) => {
+      if (request.method === 'GET') return jsonResponse(current);
+      const body = (await request.json()) as Record<string, unknown>;
+      expect(body).toEqual({
+        name: 'renamed',
+        target: { type: 'profile', agent_profile_id: APRF_A },
+      });
+      expect(JSON.stringify(body)).not.toContain('delivery_mode');
+      return jsonResponse(triggerBody({ name: 'renamed', target: profileTarget }));
+    });
+    const result = await matching.tool.execute(
+      {
+        action: 'update',
+        cronTriggerId: CRON_A,
+        agentProfileId: APRF_A,
+        name: 'renamed',
+      },
+      execFor(),
+    );
+    validateOutput(matching.tool, result);
+    expect(matching.requests.map((request) => request.method)).toEqual(['GET', 'PATCH']);
+
+    const mismatch = mutationHarness(async (request) => {
+      expect(request.method).toBe('GET');
+      return jsonResponse(current);
+    });
+    await expectReject(
+      mismatch.tool.execute(
+        { action: 'update', cronTriggerId: CRON_A, deliveryMode: 'steering', name: 'x' },
+        execFor(),
+      ),
+      'profile deliveryMode',
+      /deliveryMode|agent target/i,
+    );
+    expect(mismatch.requests.map((request) => request.method)).toEqual(['GET']);
+  });
+
+  it('renders honest reversible pause copy for update(enabled: false) and resume copy for enabled: true', async () => {
+    const current = triggerBody({ enabled: true });
+    const pausing = updateHarness(
+      current,
+      triggerBody({ enabled: false, next_fire_at: null }),
+      (_request, body) => {
+        expect(body).toEqual({ enabled: false });
+      },
+    );
+    const paused = await pausing.tool.execute(
+      { action: 'update', cronTriggerId: CRON_A, enabled: false },
+      execFor(),
+    );
+    validateOutput(pausing.tool, paused);
+    expect(paused).toMatchObject({ action: 'update', trigger: { enabled: false, nextFireAt: null } });
+    const pausedText = renderText(
+      pausing.tool,
+      { action: 'update', cronTriggerId: CRON_A, enabled: false },
+      paused,
+      4_096,
+    );
+    expect(pausedText).toMatch(/paus(?:e|es|ed|ing).*future firings/i);
+    expect(pausedText).toMatch(/reversible/i);
+    expect(pausedText).toMatch(/delete/i);
+    expect(pausedText).toMatch(/permanent/i);
+
+    const resuming = updateHarness(
+      triggerBody({ enabled: false, next_fire_at: null }),
+      triggerBody({ enabled: true }),
+      (_request, body) => {
+        expect(body).toEqual({ enabled: true });
+      },
+    );
+    const resumed = await resuming.tool.execute(
+      { action: 'update', cronTriggerId: CRON_A, enabled: true },
+      execFor(),
+    );
+    validateOutput(resuming.tool, resumed);
+    const resumedText = renderText(
+      resuming.tool,
+      { action: 'update', cronTriggerId: CRON_A, enabled: true },
+      resumed,
+      4_096,
+    );
+    expect(resumedText).toMatch(/updated/i);
+  });
+
+  it('rejects update no-ops, idempotencyKey, invalid fields, and integration targets pre-network', async () => {
+    const { harness, tool, spy } = mutationHarness(() => {
+      throw new Error('update validation must not reach fetch');
+    });
+    const invalidCases: Array<[string, Record<string, unknown>, RegExp]> = [
+      ['missing cronTriggerId', { action: 'update', name: 'x' }, /cronTriggerId/i],
+      ['bad cronTriggerId', { action: 'update', cronTriggerId: 'not-a-cron-id', name: 'x' }, /cronTriggerId/i],
+      ['uppercase cronTriggerId', { action: 'update', cronTriggerId: `cron_${'A'.repeat(26)}`, name: 'x' }, /cronTriggerId/i],
+      ['only cronTriggerId', { action: 'update', cronTriggerId: CRON_A }, /at least one|mutable|no-op/i],
+      ['target only no-op', { action: 'update', cronTriggerId: CRON_A, agentId: AGT_A }, /at least one|mutable|no-op/i],
+      ['target only profile no-op', { action: 'update', cronTriggerId: CRON_A, agentProfileId: APRF_A }, /at least one|mutable|no-op/i],
+      ['idempotencyKey rejected', { action: 'update', cronTriggerId: CRON_A, name: 'x', idempotencyKey: 'k' }, /idempotencyKey/i],
+      ['integration target', { action: 'update', cronTriggerId: CRON_A, integrationId: ITG_A, name: 'x' }, /integration/i],
+      ['both targets', { action: 'update', cronTriggerId: CRON_A, agentId: AGT_A, agentProfileId: APRF_A, name: 'x' }, /one of|only one|target/i],
+      ['profile deliveryMode', { action: 'update', cronTriggerId: CRON_A, agentProfileId: APRF_A, deliveryMode: 'queued' }, /deliveryMode/i],
+      ['bad agentId', { action: 'update', cronTriggerId: CRON_A, agentId: 'agt_bad', name: 'x' }, /agentId/i],
+      ['bad agentProfileId', { action: 'update', cronTriggerId: CRON_A, agentProfileId: 'aprf_bad', name: 'x' }, /agentProfileId/i],
+      ['empty name', { action: 'update', cronTriggerId: CRON_A, name: '' }, /name/i],
+      ['long name', { action: 'update', cronTriggerId: CRON_A, name: 'a'.repeat(65) }, /name/i],
+      ['short cron', { action: 'update', cronTriggerId: CRON_A, cron: '0 9 * *' }, /cron/i],
+      ['TZ prefix', { action: 'update', cronTriggerId: CRON_A, cron: 'TZ=UTC * * * * *' }, /TZ=|timezone/i],
+      ['CRON_TZ prefix', { action: 'update', cronTriggerId: CRON_A, cron: 'CRON_TZ=UTC 0 9 * * *' }, /TZ=|timezone/i],
+      ['long timezone', { action: 'update', cronTriggerId: CRON_A, timezone: 'a'.repeat(65) }, /timezone/i],
+      ['long messageTemplate', { action: 'update', cronTriggerId: CRON_A, messageTemplate: 'm'.repeat(65_537) }, /messageTemplate/i],
+      ['bad enabled', { action: 'update', cronTriggerId: CRON_A, enabled: 'yes' }, /enabled/i],
+      ['bad deliveryMode', { action: 'update', cronTriggerId: CRON_A, deliveryMode: 'bogus' }, /deliveryMode/i],
+      ['list-only sort', { action: 'update', cronTriggerId: CRON_A, name: 'x', sort: 'name' }, /sort/i],
+      ['list-only cursor', { action: 'update', cronTriggerId: CRON_A, name: 'x', cursor: 'cur' }, /cursor/i],
+      ['list-only limit', { action: 'update', cronTriggerId: CRON_A, name: 'x', limit: 5 }, /limit/i],
+      ['unknown arg', { action: 'update', cronTriggerId: CRON_A, name: 'x', bogus: PAT }, /unknown argument/i],
+    ];
+    for (const [label, args, pattern] of invalidCases) {
+      await expectReject(tool.execute(args, execFor()), label, pattern);
+      const error = await tool.execute(args, execFor()).catch((caught: Error) => caught);
+      expect((error as Error).message, label).not.toContain(PAT);
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(harness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on update retargeting and integration updates before the update SDK call', async () => {
+    const cases: Array<{
+      label: string;
+      current: Record<string, unknown>;
+      args: Record<string, unknown>;
+      pattern: RegExp;
+    }> = [
+      {
+        label: 'agent to other agent',
+        current: triggerBody({ target: agentTarget }),
+        args: { action: 'update', cronTriggerId: CRON_A, agentId: CRON_B.replace('cron_', 'agt_'), name: 'x' },
+        pattern: /immutable|cannot change|mismatch|target/i,
+      },
+      {
+        label: 'agent to profile',
+        current: triggerBody({ target: agentTarget }),
+        args: { action: 'update', cronTriggerId: CRON_A, agentProfileId: APRF_A, name: 'x' },
+        pattern: /immutable|cannot change|mismatch|target/i,
+      },
+      {
+        label: 'profile to agent',
+        current: triggerBody({ target: profileTarget }),
+        args: { action: 'update', cronTriggerId: CRON_A, agentId: AGT_A, name: 'x' },
+        pattern: /immutable|cannot change|mismatch|target/i,
+      },
+      {
+        label: 'profile to other profile',
+        current: triggerBody({ target: profileTarget }),
+        args: { action: 'update', cronTriggerId: CRON_A, agentProfileId: 'aprf_bbbbbbbbbbbbbbbbbbbbbbbbbb', name: 'x' },
+        pattern: /immutable|cannot change|mismatch|target/i,
+      },
+      {
+        label: 'existing integration trigger',
+        current: triggerBody({
+          target: { type: 'integration', integration_id: ITG_A, settings: {} },
+          message_template: undefined,
+        }),
+        args: { action: 'update', cronTriggerId: CRON_A, name: 'x' },
+        pattern: /integration/i,
+      },
+    ];
+    for (const { label, current, args, pattern } of cases) {
+      const recorder = mutationHarness(async (request) => {
+        expect(request.method, label).toBe('GET');
+        return jsonResponse(current);
+      });
+      await expectReject(recorder.tool.execute(args, execFor()), label, pattern);
+      expect(
+        recorder.requests.map((request) => request.method),
+        `${label}: only GET, never update`,
+      ).toEqual(['GET']);
+    }
+  });
+
+  it('deletes with honest permanent/no-undo and unaffected running agents/watches copy', async () => {
+    const { harness, tool, requests } = mutationHarness(async (request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(request.method).toBe('DELETE');
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers/${CRON_A}`);
+      expect(request.headers.get('idempotency-key')).toBeNull();
+      expect(request.body).toBeNull();
+      return new Response(null, { status: 204 });
+    });
+    const result = await tool.execute(
+      { action: 'delete', cronTriggerId: CRON_A },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'delete',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      cronTriggerId: CRON_A,
+      deleted: true,
+    });
+    expect(requests).toHaveLength(1);
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+    const rendered = renderText(
+      tool,
+      { action: 'delete', cronTriggerId: CRON_A },
+      result,
+      4_096,
+    );
+    expect(rendered).toMatch(/permanent/i);
+    expect(rendered).toMatch(/no undo|cannot be undone|irreversible/i);
+    expect(rendered).toMatch(/already launched|launched agents/i);
+    expect(rendered).toMatch(/keep running/i);
+    expect(rendered).toMatch(/watch/i);
+    expect(rendered).toMatch(/unaffected/i);
+    expect(rendered).toContain('omnara_watch_agent');
+    expect(rendered).toContain('omnara_cancel_agent');
+    expect(rendered).not.toContain(PAT);
+
+    const { harness: rejectHarness, tool: rejectTool, spy: rejectSpy } = mutationHarness(
+      () => {
+        throw new Error('delete validation must not reach fetch');
+      },
+    );
+    const invalidCases: Array<[string, Record<string, unknown>, RegExp]> = [
+      ['missing id', { action: 'delete' }, /cronTriggerId/i],
+      ['bad id', { action: 'delete', cronTriggerId: 'cron_bad' }, /cronTriggerId/i],
+      ['idempotencyKey rejected', { action: 'delete', cronTriggerId: CRON_A, idempotencyKey: 'k' }, /idempotencyKey/i],
+      ['list-only name', { action: 'delete', cronTriggerId: CRON_A, name: 'x' }, /name/i],
+      ['list-only sort', { action: 'delete', cronTriggerId: CRON_A, sort: 'name' }, /sort/i],
+      ['list-only limit', { action: 'delete', cronTriggerId: CRON_A, limit: 5 }, /limit/i],
+      ['unknown arg', { action: 'delete', cronTriggerId: CRON_A, bogus: PAT }, /unknown argument/i],
+    ];
+    for (const [label, args, pattern] of invalidCases) {
+      await expectReject(rejectTool.execute(args, execFor()), label, pattern);
+    }
+    expect(rejectSpy).not.toHaveBeenCalled();
+    expect(rejectHarness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('runs a trigger with Idempotency-Key, reports agentId honestly (including null), and gives a follow-up hint without auto-watch', async () => {
+    const { harness, tool, requests } = mutationHarness(async (request) => {
+      const { pathname } = pathAndQuery(request);
+      expect(request.method).toBe('POST');
+      expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/cron-triggers/${CRON_A}/run`);
+      expect(request.headers.get('idempotency-key')).toBe('run-key-1');
+      expect(request.body).toBeNull();
+      return jsonResponse({ agent_id: AGT_A });
+    });
+    const result = await tool.execute(
+      { action: 'run', cronTriggerId: CRON_A, idempotencyKey: 'run-key-1' },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      action: 'run',
+      orgId: ORG_A,
+      projectId: PROJ_A,
+      cronTriggerId: CRON_A,
+      agentId: AGT_A,
+    });
+    expect(requests).toHaveLength(1);
+    expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
+    const rendered = renderText(
+      tool,
+      { action: 'run', cronTriggerId: CRON_A },
+      result,
+      4_096,
+    );
+    expect(rendered).toContain(AGT_A);
+    expect(rendered).toContain('omnara_watch_agent');
+    expect(rendered).toContain('omnara_read_timeline');
+    expect(rendered).toMatch(/no .*watch.*automatically|watch was not started|nothing is watched/i);
+
+    const noKey = mutationHarness(async (request) => {
+      expect(request.headers.get('idempotency-key')).toMatch(/^[0-9a-f-]{36}$/i);
+      return jsonResponse({ agent_id: AGT_A });
+    });
+    await noKey.tool.execute({ action: 'run', cronTriggerId: CRON_A }, execFor());
+    expect(noKey.requests).toHaveLength(1);
+
+    const integrationRun = mutationHarness(() => jsonResponse({ agent_id: null }));
+    const nullResult = await integrationRun.tool.execute(
+      { action: 'run', cronTriggerId: CRON_A },
+      execFor(),
+    );
+    validateOutput(integrationRun.tool, nullResult);
+    expect(nullResult).toMatchObject({ action: 'run', agentId: null });
+    const nullText = renderText(
+      integrationRun.tool,
+      { action: 'run', cronTriggerId: CRON_A },
+      nullResult,
+      4_096,
+    );
+    expect(nullText).toMatch(/integration/i);
+    expect(nullText).toMatch(/no agent/i);
+
+    const { harness: rejectHarness, tool: rejectTool, spy: rejectSpy } = mutationHarness(
+      () => {
+        throw new Error('run validation must not reach fetch');
+      },
+    );
+    const invalidCases: Array<[string, Record<string, unknown>, RegExp]> = [
+      ['missing id', { action: 'run' }, /cronTriggerId/i],
+      ['bad id', { action: 'run', cronTriggerId: 'not-a-cron-id' }, /cronTriggerId/i],
+      ['empty idempotencyKey', { action: 'run', cronTriggerId: CRON_A, idempotencyKey: '' }, /idempotencyKey/i],
+      ['long idempotencyKey', { action: 'run', cronTriggerId: CRON_A, idempotencyKey: 'k'.repeat(256) }, /idempotencyKey/i],
+      ['list-only name', { action: 'run', cronTriggerId: CRON_A, name: 'x' }, /name/i],
+      ['list-only cursor', { action: 'run', cronTriggerId: CRON_A, cursor: 'c' }, /cursor/i],
+      ['unknown arg', { action: 'run', cronTriggerId: CRON_A, bogus: PAT }, /unknown argument/i],
+    ];
+    for (const [label, args, pattern] of invalidCases) {
+      await expectReject(rejectTool.execute(args, execFor()), label, pattern);
+    }
+    expect(rejectSpy).not.toHaveBeenCalled();
+    expect(rejectHarness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('forwards aborts on create/update/delete/run and normalizes API errors', async () => {
+    const aborted = new AbortController();
+    aborted.abort();
+    const abortedRecorder = mutationHarness(() =>
+      jsonResponse(triggerBody()),
+    );
+    for (const args of [
+      {
+        action: 'create',
+        name: 'nightly',
+        agentId: AGT_A,
+        cron: '0 9 * * *',
+        messageTemplate: 'hi',
+      },
+      { action: 'update', cronTriggerId: CRON_A, name: 'renamed' },
+      { action: 'delete', cronTriggerId: CRON_A },
+      { action: 'run', cronTriggerId: CRON_A },
+    ]) {
+      await expect(
+        abortedRecorder.tool.execute(args, execFor(aborted.signal)),
+        JSON.stringify(args),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+    }
+    expect(abortedRecorder.spy).not.toHaveBeenCalled();
+    expect(abortedRecorder.harness.fake.spies.resolve).not.toHaveBeenCalled();
+
+    const notFound = mutationHarness(() => jsonResponse({ error: `${PAT} missing`, code: 'not_found' }, 404));
+    for (const args of [
+      { action: 'delete', cronTriggerId: CRON_A },
+      { action: 'run', cronTriggerId: CRON_A },
+      {
+        action: 'create',
+        name: 'nightly',
+        agentId: AGT_A,
+        cron: '0 9 * * *',
+        messageTemplate: 'hi',
+      },
+    ]) {
+      let caught: unknown;
+      try {
+        await notFound.tool.execute(args, execFor());
+      } catch (error) {
+        caught = error;
+      }
+      expect((caught as Error).name, JSON.stringify(args)).toBe('OmnaraApiError');
+      expect((caught as Error).message).not.toContain(PAT);
+      expect((caught as Error).message).toContain('[REDACTED]');
+    }
+    expect(notFound.requests).toHaveLength(3);
+  });
+
+  it('bounds and redacts mutation renderings under tiny maxRenderTextChars', async () => {
+    const secretName = `name-${PAT}`;
+    const recorder = updateHarness(
+      triggerBody({ name: `current-${PAT}` }),
+      triggerBody({ name: secretName, message_template: `template ${PAT}` }),
+    );
+    const tiny = mutationHarness(
+      (request) => {
+        if (request.method === 'GET') return jsonResponse(triggerBody({ name: `current-${PAT}` }));
+        return jsonResponse(triggerBody({ name: secretName, message_template: `template ${PAT}` }));
+      },
+      { maxRenderTextChars: 20 },
+    );
+    const cases: Array<{
+      tool: ToolDefinition;
+      args: Record<string, unknown>;
+      handlerRequests: typeof recorder.requests;
+    }> = [
+      {
+        tool: recorder.tool,
+        args: { action: 'update', cronTriggerId: CRON_A, name: secretName },
+        handlerRequests: recorder.requests,
+      },
+      {
+        tool: tiny.tool,
+        args: { action: 'update', cronTriggerId: CRON_A, name: secretName },
+        handlerRequests: tiny.requests,
+      },
+    ];
+    for (const { tool, args } of cases) {
+      const result = await tool.execute(args, execFor());
+      validateOutput(tool, result);
+      expect(JSON.stringify(result)).not.toContain(PAT);
+      const full = renderText(tool, args, result, 4_096);
+      expect(full).not.toContain(PAT);
+    }
+    const runTiny = mutationHarness(() => jsonResponse({ agent_id: AGT_A }), {
+      maxRenderTextChars: 20,
+    });
+    const runResult = await runTiny.tool.execute({ action: 'run', cronTriggerId: CRON_A }, execFor());
+    validateOutput(runTiny.tool, runResult);
+    const runNarrow = renderText(
+      runTiny.tool,
+      { action: 'run', cronTriggerId: CRON_A },
+      runResult,
+      20,
+    );
+    expect(runNarrow).toContain('[truncated]');
+    expect(runNarrow.length).toBeLessThanOrEqual(20);
+    const deleteTiny = mutationHarness(() => new Response(null, { status: 204 }), {
+      maxRenderTextChars: 20,
+    });
+    const deleteResult = await deleteTiny.tool.execute(
+      { action: 'delete', cronTriggerId: CRON_A },
+      execFor(),
+    );
+    validateOutput(deleteTiny.tool, deleteResult);
+    const deleteNarrow = renderText(
+      deleteTiny.tool,
+      { action: 'delete', cronTriggerId: CRON_A },
+      deleteResult,
+      20,
+    );
+    expect(deleteNarrow).toContain('[truncated]');
+    expect(deleteNarrow.length).toBeLessThanOrEqual(20);
+  });
 });

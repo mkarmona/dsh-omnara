@@ -6,6 +6,7 @@ import z from '@deepseek-ai/schemastery';
 export const CONFIG_FALLBACKS = {
     permissionMode: 'ask-destructive',
     allowArchiveWithoutAsk: false,
+    allowCronDeleteWithoutAsk: false,
     maxEventsPerRead: 50,
     defaultWaitTimeoutMs: 30_000,
     notifyDebounceMs: 1_500,
@@ -91,6 +92,10 @@ export const Config = z.object({
     allowArchiveWithoutAsk: z
         .boolean()
         .default(CONFIG_FALLBACKS.allowArchiveWithoutAsk)
+        .volatile(),
+    allowCronDeleteWithoutAsk: z
+        .boolean()
+        .default(CONFIG_FALLBACKS.allowCronDeleteWithoutAsk)
         .volatile(),
     maxEventsPerRead: z
         .number()

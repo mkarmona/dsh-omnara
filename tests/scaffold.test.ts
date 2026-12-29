@@ -766,9 +766,10 @@ describe('batch 0 config schema', () => {
   });
 });
 
-describe('v0.10.0 volatile config and allowArchiveWithoutAsk', () => {
+describe('v0.10.0 volatile config, allowArchiveWithoutAsk, and v0.13.0 allowCronDeleteWithoutAsk', () => {
   const VOLATILE_FIELDS = [
     'allowArchiveWithoutAsk',
+    'allowCronDeleteWithoutAsk',
     'permissionMode',
     'defaultOrgId',
     'defaultProjectId',
@@ -801,12 +802,21 @@ describe('v0.10.0 volatile config and allowArchiveWithoutAsk', () => {
     expect(() => Config({ allowArchiveWithoutAsk: 'yes' } as never)).toThrow();
   });
 
-  it('marks exactly the 9 live fields volatile and keeps the 12 patch-only fields non-volatile', async () => {
+  it('pins allowCronDeleteWithoutAsk default false, explicit true, and strict boolean validation', async () => {
+    const { Config } = await import('../src/config.js');
+    expect(Config({}).allowCronDeleteWithoutAsk.get()).toBe(false);
+    expect(Config({ allowCronDeleteWithoutAsk: true }).allowCronDeleteWithoutAsk.get()).toBe(true);
+    expect(Config({ allowCronDeleteWithoutAsk: false }).allowCronDeleteWithoutAsk.get()).toBe(false);
+    expect(() => Config({ allowCronDeleteWithoutAsk: 'yes' } as never)).toThrow();
+    expect(() => Config({ allowCronDeleteWithoutAsk: 1 } as never)).toThrow();
+  });
+
+  it('marks exactly the 10 live fields volatile and keeps the 12 patch-only fields non-volatile', async () => {
     const { Config } = await import('../src/config.js');
     const dict = (Config as unknown as {
       dict: Record<string, { meta?: { volatile?: boolean } }>;
     }).dict;
-    expect(Object.keys(dict).length).toBe(21);
+    expect(Object.keys(dict).length).toBe(22);
     for (const field of VOLATILE_FIELDS) {
       expect(dict[field]?.meta?.volatile, `${field} volatile`).toBe(true);
     }
@@ -816,6 +826,18 @@ describe('v0.10.0 volatile config and allowArchiveWithoutAsk', () => {
     expect([...VOLATILE_FIELDS, ...PATCH_ONLY_FIELDS].sort()).toEqual(
       Object.keys(dict).sort(),
     );
+  });
+
+  it('mirrors allowArchiveWithoutAsk for allowCronDeleteWithoutAsk in schema metadata and fallbacks', async () => {
+    const { Config, CONFIG_FALLBACKS } = await import('../src/config.js');
+    expect(CONFIG_FALLBACKS.allowCronDeleteWithoutAsk).toBe(false);
+    const dict = (Config as unknown as {
+      dict: Record<string, { meta?: { volatile?: boolean; default?: unknown } }>;
+    }).dict;
+    expect(dict['allowCronDeleteWithoutAsk']?.meta?.volatile).toBe(true);
+    expect(dict['allowCronDeleteWithoutAsk']?.meta?.default).toBe(false);
+    expect(dict['allowArchiveWithoutAsk']?.meta?.volatile).toBe(true);
+    expect(dict['allowArchiveWithoutAsk']?.meta?.default).toBe(false);
   });
 
   it('exposes optional volatile string fields via get() and preserves undefined when absent', async () => {
@@ -857,6 +879,7 @@ describe('v0.10.0 volatile config and allowArchiveWithoutAsk', () => {
     expect(CONFIG_FALLBACKS).toEqual({
       permissionMode: 'ask-destructive',
       allowArchiveWithoutAsk: false,
+      allowCronDeleteWithoutAsk: false,
       maxEventsPerRead: 50,
       defaultWaitTimeoutMs: 30_000,
       notifyDebounceMs: 1_500,

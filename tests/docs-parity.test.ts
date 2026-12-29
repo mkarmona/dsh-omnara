@@ -16,8 +16,8 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
-const EXPECTED_CHARS = 41_858;
-const EXPECTED_TOTAL_TOKENS = 10_474;
+const EXPECTED_CHARS = 42_712;
+const EXPECTED_TOTAL_TOKENS = 10_687;
 const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
 const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
@@ -76,7 +76,7 @@ const EXPECTED_PERMISSION_CELL: Record<(typeof SHIPPED_TOOLS)[number], string> =
   omnara_agent_config: 'get: allow / allow; update: allow / ask',
   omnara_agent_profiles: 'list/get: allow / allow; create/update/rename: allow / ask; delete: ask / ask',
   omnara_skills: 'allow / allow',
-  omnara_cron_triggers: 'allow / allow',
+  omnara_cron_triggers: 'list/get: allow / allow; create/update/run: allow / ask; delete: ask / ask',
   omnara_usage: 'allow / allow',
 };
 
@@ -557,7 +557,7 @@ describe('docs parity', () => {
       expect(row).toMatch(
         /^\| `omnara_[a-z_]+` \| (?:yes|no|list only|reads only|status only) \| [^|]+ \|/,
       );
-      expect(row).toMatch(/\| (?:allow \/ allow|allow \/ ask|ask \/ ask|list: allow \/ allow; resolve: allow \/ ask|list\/list_org\/get: allow \/ allow; create\/update: allow \/ ask; delete: ask \/ ask|list\/read: allow \/ allow; write: allow \/ ask; delete: ask \/ ask|status: allow \/ allow; start\/stop\/prune_retained\/notify: allow \/ ask|list: allow \/ allow; move\/promote\/demote\/cancel: allow \/ ask|list: allow \/ allow; revoke: ask \/ ask|get: allow \/ allow; update: allow \/ ask|list\/get: allow \/ allow; create\/update\/rename: allow \/ ask; delete: ask \/ ask) \|/);
+      expect(row).toMatch(/\| (?:allow \/ allow|allow \/ ask|ask \/ ask|list: allow \/ allow; resolve: allow \/ ask|list\/list_org\/get: allow \/ allow; create\/update: allow \/ ask; delete: ask \/ ask|list\/read: allow \/ allow; write: allow \/ ask; delete: ask \/ ask|status: allow \/ allow; start\/stop\/prune_retained\/notify: allow \/ ask|list: allow \/ allow; move\/promote\/demote\/cancel: allow \/ ask|list: allow \/ allow; revoke: ask \/ ask|get: allow \/ allow; update: allow \/ ask|list\/get: allow \/ allow; create\/update\/rename: allow \/ ask; delete: ask \/ ask|list\/get: allow \/ allow; create\/update\/run: allow \/ ask; delete: ask \/ ask) \|/);
     }
     const rowNames = toolRows
       .map((line) => /^\| `(omnara_[a-z_]+)`/.exec(line)?.[1])
@@ -5834,7 +5834,7 @@ describe('docs parity', () => {
       omnara_artifact: 'yes',
       omnara_auth_status: 'yes',
       omnara_cancel_agent: 'no',
-      omnara_cron_triggers: 'yes',
+      omnara_cron_triggers: 'reads only',
       omnara_get_agent: 'yes',
       omnara_interactions: 'list only',
       omnara_launch_agent: 'no',
@@ -6008,6 +6008,7 @@ describe('docs parity', () => {
       tokenName: 'dsh-omnara (<host>)',
       permissionMode: 'ask-destructive',
       allowArchiveWithoutAsk: 'false',
+      allowCronDeleteWithoutAsk: 'false',
       maxEventsPerRead: '50',
       maxEventTextBytes: '65536',
       maxRenderTextChars: '4096',
@@ -6028,6 +6029,7 @@ describe('docs parity', () => {
       'defaultProjectId',
       'permissionMode',
       'allowArchiveWithoutAsk',
+      'allowCronDeleteWithoutAsk',
       'maxEventsPerRead',
       'streamDeltas',
       'defaultWaitTimeoutMs',
@@ -6049,9 +6051,9 @@ describe('docs parity', () => {
         );
       }
     }
-    expect(seenConfigKeys).toHaveLength(21);
-    expect(new Set(seenConfigKeys).size).toBe(21);
-    expect(seenConfigKeys.filter((key) => liveConfigKeys.has(key))).toHaveLength(9);
+    expect(seenConfigKeys).toHaveLength(22);
+    expect(new Set(seenConfigKeys).size).toBe(22);
+    expect(seenConfigKeys.filter((key) => liveConfigKeys.has(key))).toHaveLength(10);
     expect(seenConfigKeys.filter((key) => !liveConfigKeys.has(key))).toHaveLength(12);
     for (const requiredConfigFact of [
       '**Scope precedence:** explicit tool arg > `/omnara use <projectId> [orgId]` in-memory session default > `cordis.patch.yml` / `dsh-web` Configure page (`defaultOrgId` / `defaultProjectId`) > auto-selected sole visible org AND sole visible project.',
@@ -6076,7 +6078,7 @@ describe('docs parity', () => {
       'Backlog & tokens': '609',
       Memory: '806',
       Usage: '694',
-      'Cron triggers': '405',
+      'Cron triggers': '618',
     };
     expect(tokenTable.rows).toHaveLength(9);
     for (const row of tokenTable.rows) {
@@ -6084,8 +6086,8 @@ describe('docs parity', () => {
       expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
       expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
     }
-    expect(tokenSection).toContain('**Total: 41,858 serialized chars → 10,474 estimated tokens**');
-    expect(tokenSection).toContain('family totals sum to the same 10,474');
+    expect(tokenSection).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 10,687');
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
@@ -7200,7 +7202,7 @@ describe('docs parity', () => {
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
-    expect(readme).toContain('**Total: 41,858 serialized chars → 10,474 estimated tokens**');
+    expect(readme).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
@@ -7541,10 +7543,11 @@ describe('docs parity', () => {
   it('documents v0.10.0 live config, allowArchiveWithoutAsk, and the dsh-web Configure page honestly', async () => {
     const configSection = readmeSection('## Configuration', '### Plugin Manager Configure page (dsh-web)');
     for (const required of [
-      '21 keys',
-      '9 `.volatile()` live fields',
+      '22 keys',
+      '10 `.volatile()` live fields',
       '12 strictly patch-only fields',
       '`allowArchiveWithoutAsk`',
+      '`allowCronDeleteWithoutAsk`',
       '`permissionMode`',
       '`defaultOrgId`',
       '`defaultProjectId`',
@@ -7566,6 +7569,7 @@ describe('docs parity', () => {
       '`maxPollWaitMs`',
       '`maxPendingLogins`',
       '# allowArchiveWithoutAsk: true # archive-only opt-in (ask-destructive); one-way, no unarchive',
+      '# allowCronDeleteWithoutAsk: true # cron-delete-only opt-in (ask-destructive); archive/memory/token unaffected',
       '**Scope precedence:** explicit tool arg > `/omnara use <projectId> [orgId]` in-memory session default > `cordis.patch.yml` / `dsh-web` Configure page (`defaultOrgId` / `defaultProjectId`) > auto-selected sole visible org AND sole visible project.',
       'leave both `defaultOrgId` and `defaultProjectId` blank for auto-select',
       'blank or whitespace-only configured values are treated as unset',
@@ -7573,6 +7577,9 @@ describe('docs parity', () => {
       '**`defaultOrgId / defaultProjectId`:**',
       "`{ op: 'unset', path: [...] }`",
       '**`allowArchiveWithoutAsk`:** Boolean, default `false`. Applies ONLY to `omnara_archive_agent` under `permissionMode: ask-destructive`; `ask-mutating` and `ask-all` still ask.',
+      '**`allowCronDeleteWithoutAsk`:** Boolean, default `false`. Applies ONLY to `omnara_cron_triggers(action: "delete")` under `permissionMode: ask-destructive`; `ask-mutating` and `ask-all` still ask.',
+      'It never loosens cron `create`/`update`/`run`, `omnara_archive_agent`, memory delete, agent profile delete, or token revoke; `allowArchiveWithoutAsk` stays archive-only.',
+      '**user-only — no LLM tool or `/omnara` command flips `allowCronDeleteWithoutAsk` or `permissionMode`**',
       '@omnara/sdk@0.1.67` has no unarchive endpoint',
       'archived history stays readable via `include_archived`/`--archived`',
       'memory delete and token revoke remain `ask`',
@@ -7589,6 +7596,8 @@ describe('docs parity', () => {
     expect(configSection).not.toContain('omnara_archive_agent stays strictly ask');
     expect(readme).toContain('| `allowArchiveWithoutAsk` | `false` |');
     expect(readme).toMatch(/\| `allowArchiveWithoutAsk` \|[^\n]*\| live \(volatile\) \|/);
+    expect(readme).toContain('| `allowCronDeleteWithoutAsk` | `false` |');
+    expect(readme).toMatch(/\| `allowCronDeleteWithoutAsk` \|[^\n]*\| live \(volatile\) \|/);
 
     const configureSection = readmeSection(
       '### Plugin Manager Configure page (dsh-web)',
@@ -7630,6 +7639,8 @@ describe('docs parity', () => {
       '**5 Core fields**',
       '**Advanced** group',
       '**4 numeric limit fields**',
+      '**`allowCronDeleteWithoutAsk`** switch',
+      '**5 Core + 5 Advanced = 10 controls**',
       '`allowArchiveWithoutAsk`, `permissionMode`, `defaultOrgId`, `defaultProjectId`, `streamDeltas`',
       '`maxEventsPerRead`, `defaultWaitTimeoutMs`, `notifyDebounceMs`, `maxAutoWakesPerHour`',
       '`role="switch"` + `aria-checked`',
@@ -7646,7 +7657,7 @@ describe('docs parity', () => {
       'zero new runtime dependencies',
       '**`dist/client.js` remains the Host Omnara API client** (`src/client.ts`), distinct from this browser-only `dist/ui/client.js`',
       '**UNVERIFIED live:** no browser was launched here',
-      'rendered live `dsh-web` bundle inline section on `Plugins → dsh-omnara` (9 controls), the row-detail chevron path under Parts, `es`/`zh` copy, the `schemaDecodeFailed`/`namespaceMismatch` diagnostics, 390px/coarse-pointer layout, and stale-revision reload guidance remain UNVERIFIED',
+      'rendered live `dsh-web` bundle inline section on `Plugins → dsh-omnara` (10 controls), the row-detail chevron path under Parts, `es`/`zh` copy, the `schemaDecodeFailed`/`namespaceMismatch` diagnostics, 390px/coarse-pointer layout, and stale-revision reload guidance remain UNVERIFIED',
     ]) {
       expect(configureSection, `Configure page docs must contain ${required}`).toContain(required);
     }
@@ -7669,19 +7680,19 @@ describe('docs parity', () => {
       .filter(([, entry]) => entry.meta?.volatile !== true)
       .map(([key]) => key)
       .sort();
-    expect(authoritativeLive, 'authoritative volatile live field set').toHaveLength(9);
+    expect(authoritativeLive, 'authoritative volatile live field set').toHaveLength(10);
     expect(authoritativePatchOnly, 'authoritative patch-only field set').toHaveLength(12);
     const liveProseMatch =
-      /\*\*9 `\.volatile\(\)` live fields\*\* \(([^)]*)\)/u.exec(configSection)?.[1] ?? '';
+      /\*\*10 `\.volatile\(\)` live fields\*\* \(([^)]*)\)/u.exec(configSection)?.[1] ?? '';
     const patchProseMatch =
       /\*\*12 strictly patch-only fields\*\* \(([^)]*)\)/u.exec(configSection)?.[1] ?? '';
     const proseKeys = (text: string): string[] =>
       [...text.matchAll(/`([A-Za-z0-9_]+)`/gu)].map((match) => match[1] as string);
     const liveProse = proseKeys(liveProseMatch);
     const patchProse = proseKeys(patchProseMatch);
-    expect(liveProse, 'README Configuration 9 live-field prose list length').toHaveLength(9);
+    expect(liveProse, 'README Configuration 10 live-field prose list length').toHaveLength(10);
     expect(patchProse, 'README Configuration 12 patch-only prose list length').toHaveLength(12);
-    expect(new Set(liveProse).size, 'README live-field prose list duplicates').toBe(9);
+    expect(new Set(liveProse).size, 'README live-field prose list duplicates').toBe(10);
     expect(new Set(patchProse).size, 'README patch-only prose list duplicates').toBe(12);
     expect([...liveProse].sort(), 'README live-field prose list matches Config.dict volatile set').toEqual(
       authoritativeLive,
@@ -7692,7 +7703,7 @@ describe('docs parity', () => {
     ).toEqual(authoritativePatchOnly);
     expect(
       [...new Set([...liveProse, ...patchProse])].sort(),
-      'README prose field lists cover exactly the 21 config keys',
+      'README prose field lists cover exactly the 22 config keys',
     ).toEqual(Object.keys(dict).sort());
 
     const authSection = readmeSection('## Auth and permissions', '### Exhaustive permission matrix');
@@ -7703,6 +7714,9 @@ describe('docs parity', () => {
       '`ask-mutating`/`ask-all` are unchanged',
       '`allowArchiveWithoutAsk` and `permissionMode` are user-only configuration (no tool/command path)',
       'With `allowArchiveWithoutAsk: true` (valid under `ask-destructive` only) the archive tool alone is allowed (archive is one-way; `@omnara/sdk@0.1.67` has no unarchive API)',
+      'With `allowCronDeleteWithoutAsk: true` (valid under `ask-destructive` only) only `omnara_cron_triggers(action: "delete")` is allowed',
+      '`omnara_cron_triggers`: `list`/`get` are `allow` in both approval modes; `create`/`update`/`run` are `allow` under `ask-destructive` and `ask` under `ask-mutating`/`ask-all`',
+      '`delete` is permanently destructive and asks in every approval mode',
     ]) {
       expect(authSection, `Auth/permissions docs must contain ${required}`).toContain(required);
     }
@@ -8035,7 +8049,7 @@ describe('docs parity', () => {
       'git describe --tags --exact-match HEAD',
       'git status --porcelain',
       'npm view "dsh-omnara@${VERSION}" version',
-      '**Total: 41,858 serialized chars → 10,474 estimated tokens**',
+      '**Total: 42,712 serialized chars → 10,687 estimated tokens**',
     ]) {
       expect(
         docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
@@ -8115,8 +8129,8 @@ describe('docs parity', () => {
       ts.ScriptKind.TS,
     );
     const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(41_858);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_474);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(42_712);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_687);
     const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
     expect(
       expectedTools &&
@@ -8303,7 +8317,7 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('| 3,999 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 41,858 serialized chars → 10,474 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
 
     const watchStartSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
     for (const required of [
@@ -8418,7 +8432,7 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('| 3,999 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 41,858 serialized chars → 10,474 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 42,712 serialized chars → 10,687 estimated tokens**');
 
     const agentsReadSrc = readFileSync(join(repoRoot, 'src/tools/agents-read.ts'), 'utf8');
     const unsupported =
@@ -8602,7 +8616,7 @@ describe('docs parity', () => {
       '**155 files** `dsh-omnara-0.11.0.tgz`',
       '**144 tracked LF files**',
       '**35,030 / 8,766** prompt tokens',
-      '**Total: 41,858 serialized chars → 10,474 estimated tokens**',
+      '**Total: 42,712 serialized chars → 10,687 estimated tokens**',
       '`omnara_list_agents` 470',
       '| 3,999 |',
       '| 1,303 |',
@@ -8932,7 +8946,7 @@ describe('docs parity', () => {
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('v0.12.0 P2 read-only skills (UNVERIFIED live)');
     expect(readme).toContain(
-      '(still 26 tools; 41,858 serialized chars / 10,474 estimated tokens)',
+      '(still 26 tools; 42,712 serialized chars / 10,687 estimated tokens)',
     );
 
     const skillsSrc = readFileSync(join(repoRoot, 'src/tools/skills.ts'), 'utf8');
@@ -9126,7 +9140,7 @@ describe('docs parity', () => {
       '**163 files** `dsh-omnara-0.12.2.tgz`',
       '**152 tracked LF files**',
       '**40,241 / 10,069** prompt tokens',
-      '**Total: 41,858 serialized chars → 10,474 estimated tokens**',
+      '**Total: 42,712 serialized chars → 10,687 estimated tokens**',
       '`omnara_agent_profiles` 797',
       '`omnara_skills` 506',
       '| Profiles & skills |',
@@ -9378,7 +9392,7 @@ describe('docs parity', () => {
       "exports `apply` and `inject: ['slots', 'locale', 'configForms']`",
       '`apply` registers **both** `plugins.row.config` keyed **`dsh-omnara#dsh-omnara`** (`RowConfigPage`) and `plugins.bundle.config` keyed **`dsh-omnara`** (`BundleConfigPage`)',
       "`BundleConfigPage` subscribes to the shared controller from `ctx.configForms.get('dsh-omnara')`",
-      '`plugins.bundle.config` renders the 9-field configuration **inline on `Plugins → dsh-omnara`** (`<section data-plugin-config>`)',
+      '`plugins.bundle.config` renders the 10-field configuration **inline on `Plugins → dsh-omnara`** (`<section data-plugin-config>`)',
       '`plugins.row.config` opens in the row detail view reached via the clickable row title / `›` chevron under **Parts** in the Plugin Manager (there is no separate labeled "Configure" button)',
       '`schemaDecodeFailed` (a non-definitive loading hint shown when the expected namespace is listed in the describe mirror and the form reports `loading` — the signature of a decode failure that leaves it stuck; its `{ns}` text says the configuration is still loading and to check host `@deepseek-ai/schemastery` compatibility if it persists, no longer "could not be decoded"; instead of an endless "Loading configuration" spinner)',
       '`namespaceMismatch` (the expected `dsh-omnara` namespace is missing; lists only `omnara`-matching namespace candidates, capped at 5 and ≤80 chars each, never unrelated plugin namespaces), localized in `en`/`es`/`zh`',

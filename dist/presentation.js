@@ -226,6 +226,9 @@ function destructiveWarning(toolName, args) {
     if (toolName === 'omnara_agent_profiles') {
         return 'Destructive action: permanently deletes this agent profile.';
     }
+    if (toolName === 'omnara_cron_triggers') {
+        return 'Destructive action: permanently deletes this cron trigger (irreversible).';
+    }
     return undefined;
 }
 function agentBacklogTitle(args) {
@@ -429,6 +432,7 @@ function describeCall(toolName, args) {
         case 'omnara_cron_triggers': {
             const action = textOf(args.action);
             const cronTriggerId = textOf(args.cronTriggerId);
+            const name = textOf(args.name);
             switch (action) {
                 case 'list':
                     return { title: 'List Omnara cron triggers', kind: 'search' };
@@ -436,6 +440,26 @@ function describeCall(toolName, args) {
                     return {
                         title: `Read Omnara cron trigger${cronTriggerId ? ` ${cronTriggerId}` : ''}`,
                         kind: 'read',
+                    };
+                case 'create':
+                    return {
+                        title: `Create Omnara cron trigger${name ? ` ${name}` : ''}`,
+                        kind: 'edit',
+                    };
+                case 'update':
+                    return {
+                        title: `Update Omnara cron trigger${cronTriggerId ? ` ${cronTriggerId}` : ''}`,
+                        kind: 'edit',
+                    };
+                case 'delete':
+                    return {
+                        title: `Delete Omnara cron trigger${cronTriggerId ? ` ${cronTriggerId}` : ''} (destructive)`,
+                        kind: 'delete',
+                    };
+                case 'run':
+                    return {
+                        title: `Run Omnara cron trigger${cronTriggerId ? ` ${cronTriggerId}` : ''}`,
+                        kind: 'execute',
                     };
                 default:
                     return { title: 'Inspect Omnara cron triggers', kind: 'read' };
@@ -663,6 +687,12 @@ function rawInputFor(toolName, args) {
                 ['agentId', textOf(args.agentId)],
                 ['agentProfileId', textOf(args.agentProfileId)],
                 ['integrationId', textOf(args.integrationId)],
+                ['cron', textOf(args.cron)],
+                ['timezone', textOf(args.timezone)],
+                ['messageTemplate', textOf(args.messageTemplate)],
+                ['enabled', args.enabled],
+                ['deliveryMode', textOf(args.deliveryMode)],
+                ['idempotencyKey', textOf(args.idempotencyKey)],
                 ['sort', textOf(args.sort)],
                 ['cursor', textOf(args.cursor)],
                 ['limit', args.limit],
