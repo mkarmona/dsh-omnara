@@ -9588,7 +9588,7 @@ describe('docs parity', () => {
       '4,031 chars / 65-char headroom',
       '272/272',
       '0.12.1` → `0.12.2`',
-      'README metric at this v0.12.2 bump: `201,647 chars / 1,223 lines`',
+      'README metric at this v0.12.2 bump: `202,079 chars / 1,224 lines`',
       '1166 tests across 35 files',
       '**163 files** `dsh-omnara-0.12.2.tgz`',
       '**1166/1166 tests across 35 files**',
@@ -9600,6 +9600,8 @@ describe('docs parity', () => {
       'stream:<agentId>:reconnecting:<epoch>',
       'Omnara · <shortAgentId> · <kind>',
       'WAKE_UNTRUSTED_TAG',
+      'Re-arming an existing armed watch (a pause re-arm via `omnara_watch_agent(action: "start", …)` on the paused watch, or a notify-config re-arm) carries those `delivered` sequences across',
+      "a stop drops the arm's dedupe state (`disarm()` clears `delivered`), so stop + start suppresses through the start's latest-saved `baselineSequence` instead, and an explicit earlier `afterSequence` replays saved events from that cursor and can re-wake",
       'the preview always describes the whole delivered batch so its kind label agrees with `source.summary` (`multiple events` for a mixed batch) even when the budget hides every event line (`Events: N (0 shown)`)',
       'When `maxRenderTextChars` is too small to fit even that zero-shown render, the `truncateText` fallback instead leads with the tag, the untrusted-data warning, the `Read full detail:` cursor, `Events: N (0 shown)`, and the hidden-events cursor line (dropping the preview and per-event lines), so no later content can push that prefix out; when the budget is below that prefix (~285 characters with a 30-character agent id) `truncateText` still cuts its tail and marks it with `[truncated]`',
       '`1.0.0` still waits on the full live checklist',
@@ -9616,6 +9618,8 @@ describe('docs parity', () => {
       '`v0.12.1` is tagged on `main` at `2d08c330958cdef7fa1e1dfde6c38d6ba29f8620`',
       'was published to npm 2026-12-28T08:56:30Z as `latest` (gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets)',
       '`0.12.2` is unpublished at PR time with no GitHub Release and no `v0.12.2` tag on this branch',
+      "across and never re-wakes an already-delivered durable sequence (a stop drops the arm's dedupe state,",
+      "so stop + start relies on the start's `baselineSequence` = latest saved sequence; an explicit earlier",
       'preview always describes the whole delivered batch and its kind label agrees with `source.summary`',
       'fallback leads with the tag, the untrusted-data warning, the `Read full detail:` cursor,',
       'so no later content can push that prefix out; below that prefix (~285 characters with a',
@@ -9641,9 +9645,14 @@ describe('docs parity', () => {
       'The preview always describes the whole delivered batch, so its kind label agrees with the notice `source.summary` (`multiple events` for a mixed batch) even when the budget hides every event line (`Events: N (0 shown)`)',
       'When `maxRenderTextChars` is too small to fit even that zero-shown render, the `truncateText` fallback instead leads with the tag, the untrusted-data warning, the `Read full detail:` cursor, `Events: N (0 shown)`, and the hidden-events cursor line (dropping the preview and per-event lines), so no later content can push that prefix out;',
       'when the budget is below that prefix (~285 characters with a 30-character agent id) `truncateText` still cuts its tail and marks it with `[truncated]`.',
+      'so re-arming an existing armed watch (pause re-arm or notify-config re-arm) carries those sequences across and never re-wakes on an already-delivered durable sequence without `omnara_read_timeline`/`omnara_wait_for_update`.',
+      "**Stop + start does not carry `delivered`:** `disarm()` clears the arm's dedupe state (`delivered`, `seen`), so a stop + start suppresses an already-delivered sequence only through the start's latest-saved `baselineSequence`; passing an explicit earlier `afterSequence` sets `baselineSequence` to that cursor, replays saved events from it, and can re-wake.",
     ]) {
       expect(readme, `README v0.12.2 wake notice text must mention ${required}`).toContain(required);
     }
+    expect(readme, 'README must not credit the delivered set for stop + start').not.toContain('(or stop + start) without');
+    expect(changelog, 'CHANGELOG must not credit the delivered set for stop + start').not.toContain('(or stop + start) after a wake was delivered');
+    expect(versioning, 'VERSIONING must not credit the delivered set for stop/start').not.toContain('so re-arming or stop/start never re-wakes');
 
     const plan = readFileSync(join(repoRoot, 'docs/superpowers/plans/2026-12-24-dsh-omnara.md'), 'utf8');
     const planV0122Start = plan.indexOf('### v0.12.2 Patch Release — ');
@@ -9652,7 +9661,8 @@ describe('docs parity', () => {
     for (const required of [
       'fix/v0.12.2-wake-bridge-dedupe',
       'base v0.12.1 release `2d08c33`',
-      'current README metric after v0.12.2 edits: `201,647 chars / 1,223 lines`',
+      'current README metric after v0.12.2 edits: `202,079 chars / 1,224 lines`',
+      "a stop drops the arm's dedupe state via `disarm()`, so stop + start suppresses through the start's latest-saved `baselineSequence`",
       '1166 tests across 35 files',
       'dsh-omnara-0.12.2.tgz',
       '40,241 serialized chars / 10,069 estimated tokens',

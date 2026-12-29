@@ -148,8 +148,11 @@ While the major version is `0`, the public surface is still settling:
   Likewise `0.12.2` is a **patch** release (not `0.13.0`/`1.0.0`): it is three backwards-compatible
   wake-bridge fixes plus docs/release sync — `flushArm()` records every delivered durable
   `model_output`/`tool_result_failed` sequence in the arm's bounded `delivered` set (only after a
-  successful `inject`/`followup`/`steer`) so re-arming or stop/start never re-wakes an already-delivered
-  sequence, recoverable `stream_error` signals dedupe by `(agentID, reconnectEpoch)` alone so retries
+  successful `inject`/`followup`/`steer`), so re-arming an existing armed watch carries those sequences
+  across and never re-wakes an already-delivered durable sequence (a stop drops the arm's dedupe state,
+  so stop + start relies on the start's `baselineSequence` = latest saved sequence; an explicit earlier
+  `afterSequence` replays and can re-wake), recoverable `stream_error` signals dedupe by
+  `(agentID, reconnectEpoch)` alone so retries
   with a different `afterSequence`/`bufferedEvents` collapse to one wake (terminal `stream_error` keys
   keep the per-cursor error scope), and the wake notice gains a redacted bounded `source.summary`
   (`Omnara · <shortAgentId> · <kind>`) plus a preview-first header that puts the event kind and bounded
