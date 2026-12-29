@@ -198,6 +198,9 @@ describe('v0.13.0 omnara_cron_triggers tool', () => {
       'omnaraSdk.deleteCronTrigger(',
       'omnaraSdk.runCronTrigger(',
       "'Idempotency-Key'",
+      'resolveIdempotencyKey(',
+      'timeoutMs: MUTATION_TIMEOUT_MS',
+      'Retry key:',
       'resolveScope(',
       '...signal',
       'assertNotAborted(exec.signal)',
@@ -1495,6 +1498,7 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
       action: 'create',
       orgId: ORG_A,
       projectId: PROJ_A,
+      idempotencyKey: 'create-key-1',
       trigger: {
         id: CRON_A,
         name: 'nightly-report',
@@ -1507,16 +1511,19 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     const rendered = renderText(tool, { action: 'create' }, result, 4_096);
     expect(rendered).toMatch(/created/i);
     expect(rendered).toContain('nightly-report');
+    expect(rendered).toContain('Retry key: create-key-1');
     expect(rendered).toMatch(/paus|reversible/i);
     expect(rendered).toMatch(/delete/i);
     expect(rendered).toMatch(/permanent/i);
   });
 
-  it('creates a profile-target trigger with enabled default true and no Idempotency-Key when omitted', async () => {
+  it('creates a profile-target trigger with enabled default true and a generated echoed Idempotency-Key when omitted', async () => {
+    let sentKey: string | null = null;
     const { tool, requests } = mutationHarness(async (request) => {
       const body = (await request.json()) as Record<string, unknown>;
       const generatedKey = request.headers.get('idempotency-key');
-      expect(generatedKey).toMatch(/^[0-9a-f-]{36}$/i);
+      expect(generatedKey).toMatch(/^dsh-omnara-[0-9a-f-]{36}$/i);
+      sentKey = generatedKey;
       expect(body).toEqual({
         name: 'profile-launch',
         target: { type: 'profile', agent_profile_id: APRF_A },
@@ -1555,9 +1562,18 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     validateOutput(tool, result);
     expect(result).toMatchObject({
       action: 'create',
+      idempotencyKey: sentKey,
       trigger: { target: { type: 'profile', agentProfileId: APRF_A }, enabled: true },
     });
+    expect(sentKey).toMatch(/^dsh-omnara-[0-9a-f-]{36}$/i);
     expect(requests).toHaveLength(1);
+    const rendered = renderText(
+      tool,
+      { action: 'create', name: 'profile-launch' },
+      result,
+      4_096,
+    );
+    expect(rendered).toContain(`Retry key: ${sentKey}`);
   });
 
   it('accepts create boundary lengths and rejects integration targets and invalid fields pre-network', async () => {
@@ -2022,6 +2038,8 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
       projectId: PROJ_A,
       cronTriggerId: CRON_A,
       agentId: AGT_A,
+      agentIdKind: 'agent',
+      idempotencyKey: 'run-key-1',
     });
     expect(requests).toHaveLength(1);
     expect(harness.fake.spies.resolve).toHaveBeenCalledTimes(1);
@@ -2032,15 +2050,36 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
       4_096,
     );
     expect(rendered).toContain(AGT_A);
+    expect(rendered).toContain('Retry key: run-key-1');
     expect(rendered).toContain('omnara_watch_agent');
     expect(rendered).toContain('omnara_read_timeline');
     expect(rendered).toMatch(/no .*watch.*automatically|watch was not started|nothing is watched/i);
 
+    let generatedRunKey: string | null = null;
     const noKey = mutationHarness(async (request) => {
-      expect(request.headers.get('idempotency-key')).toMatch(/^[0-9a-f-]{36}$/i);
+      const header = request.headers.get('idempotency-key');
+      expect(header).toMatch(/^dsh-omnara-[0-9a-f-]{36}$/i);
+      generatedRunKey = header;
       return jsonResponse({ agent_id: AGT_A });
     });
-    await noKey.tool.execute({ action: 'run', cronTriggerId: CRON_A }, execFor());
+    const generatedResult = await noKey.tool.execute(
+      { action: 'run', cronTriggerId: CRON_A },
+      execFor(),
+    );
+    validateOutput(noKey.tool, generatedResult);
+    expect(generatedResult).toMatchObject({
+      action: 'run',
+      agentId: AGT_A,
+      agentIdKind: 'agent',
+      idempotencyKey: generatedRunKey,
+    });
+    const generatedText = renderText(
+      noKey.tool,
+      { action: 'run', cronTriggerId: CRON_A },
+      generatedResult,
+      4_096,
+    );
+    expect(generatedText).toContain(`Retry key: ${generatedRunKey}`);
     expect(noKey.requests).toHaveLength(1);
 
     const integrationRun = mutationHarness(() => jsonResponse({ agent_id: null }));
@@ -2049,7 +2088,7 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
       execFor(),
     );
     validateOutput(integrationRun.tool, nullResult);
-    expect(nullResult).toMatchObject({ action: 'run', agentId: null });
+    expect(nullResult).toMatchObject({ action: 'run', agentId: null, agentIdKind: 'integration' });
     const nullText = renderText(
       integrationRun.tool,
       { action: 'run', cronTriggerId: CRON_A },
@@ -2058,6 +2097,7 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     );
     expect(nullText).toMatch(/integration/i);
     expect(nullText).toMatch(/no agent/i);
+    expect(nullText).toContain('Retry key:');
 
     const { harness: rejectHarness, tool: rejectTool, spy: rejectSpy } = mutationHarness(
       () => {
@@ -2078,6 +2118,71 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     }
     expect(rejectSpy).not.toHaveBeenCalled();
     expect(rejectHarness.fake.spies.resolve).not.toHaveBeenCalled();
+  });
+
+  it('does not claim an integration target when run omits or nulls out agent_id', async () => {
+    const harness = createCronHarness();
+    const tool = harness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    const spy = vi.spyOn(harness.service, 'resolveClient');
+    try {
+      for (const body of [{}, { agent_id: undefined }]) {
+        const post = vi.fn(async () => ({ data: body }));
+        spy.mockResolvedValue({ post } as never);
+        const result = await tool.execute(
+          { action: 'run', cronTriggerId: CRON_A },
+          execFor(),
+        );
+        validateOutput(tool, result);
+        expect(result).toMatchObject({
+          action: 'run',
+          agentId: null,
+          agentIdKind: 'unknown',
+        });
+        expect(typeof (result as { idempotencyKey?: unknown }).idempotencyKey).toBe('string');
+        const rendered = renderText(
+          tool,
+          { action: 'run', cronTriggerId: CRON_A },
+          result,
+          4_096,
+        );
+        expect(rendered).not.toMatch(/no agent was launched/i);
+        expect(rendered).not.toMatch(/no agent launched/i);
+        expect(rendered).not.toContain('for an integration target: no agent');
+        expect(rendered).toContain('omnara_list_agents');
+        expect(rendered).toMatch(/before re-running/i);
+        expect(rendered).toContain('Retry key:');
+        expect(post).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('pins write-safe timeout and read-only isConcurrencySafe gating for every action', () => {
+    const harness = createCronHarness();
+    const tool = harness.byName.get('omnara_cron_triggers') as ToolDefinition;
+    expect(tool.timeoutMs).toBe(30_000);
+    const safe = tool.isConcurrencySafe as ((args: unknown) => boolean) | undefined;
+    expect(typeof safe).toBe('function');
+    expect(safe?.({ action: 'list' })).toBe(true);
+    expect(safe?.({ action: 'get', cronTriggerId: CRON_A })).toBe(true);
+    for (const args of [
+      { action: 'create' },
+      { action: 'update', cronTriggerId: CRON_A },
+      { action: 'delete', cronTriggerId: CRON_A },
+      { action: 'run', cronTriggerId: CRON_A },
+      { action: 'bogus' },
+      {},
+      { action: 42 },
+      { action: null },
+      undefined,
+      null,
+      42,
+      'list',
+      [],
+    ]) {
+      expect(safe?.(args), JSON.stringify(args)).toBe(false);
+    }
   });
 
   it('forwards aborts on create/update/delete/run and normalizes API errors', async () => {

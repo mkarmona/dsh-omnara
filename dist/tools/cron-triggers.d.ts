@@ -65,6 +65,7 @@ export type CronTriggersResult = {
     orgId: string;
     projectId: string;
     trigger: CronTriggerRow;
+    idempotencyKey: string;
 } | {
     action: 'update';
     orgId: string;
@@ -82,6 +83,8 @@ export type CronTriggersResult = {
     projectId: string;
     cronTriggerId: string;
     agentId: string | null;
+    agentIdKind: 'agent' | 'integration' | 'unknown';
+    idempotencyKey: string;
 };
 /** Map one SDK CronTrigger into a bounded, schema-stable row (redaction is applied to the final result). */
 export declare function mapCronTrigger(raw: unknown): CronTriggerRow;

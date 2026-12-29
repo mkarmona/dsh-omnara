@@ -8,7 +8,7 @@ import { jsonByteLength, sliceCharsSafe, truncateToBytes, utf8ByteLength } from 
 import { trimToBudget } from '../response-budget.js';
 import {
   MAX_IDEMPOTENCY_KEY_LENGTH,
-  READ_TIMEOUT_MS,
+  MUTATION_TIMEOUT_MS,
   RESOURCE_SORTS,
   OmnaraInvalidArgumentError,
   assertNotAborted,
@@ -21,6 +21,7 @@ import {
   parsePageLimit,
   redactDeep,
   renderTextBlock,
+  resolveIdempotencyKey,
   resolveScope,
   validateScopeArgs,
 } from '../tool-helpers.js';
@@ -190,6 +191,7 @@ export type CronTriggersResult =
       orgId: string;
       projectId: string;
       trigger: CronTriggerRow;
+      idempotencyKey: string;
     }
   | {
       action: 'update';
@@ -210,6 +212,8 @@ export type CronTriggersResult =
       projectId: string;
       cronTriggerId: string;
       agentId: string | null;
+      agentIdKind: 'agent' | 'integration' | 'unknown';
+      idempotencyKey: string;
     };
 
 function invalid(message: string): OmnaraInvalidArgumentError {
@@ -849,6 +853,7 @@ function renderCronTriggers(value: CronTriggersResult, maxChars: number): Render
       lines = [
         `Created cron trigger ${value.trigger.name} (${value.trigger.id}) in project ${value.projectId}:`,
         ...triggerDetailLines(value.trigger),
+        `Retry key: ${value.idempotencyKey}`,
       ];
       if (!value.trigger.enabled) {
         lines.push(
@@ -872,16 +877,26 @@ function renderCronTriggers(value: CronTriggersResult, maxChars: number): Render
         `Deleted cron trigger ${value.cronTriggerId} in project ${value.projectId}. This is permanent and cannot be undone; agents it already launched keep running and active watches on those agents are unaffected (use omnara_watch_agent or omnara_cancel_agent for those agents).`,
       ];
       break;
-    case 'run':
-      lines =
-        value.agentId !== null
-          ? [
-              `Ran cron trigger ${value.cronTriggerId}: launched agent ${value.agentId}. Follow up with omnara_watch_agent or omnara_read_timeline; no watch was started automatically.`,
-            ]
-          : [
-              `Ran cron trigger ${value.cronTriggerId} for an integration target: no agent was launched (agentId is null).`,
-            ];
+    case 'run': {
+      const retryLine = `Retry key: ${value.idempotencyKey}`;
+      if (value.agentIdKind === 'agent' && value.agentId !== null) {
+        lines = [
+          `Ran cron trigger ${value.cronTriggerId}: launched agent ${value.agentId}. Follow up with omnara_watch_agent or omnara_read_timeline; no watch was started automatically.`,
+          retryLine,
+        ];
+      } else if (value.agentIdKind === 'integration') {
+        lines = [
+          `Ran cron trigger ${value.cronTriggerId} for an integration target: no agent was launched (agentId is null).`,
+          retryLine,
+        ];
+      } else {
+        lines = [
+          `Ran cron trigger ${value.cronTriggerId}: the API returned agentId: null. That is expected for an integration target; if this trigger targets an agent, confirm with omnara_list_agents before re-running.`,
+          retryLine,
+        ];
+      }
       break;
+    }
   }
   return renderTextBlock(lines.join('\n'), maxChars);
 }
@@ -982,6 +997,7 @@ function triggerMutationOutputSchema(action: 'create' | 'update') {
     properties: {
       ...outputBase(action),
       trigger: triggerOutputSchema(true),
+      ...(action === 'create' ? { idempotencyKey: { type: 'string' as const, required: true as const } } : {}),
     },
   };
 }
@@ -1077,8 +1093,12 @@ export function registerCronTriggerTools(
           'create/run only: optional 1-255 char Idempotency-Key; rejected on other actions.',
       },
     },
-    timeoutMs: READ_TIMEOUT_MS,
-    isConcurrencySafe: () => true,
+    timeoutMs: MUTATION_TIMEOUT_MS,
+    isConcurrencySafe: (args) =>
+      typeof args === 'object' &&
+      args !== null &&
+      ((args as { action?: unknown }).action === 'list' ||
+        (args as { action?: unknown }).action === 'get'),
     output: {
       schema: {
         oneOf: [
@@ -1124,6 +1144,12 @@ export function registerCronTriggerTools(
               ...outputBase('run'),
               cronTriggerId: { type: 'string', required: true },
               agentId: { ...nullableStringSchema(), required: true },
+              agentIdKind: {
+                type: 'string',
+                enum: ['agent', 'integration', 'unknown'],
+                required: true,
+              },
+              idempotencyKey: { type: 'string', required: true },
             },
           },
         ],
@@ -1305,13 +1331,14 @@ export function registerCronTriggerTools(
             message_template: parsed.messageTemplate,
             enabled: parsed.enabled,
           };
+          const idempotencyKey = resolveIdempotencyKey(parsed.idempotencyKey, () =>
+            service.nextIdempotencyKey(),
+          );
           const response = await omnaraSdk.createCronTrigger({
             client,
             path: { orgID: orgId, projectID: projectId },
             body,
-            ...(parsed.idempotencyKey !== undefined
-              ? { headers: { 'Idempotency-Key': parsed.idempotencyKey } }
-              : {}),
+            headers: { 'Idempotency-Key': idempotencyKey },
             ...signal,
           });
           const result: CronTriggersResult = {
@@ -1319,6 +1346,7 @@ export function registerCronTriggerTools(
             orgId: redactSecrets(orgId),
             projectId: redactSecrets(projectId),
             trigger: mapCronTrigger(response.data),
+            idempotencyKey,
           };
           const redacted = redactDeep(result);
           if (jsonByteLength(redacted) > config.maxResponseBytes) {
@@ -1449,7 +1477,10 @@ export function registerCronTriggerTools(
         }
 
         const cronTriggerId = requireCronTriggerId(args.cronTriggerId);
-        const idempotencyKey = parseOptionalIdempotencyKey(args.idempotencyKey);
+        const callerIdempotencyKey = parseOptionalIdempotencyKey(args.idempotencyKey);
+        const idempotencyKey = resolveIdempotencyKey(callerIdempotencyKey, () =>
+          service.nextIdempotencyKey(),
+        );
         const client = await service.resolveClient(ctx);
         const { orgId, projectId } = await resolveScope(
           client,
@@ -1461,18 +1492,27 @@ export function registerCronTriggerTools(
         const response = await omnaraSdk.runCronTrigger({
           client,
           path: { orgID: orgId, projectID: projectId, cronTriggerID: cronTriggerId },
-          ...(idempotencyKey !== undefined
-            ? { headers: { 'Idempotency-Key': idempotencyKey } }
-            : {}),
+          headers: { 'Idempotency-Key': idempotencyKey },
           ...signal,
         });
-        const rawAgentId = nonEmptyString(response.data?.agent_id);
+        const rawData = response.data as unknown;
+        const rawAgentId = isRecord(rawData) ? rawData.agent_id : undefined;
+        let agentId: string | null = null;
+        let agentIdKind: 'agent' | 'integration' | 'unknown' = 'unknown';
+        if (typeof rawAgentId === 'string' && rawAgentId.length > 0) {
+          agentId = metadataString(rawAgentId);
+          agentIdKind = 'agent';
+        } else if (rawAgentId === null) {
+          agentIdKind = 'integration';
+        }
         const result: CronTriggersResult = {
           action: 'run',
           orgId: redactSecrets(orgId),
           projectId: redactSecrets(projectId),
           cronTriggerId: redactSecrets(cronTriggerId),
-          agentId: rawAgentId !== undefined ? metadataString(rawAgentId) : null,
+          agentId,
+          agentIdKind,
+          idempotencyKey,
         };
         const redacted = redactDeep(result);
         if (jsonByteLength(redacted) > config.maxResponseBytes) {
