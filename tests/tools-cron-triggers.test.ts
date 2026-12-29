@@ -2206,18 +2206,41 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
       expect(requests, label).toHaveLength(1);
     }
 
-    // JSON bodies whose agent_id is missing or malformed fail closed earlier
-    // in the SDK response schema (Zod) before the tool's unknown branch.
-    for (const body of [{}, { agent_id: 'nope' }]) {
-      const { tool } = mutationHarness(() => jsonResponse(body));
+    // JSON-content-type bodies whose agent_id is missing or malformed
+    // (including empty/'null'/'[]'/unparsable JSON 200s) fail closed earlier
+    // in the SDK response schema before the tool's unknown branch.
+    const jsonFailures: Array<[string, Response | Record<string, unknown>]> = [
+      ['{}', {}],
+      ['agent_id malformed', { agent_id: 'nope' }],
+      [
+        'empty JSON 200',
+        new Response('', { status: 200, headers: { 'content-type': 'application/json' } }),
+      ],
+      [
+        'null JSON 200',
+        new Response('null', { status: 200, headers: { 'content-type': 'application/json' } }),
+      ],
+      [
+        'array JSON 200',
+        new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } }),
+      ],
+      [
+        'unparsable JSON 200',
+        new Response('{bad', { status: 200, headers: { 'content-type': 'application/json' } }),
+      ],
+    ];
+    for (const [label, body] of jsonFailures) {
+      const { tool } = mutationHarness(() =>
+        body instanceof Response ? body : jsonResponse(body),
+      );
       let caught: unknown;
       try {
         await tool.execute({ action: 'run', cronTriggerId: CRON_A }, execFor());
       } catch (error) {
         caught = error;
       }
-      expect(caught, JSON.stringify(body)).toBeInstanceOf(Error);
-      expect((caught as Error).name, JSON.stringify(body)).not.toBe('AbortError');
+      expect(caught, label).toBeInstanceOf(Error);
+      expect((caught as Error).name, label).not.toBe('AbortError');
     }
   });
 

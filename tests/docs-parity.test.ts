@@ -9713,15 +9713,18 @@ describe('docs parity', () => {
     const detail = readmeToolDetail('omnara_cron_triggers');
     for (const required of [
       '`create`/`run` always resolve an `Idempotency-Key` (caller-supplied verbatim or generated), send it, echo it in `idempotencyKey`, and render `Retry key:`',
-      '`run` requires `cronTriggerId` and returns `{ agentId, agentIdKind, idempotencyKey }` honestly: an explicit `agent_id: null` maps to `agentIdKind: "integration"` (no agent launched), an agent id maps to `"agent"`,',
-      'an unparsable/empty 200 or 204 response (or a missing/unrecognized `agent_id` at the tool boundary) maps to `"unknown"` with a confirm-via-`omnara_list_agents`-before-re-running hint instead of claiming integration;',
-      'a JSON body whose `agent_id` is missing or malformed fails closed earlier in the SDK response schema, plus a short follow-up hint that `omnara_watch_agent`/`omnara_read_timeline` can follow a launched agent and a `Retry key:` line; no watch is started automatically.',
+      '`run` requires `cronTriggerId` and returns `{ agentId, agentIdKind, idempotencyKey }` honestly: an explicit `agent_id: null` maps to `agentIdKind: "integration"` (no agent launched) and an agent id maps to `"agent"`, each with a short follow-up hint that `omnara_watch_agent`/`omnara_read_timeline` can follow a launched agent and a `Retry key:` line; no watch is started automatically,',
+      'while a bodyless or non-JSON 200 (or a 204) maps to `"unknown"` with a confirm-via-`omnara_list_agents`-before-re-running hint instead of claiming integration; a JSON-content-type body whose `agent_id` is missing or malformed, including an empty or unparsable JSON 200, fails closed earlier in the SDK response schema and returns no hint or `Retry key:`.',
     ]) {
       expect(detail, `README cron detail must contain ${required}`).toContain(required);
     }
     expect(detail).not.toContain(
       'a missing/unrecognized `agent_id` maps to `"unknown"` with a confirm-via-`omnara_list_agents`-before-re-running hint instead of claiming integration;',
     );
+    expect(detail).not.toContain(
+      'fails closed earlier in the SDK response schema, plus a short follow-up hint',
+    );
+    expect(detail).not.toContain('an unparsable/empty 200 or 204 response');
   });
 
 });
