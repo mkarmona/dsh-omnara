@@ -366,7 +366,7 @@ shrink detection compares preview/failure content (not object identity) so `trun
 - Permissions: `list`/`get` are `allow` in `ask-destructive`/`ask-mutating`, `ask` in `ask-all`, `allow` in `allow-all`; `create`/`update`/`run` are `allow` under `ask-destructive`, `ask` under `ask-mutating`/`ask-all` (with a spend-cost `displayReason`: `run` can launch an agent and spend model tokens);
 `delete` is `ask` in every approval mode and is destructive; `allowCronDeleteWithoutAsk: true` flips only cron `delete` under `ask-destructive` (cron-delete-only opt-in; never loosens archive/memory/profile/token or cron create/update/run); unknown/missing/non-string actions fail closed to `ask`.
 - For a one-shot delayed run use `omnara_send_message`'s `scheduledFor` (strict ISO 8601 timestamp with timezone, in the future and at most 90 days ahead, mapped to `scheduled_for`) instead of a cron trigger:
-the SDK `CreateCronTriggerRequest`/`UpdateCronTriggerRequest` carry no one-shot delay field (`name`, `target` including `type: 'integration'` with `integration_id` + `settings`, `cron`, optional `timezone`, optional `message_template`, optional `enabled`), so cron triggers recur on `cron`/`timezone` (both target types) and are paused with `enabled: false`.
+the SDK `CreateCronTriggerRequest`/`UpdateCronTriggerRequest` carry no one-shot delay field (`name`, `target` including `type: 'integration'` with `integration_id` + `settings`, `cron`, optional `timezone`, optional `message_template`, optional `enabled`), so cron triggers recur on `cron`/`timezone` (all target types) and are paused with `enabled: false`.
 
 #### `omnara_usage`
 

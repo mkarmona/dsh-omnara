@@ -1280,7 +1280,7 @@ describe('docs parity', () => {
       '42,775 serialized chars / 10,703 estimated tokens',
       '1230 tests across 36 files',
       'dsh-omnara-0.14.0.tgz',
-      'README metric at this v0.14.0 bump: `222,926 chars / 1,311 lines`',
+      'README metric at this v0.14.0 bump: `222,925 chars / 1,311 lines`',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       'UNVERIFIED',
     ]) {
@@ -10128,7 +10128,7 @@ describe('docs parity', () => {
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
     const v0130HistoricalMetric = '215,688 chars / 1,285 lines';
-    const v0140Metric = '222,926 chars / 1,311 lines';
+    const v0140Metric = '222,925 chars / 1,311 lines';
     expect(liveMetric, 'current README metric for v0.14.0').toBe(v0140Metric);
     expect(liveMetric).not.toBe(v0130HistoricalMetric);
 
@@ -10155,14 +10155,16 @@ describe('docs parity', () => {
       '`rc25`/`rc4`/`rc30` pnpm-without-npm tarball installs (manual proofs run at release time; not test-pinned)',
       '**1230/1230 tests across 36 files**',
       '156 tracked LF files',
-      'README metric at this v0.14.0 bump: `222,926 chars / 1,311 lines`',
+      'README metric at this v0.14.0 bump: `222,925 chars / 1,311 lines`',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       '`v0.14.0` tag is applied post-merge',
       '`1.0.0` still waits on the full live checklist',
+      'the new `settings` parameter plus 10 clarified pre-existing descriptions (`integrationId`, `messageTemplate`, `enabled`, `deliveryMode`, `sort`, `cronTriggerId`, `cron`, `timezone`, `name`, and `idempotencyKey`)',
       'UNVERIFIED',
     ]) {
       expect(entry, `0.14.0 entry must mention ${required}`).toContain(required);
     }
+    expect(entry).not.toContain('two cron parameter descriptions clarified');
     expect(entry).toMatch(/### Added/);
     expect(entry).toMatch(/### Fixed/);
     expect(entry).toMatch(/### Changed/);
@@ -10216,9 +10218,11 @@ describe('docs parity', () => {
       'pnpm-without-npm proof consumers (manual proofs run at release time; not test-pinned)',
       '`v0.13.0` is the previous release, tagged on `main` at `9db3abb`',
       'b8517be0121fb103780f5c7797c4cdb7fef489f1',
+      'cron triggers recur on `cron`/`timezone` (all target types) and are paused with `enabled: false`',
     ]) {
       expect(readme, `README v0.14.0 release surface must contain ${required}`).toContain(required);
     }
+    expect(readme).not.toContain('(both target types)');
 
     const versioning = readFileSync(join(repoRoot, 'VERSIONING.md'), 'utf8');
     for (const required of [
@@ -10233,9 +10237,11 @@ describe('docs parity', () => {
       '9db3abb400b6b00643cad893f34702d0cf3084a9',
       'b8517be0121fb103780f5c7797c4cdb7fef489f1',
       '`0.14.0` is unpublished at PR time with no GitHub Release and no `v0.14.0` tag on this branch',
+      'the new `settings` parameter plus 10 clarified pre-existing descriptions (`integrationId`, `messageTemplate`, `enabled`, `deliveryMode`, `sort`, `cronTriggerId`, `cron`, `timezone`, `name`, and `idempotencyKey`)',
     ]) {
       expect(versioning, `VERSIONING v0.14.0 record must mention ${required}`).toContain(required);
     }
+    expect(versioning).not.toContain('two cron parameter descriptions clarified');
 
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     for (const required of [
@@ -10260,7 +10266,7 @@ describe('docs parity', () => {
       'feat/v0.14.0-skills-integration-crons',
       'base v0.13.0 release `9db3abb`',
       'closing batch `F3` at base `c8b32bb`',
-      'current README metric after v0.14.0 edits: `222,926 chars / 1,311 lines`',
+      'current README metric after v0.14.0 edits: `222,925 chars / 1,311 lines`',
       '1230 tests across 36 files',
       '167 files',
       'dsh-omnara-0.14.0.tgz',
@@ -10271,9 +10277,16 @@ describe('docs parity', () => {
       'manual proofs run at release time; not test-pinned',
       'truncateUtf8Bytes',
       'truncateToBytes',
-      'eight `.slice(0, ...)` preview sites',
+      'remaining bare string `.slice(0, ...)` preview sites outside `src/tools/skills.ts`',
       'v0.14.1',
       '`752184c` (`chore(release): bump version to 0.14.0`)',
+      '`e163a6cf6a2deea8abf28ffabebe19c7bc1a16cf` (`docs(release): record v0.14.0 verification, pnpm proofs, and probe ledger`)',
+      'the F3 fix-round-1 docs/pins commit named by subject only',
+      'F3 fix round 1 (Atlas spec review at `e163a6cf6a2deea8abf28ffabebe19c7bc1a16cf`; 2 WARNINGs S1–S2, 0 CRITICAL',
+      '10 changed, 1 added, 0 removed',
+      '53 mixed array/string sites',
+      '3 applied / 3 killed / 0 survivors',
+      'from the round-0 snapshot `222,926 chars / 1,311 lines`',
       '`b04212b497c1cd2bba78ba963513918092557fab` (`docs(release): consolidate v0.14.0 release docs and current-release pins`)',
       'installed 0.14.0',
       'lifecycle `[]`',

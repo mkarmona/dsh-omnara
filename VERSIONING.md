@@ -196,9 +196,8 @@ While the major version is `0`, the public surface is still settling:
   key handling (`setOwn` in `redactDeep`/`normalizeForJson`/`redactJsonValue`/`redactValue`) so the
   65,536-byte integration `settings` cap measures the outbound JSON body. First-turn prompt tokens
   move to `42,775` chars / `10,703` estimated tokens across 9 families (`Cron triggers` family 634;
-  `omnara_cron_triggers` 2,534 chars / 634 tokens, description 170 chars / 1 sentence; two cron
-  parameter descriptions clarified: the new `settings` parameter and the clarified `enabled`
-  description); `/omnara help` stays `4,031` chars (`OMNARA_COMMAND_USAGE` untouched); `1.0.0` still
+  `omnara_cron_triggers` 2,534 chars / 634 tokens, description 170 chars / 1 sentence; cron parameter
+  copy updated: the new `settings` parameter plus 10 clarified pre-existing descriptions (`integrationId`, `messageTemplate`, `enabled`, `deliveryMode`, `sort`, `cronTriggerId`, `cron`, `timezone`, `name`, and `idempotencyKey`); `/omnara help` stays `4,031` chars (`OMNARA_COMMAND_USAGE` untouched); `1.0.0` still
   waits on the full live checks listed below, and B4 remains blocked on `@omnara/sdk@0.1.67`.
 - **v0.13.0 config-key and UI-control record:** `allowCronDeleteWithoutAsk` is the 10th `.volatile()`
   live field of the 22-key Cordis config row and flips `omnara_cron_triggers(action: 'delete')` from
