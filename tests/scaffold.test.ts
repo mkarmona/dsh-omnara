@@ -341,7 +341,7 @@ describe('batch 0 bundle manifest', () => {
     }>;
     expect(parsed[0]?.filename).toBe('dsh-omnara-0.15.1.tgz');
     const packedPaths = (parsed[0]?.files ?? []).map((file) => file.path);
-    expect(packedPaths.length).toBe(167);
+    expect(packedPaths.length).toBe(171);
 
     for (const required of [
       'cordis.patch.yml',
