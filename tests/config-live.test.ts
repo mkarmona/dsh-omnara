@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { Config } from '../src/config.js';
-import type { Config as ConfigType } from '../src/config.js';
+import { CONFIG_FALLBACKS, Config } from '../src/config.js';
+import { apply } from '../src/index.js';
+import type { Config as ConfigType, LiveConfig } from '../src/config.js';
+import { plainUrlConfig, testConfig } from './helpers/config.js';
 import { createClientForToken } from '../src/client.js';
 import { StreamHub } from '../src/stream-hub.js';
 import { computeScopeStatus, resolveOrgId, resolveProjectId, resolveScope } from '../src/tool-helpers.js';
@@ -45,7 +47,7 @@ function live<T>(initial: T) {
 }
 
 function liveConfig(overrides: Record<string, unknown>): ConfigType {
-  return { ...Config({}), ...overrides } as unknown as ConfigType;
+  return plainUrlConfig({ ...Config({}), ...overrides } as unknown as LiveConfig);
 }
 
 function scopeFetch() {
@@ -87,7 +89,7 @@ function scopeFetch() {
 
 function createScopeClient() {
   const recorder = scopeFetch();
-  const client = createClientForToken(Config({}), PAT, { fetch: recorder.fetchImpl });
+  const client = createClientForToken(testConfig(), PAT, { fetch: recorder.fetchImpl });
   return { client, recorder };
 }
 
@@ -518,5 +520,113 @@ describe('live config validation in registered tools', () => {
 
     harness.service.dispose();
     harness.dispose();
+  });
+});
+
+describe('apply() boot-time URL snapshot and reload gating', () => {
+  function createBootContext() {
+    const provided = new Map<string, unknown>();
+    const disposers: Array<() => void> = [];
+    const ctx = {
+      on: () => () => {},
+      effect: (fn: () => (() => void) | void) => {
+        const dispose = fn();
+        if (typeof dispose === 'function') disposers.push(dispose);
+        return () => {};
+      },
+      provide: (name: string, value: unknown) => {
+        provided.set(name, value);
+        return () => {};
+      },
+      tools: { register: () => () => {} },
+      credentials: {
+        resolve: async () => undefined,
+        describe: async () => undefined,
+        set: async () => {},
+        unset: async () => {},
+      },
+    };
+    return {
+      ctx,
+      provided,
+      dispose: () => {
+        for (const disposer of disposers) disposer();
+      },
+    };
+  }
+
+  it('validates and freezes one plain-string boot snapshot; later volatile updates do not change the running service', () => {
+    let liveApi = 'https://api.example.test/v1';
+    let liveIssuer = 'https://app.example.test';
+    const apiRef = { get: () => liveApi };
+    const issuerRef = { get: () => liveIssuer };
+    const base = Config({});
+    const boot = createBootContext();
+    apply(boot.ctx as never, { ...base, apiBaseUrl: apiRef, issuerUrl: issuerRef });
+    const service = boot.provided.get('omnara') as { config: ConfigType };
+
+    expect(service.config.apiBaseUrl).toBe('https://api.example.test/v1');
+    expect(service.config.issuerUrl).toBe('https://app.example.test');
+    expect(typeof service.config.apiBaseUrl).toBe('string');
+    expect(typeof service.config.issuerUrl).toBe('string');
+    expect(Object.isFrozen(service.config)).toBe(true);
+
+    liveApi = 'https://api.other.test/v1';
+    liveIssuer = 'https://app.other.test';
+    expect(apiRef.get()).toBe('https://api.other.test/v1');
+    expect(issuerRef.get()).toBe('https://app.other.test');
+    expect(service.config.apiBaseUrl).toBe('https://api.example.test/v1');
+    expect(service.config.issuerUrl).toBe('https://app.example.test');
+    boot.dispose();
+  });
+
+  it('falls back to CONFIG_FALLBACKS for undefined live URLs, rejects insecure boot snapshots, and accepts loopback with allowInsecureHttp', () => {
+    const base = Config({});
+    const fallback = createBootContext();
+    apply(fallback.ctx as never, {
+      ...base,
+      apiBaseUrl: { get: () => undefined as unknown as string },
+      issuerUrl: { get: () => undefined as unknown as string },
+    });
+    const fallbackService = fallback.provided.get('omnara') as { config: ConfigType };
+    expect(fallbackService.config.apiBaseUrl).toBe(CONFIG_FALLBACKS.apiBaseUrl);
+    expect(fallbackService.config.issuerUrl).toBe(CONFIG_FALLBACKS.issuerUrl);
+    fallback.dispose();
+
+    const insecure = createBootContext();
+    expect(() =>
+      apply(insecure.ctx as never, {
+        ...base,
+        apiBaseUrl: { get: () => 'http://api.example.test/v1' },
+      }),
+    ).toThrow(/https/i);
+    insecure.dispose();
+
+    const loopback = createBootContext();
+    apply(loopback.ctx as never, {
+      ...base,
+      apiBaseUrl: { get: () => 'http://127.0.0.1:4010/v1' },
+      issuerUrl: { get: () => 'http://localhost:4011' },
+      allowInsecureHttp: true,
+    });
+    const loopbackService = loopback.provided.get('omnara') as { config: ConfigType };
+    expect(loopbackService.config.apiBaseUrl).toBe('http://127.0.0.1:4010/v1');
+    expect(loopbackService.config.issuerUrl).toBe('http://localhost:4011');
+    loopback.dispose();
+  });
+
+  it('snapshots live Config({}) volatile URL refs into plain boot strings', () => {
+    const schemaConfig = Config({
+      apiBaseUrl: 'https://api.example.test/v1',
+      issuerUrl: 'https://app.example.test',
+    });
+    expect(typeof (schemaConfig.apiBaseUrl as { get?: unknown }).get).toBe('function');
+    const boot = createBootContext();
+    apply(boot.ctx as never, schemaConfig);
+    const service = boot.provided.get('omnara') as { config: ConfigType };
+    expect(service.config.apiBaseUrl).toBe('https://api.example.test/v1');
+    expect(service.config.issuerUrl).toBe('https://app.example.test');
+    expect(typeof service.config.apiBaseUrl).toBe('string');
+    boot.dispose();
   });
 });

@@ -3,7 +3,7 @@ import { ApiError, DeviceAuthError, OMNARA_CLI_OAUTH_CLIENT_ID, sdk } from '@omn
 import type { PollDeviceAuthTokenOptions } from '@omnara/sdk';
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials';
-import { Config } from '../src/config.js';
+import { testConfig } from './helpers/config.js';
 import { clearEphemeralSecrets, redactSecrets } from '../src/redact.js';
 import {
   AuthFlowError,
@@ -114,7 +114,7 @@ afterEach(() => {
 describe('client factory and credential resolution', () => {
   it('creates a client for an explicit token without client-wide Idempotency-Key headers', async () => {
     const { fetchImpl, requests } = createRecordingFetch(() => jsonResponse(USER_BODY));
-    const config = Config({});
+    const config = testConfig({});
     const client = createClientForToken(config, PAT, { fetch: fetchImpl });
 
     const response = await sdk.getCurrentUser({ client });
@@ -128,7 +128,7 @@ describe('client factory and credential resolution', () => {
 
   it('re-resolves credentials for every operation and never caches the token', async () => {
     const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
-    const config = Config({});
+    const config = testConfig({});
     const { fetchImpl, requests } = createRecordingFetch(() => jsonResponse(USER_BODY));
 
     const first = await resolveScopedClient(fake.ctx, config, { fetch: fetchImpl });
@@ -151,7 +151,7 @@ describe('client factory and credential resolution', () => {
 
   it('throws a typed not-authenticated error when no credential is configured', async () => {
     const fake = createFakeCredentials();
-    const config = Config({});
+    const config = testConfig({});
 
     await expect(resolveScopedClient(fake.ctx, config)).rejects.toBeInstanceOf(
       OmnaraNotAuthenticatedError,
@@ -355,7 +355,7 @@ describe('startLoginFlow', () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials({ writable: true, masked: 'masked_device_start_token' });
-    const config = Config({});
+    const config = testConfig({});
     const store = new DeviceLoginStore(config.maxPendingLogins, { now: () => now });
     const abort = new AbortController();
     const baseFetch = vi.fn(async (_input: FetchInput, _init?: FetchInit) => jsonResponse({}));
@@ -435,7 +435,7 @@ describe('startLoginFlow', () => {
     async (expiresInSeconds) => {
       const fake = createFakeCredentials();
       const now = 1_700_000_000_000;
-      const config = Config({});
+      const config = testConfig({});
       const store = new DeviceLoginStore(config.maxPendingLogins, { now: () => now });
       const deviceCode = `device_code_bad_expiry_${String(expiresInSeconds)}`;
       const startDeviceAuth = vi.fn(async (options: { clientId: string }) => ({
@@ -474,7 +474,7 @@ describe('startLoginFlow', () => {
 
   it('warns when the credential reference is not writable and uses a custom token name', async () => {
     const fake = createFakeCredentials({ writable: false });
-    const config = Config({ tokenName: 'custom-token-name' });
+    const config = testConfig({ tokenName: 'custom-token-name' });
     const now = 1_700_000_000_000;
     const store = new DeviceLoginStore(config.maxPendingLogins, { now: () => now });
     const startDeviceAuth = vi.fn(async (options: { clientId: string; tokenName?: string }) => {
@@ -510,7 +510,7 @@ describe('startLoginFlow', () => {
 
   it('truncates the default hostname-derived token name to 64 characters', async () => {
     const fake = createFakeCredentials();
-    const config = Config({});
+    const config = testConfig({});
     const store = new DeviceLoginStore(1, { now: () => 1_000_000 });
     const startDeviceAuth = vi.fn(async (options: { tokenName?: string; clientId: string }) => {
       expect(options.tokenName).toBeDefined();
@@ -578,7 +578,7 @@ describe('pollLoginFlow', () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({});
+    const config = testConfig({});
     const { store, loginSessionId } = createStoreWithSession(now);
     const { fetchImpl, requests } = createRecordingFetch(() => jsonResponse(USER_BODY));
     const pollDeviceAuthToken = vi.fn(async () => PAT);
@@ -621,7 +621,7 @@ describe('pollLoginFlow', () => {
     async (code) => {
       const now = 1_700_000_000_000;
       const fake = createFakeCredentials();
-      const config = Config({});
+      const config = testConfig({});
       const { store, loginSessionId } = createStoreWithSession(now);
       const pollDeviceAuthToken = vi.fn(async () => {
         throw new DeviceAuthError(code);
@@ -653,7 +653,7 @@ describe('pollLoginFlow', () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({ maxPollWaitMs: 30_000 });
+    const config = testConfig({ maxPollWaitMs: 30_000 });
     const { store, loginSessionId } = createStoreWithSession(now, 5, { intervalSeconds: 1 });
     const controller = new AbortController();
     const fetchSpy = vi.fn(async () =>
@@ -708,7 +708,7 @@ describe('pollLoginFlow', () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({ maxPollWaitMs: 30_000 });
+    const config = testConfig({ maxPollWaitMs: 30_000 });
     const { store, loginSessionId } = createStoreWithSession(now, 5, { intervalSeconds: 1 });
     const controller = new AbortController();
     let fetchSignal: AbortSignal | undefined;
@@ -753,7 +753,7 @@ describe('pollLoginFlow', () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({ maxPollWaitMs: 500 });
+    const config = testConfig({ maxPollWaitMs: 500 });
     const { store, loginSessionId } = createStoreWithSession(now, 5, { intervalSeconds: 5 });
     const fetchSpy = vi.fn(async () => jsonResponse({ error: 'authorization_pending' }, 400));
     const pollDeviceAuthToken = sdkLikePoll(async ({ sleep, fetch, tokenEndpoint }) => {
@@ -797,7 +797,7 @@ describe('pollLoginFlow', () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({ maxPollWaitMs: 30_000 });
+    const config = testConfig({ maxPollWaitMs: 30_000 });
     const { store, loginSessionId } = createStoreWithSession(now, 5, { intervalSeconds: 1 });
     const firstController = new AbortController();
     const { fetchImpl } = createRecordingFetch(() => jsonResponse(USER_BODY));
@@ -843,7 +843,7 @@ describe('pollLoginFlow', () => {
   it('bounds a hung post-token profile lookup by maxPollWaitMs, releases the lock, and removes the session', async () => {
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({ maxPollWaitMs: 30 });
+    const config = testConfig({ maxPollWaitMs: 30 });
     const { store, loginSessionId } = createStoreWithSession(now, 5, {
       deviceCode: 'device_code_hung_profile_timeout',
     });
@@ -894,7 +894,7 @@ describe('pollLoginFlow', () => {
   it('honors an external abort while the post-token profile lookup is hung', async () => {
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({ maxPollWaitMs: 1_000 });
+    const config = testConfig({ maxPollWaitMs: 1_000 });
     const { store, loginSessionId } = createStoreWithSession(now, 5, {
       deviceCode: 'device_code_hung_profile_abort',
     });
@@ -946,7 +946,7 @@ describe('pollLoginFlow', () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({});
+    const config = testConfig({});
     const { store, loginSessionId } = createStoreWithSession(now);
     const { fetchImpl } = createRecordingFetch(() => jsonResponse(USER_BODY));
     let resolvePoll!: (token: string) => void;
@@ -996,7 +996,7 @@ describe('pollLoginFlow', () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({ maxPollWaitMs: 30_000 });
+    const config = testConfig({ maxPollWaitMs: 30_000 });
     const { store, loginSessionId } = createStoreWithSession(now);
     const controller = new AbortController();
     const fetchSpy = vi.fn(async () => {
@@ -1036,7 +1036,7 @@ describe('pollLoginFlow', () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials({ writable: false });
-    const config = Config({});
+    const config = testConfig({});
     const { store, loginSessionId } = createStoreWithSession(now);
     const pollDeviceAuthToken = vi.fn(async () => PAT);
 
@@ -1072,7 +1072,7 @@ describe('pollLoginFlow', () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({});
+    const config = testConfig({});
     const { store, loginSessionId } = createStoreWithSession(now);
     const pollDeviceAuthToken = vi.fn(async () => PAT);
     const prefix = 'Omnara login succeeded, but storing the credential at OMNARA_TOKEN failed: ';
@@ -1115,7 +1115,7 @@ describe('pollLoginFlow', () => {
     vi.useFakeTimers();
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({});
+    const config = testConfig({});
     const { store, loginSessionId } = createStoreWithSession(now);
     const pollDeviceAuthToken = vi.fn(async () => {
       throw new ApiError(
@@ -1158,7 +1158,7 @@ describe('pollLoginFlow', () => {
   it('rejects unknown or expired login session ids', async () => {
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials();
-    const config = Config({});
+    const config = testConfig({});
     const { store, loginSessionId } = createStoreWithSession(now, 5, { expiresAt: now - 1 });
 
     await expect(
@@ -1182,7 +1182,7 @@ describe('pollLoginFlow', () => {
 describe('checkAuthStatus', () => {
   it('reports unconfigured without resolving a credential or calling the API', async () => {
     const fake = createFakeCredentials({ writable: true, masked: 'masked_unconfigured_token' });
-    const config = Config({});
+    const config = testConfig({});
     const { fetchImpl, spy } = createRecordingFetch(() => jsonResponse(USER_BODY));
 
     const result = await checkAuthStatus(fake.ctx, config, { fetch: fetchImpl });
@@ -1243,7 +1243,7 @@ describe('checkAuthStatus', () => {
 
     const unconfigured = await checkAuthStatus(
       createFakeCredentials({ writable: true }).ctx,
-      Config({}),
+      testConfig({}),
       { pendingLogins: () => store.listPending() },
     );
     expect(unconfigured.pendingLogins).toEqual(expected);
@@ -1253,7 +1253,7 @@ describe('checkAuthStatus', () => {
     );
     const unauthorized = await checkAuthStatus(
       createFakeCredentials({ stored: { value: PAT, source: 'env' } }).ctx,
-      Config({}),
+      testConfig({}),
       { fetch: fetchImpl, pendingLogins: () => store.listPending() },
     );
     expect(unauthorized.pendingLogins).toEqual(expected);
@@ -1277,7 +1277,7 @@ describe('checkAuthStatus', () => {
     });
     const redacted = await checkAuthStatus(
       createFakeCredentials({ writable: true }).ctx,
-      Config({}),
+      testConfig({}),
       { pendingLogins: () => redactedStore.listPending() },
     );
     expect(JSON.stringify(redacted)).not.toContain(PAT);
@@ -1290,7 +1290,7 @@ describe('checkAuthStatus', () => {
       writable: true,
       masked: 'omnara_pat_v1_super_secret_masked_preview',
     });
-    const config = Config({});
+    const config = testConfig({});
     const { fetchImpl, requests } = createRecordingFetch((request) => {
       if (new URL(request.url).pathname.endsWith('/projects')) {
         return jsonResponse({ data: [], next_cursor: null });
@@ -1326,7 +1326,7 @@ describe('checkAuthStatus', () => {
 
   it('reports authenticated org-key or restricted credentials on 403 without claiming logged out', async () => {
     const fake = createFakeCredentials({ stored: { value: 'omnara_org_v1_OrgKeySecret', source: 'env' } });
-    const config = Config({});
+    const config = testConfig({});
     const { fetchImpl } = createRecordingFetch(() =>
       jsonResponse({ error: 'forbidden', error_description: 'Organization keys cannot access /me' }, 403),
     );
@@ -1347,7 +1347,7 @@ describe('checkAuthStatus', () => {
 
   it('reports 401 credentials as not authenticated and expired-or-revoked', async () => {
     const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
-    const config = Config({});
+    const config = testConfig({});
     const { fetchImpl } = createRecordingFetch(() =>
       jsonResponse({ error: 'unauthorized', error_description: 'Invalid token' }, 401),
     );
@@ -1371,7 +1371,7 @@ describe('checkAuthStatus', () => {
 
   it('redacts bearer tokens echoed by an upstream API error', async () => {
     const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
-    const config = Config({});
+    const config = testConfig({});
     const { fetchImpl } = createRecordingFetch(() =>
       jsonResponse(
         { error: 'invalid_request', error_description: `upstream rejected Authorization: Bearer ${PAT}` },
@@ -1399,7 +1399,7 @@ describe('custom credentialRefName', () => {
     const now = 1_700_000_000_000;
     const customRef = credentialRef('OMNARA_TOKEN_WORK');
     const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
-    const config = Config({ credentialRefName: 'OMNARA_TOKEN_WORK' });
+    const config = testConfig({ credentialRefName: 'OMNARA_TOKEN_WORK' });
     const store = new DeviceLoginStore(config.maxPendingLogins, {
       now: () => now,
       generateId: () => 'login_custom_ref',
@@ -1468,7 +1468,7 @@ describe('logout', () => {
   it('unsets the credential, clears pending logins, and notes remote revocation', async () => {
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
-    const config = Config({});
+    const config = testConfig({});
     const store = new DeviceLoginStore(3, { now: () => now, generateId: () => 'login_one' });
     store.add({
       deviceCode: 'device_code_logout_secret',
@@ -1501,7 +1501,7 @@ describe('logout', () => {
   it('rejects a pre-aborted logout without unsetting or clearing pending logins', async () => {
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
-    const config = Config({});
+    const config = testConfig({});
     const store = new DeviceLoginStore(3, { now: () => now, generateId: () => 'login_abort_before' });
     store.add({
       deviceCode: 'device_code_logout_abort_before',
@@ -1529,7 +1529,7 @@ describe('logout', () => {
   it('clears pending logins and rejects when aborted after unset commits', async () => {
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
-    const config = Config({});
+    const config = testConfig({});
     const store = new DeviceLoginStore(3, { now: () => now, generateId: () => 'login_abort_after' });
     store.add({
       deviceCode: 'device_code_logout_abort_after',
@@ -1556,7 +1556,7 @@ describe('logout', () => {
   it('redacts unset failures and still clears pending logins', async () => {
     const now = 1_700_000_000_000;
     const fake = createFakeCredentials({ stored: { value: PAT, source: 'env' } });
-    const config = Config({});
+    const config = testConfig({});
     const store = new DeviceLoginStore(3, { now: () => now, generateId: () => 'login_unset_fail' });
     store.add({
       deviceCode: 'device_code_unset_failure',

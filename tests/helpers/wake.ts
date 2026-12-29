@@ -3,7 +3,8 @@ import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
 import { Config } from '../../src/config.js';
-import type { Config as ConfigType } from '../../src/config.js';
+import type { Config as ConfigType, LiveConfig } from '../../src/config.js';
+import { plainUrlConfig, testConfig } from './config.js';
 import { registerEventTools } from '../../src/tools/events.js';
 import { DEFAULT_NOTIFY_EVENTS, NOTIFY_EVENTS, WakeBridge } from '../../src/wake-bridge.js';
 import type { NotifyEventKind, WakeSignal } from '../../src/wake-bridge.js';
@@ -129,7 +130,7 @@ export function wakeMessage(spy: ReturnType<typeof vi.fn>, index = 0): UserMessa
 
 export function createWakeHarness(
   options: {
-    config?: ConfigType;
+    config?: LiveConfig;
     dedupeLimit?: number;
     createMessage?: HarnessOptions['deps'] extends infer D
       ? D extends { createMessage?: infer F }
@@ -139,14 +140,14 @@ export function createWakeHarness(
     fetchHandler?: (request: Request) => Response | Promise<Response>;
   } = {},
 ) {
-  const config =
-    options.config ??
-    Config({
-      defaultOrgId: ORG_A,
-      defaultProjectId: PROJ_A,
-      notifyDebounceMs: 1_000,
-      maxAutoWakesPerHour: 30,
-    });
+  const config = options.config
+    ? plainUrlConfig(options.config)
+    : testConfig({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        notifyDebounceMs: 1_000,
+        maxAutoWakesPerHour: 30,
+      });
   const fakeStream = createFakeOpenStream();
   const clock = createFakeClock();
   const fetchRecorder = createRecordingFetch(
@@ -239,11 +240,13 @@ export function directBridge(
   } = {},
 ) {
   const clock = createFakeClock();
-  const config = Config({
-    notifyDebounceMs: options.debounceMs ?? 0,
-    maxAutoWakesPerHour: options.cap ?? 30,
-    maxRenderTextChars: options.maxRenderTextChars ?? 4_096,
-  });
+  const config = plainUrlConfig(
+    Config({
+      notifyDebounceMs: options.debounceMs ?? 0,
+      maxAutoWakesPerHour: options.cap ?? 30,
+      maxRenderTextChars: options.maxRenderTextChars ?? 4_096,
+    }) as unknown as LiveConfig,
+  );
   const bridge = new WakeBridge(config, {
     now: clock.now,
     setTimeout: clock.setTimeout,

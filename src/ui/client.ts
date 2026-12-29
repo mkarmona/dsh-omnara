@@ -65,8 +65,12 @@
         defaultValue: boolean | string | number;
         min?: number;
         max?: number;
+        format?: 'https-url';
         advanced: boolean;
       };
+      type FieldIssue =
+        | { kind: 'integer'; min: number; max: number }
+        | { kind: 'url' };
       type Draft = Record<string, boolean | string>;
       type Ctx = {
         effect?: (fn: () => unknown, label?: string) => unknown;
@@ -145,6 +149,20 @@
           defaultValue: false,
           advanced: true,
         },
+        {
+          name: 'apiBaseUrl',
+          kind: 'string',
+          defaultValue: 'https://api.omnara.com/v1',
+          format: 'https-url',
+          advanced: true,
+        },
+        {
+          name: 'issuerUrl',
+          kind: 'string',
+          defaultValue: 'https://app.omnara.com',
+          format: 'https-url',
+          advanced: true,
+        },
       ];
 
       const EN: Dictionary = {
@@ -182,6 +200,14 @@
         'field.streamDeltas.label': 'Stream live deltas',
         'field.streamDeltas.hint':
           'streamDeltas false delivers complete saved events only, with identical final model output and no live-typing delta UI; this applies to the next watch start.',
+        'field.apiBaseUrl.label': 'Omnara API base URL',
+        'field.apiBaseUrl.hint':
+          'apiBaseUrl is the Omnara API base URL (default https://api.omnara.com/v1). Changes require a plugin reload/restart: Save persists the value to cordis.patch.yml and it applies at the next apply(). It must use https:; loopback http: test mocks require allowInsecureHttp: true in cordis.patch.yml (YAML-only, not shown here).',
+        'field.issuerUrl.label': 'OAuth issuer URL',
+        'field.issuerUrl.hint':
+          'issuerUrl is the OAuth issuer URL (default https://app.omnara.com). Changes require a plugin reload/restart: Save persists the value to cordis.patch.yml and it applies at the next apply(). It must use https:; loopback http: test mocks require allowInsecureHttp: true in cordis.patch.yml (YAML-only, not shown here).',
+        'placeholder.url': 'https://...',
+        'error.url': '{label} must be a valid https: URL.',
         'field.maxEventsPerRead.label': 'Maximum events per read',
         'field.maxEventsPerRead.hint':
           'maxEventsPerRead must be an integer from 1 to 500 (default 50).',
@@ -245,6 +271,14 @@
         'field.streamDeltas.label': 'Transmitir deltas en vivo',
         'field.streamDeltas.hint':
           'streamDeltas en false entrega solo eventos guardados completos, con la misma salida final del modelo y sin interfaz de escritura en vivo; se aplica al siguiente inicio de watch.',
+        'field.apiBaseUrl.label': 'URL base de la API de Omnara',
+        'field.apiBaseUrl.hint':
+          'apiBaseUrl es la URL base de la API de Omnara (predeterminada https://api.omnara.com/v1). Los cambios requieren recargar/reiniciar el plugin: Guardar lo persiste en cordis.patch.yml y se aplica en el siguiente apply(). Debe usar https:; las pruebas con http: en loopback requieren allowInsecureHttp: true en cordis.patch.yml (solo YAML, no se muestra aquí).',
+        'field.issuerUrl.label': 'URL del emisor OAuth',
+        'field.issuerUrl.hint':
+          'issuerUrl es la URL del emisor OAuth (predeterminada https://app.omnara.com). Los cambios requieren recargar/reiniciar el plugin: Guardar lo persiste en cordis.patch.yml y se aplica en el siguiente apply(). Debe usar https:; las pruebas con http: en loopback requieren allowInsecureHttp: true en cordis.patch.yml (solo YAML, no se muestra aquí).',
+        'placeholder.url': 'https://...',
+        'error.url': '{label} debe ser una URL https: válida.',
         'field.maxEventsPerRead.label': 'Máximo de eventos por lectura',
         'field.maxEventsPerRead.hint':
           'maxEventsPerRead debe ser un entero de 1 a 500 (predeterminado 50).',
@@ -303,6 +337,14 @@
         'field.streamDeltas.label': '流式传输实时增量',
         'field.streamDeltas.hint':
           'streamDeltas 为 false 时仅传递完整的已保存事件，最终模型输出相同，且没有实时输入的增量界面；将在下次启动 watch 时生效。',
+        'field.apiBaseUrl.label': 'Omnara API 基础 URL',
+        'field.apiBaseUrl.hint':
+          'apiBaseUrl 是 Omnara API 基础 URL（默认 https://api.omnara.com/v1）。更改需要重新加载/重启插件：保存会写入 cordis.patch.yml，并在下一次 apply() 时生效。必须使用 https:；使用回环 http: 测试模拟需在 cordis.patch.yml 中设置 allowInsecureHttp: true（仅 YAML，此处不显示）。',
+        'field.issuerUrl.label': 'OAuth 颁发者 URL',
+        'field.issuerUrl.hint':
+          'issuerUrl 是 OAuth 颁发者 URL（默认 https://app.omnara.com）。更改需要重新加载/重启插件：保存会写入 cordis.patch.yml，并在下一次 apply() 时生效。必须使用 https:；使用回环 http: 测试模拟需在 cordis.patch.yml 中设置 allowInsecureHttp: true（仅 YAML，此处不显示）。',
+        'placeholder.url': 'https://...',
+        'error.url': '{label} 必须是有效的 https: URL。',
         'field.maxEventsPerRead.label': '每次读取的最大事件数',
         'field.maxEventsPerRead.hint': 'maxEventsPerRead 必须为 1 到 500 的整数（默认 50）。',
         'field.defaultWaitTimeoutMs.label': '默认等待超时（毫秒）',
@@ -599,7 +641,7 @@
                 ? raw
                 : String(field.defaultValue);
           } else if (field.kind === 'string') {
-            draft[field.name] = typeof raw === 'string' ? raw : '';
+            draft[field.name] = typeof raw === 'string' ? raw : defaultDraftValue(field);
           } else {
             draft[field.name] =
               typeof raw === 'number' && Number.isFinite(raw)
@@ -628,6 +670,19 @@
         const parsed = Number(text);
         if (!Number.isFinite(parsed) || parsed < min || parsed > max) return { min, max };
         return null;
+      }
+
+      function urlIssue(field: FieldMeta, raw: unknown, baseline: unknown): boolean {
+        if (field.format !== 'https-url') return false;
+        const next = typeof raw === 'string' ? raw.trim() : '';
+        const previous = typeof baseline === 'string' ? baseline.trim() : '';
+        if (next === previous) return false;
+        try {
+          const url = new URL(next);
+          return url.protocol !== 'https:';
+        } catch {
+          return true;
+        }
       }
 
       function buildDirtyOps(draft: Draft, baseline: Draft): SettingsPathOp[] {
@@ -940,14 +995,19 @@
 
         const readOnly = !writable;
         const userOverrides = readObject(safeProperty(rawState, 'user'));
-        const invalidIssues: Record<string, { min: number; max: number }> = {};
+        const invalidIssues: Record<string, FieldIssue> = {};
         let hasInvalid = false;
         for (let index = 0; index < FIELDS.length; index += 1) {
           const field = FIELDS[index];
           if (!field) continue;
           const issue = integerIssue(field, effectiveDraft[field.name]);
           if (issue) {
-            invalidIssues[field.name] = issue;
+            invalidIssues[field.name] = { kind: 'integer', min: issue.min, max: issue.max };
+            hasInvalid = true;
+            continue;
+          }
+          if (urlIssue(field, effectiveDraft[field.name], effectiveBaseline[field.name])) {
+            invalidIssues[field.name] = { kind: 'url' };
             hasInvalid = true;
           }
         }
@@ -1082,7 +1142,10 @@
               type: 'text',
               id,
               value: typeof value === 'string' ? value : '',
-              placeholder: translate(t, 'placeholder.optional'),
+              placeholder: translate(
+                t,
+                field.format === 'https-url' ? 'placeholder.url' : 'placeholder.optional',
+              ),
               disabled,
               'aria-invalid': issue ? true : undefined,
               onChange: (event: unknown) => handleValueChange(field, event),
@@ -1108,11 +1171,13 @@
                   className: 'dsh-omnara-error',
                   id: id + '-error',
                 },
-                translate(t, 'error.integer', {
-                  label: labelText,
-                  min: issue.min,
-                  max: issue.max,
-                }),
+                issue.kind === 'url'
+                  ? translate(t, 'error.url', { label: labelText })
+                  : translate(t, 'error.integer', {
+                      label: labelText,
+                      min: issue.min,
+                      max: issue.max,
+                    }),
               )
             : null;
 

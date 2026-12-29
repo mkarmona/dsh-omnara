@@ -635,8 +635,8 @@ describe('batch 0 config schema', () => {
     const { Config } = await import('../src/config.js');
     const defaults = Config({});
 
-    expect(defaults.apiBaseUrl).toBe('https://api.omnara.com/v1');
-    expect(defaults.issuerUrl).toBe('https://app.omnara.com');
+    expect(defaults.apiBaseUrl.get()).toBe('https://api.omnara.com/v1');
+    expect(defaults.issuerUrl.get()).toBe('https://app.omnara.com');
     expect(defaults.credentialRefName).toBe('OMNARA_TOKEN');
     expect(defaults.allowArchiveWithoutAsk.get()).toBe(false);
     expect(defaults.permissionMode.get()).toBe('ask-destructive');
@@ -726,13 +726,17 @@ describe('batch 0 config schema', () => {
     const invalidRef = validate({ credentialRefName: 'not-a-valid-ref' });
     expect(invalidRef.issues?.length ?? 0).toBeGreaterThan(0);
 
+    const valueOf = (value: unknown): unknown =>
+      typeof (value as { get?: unknown } | null)?.get === 'function'
+        ? (value as { get: () => unknown }).get()
+        : value;
     const validDefaults = validate({});
     expect(validDefaults.issues).toBeUndefined();
-    expect(validDefaults.value?.apiBaseUrl).toBe('https://api.omnara.com/v1');
+    expect(valueOf(validDefaults.value?.apiBaseUrl)).toBe('https://api.omnara.com/v1');
 
     const httpField = validate({ apiBaseUrl: 'http://api.omnara.test/v1' });
     expect(httpField.issues).toBeUndefined();
-    expect(httpField.value?.apiBaseUrl).toBe('http://api.omnara.test/v1');
+    expect(valueOf(httpField.value?.apiBaseUrl)).toBe('http://api.omnara.test/v1');
   });
 
   it('enforces https from apply() with the loopback opt-in allowance', async () => {
@@ -741,7 +745,13 @@ describe('batch 0 config schema', () => {
     expect(typeof assertSecureUrls).toBe('function');
 
     const badApi = Config({ apiBaseUrl: 'http://api.omnara.test/v1' });
-    expect(() => assertSecureUrls(badApi)).toThrow(/https/i);
+    expect(() =>
+      assertSecureUrls({
+        apiBaseUrl: badApi.apiBaseUrl.get(),
+        issuerUrl: badApi.issuerUrl.get(),
+        allowInsecureHttp: badApi.allowInsecureHttp,
+      }),
+    ).toThrow(/https/i);
     expect(() => apply({} as never, badApi)).toThrow(/https/i);
 
     const badIssuer = Config({ issuerUrl: 'http://app.omnara.test' });
@@ -758,8 +768,8 @@ describe('batch 0 config schema', () => {
       issuerUrl: 'http://localhost:4011',
       allowInsecureHttp: true,
     });
-    expect(local.apiBaseUrl).toBe('http://127.0.0.1:4010/v1');
-    expect(local.issuerUrl).toBe('http://localhost:4011');
+    expect(local.apiBaseUrl.get()).toBe('http://127.0.0.1:4010/v1');
+    expect(local.issuerUrl.get()).toBe('http://localhost:4011');
     const fake = createApplyFakeContext();
     expect(apply(fake.ctx as never, local)).toBeUndefined();
     expect(fake.register).toHaveBeenCalledTimes(26);
@@ -778,10 +788,10 @@ describe('v0.10.0 volatile config, allowArchiveWithoutAsk, and v0.13.0 allowCron
     'defaultWaitTimeoutMs',
     'notifyDebounceMs',
     'maxAutoWakesPerHour',
-  ] as const;
-  const PATCH_ONLY_FIELDS = [
     'apiBaseUrl',
     'issuerUrl',
+  ] as const;
+  const PATCH_ONLY_FIELDS = [
     'credentialRefName',
     'tokenName',
     'maxEventTextBytes',
@@ -811,7 +821,7 @@ describe('v0.10.0 volatile config, allowArchiveWithoutAsk, and v0.13.0 allowCron
     expect(() => Config({ allowCronDeleteWithoutAsk: 1 } as never)).toThrow();
   });
 
-  it('marks exactly the 10 live fields volatile and keeps the 12 patch-only fields non-volatile', async () => {
+  it('marks exactly the 12 live fields volatile and keeps the 10 patch-only fields non-volatile', async () => {
     const { Config } = await import('../src/config.js');
     const dict = (Config as unknown as {
       dict: Record<string, { meta?: { volatile?: boolean } }>;
@@ -867,6 +877,39 @@ describe('v0.10.0 volatile config, allowArchiveWithoutAsk, and v0.13.0 allowCron
     }
   });
 
+  it('exposes apiBaseUrl and issuerUrl as volatile refs with schema defaults matching CONFIG_FALLBACKS', async () => {
+    const { Config, CONFIG_FALLBACKS, readLiveConfigValue, assertSecureUrls } = await import(
+      '../src/config.js'
+    );
+    const dict = (Config as unknown as {
+      dict: Record<string, { meta?: { volatile?: boolean; default?: unknown } }>;
+    }).dict;
+    for (const field of ['apiBaseUrl', 'issuerUrl'] as const) {
+      expect(dict[field]?.meta?.volatile, `${field} volatile`).toBe(true);
+      expect(dict[field]?.meta?.default, `${field} schema default`).toBe(CONFIG_FALLBACKS[field]);
+    }
+    const live = Config({});
+    for (const field of ['apiBaseUrl', 'issuerUrl'] as const) {
+      expect(typeof (live as unknown as Record<string, { get?: unknown }>)[field]?.get, `${field} ref`).toBe('function');
+      expect((live as unknown as Record<string, { get: () => string }>)[field]!.get()).toBe(
+        CONFIG_FALLBACKS[field],
+      );
+    }
+    expect(readLiveConfigValue(live.apiBaseUrl)).toBe(CONFIG_FALLBACKS.apiBaseUrl);
+    expect(readLiveConfigValue(live.issuerUrl)).toBe(CONFIG_FALLBACKS.issuerUrl);
+
+    const custom = Config({ apiBaseUrl: 'https://api.example.test/v1', issuerUrl: 'https://app.example.test' });
+    expect(custom.apiBaseUrl.get()).toBe('https://api.example.test/v1');
+    expect(custom.issuerUrl.get()).toBe('https://app.example.test');
+    expect(() =>
+      assertSecureUrls({
+        apiBaseUrl: 'https://api.example.test/v1',
+        issuerUrl: 'https://app.example.test',
+        allowInsecureHttp: false,
+      }),
+    ).not.toThrow();
+  });
+
   it('pins the readLive* helpers and CONFIG_FALLBACKS against nullish, blank, plain, and ref values', async () => {
     const {
       CONFIG_FALLBACKS,
@@ -877,6 +920,8 @@ describe('v0.10.0 volatile config, allowArchiveWithoutAsk, and v0.13.0 allowCron
     } = await import('../src/config.js');
 
     expect(CONFIG_FALLBACKS).toEqual({
+      apiBaseUrl: 'https://api.omnara.com/v1',
+      issuerUrl: 'https://app.omnara.com',
       permissionMode: 'ask-destructive',
       allowArchiveWithoutAsk: false,
       allowCronDeleteWithoutAsk: false,

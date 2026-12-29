@@ -403,8 +403,9 @@ and the recorded numbers are pinned by `tests/tool-prompt-budget.test.ts` togeth
 
 ## Configuration
 
-Cordis row `config` exposes **22 keys** with defaults (validated on activation; invalid URLs fail activation): **10 `.volatile()` live fields** (`allowArchiveWithoutAsk`, `allowCronDeleteWithoutAsk`, `permissionMode`, `defaultOrgId`, `defaultProjectId`, `streamDeltas`, `maxEventsPerRead`, `defaultWaitTimeoutMs`, `notifyDebounceMs`, `maxAutoWakesPerHour`)
-are live-writable via `form.mutate(...)` → `$DSH_HOME/profiles/<name>/cordis.patch.yml` and the `dsh-web` Plugin Manager **Configure** page, while the **12 strictly patch-only fields** (`apiBaseUrl`, `issuerUrl`, `credentialRefName`, `allowInsecureHttp`, `tokenName`, `maxEventTextBytes`, `maxRenderTextChars`, `maxResponseBytes`, `maxActiveStreams`, `streamIdleTtlMs`, `maxPollWaitMs`, `maxPendingLogins`)
+Cordis row `config` exposes **22 keys** with defaults (validated on activation; invalid URLs fail activation): **12 `.volatile()` live fields** (`apiBaseUrl`, `issuerUrl`, `allowArchiveWithoutAsk`, `allowCronDeleteWithoutAsk`, `permissionMode`, `defaultOrgId`, `defaultProjectId`, `streamDeltas`, `maxEventsPerRead`, `defaultWaitTimeoutMs`, `notifyDebounceMs`, `maxAutoWakesPerHour`)
+are live-writable via `form.mutate(...)` → `$DSH_HOME/profiles/<name>/cordis.patch.yml` and the `dsh-web` Plugin Manager **Configure** page (the two URL fields persist live but are read once at `apply()`; **changes require a plugin reload/restart** and backend switching stays reload-gated), while
+ the **10 strictly patch-only fields** (`credentialRefName`, `allowInsecureHttp`, `tokenName`, `maxEventTextBytes`, `maxRenderTextChars`, `maxResponseBytes`, `maxActiveStreams`, `streamIdleTtlMs`, `maxPollWaitMs`, `maxPendingLogins`)
 take effect only from the config file on reload. The **sole persistent config file** is `$DSH_HOME/profiles/<name>/cordis.patch.yml` — there is no separate custom config file (no `~/.omnara-dsh.json`, zero `node:fs` in plugin runtime); `/omnara use` defaults are in-memory only for the host session.
 
 Copy-paste `cordis.patch.yml` snippet (adjust IDs; defaults shown are optional):
@@ -430,8 +431,8 @@ Copy-paste `cordis.patch.yml` snippet (adjust IDs; defaults shown are optional):
 
 | Key | Default | Notes | `dsh-web` UI |
 |---|---|---|---|
-| `apiBaseUrl` | `https://api.omnara.com/v1` | Omnara API base URL; must be `https:` unless `allowInsecureHttp` + loopback host. | patch-only |
-| `issuerUrl` | `https://app.omnara.com` | OAuth issuer; same HTTPS rule and origin match. | patch-only |
+| `apiBaseUrl` | `https://api.omnara.com/v1` | Omnara API base URL; must be `https:` unless `allowInsecureHttp` + loopback host; reload required. | live (volatile) |
+| `issuerUrl` | `https://app.omnara.com` | OAuth issuer; same HTTPS rule and origin match; reload required. | live (volatile) |
 | `credentialRefName` | `OMNARA_TOKEN` | Credential reference resolved per operation through `ctx.credentials`. | patch-only |
 | `defaultOrgId` / `defaultProjectId` | unset | Optional persistent scope defaults; blank = auto-select (see scope precedence). | live (volatile) |
 | `tokenName` | `dsh-omnara (<host>)` | Device-login token name (max 64 chars) for dashboard display. | patch-only |
@@ -454,9 +455,9 @@ Copy-paste `cordis.patch.yml` snippet (adjust IDs; defaults shown are optional):
 
 ### Configuration details
 
-- **`apiBaseUrl`:** Must be `https:` unless `allowInsecureHttp` and a loopback host.
+- **`apiBaseUrl`:** Must be `https:` unless `allowInsecureHttp` and a loopback host. Editable in the `dsh-web` Configure page **Advanced** group; Save persists to `cordis.patch.yml`, and **changes require a plugin reload/restart** (the URL is read once at `apply()`, so backend switching stays reload-gated). Loopback `http:` test mocks require `allowInsecureHttp: true` in `cordis.patch.yml` (YAML-only, not exposed in the UI).
 
-- **`issuerUrl`:** OAuth issuer; same HTTPS rule.
+- **`issuerUrl`:** OAuth issuer; same HTTPS rule and `https:`-unless-loopback requirement. Editable in the `dsh-web` Configure page **Advanced** group; **changes require a plugin reload/restart**, and loopback `http:` test mocks require `allowInsecureHttp: true` in `cordis.patch.yml` (YAML-only).
 
 - **`credentialRefName`:** POSIX env-style reference resolved per operation through `ctx.credentials`.
 
@@ -522,11 +523,14 @@ The **`dist/ui/client.js`** browser bundle renders the `dsh-web` Plugin Manager 
 `dsh.client` declares `platform: "web"` and `inject` = `@deepseek-ai/dsh-client-locale`, `@deepseek-ai/dsh-client-ui-settings`, and `@deepseek-ai/dsh-client-ui-plugin-manager` (no `immediately`; that stage-one flag throws under `@deepseek-ai/dsh-client-modules@0.3.0-rc.5` script isolation), so it is **web-only** and never loaded by CLI, headless, or Fish Pocket profiles.
 It exports `apply` and `inject: ['slots', 'locale', 'configForms']`. `apply` registers **both** `plugins.row.config` keyed **`dsh-omnara#dsh-omnara`** (`RowConfigPage`) and `plugins.bundle.config` keyed **`dsh-omnara`** (`BundleConfigPage`), plus the `en`/`es`/`zh` dictionaries via `ctx.locale.register` under the `dsh-omnara` namespace.
 `BundleConfigPage` subscribes to the shared controller from `ctx.configForms.get('dsh-omnara')`, re-renders on store updates, unsubscribes on unmount, and **never** calls the shared controller's `.dispose()` (on unmount it only invokes the subscription disposer returned by `subscribe`, a function or `{ dispose() }` object).
-`plugins.bundle.config` renders the 10-field configuration **inline on `Plugins → dsh-omnara`** (`<section data-plugin-config>`); `plugins.row.config` opens in the row detail view reached via the clickable row title / `›` chevron under **Parts** in the Plugin Manager (there is no separate labeled "Configure" button).
-The Configure page renders the **5 Core fields** (`allowArchiveWithoutAsk`, `permissionMode`, `defaultOrgId`, `defaultProjectId`, `streamDeltas`) plus a collapsible **Advanced** group with the **4 numeric limit fields** (`maxEventsPerRead`, `defaultWaitTimeoutMs`, `notifyDebounceMs`, `maxAutoWakesPerHour`) and the **`allowCronDeleteWithoutAsk`** switch (**5 Core + 5 Advanced = 10 controls**):
+`plugins.bundle.config` renders the 12-field configuration **inline on `Plugins → dsh-omnara`** (`<section data-plugin-config>`); `plugins.row.config` opens in the row detail view reached via the clickable row title / `›` chevron under **Parts** in the Plugin Manager (there is no separate labeled "Configure" button).
+The Configure page renders the **5 Core fields** (`allowArchiveWithoutAsk`, `permissionMode`, `defaultOrgId`, `defaultProjectId`, `streamDeltas`) plus a collapsible **Advanced** group with the **4 numeric limit fields** (`maxEventsPerRead`, `defaultWaitTimeoutMs`, `notifyDebounceMs`, `maxAutoWakesPerHour`), the **`allowCronDeleteWithoutAsk`** switch, and the **`apiBaseUrl`** / **`issuerUrl`** URL fields (**5 Core + 7 Advanced = 12 controls**):
 `role="switch"` + `aria-checked` for booleans, a `<select>` for `permissionMode`, and numeric/text inputs with inline range validation.
 
 - Save/Discard semantics (Save commits; unsaved draft edits are discarded on reload) plus a per-field Reset to default; toggling booleans or numbers (including `0`) or the enum always emits `{ op: 'set', path: [field], value }`, while clearing `defaultOrgId`/`defaultProjectId` emits `{ op: 'unset', path: [field] }` (never `null`/`""`) so auto-select applies again.
+- The **Advanced** URL fields (`apiBaseUrl` / `issuerUrl`) validate dirty edits as absolute `https:` URLs (blank, malformed, and non-`https:` values show a localized inline `en`/`es`/`zh` error and block Save; userinfo is accepted, mirroring `assertSecureUrl`),
+ while an unchanged YAML loopback `http://localhost:…` + `allowInsecureHttp: true` never blocks saving unrelated fields. Their hints state that **changes require a plugin reload/restart** (persisted to `cordis.patch.yml`, applied at the next `apply()`), must use `https:`,
+ and that loopback `http:` test mocks need `allowInsecureHttp: true` in `cordis.patch.yml` (YAML-only; `allowInsecureHttp` is never exposed in the UI). Reset restores `https://api.omnara.com/v1` / `https://app.omnara.com` via `{ op: 'unset', path: [field] }`.
 - `form.mutate(...)` operations and the form `revision` are sent by the page; it handles absent `form`, `loading`/`unavailable`, `writable: false`, stale-`revision` refusal (`false`), and transport rejection with honest reload/retry guidance.
 - Honest diagnostics: `schemaDecodeFailed` (a non-definitive loading hint shown when the expected namespace is listed in the describe mirror and the form reports `loading` — the signature of a decode failure that leaves it stuck; its `{ns}` text says the configuration is still loading and to check host `@deepseek-ai/schemastery` compatibility if it persists, no longer "could not be decoded"; instead of an endless "Loading configuration" spinner)
 and `namespaceMismatch` (the expected `dsh-omnara` namespace is missing; lists only `omnara`-matching namespace candidates, capped at 5 and ≤80 chars each, never unrelated plugin namespaces), localized in `en`/`es`/`zh`.
@@ -534,7 +538,7 @@ and `namespaceMismatch` (the expected `dsh-omnara` namespace is missing; lists o
 - Styling uses `--dsw-alias-*` CSS tokens only (no literal colors) and a 390px / coarse-pointer responsive layout (`@media (max-width: 420px), (pointer: coarse)`); zero new runtime dependencies.
 - **`dist/client.js` remains the Host Omnara API client** (`src/client.ts`), distinct from this browser-only `dist/ui/client.js`.
 - **Debugging note:** `dsh-client-modules` serves browser bundles through combo routes (`/plugins/??...dsh-omnara/client.js...&rev=...`), NOT direct `/dist/ui/client.js` requests — inspect the combo route/network tab when debugging, not `dist/ui/client.js` directly.
-- **UNVERIFIED live:** no browser was launched here; the rendered live `dsh-web` bundle inline section on `Plugins → dsh-omnara` (10 controls), the row-detail chevron path under Parts, `es`/`zh` copy, the `schemaDecodeFailed`/`namespaceMismatch` diagnostics, 390px/coarse-pointer layout, and stale-revision reload guidance remain UNVERIFIED.
+- **UNVERIFIED live:** no browser was launched here; the rendered live `dsh-web` bundle inline section on `Plugins → dsh-omnara` (12 controls, including the Advanced `apiBaseUrl`/`issuerUrl` fields and reload-required hints), the row-detail chevron path under Parts, `es`/`zh` copy, the `schemaDecodeFailed`/`namespaceMismatch` diagnostics, 390px/coarse-pointer layout, and stale-revision reload guidance remain UNVERIFIED.
 
 ### Localization (Plugin Manager metadata)
 

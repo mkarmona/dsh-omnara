@@ -6191,6 +6191,8 @@ describe('docs parity', () => {
     };
     expect(configTable.rows).toHaveLength(Object.keys(expectedConfig).length);
     const liveConfigKeys = new Set([
+      'apiBaseUrl',
+      'issuerUrl',
       'defaultOrgId',
       'defaultProjectId',
       'permissionMode',
@@ -6219,8 +6221,8 @@ describe('docs parity', () => {
     }
     expect(seenConfigKeys).toHaveLength(22);
     expect(new Set(seenConfigKeys).size).toBe(22);
-    expect(seenConfigKeys.filter((key) => liveConfigKeys.has(key))).toHaveLength(10);
-    expect(seenConfigKeys.filter((key) => !liveConfigKeys.has(key))).toHaveLength(12);
+    expect(seenConfigKeys.filter((key) => liveConfigKeys.has(key))).toHaveLength(12);
+    expect(seenConfigKeys.filter((key) => !liveConfigKeys.has(key))).toHaveLength(10);
     for (const requiredConfigFact of [
       '**Scope precedence:** explicit tool arg > `/omnara use <projectId> [orgId]` in-memory session default > `cordis.patch.yml` / `dsh-web` Configure page (`defaultOrgId` / `defaultProjectId`) > auto-selected sole visible org AND sole visible project.',
       'sole persistent config file',
@@ -7754,8 +7756,8 @@ describe('docs parity', () => {
     const configSection = readmeSection('## Configuration', '### Plugin Manager Configure page (dsh-web)');
     for (const required of [
       '22 keys',
-      '10 `.volatile()` live fields',
-      '12 strictly patch-only fields',
+      '12 `.volatile()` live fields',
+      '10 strictly patch-only fields',
       '`allowArchiveWithoutAsk`',
       '`allowCronDeleteWithoutAsk`',
       '`permissionMode`',
@@ -7850,7 +7852,8 @@ describe('docs parity', () => {
       '**Advanced** group',
       '**4 numeric limit fields**',
       '**`allowCronDeleteWithoutAsk`** switch',
-      '**5 Core + 5 Advanced = 10 controls**',
+      '**`apiBaseUrl`** / **`issuerUrl`** URL fields',
+      '**5 Core + 7 Advanced = 12 controls**',
       '`allowArchiveWithoutAsk`, `permissionMode`, `defaultOrgId`, `defaultProjectId`, `streamDeltas`',
       '`maxEventsPerRead`, `defaultWaitTimeoutMs`, `notifyDebounceMs`, `maxAutoWakesPerHour`',
       '`role="switch"` + `aria-checked`',
@@ -7867,7 +7870,7 @@ describe('docs parity', () => {
       'zero new runtime dependencies',
       '**`dist/client.js` remains the Host Omnara API client** (`src/client.ts`), distinct from this browser-only `dist/ui/client.js`',
       '**UNVERIFIED live:** no browser was launched here',
-      'rendered live `dsh-web` bundle inline section on `Plugins → dsh-omnara` (10 controls), the row-detail chevron path under Parts, `es`/`zh` copy, the `schemaDecodeFailed`/`namespaceMismatch` diagnostics, 390px/coarse-pointer layout, and stale-revision reload guidance remain UNVERIFIED',
+      'rendered live `dsh-web` bundle inline section on `Plugins → dsh-omnara` (12 controls, including the Advanced `apiBaseUrl`/`issuerUrl` fields and reload-required hints), the row-detail chevron path under Parts, `es`/`zh` copy, the `schemaDecodeFailed`/`namespaceMismatch` diagnostics, 390px/coarse-pointer layout, and stale-revision reload guidance remain UNVERIFIED',
     ]) {
       expect(configureSection, `Configure page docs must contain ${required}`).toContain(required);
     }
@@ -7890,20 +7893,20 @@ describe('docs parity', () => {
       .filter(([, entry]) => entry.meta?.volatile !== true)
       .map(([key]) => key)
       .sort();
-    expect(authoritativeLive, 'authoritative volatile live field set').toHaveLength(10);
-    expect(authoritativePatchOnly, 'authoritative patch-only field set').toHaveLength(12);
+    expect(authoritativeLive, 'authoritative volatile live field set').toHaveLength(12);
+    expect(authoritativePatchOnly, 'authoritative patch-only field set').toHaveLength(10);
     const liveProseMatch =
-      /\*\*10 `\.volatile\(\)` live fields\*\* \(([^)]*)\)/u.exec(configSection)?.[1] ?? '';
+      /\*\*12 `\.volatile\(\)` live fields\*\* \(([^)]*)\)/u.exec(configSection)?.[1] ?? '';
     const patchProseMatch =
-      /\*\*12 strictly patch-only fields\*\* \(([^)]*)\)/u.exec(configSection)?.[1] ?? '';
+      /\*\*10 strictly patch-only fields\*\* \(([^)]*)\)/u.exec(configSection)?.[1] ?? '';
     const proseKeys = (text: string): string[] =>
       [...text.matchAll(/`([A-Za-z0-9_]+)`/gu)].map((match) => match[1] as string);
     const liveProse = proseKeys(liveProseMatch);
     const patchProse = proseKeys(patchProseMatch);
-    expect(liveProse, 'README Configuration 10 live-field prose list length').toHaveLength(10);
-    expect(patchProse, 'README Configuration 12 patch-only prose list length').toHaveLength(12);
-    expect(new Set(liveProse).size, 'README live-field prose list duplicates').toBe(10);
-    expect(new Set(patchProse).size, 'README patch-only prose list duplicates').toBe(12);
+    expect(liveProse, 'README Configuration 12 live-field prose list length').toHaveLength(12);
+    expect(patchProse, 'README Configuration 10 patch-only prose list length').toHaveLength(10);
+    expect(new Set(liveProse).size, 'README live-field prose list duplicates').toBe(12);
+    expect(new Set(patchProse).size, 'README patch-only prose list duplicates').toBe(10);
     expect([...liveProse].sort(), 'README live-field prose list matches Config.dict volatile set').toEqual(
       authoritativeLive,
     );
@@ -9622,7 +9625,7 @@ describe('docs parity', () => {
       "exports `apply` and `inject: ['slots', 'locale', 'configForms']`",
       '`apply` registers **both** `plugins.row.config` keyed **`dsh-omnara#dsh-omnara`** (`RowConfigPage`) and `plugins.bundle.config` keyed **`dsh-omnara`** (`BundleConfigPage`)',
       "`BundleConfigPage` subscribes to the shared controller from `ctx.configForms.get('dsh-omnara')`",
-      '`plugins.bundle.config` renders the 10-field configuration **inline on `Plugins → dsh-omnara`** (`<section data-plugin-config>`)',
+      '`plugins.bundle.config` renders the 12-field configuration **inline on `Plugins → dsh-omnara`** (`<section data-plugin-config>`)',
       '`plugins.row.config` opens in the row detail view reached via the clickable row title / `›` chevron under **Parts** in the Plugin Manager (there is no separate labeled "Configure" button)',
       '`schemaDecodeFailed` (a non-definitive loading hint shown when the expected namespace is listed in the describe mirror and the form reports `loading` — the signature of a decode failure that leaves it stuck; its `{ns}` text says the configuration is still loading and to check host `@deepseek-ai/schemastery` compatibility if it persists, no longer "could not be decoded"; instead of an endless "Loading configuration" spinner)',
       '`namespaceMismatch` (the expected `dsh-omnara` namespace is missing; lists only `omnara`-matching namespace candidates, capped at 5 and ≤80 chars each, never unrelated plugin namespaces), localized in `en`/`es`/`zh`',
@@ -10023,8 +10026,8 @@ describe('docs parity', () => {
       '| `omnara_cron_triggers` delete | ask | ask | ask | allow |',
       '| `allowCronDeleteWithoutAsk` | `false` |',
       '# allowCronDeleteWithoutAsk: true # cron-delete-only opt-in (ask-destructive); archive/memory/token unaffected',
-      '**5 Core + 5 Advanced = 10 controls**',
-      '**10 `.volatile()` live fields**',
+      '**5 Core + 7 Advanced = 12 controls**',
+      '**12 `.volatile()` live fields**',
       '| Cron triggers | `omnara_cron_triggers` 634 | 634 |',
       '**Total: 42,775 serialized chars → 10,703 estimated tokens**',
       "For a one-shot delayed run use `omnara_send_message`'s `scheduledFor`",
@@ -10132,7 +10135,7 @@ describe('docs parity', () => {
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
     const v0130HistoricalMetric = '215,688 chars / 1,285 lines';
-    const v0140Metric = '222,925 chars / 1,311 lines';
+    const v0140Metric = '224,642 chars / 1,315 lines';
     expect(liveMetric, 'current README metric for v0.14.0').toBe(v0140Metric);
     expect(liveMetric).not.toBe(v0130HistoricalMetric);
 
@@ -10193,8 +10196,8 @@ describe('docs parity', () => {
       '| `omnara_cron_triggers` delete | ask | ask | ask | allow |',
       '| `allowCronDeleteWithoutAsk` | `false` |',
       '# allowCronDeleteWithoutAsk: true # cron-delete-only opt-in (ask-destructive); archive/memory/token unaffected',
-      '**5 Core + 5 Advanced = 10 controls**',
-      '**10 `.volatile()` live fields**',
+      '**5 Core + 7 Advanced = 12 controls**',
+      '**12 `.volatile()` live fields**',
       '| Cron triggers | `omnara_cron_triggers` 634 | 634 |',
       '**Total: 42,775 serialized chars → 10,703 estimated tokens**',
       "For a one-shot delayed run use `omnara_send_message`'s `scheduledFor`",

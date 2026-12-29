@@ -1,6 +1,6 @@
 import type { Context, Inject } from '@deepseek-ai/cordis';
 import { Config } from './config.js';
-import type { Config as ConfigType } from './config.js';
+import type { LiveConfig } from './config.js';
 export { Config };
 export declare const name = "dsh-omnara";
 export declare const inject: Inject;
@@ -11,5 +11,5 @@ export declare const inject: Inject;
  * opens zero timers, streams, or network listeners; every registration is
  * disposed with the owning Cordis fiber.
  */
-export declare function apply(ctx: Context, config: ConfigType): void;
+export declare function apply(ctx: Context, config: LiveConfig): void;
 //# sourceMappingURL=index.d.ts.map

@@ -3,6 +3,7 @@ import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
 import { clearEphemeralSecrets } from '../src/redact.js';
 import { OmnaraService } from '../src/service.js';
+import { testConfig } from './helpers/config.js';
 import { OmnaraStreamLimitError } from '../src/stream-hub.js';
 import { OmnaraInvalidArgumentError } from '../src/tool-helpers.js';
 import { DEFAULT_NOTIFY_EVENTS, NOTIFY_EVENTS } from '../src/wake-bridge.js';
@@ -831,7 +832,7 @@ describe('omnara_launch_agent tool', () => {
   });
 
   it('defaults to unique dsh-omnara idempotency keys from the service', () => {
-    const service = new OmnaraService(Config({}));
+    const service = new OmnaraService(testConfig());
     const first = service.nextIdempotencyKey();
     const second = service.nextIdempotencyKey();
     expect(first).toMatch(/^dsh-omnara-/);

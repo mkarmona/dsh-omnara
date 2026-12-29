@@ -21,6 +21,8 @@ const ADVANCED_FIELDS = [
   'notifyDebounceMs',
   'maxAutoWakesPerHour',
   'allowCronDeleteWithoutAsk',
+  'apiBaseUrl',
+  'issuerUrl',
 ] as const;
 const ALL_FIELDS = [...CORE_FIELDS, ...ADVANCED_FIELDS] as const;
 
@@ -619,7 +621,7 @@ describe('browser module registration contract', () => {
 });
 
 describe('Configure page hydration and markup', () => {
-  it('hydrates all 10 fields with current values, core rows outside details, and advanced rows inside details', () => {
+  it('hydrates all 12 fields with current values, core rows outside details, and advanced rows inside details', () => {
     const { view } = mountPage({
       value: {
         allowArchiveWithoutAsk: true,
@@ -632,6 +634,8 @@ describe('Configure page hydration and markup', () => {
         defaultWaitTimeoutMs: 90000,
         notifyDebounceMs: 0,
         maxAutoWakesPerHour: 7,
+        apiBaseUrl: 'https://api.example.test/v1',
+        issuerUrl: 'https://app.example.test',
       },
       user: {},
       revision: 9,
@@ -702,6 +706,8 @@ describe('Configure page hydration and markup', () => {
     expect(controlFor(root, 'defaultWaitTimeoutMs').props.value).toBe('90000');
     expect(controlFor(root, 'notifyDebounceMs').props.value).toBe('0');
     expect(controlFor(root, 'maxAutoWakesPerHour').props.value).toBe('7');
+    expect(controlFor(root, 'apiBaseUrl').props.value).toBe('https://api.example.test/v1');
+    expect(controlFor(root, 'issuerUrl').props.value).toBe('https://app.example.test');
     expect(controlFor(root, 'defaultOrgId').props.placeholder).toBe('Leave blank for auto-select');
   });
 
@@ -729,6 +735,8 @@ describe('Configure page hydration and markup', () => {
       expect(controlFor(root, 'defaultWaitTimeoutMs').props.value).toBe('30000');
       expect(controlFor(root, 'notifyDebounceMs').props.value).toBe('1500');
       expect(controlFor(root, 'maxAutoWakesPerHour').props.value).toBe('30');
+      expect(controlFor(root, 'apiBaseUrl').props.value).toBe('https://api.omnara.com/v1');
+      expect(controlFor(root, 'issuerUrl').props.value).toBe('https://app.omnara.com');
     }
 
     const { view } = mountPage({
@@ -743,6 +751,8 @@ describe('Configure page hydration and markup', () => {
         defaultWaitTimeoutMs: null,
         notifyDebounceMs: '999',
         maxAutoWakesPerHour: undefined,
+        apiBaseUrl: 42,
+        issuerUrl: null,
       },
       user: 'not-an-object',
       revision: 1,
@@ -758,6 +768,8 @@ describe('Configure page hydration and markup', () => {
     expect(controlFor(root, 'defaultWaitTimeoutMs').props.value).toBe('30000');
     expect(controlFor(root, 'notifyDebounceMs').props.value).toBe('1500');
     expect(controlFor(root, 'maxAutoWakesPerHour').props.value).toBe('30');
+    expect(controlFor(root, 'apiBaseUrl').props.value).toBe('https://api.omnara.com/v1');
+    expect(controlFor(root, 'issuerUrl').props.value).toBe('https://app.omnara.com');
   });
 
   it('uses props.t when provided and falls back to English for missing/empty/key results', () => {
@@ -805,10 +817,10 @@ describe('Configure page hydration and markup', () => {
       expect(findAll(details, (el) => el.props['data-field'] === field), `${field} outside details`).toHaveLength(0);
     }
     expect(CORE_FIELDS).toHaveLength(5);
-    expect(ADVANCED_FIELDS).toHaveLength(5);
-    expect(ALL_FIELDS).toHaveLength(10);
+    expect(ADVANCED_FIELDS).toHaveLength(7);
+    expect(ALL_FIELDS).toHaveLength(12);
     const fieldNodes = findAll(root, (el) => typeof el.props['data-field'] === 'string');
-    expect(fieldNodes).toHaveLength(10);
+    expect(fieldNodes).toHaveLength(12);
     expect(fieldNodes.filter((el) => el.props['data-field'] === 'allowCronDeleteWithoutAsk')).toHaveLength(1);
 
     const control = controlFor(root, 'allowCronDeleteWithoutAsk');
@@ -1202,6 +1214,164 @@ describe('Configure page editing, validation, and mutation', () => {
     }
   });
 
+  it('places apiBaseUrl and issuerUrl in Advanced with reload/https/YAML-mock copy and never exposes allowInsecureHttp', () => {
+    const { view } = mountPage({ value: {}, user: {}, revision: 2 });
+    const root = asElement(view.tree);
+    const details = firstElement(findAll(root, (el) => el.type === 'details'), 'details');
+    for (const field of ['apiBaseUrl', 'issuerUrl'] as const) {
+      expect(findAll(details, (el) => el.props['data-field'] === field)).toHaveLength(1);
+      expect(findAll(root, (el) => el.props['data-field'] === field)).toHaveLength(1);
+    }
+    expect(findAll(root, (el) => el.props['data-field'] === 'allowInsecureHttp')).toHaveLength(0);
+
+    const apiText = textOf(fieldRow(root, 'apiBaseUrl'));
+    expect(apiText).toContain('https://api.omnara.com/v1');
+    expect(apiText).toMatch(/reload|restart/i);
+    expect(apiText).toContain('cordis.patch.yml');
+    expect(apiText).toContain('allowInsecureHttp');
+    expect(apiText).toMatch(/https:/);
+    const issuerText = textOf(fieldRow(root, 'issuerUrl'));
+    expect(issuerText).toContain('https://app.omnara.com');
+    expect(issuerText).toMatch(/reload|restart/i);
+    expect(issuerText).toContain('cordis.patch.yml');
+    expect(issuerText).toContain('allowInsecureHttp');
+    expect(issuerText).toMatch(/https:/);
+
+    for (const code of ['es', 'zh'] as const) {
+      const dict = capturedDictionaries[code];
+      for (const field of ['apiBaseUrl', 'issuerUrl'] as const) {
+        const label = dict[`field.${field}.label`] ?? '';
+        const hint = dict[`field.${field}.hint`] ?? '';
+        expect(label.length, `${code}.${field} label`).toBeGreaterThan(0);
+        expect(hint.length, `${code}.${field} hint`).toBeGreaterThan(0);
+        expect(label, `${code}.${field} label localized`).not.toBe(
+          capturedDictionaries.en[`field.${field}.label`],
+        );
+        expect(hint, `${code}.${field} hint localized`).not.toBe(
+          capturedDictionaries.en[`field.${field}.hint`],
+        );
+        expect(hint, `${code}.${field} hint names cordis.patch.yml`).toContain('cordis.patch.yml');
+        expect(hint, `${code}.${field} hint names allowInsecureHttp`).toContain('allowInsecureHttp');
+        expect(hint, `${code}.${field} hint mentions https:`).toMatch(/https:/);
+      }
+      const errorUrl = dict['error.url'] ?? '';
+      expect(errorUrl, `${code}.error.url`).toContain('{label}');
+      expect(errorUrl, `${code}.error.url localized`).not.toBe(capturedDictionaries.en['error.url']);
+    }
+  });
+
+  it('validates dirty apiBaseUrl and issuerUrl as https: URLs, accepts userinfo, trims, and blocks save with localized alerts', async () => {
+    const invalidDrafts = ['', '   ', 'not-a-url', 'http://example.com/v1', 'ftp://example.com', 'https://'];
+    for (const field of ['apiBaseUrl', 'issuerUrl'] as const) {
+      for (const draft of invalidDrafts) {
+        const mutate = vi.fn((..._args: any[]) => Promise.resolve(true));
+        const { view } = mountPage({ value: {}, revision: 2, mutate });
+        editField(view, field, draft);
+        const row = fieldRow(view.tree, field);
+        const alerts = findAll(row, (el) => el.props.role === 'alert');
+        expect(alerts.length, `${field}=${JSON.stringify(draft)} alert`).toBeGreaterThan(0);
+        const alertText = alerts.map((el) => textOf(el)).join(' ');
+        expect(alertText, `${field}=${JSON.stringify(draft)} message`).toContain('https:');
+        expect(controlFor(view.tree, field).props['aria-invalid']).toBe(true);
+        const save = saveButton(view);
+        expect(save.props.disabled, `${field}=${JSON.stringify(draft)} save disabled`).toBe(true);
+        const result = save.props.onClick({ preventDefault() {} });
+        if (result && typeof result.then === 'function') await result;
+        view.render();
+        expect(mutate, `${field}=${JSON.stringify(draft)} must not mutate`).not.toHaveBeenCalled();
+      }
+    }
+
+    for (const code of ['es', 'zh'] as const) {
+      const { view } = mountPage({
+        value: {},
+        revision: 2,
+        t: (key: string) => capturedDictionaries[code][key] ?? key,
+      });
+      editField(view, 'apiBaseUrl', 'http://example.com/v1');
+      const alertText = findAll(fieldRow(view.tree, 'apiBaseUrl'), (el) => el.props.role === 'alert')
+        .map((el) => textOf(el))
+        .join(' ');
+      expect(alertText, `${code} localized error`).toContain(
+        capturedDictionaries[code]['field.apiBaseUrl.label'],
+      );
+      expect(alertText, `${code} localized error differs from en`).not.toBe(
+        (capturedDictionaries.en['error.url'] ?? '').replace(
+          '{label}',
+          capturedDictionaries.en['field.apiBaseUrl.label'] ?? '',
+        ),
+      );
+    }
+
+    {
+      const mutate = vi.fn((..._args: any[]) => Promise.resolve(true));
+      const { view } = mountPage({ value: {}, revision: 2, mutate });
+      editField(view, 'apiBaseUrl', '  https://user:pass@api.example.test/v1  ');
+      expect(findAll(fieldRow(view.tree, 'apiBaseUrl'), (el) => el.props.role === 'alert')).toHaveLength(0);
+      await clickSave(view);
+      expect(mutate).toHaveBeenCalledTimes(1);
+      expect(mutate.mock.calls[0]?.[0]).toEqual([
+        { op: 'set', path: ['apiBaseUrl'], value: 'https://user:pass@api.example.test/v1' },
+      ]);
+    }
+    {
+      const mutate = vi.fn((..._args: any[]) => Promise.resolve(true));
+      const { view } = mountPage({ value: {}, revision: 2, mutate });
+      editField(view, 'issuerUrl', 'https://app.example.test');
+      await clickSave(view);
+      expect(mutate.mock.calls[0]?.[0]).toEqual([
+        { op: 'set', path: ['issuerUrl'], value: 'https://app.example.test' },
+      ]);
+    }
+  });
+
+  it('never blocks saving unrelated fields when existing YAML loopback http URLs are unchanged', async () => {
+    const mutate = vi.fn((..._args: any[]) => Promise.resolve(true));
+    const { view } = mountPage({
+      value: { apiBaseUrl: 'http://localhost:4010/v1', issuerUrl: 'http://127.0.0.1:4011' },
+      user: {},
+      revision: 5,
+      mutate,
+    });
+    expect(findAll(fieldRow(view.tree, 'apiBaseUrl'), (el) => el.props.role === 'alert')).toHaveLength(0);
+    expect(findAll(fieldRow(view.tree, 'issuerUrl'), (el) => el.props.role === 'alert')).toHaveLength(0);
+    toggleSwitch(view, 'streamDeltas');
+    expect(saveButton(view).props.disabled).toBe(false);
+    await clickSave(view);
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(mutate.mock.calls[0]?.[0]).toEqual([{ op: 'set', path: ['streamDeltas'], value: true }]);
+
+    editField(view, 'apiBaseUrl', 'http://localhost:4010/v2');
+    expect(findAll(fieldRow(view.tree, 'apiBaseUrl'), (el) => el.props.role === 'alert').length).toBeGreaterThan(0);
+    expect(saveButton(view).props.disabled).toBe(true);
+  });
+
+  it('resets apiBaseUrl and issuerUrl to the https defaults via explicit unset control', async () => {
+    const cases: Array<{ field: string; value: string; fallback: string }> = [
+      { field: 'apiBaseUrl', value: 'https://api.example.test/v1', fallback: 'https://api.omnara.com/v1' },
+      { field: 'issuerUrl', value: 'https://app.example.test', fallback: 'https://app.omnara.com' },
+    ];
+    for (const testCase of cases) {
+      const mutate = vi.fn((..._args: any[]) => Promise.resolve(true));
+      const { view } = mountPage({
+        value: { [testCase.field]: testCase.value },
+        user: { [testCase.field]: testCase.value },
+        revision: 3,
+        mutate,
+      });
+      expect(resetButtons(view, testCase.field)).toHaveLength(1);
+      await clickReset(view, testCase.field);
+      expect(mutate).toHaveBeenCalledTimes(1);
+      expect(mutate.mock.calls[0]?.[0]).toEqual([{ op: 'unset', path: [testCase.field] }]);
+      expect(mutate.mock.calls[0]?.[1]).toBe(3);
+      expect(controlFor(view.tree, testCase.field).props.value).toBe(testCase.fallback);
+      expect(saveButton(view).props.disabled).toBe(true);
+    }
+    const { view } = mountPage({ value: FULL_SNAPSHOT_VALUE, user: {}, revision: 3 });
+    expect(resetButtons(view, 'apiBaseUrl')).toHaveLength(1);
+    expect(resetButtons(view, 'issuerUrl')).toHaveLength(1);
+  });
+
   it('accepts boundary and trimmed integers and sends numeric values', async () => {
     const validCases: Array<{ field: string; draft: string; expected: number }> = [
       { field: 'maxEventsPerRead', draft: '1', expected: 1 },
@@ -1393,7 +1563,7 @@ describe('Configure page defensive and read-only states', () => {
       mutate,
     });
     const root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(textOf(root)).toMatch(/read-only/i);
 
     const controls = findAll(
@@ -1430,7 +1600,7 @@ describe('Configure page defensive and read-only states', () => {
       view = miniReact.mount(capturedComponent, { view: 'page', form });
     }).not.toThrow();
     const root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
     toggleSwitch(view, 'streamDeltas');
     const save = saveButton(view);
@@ -1466,7 +1636,7 @@ describe('Configure page defensive and read-only states', () => {
     }).not.toThrow();
     expect(configForms.get).not.toHaveBeenCalled();
     const root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
     toggleSwitch(view, 'streamDeltas');
     const save = saveButton(view);
@@ -1582,7 +1752,7 @@ describe('Configure page defensive and read-only states', () => {
       view = mountPage({ value: {}, user, revision: 3 }).view;
     }).not.toThrow();
     const root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(resetButtons(view, 'defaultOrgId')).toHaveLength(0);
   });
 });
@@ -1598,6 +1768,8 @@ const FULL_SNAPSHOT_VALUE = {
   defaultWaitTimeoutMs: 30000,
   notifyDebounceMs: 1500,
   maxAutoWakesPerHour: 30,
+  apiBaseUrl: 'https://api.omnara.com/v1',
+  issuerUrl: 'https://app.omnara.com',
 };
 
 function makeSnapshot(overrides: Record<string, any> = {}): Record<string, any> {
@@ -1680,7 +1852,7 @@ function describeCtx(namespaces: unknown): { describe: any } {
 }
 
 describe('bundle configure page (plugins.bundle.config)', () => {
-  it('resolves the shared controller, hydrates 10 fields, saves and resets through it, and only unsubscribes on unmount', async () => {
+  it('resolves the shared controller, hydrates 12 fields, saves and resets through it, and only unsubscribes on unmount', async () => {
     const harness = makeFakeController(makeSnapshot());
     const configForms = { get: vi.fn(() => harness.controller) };
     const { bundle } = applyWithConfigForms(configForms);
@@ -1688,7 +1860,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     const view = miniReact.mount(bundle, { view: 'page' });
     expect(configForms.get).toHaveBeenCalledWith('dsh-omnara');
     const root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
     expect(controlFor(root, 'maxEventsPerRead').props.value).toBe('50');
     expect(harness.controller.subscribe).toHaveBeenCalledTimes(1);
@@ -1800,7 +1972,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
       const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
       const view = miniReact.mount(bundle, { view: 'page' });
       const root = asElement(view.tree);
-      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
       expect(textOf(root)).toMatch(/read-only/i);
       const controls = findAll(
         root,
@@ -1850,7 +2022,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     });
     expect(configForms.get).not.toHaveBeenCalled();
     expect(harness.controller.subscribe).not.toHaveBeenCalled();
-    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     toggleSwitch(view, 'streamDeltas');
     await clickSave(view);
     expect(mutate).toHaveBeenCalledTimes(1);
@@ -1876,7 +2048,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     view.rerender();
 
     root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
     expect(harness.controller.subscribe).toHaveBeenCalledTimes(1);
     expect(harness.controller.dispose).not.toHaveBeenCalled();
@@ -2007,7 +2179,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     }));
     const { bundle } = applyWithConfigForms({ get });
     const view = miniReact.mount(bundle, { view: 'page' });
-    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(get).toHaveBeenCalledTimes(1);
     expect(subscribe).toHaveBeenCalledTimes(1);
 
@@ -2033,7 +2205,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     expect(subscribe).toHaveBeenCalledTimes(1);
     expect(unsubscribe).not.toHaveBeenCalled();
     const root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_y');
     expect(controlFor(root, 'streamDeltas').props['aria-checked']).toBe(true);
 
@@ -2073,7 +2245,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     expect(harnessA.controller.dispose).not.toHaveBeenCalled();
     expect(harnessB.controller.dispose).not.toHaveBeenCalled();
     expect(controlFor(view.tree, 'defaultOrgId').props.value).toBe('org_b');
-    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
 
     view.unmount();
     expect(harnessA.unsubscribe).toHaveBeenCalledTimes(1);
@@ -2097,7 +2269,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
     const view = miniReact.mount(bundle, { view: 'page' });
     const root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
     toggleSwitch(view, 'streamDeltas');
     expect(saveButton(view).props.disabled).toBe(true);
@@ -2120,7 +2292,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
     const view = miniReact.mount(bundle, { view: 'page' });
     const root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
     expect(() => view.unmount()).not.toThrow();
   });
@@ -2140,7 +2312,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
     const view = miniReact.mount(bundle, { view: 'page' });
     const root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
     expect(() => view.unmount()).not.toThrow();
   });
@@ -2159,7 +2331,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     };
     const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
     const view = miniReact.mount(bundle, { view: 'page' });
-    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(() => view.unmount()).not.toThrow();
   });
 
@@ -2247,7 +2419,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     view.rerender();
 
     root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
     expect(harness.controller.subscribe).toHaveBeenCalledTimes(1);
   });
@@ -2261,7 +2433,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     };
     const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
     const view = miniReact.mount(bundle, { view: 'page' });
-    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(view.tree, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(controller.subscribe).toHaveBeenCalledTimes(1);
     expect(disposer.dispose).not.toHaveBeenCalled();
     expect(() => view.unmount()).not.toThrow();
@@ -2280,7 +2452,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
     const { bundle } = applyWithConfigForms({ get: vi.fn(() => controller) });
     const view = miniReact.mount(bundle, { view: 'page' });
     const root = asElement(view.tree);
-    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+    expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
     expect(controlFor(root, 'defaultOrgId').props.value).toBe('org_x');
     expect(controller.subscribe).toHaveBeenCalledTimes(1);
     expect(() => view.unmount()).not.toThrow();
@@ -2307,7 +2479,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
       const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
       const view = miniReact.mount(bundle, { view: 'page' });
       const root = asElement(view.tree);
-      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string'), testCase.label).toHaveLength(10);
+      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string'), testCase.label).toHaveLength(12);
       expect(controlFor(root, 'defaultOrgId').props.value, testCase.label).toBe('org_x');
 
       toggleSwitch(view, 'streamDeltas');
@@ -2357,7 +2529,7 @@ describe('bundle configure page (plugins.bundle.config)', () => {
       const { bundle } = applyWithConfigForms({ get: vi.fn(() => harness.controller) });
       const view = miniReact.mount(bundle, { view: 'page' });
       const root = asElement(view.tree);
-      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string'), testCase.label).toHaveLength(10);
+      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string'), testCase.label).toHaveLength(12);
       expect(controlFor(root, 'defaultOrgId').props.value, testCase.label).toBe('org_x');
 
       const resets = resetButtons(view, 'defaultOrgId');
@@ -2591,7 +2763,7 @@ describe('namespace diagnostics', () => {
       });
       const view = miniReact.mount(bundle, { view: 'page' });
       const root = asElement(view.tree);
-      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(10);
+      expect(findAll(root, (el) => typeof el.props['data-field'] === 'string')).toHaveLength(12);
       expect(diagnostics(root)).toHaveLength(0);
     }
     {
@@ -2678,7 +2850,7 @@ describe('namespace diagnostics', () => {
       expect(
         findAll(root, (el) => typeof el.props['data-field'] === 'string'),
         testCase.label,
-      ).toHaveLength(10);
+      ).toHaveLength(12);
       expect(diagnostics(root), testCase.label).toHaveLength(0);
     }
     {

@@ -4,6 +4,8 @@ import z from '@deepseek-ai/schemastery';
  * `.default(...)` calls and in runtime helper fallbacks so they cannot drift.
  */
 export const CONFIG_FALLBACKS = {
+    apiBaseUrl: 'https://api.omnara.com/v1',
+    issuerUrl: 'https://app.omnara.com',
     permissionMode: 'ask-destructive',
     allowArchiveWithoutAsk: false,
     allowCronDeleteWithoutAsk: false,
@@ -71,8 +73,8 @@ export function assertSecureUrls(config) {
     assertSecureUrl(config.issuerUrl, 'issuerUrl', config.allowInsecureHttp);
 }
 export const Config = z.object({
-    apiBaseUrl: z.string().default('https://api.omnara.com/v1'),
-    issuerUrl: z.string().default('https://app.omnara.com'),
+    apiBaseUrl: z.string().default(CONFIG_FALLBACKS.apiBaseUrl).volatile(),
+    issuerUrl: z.string().default(CONFIG_FALLBACKS.issuerUrl).volatile(),
     credentialRefName: z
         .string()
         .pattern(/^[A-Za-z_][A-Za-z0-9_]*$/)
