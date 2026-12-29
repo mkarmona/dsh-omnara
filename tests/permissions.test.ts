@@ -589,7 +589,7 @@ describe('v0.4.0 ask-destructive default permission matrix', () => {
     expect(new Set(EXHAUSTIVE_MATRIX.map((entry) => entry.tool))).toEqual(new Set(ALL_TOOL_NAMES));
   });
 
-  it('asks only for archive, memory delete, token revoke, and unknown tools/actions under ask-destructive', () => {
+  it('asks only for archive, cron trigger delete, memory delete, profile delete, token revoke, and unknown tools/actions under ask-destructive', () => {
     for (const entry of EXHAUSTIVE_MATRIX) {
       expect(
         classifyPermission(entry.tool, entry.args, 'ask-destructive'),

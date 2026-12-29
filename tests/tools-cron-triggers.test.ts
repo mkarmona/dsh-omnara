@@ -2098,6 +2098,9 @@ describe('v0.13.0 C2 omnara_cron_triggers mutations', () => {
     expect(nullText).toMatch(/integration/i);
     expect(nullText).toMatch(/no agent/i);
     expect(nullText).toContain('Retry key:');
+    expect(nullText).not.toContain('omnara_watch_agent');
+    expect(nullText).not.toContain('omnara_read_timeline');
+    expect(nullText).not.toContain('Follow up with');
 
     const { harness: rejectHarness, tool: rejectTool, spy: rejectSpy } = mutationHarness(
       () => {

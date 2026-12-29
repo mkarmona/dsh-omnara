@@ -461,7 +461,7 @@ describe('docs parity', () => {
     );
     for (const required of [
       '**Actual verification:** isolated install/typecheck/test runs against `dsh-*@0.2.2-rc.5` (cordis 4.1.0/schemastery 3.19.0; earlier evidence) and `dsh-*@0.3.0-rc.5` (cordis 4.2.1/schemastery 3.20.1; new B1 evidence)',
-      'pnpm-without-npm proof consumers `rc25` (`0.2.2-rc.5`, cordis 4.1.0, schemastery 3.19.0)',
+      'pnpm-without-npm proof consumers (manual proofs run at release time; not test-pinned) `rc25` (`0.2.2-rc.5`, cordis 4.1.0, schemastery 3.19.0)',
       '`rc30` (`0.3.0-rc.5`, cordis 4.2.1, schemastery 3.20.1)',
       'and `rc4` (`0.3.0-rc.4`, cordis 4.2.1, schemastery 3.20.1), all peer-clean',
       'the maintainer installed/loaded v0.2.2 on dsh 0.2.2-rc.5',
@@ -1276,7 +1276,7 @@ describe('docs parity', () => {
       '4,031 chars / 65-char headroom',
       '272/272',
       '0.12.2` → `0.13.0`',
-      'README metric at this v0.13.0 bump: `215,474 chars / 1,285 lines`',
+      'README metric at this v0.13.0 bump: `215,688 chars / 1,285 lines`',
       '1214 tests across 36 files',
       '167 files',
       'dsh-omnara-0.13.0.tgz',
@@ -9881,7 +9881,7 @@ describe('docs parity', () => {
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
     const v0122HistoricalMetric = '202,263 chars / 1,225 lines';
-    const v0130Metric = '215,474 chars / 1,285 lines';
+    const v0130Metric = '215,688 chars / 1,285 lines';
     expect(liveMetric, 'current README metric for v0.13.0').toBe(v0130Metric);
     expect(liveMetric).not.toBe(v0122HistoricalMetric);
 
@@ -9905,9 +9905,10 @@ describe('docs parity', () => {
       '1214 tests across 36 files',
       '**167 files** `dsh-omnara-0.13.0.tgz`',
       '`npm pack --dry-run` **167 files** `dsh-omnara-0.13.0.tgz`',
+      '`rc25`/`rc4`/`rc30` pnpm-without-npm tarball installs (manual proofs run at release time; not test-pinned)',
       '**1214/1214 tests across 36 files**',
       '156 tracked LF files',
-      'README metric at this v0.13.0 bump: `215,474 chars / 1,285 lines`',
+      'README metric at this v0.13.0 bump: `215,688 chars / 1,285 lines`',
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       '`v0.13.0` tag is applied post-merge',
       '`1.0.0` still waits on the full live checklist',
@@ -9943,6 +9944,8 @@ describe('docs parity', () => {
       "For a one-shot delayed run use `omnara_send_message`'s `scheduledFor`",
       'both branches render a `Retry key:` line and no watch is started automatically',
       'narrow captain-approved boundary override for project-scoped `cron-triggers` only (`v0.13.0`)',
+      '**superseding the v0.12.0 scope record above, which listed `cron` among the permanently out-of-scope admin surfaces, for project-scoped `cron-triggers` only**',
+      'pnpm-without-npm proof consumers (manual proofs run at release time; not test-pinned)',
       '**1214 tests across 36 files**',
       '**167 files** `dsh-omnara-0.13.0.tgz`',
       '`v0.13.0` packs 167 files in `dsh-omnara-0.13.0.tgz`',
@@ -9962,6 +9965,7 @@ describe('docs parity', () => {
       '5 Core + 5 Advanced = 10',
       'the bot does not publish',
       '`0.13.0` is unpublished with no GitHub Release at PR time',
+      'superseding the v0.12.0 record\'s',
       '`0.13.0` is unpublished at PR time with no GitHub Release and no `v0.13.0` tag on this branch',
     ]) {
       expect(versioning, `VERSIONING v0.13.0 record must mention ${required}`).toContain(required);
@@ -9990,7 +9994,7 @@ describe('docs parity', () => {
     for (const required of [
       'feat/v0.13.0-cron-triggers',
       'base v0.12.2 release `fac957f`',
-      'current README metric after v0.13.0 edits: `215,474 chars / 1,285 lines`',
+      'current README metric after v0.13.0 edits: `215,688 chars / 1,285 lines`',
       '1214 tests across 36 files',
       '167 files',
       'dsh-omnara-0.13.0.tgz',
@@ -10005,6 +10009,10 @@ describe('docs parity', () => {
       'rc30',
       '42 unchecked / 0 checked',
       '10 applied / 10 killed / 0 survivors',
+      'C3 fix round 1',
+      '`S1` S5 negative assertion:',
+      '4 applied / 3 killed / 1 intentionally unfailing',
+      'manual proofs run at release time; not test-pinned',
       'UNVERIFIED',
     ]) {
       expect(planTail, `v0.13.0 plan record must mention ${required}`).toContain(required);

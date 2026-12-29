@@ -171,7 +171,8 @@ While the major version is `0`, the public surface is still settling:
   Likewise `0.13.0` is a **minor** release (not `0.12.3`/`1.0.0`): it adds **one new tool**,
   `omnara_cron_triggers`, with the six SDK-exact actions (`list`, `get`, `create`, `update`, `delete`,
   `run`), moving the shipped surface **25 → 26 tools** under a **narrow captain-approved
-  admin-boundary override for project-scoped `cron-triggers` only** (org/RBAC/billing/budgets/
+  admin-boundary override for project-scoped `cron-triggers` only**, superseding the v0.12.0 record's
+  `cron` line for project-scoped `cron-triggers` only (org/RBAC/billing/budgets/
   webhooks/integrations/model-providers/MCP/OTel/secrets/`omnara_tool_calls` remain out of scope); it
   adds the config key `allowCronDeleteWithoutAsk` (`LiveConfigValue<boolean>`, `default: false`,
   `.volatile()`, strict boolean, user-only, read live on every gate call), the matching Configure UI
