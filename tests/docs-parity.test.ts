@@ -1307,6 +1307,10 @@ describe('docs parity', () => {
     expect(unreleased).not.toMatch(/^## \[0\.2\.0\]/m);
 
     const v0151 = changelog.slice(v0151Start, v0150Start);
+    expect(
+      v0151.split('42,894 serialized chars / 10,733 estimated tokens').length - 1,
+      '0.15.1 entry repeats the pinned token sentence exactly twice',
+    ).toBe(2);
     for (const required of [
       'Patch release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules',
       'this is **`0.15.1`**',
@@ -1330,6 +1334,10 @@ describe('docs parity', () => {
     expect(v0151).not.toContain('still **25 tools**');
 
     const v0150 = changelog.slice(v0150Start, v0140Start);
+    expect(
+      v0150.split('42,775 serialized chars / 10,703 estimated tokens').length - 1,
+      '0.15.0 entry repeats the pinned token sentence exactly twice',
+    ).toBe(2);
     for (const required of [
       'Minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules',
       'this is **`0.15.0`**',
@@ -1351,6 +1359,10 @@ describe('docs parity', () => {
     expect(v0150).not.toContain('still **25 tools**');
 
     const v0140 = changelog.slice(v0140Start, v0130Start);
+    expect(
+      v0140.split('42,775 serialized chars / 10,703 estimated tokens').length - 1,
+      '0.14.0 entry repeats the pinned token sentence exactly twice',
+    ).toBe(2);
     for (const required of [
       'Minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules',
       '26 → 26 tools',
@@ -1376,6 +1388,10 @@ describe('docs parity', () => {
     expect(v0140).not.toContain('still **25 tools**');
 
     const v0130 = changelog.slice(v0130Start, v0122Start);
+    expect(
+      v0130.split('42,712 serialized chars / 10,687 estimated tokens').length - 1,
+      '0.13.0 entry repeats the pinned token sentence exactly twice',
+    ).toBe(2);
     for (const required of [
       'Minor release',
       'VERSIONING.md',
@@ -5064,6 +5080,13 @@ describe('docs parity', () => {
       plan.indexOf('### v0.9.0 Batch B3 — '),
     );
     const b2aLog = plan.slice(b2aLogStart);
+    expect(plan, 'plan preserves escaped glob-escape record').toContain('(`*`, `?`, `\\` escapes passed verbatim');
+    expect(plan, 'plan must not contain the unescaped glob-escape record').not.toContain('(`*`, `?`, `` escapes passed verbatim');
+    expect(plan, 'plan preserves escaped backticks in historical records').toContain('stays unchanged; README states `**Version:** v0.2.0 — current release (tagged on \\`main\\`).`');
+    expect(plan).toContain('`merged on \\`main\\`` and their review bullets are `**Review completed / deferred (merged on \\`main\\` in PR #5/#6):**`');
+    expect(plan).toContain('`**Version:** v0.1.0 — first release (tagged on \\`main\\`).` line');
+    expect(plan).toContain('(`^| **Batch 7** | \\`PR-11\\` |`');
+    expect(plan).toContain('README `**Version:** v0.2.0 — current release (tagged on \\`main\\`).`, Batches 7/8 merged on `main`');
     for (const required of [
       'feat/v0.9.0-b2a-agents-flags',
       '550c50eeccfbc7816eb25735884da52a2e56dce6',
@@ -10141,6 +10164,10 @@ describe('docs parity', () => {
     expect(v0130Start, 'CHANGELOG [0.13.0] entry').toBeGreaterThan(-1);
     expect(v0122Start, 'CHANGELOG [0.12.2] entry').toBeGreaterThan(v0130Start);
     const entry = changelog.slice(v0130Start, v0122Start);
+    expect(
+      entry.split('42,712 serialized chars / 10,687 estimated tokens').length - 1,
+      '0.13.0 entry repeats the pinned token sentence exactly twice',
+    ).toBe(2);
     for (const required of [
       'Minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules',
       'this is **`0.13.0`**',
@@ -10291,6 +10318,10 @@ describe('docs parity', () => {
     expect(v0140Start, 'CHANGELOG [0.14.0] entry').toBeGreaterThan(-1);
     expect(v0130Start, 'CHANGELOG [0.13.0] entry').toBeGreaterThan(v0140Start);
     const entry = changelog.slice(v0140Start, v0130Start);
+    expect(
+      entry.split('42,775 serialized chars / 10,703 estimated tokens').length - 1,
+      '0.14.0 entry repeats the pinned token sentence exactly twice',
+    ).toBe(2);
     for (const required of [
       'Minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules',
       'this is **`0.14.0`**',
@@ -10493,6 +10524,10 @@ describe('docs parity', () => {
     expect(v0140Start, 'CHANGELOG [0.14.0] entry').toBeGreaterThan(v0150Start);
     expect(changelog).toMatch(/Future work is tracked here; `v0\.15\.1` is the current release\./);
     const entry = changelog.slice(v0150Start, v0140Start);
+    expect(
+      entry.split('42,775 serialized chars / 10,703 estimated tokens').length - 1,
+      '0.15.0 entry repeats the pinned token sentence exactly twice',
+    ).toBe(2);
     for (const required of [
       'Minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules',
       'this is **`0.15.0`**',
@@ -10706,6 +10741,10 @@ describe('docs parity', () => {
     expect(changelog).toMatch(/Future work is tracked here; `v0\.15\.1` is the current release\./);
     expect(changelog).not.toMatch(/Future work is tracked here; `v0\.15\.0` is the current release\./);
     const entry = changelog.slice(v0151Start, v0150Start);
+    expect(
+      entry.split('42,894 serialized chars / 10,733 estimated tokens').length - 1,
+      '0.15.1 entry repeats the pinned token sentence exactly twice',
+    ).toBe(2);
     for (const required of [
       'Patch release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules',
       'this is **`0.15.1`**',
