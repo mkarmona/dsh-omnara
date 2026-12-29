@@ -10135,8 +10135,13 @@ describe('docs parity', () => {
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
     const v0130HistoricalMetric = '215,688 chars / 1,285 lines';
-    const v0140Metric = '224,642 chars / 1,315 lines';
-    expect(liveMetric, 'current README metric for v0.14.0').toBe(v0140Metric);
+    // Live current-tree README metric (re-pinned per release/U2 edit); the
+    // historical v0.14.0 value ('222,925 chars / 1,311 lines') stays pinned
+    // only in the CHANGELOG [0.14.0] entry assertion below.
+    const currentReadmeMetric = '224,642 chars / 1,315 lines';
+    expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
+      currentReadmeMetric,
+    );
     expect(liveMetric).not.toBe(v0130HistoricalMetric);
 
     const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8');
