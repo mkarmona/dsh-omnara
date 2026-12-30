@@ -21,10 +21,28 @@ import {
 import type { RenderBlock } from '../tool-helpers.js';
 import { EVENT_KINDS, jsonByteLength, projectAgentEvent, sliceCharsSafe, truncateToBytes, utf8ByteLength } from '../event-projection.js';
 import type { TimelineEvent } from '../event-projection.js';
-import { fitSerializedString, trimToBudget } from '../response-budget.js';
+import {
+  dropEventReasoning,
+  fitSerializedString,
+  shrinkTimelineEventToFit,
+  trimToBudget,
+} from '../response-budget.js';
 import { presentersFor } from '../presentation.js';
+import {
+  TimelineFilterInvalidArgumentError,
+  describeTimelineFilter,
+  scanTimelineBounded,
+  validateTimelineFilterArgs,
+} from './timeline-filter.js';
+import type {
+  FetchTimelinePage,
+  TimelineFilterArgs,
+  TimelineScanDirection,
+  TimelineScanResult,
+  TimelineScanStopReason,
+} from './timeline-filter.js';
 
-const TIMELINE_VIEWS = ['events', 'turns', 'turn_events', 'event', 'trace'] as const;
+const TIMELINE_VIEWS = ['events', 'messages', 'turns', 'turn_events', 'event', 'trace'] as const;
 const TRACE_VARIANTS = ['otel', 'langfuse', 'braintrust', 'langsmith'] as const;
 const MAX_EVENTS_HARD_MAX = 500;
 const RENDER_EVENT_PREVIEW_CHARS = 400;
@@ -50,11 +68,17 @@ export interface TimelineReadResult {
   agentId: string;
   events: TimelineEvent[];
   turns?: TimelineTurnSummary[];
-  nextAfterSequence?: number;
+  nextAfterSequence?: number | null;
   nextBeforeSequence?: number | null;
   nextBeforeTurnSequence?: number | null;
   hasMore: boolean;
   truncated: boolean;
+  /** Scan metadata, present only on filtered reads (`messages` / `eventKinds` / `contains`). */
+  latestOverallSequence?: number | null;
+  scannedEvents?: number;
+  scannedPages?: number;
+  partial?: boolean;
+  stopReason?: TimelineScanStopReason;
 }
 
 /** Bounded, redacted projection of one SDK `OtelTrace` for a turn. */
@@ -109,7 +133,7 @@ function parseView(view: unknown): TimelineView {
   if (typeof view === 'string' && (TIMELINE_VIEWS as readonly string[]).includes(view)) {
     return view as TimelineView;
   }
-  throw invalidArgument('view must be one of events, turns, turn_events, event, or trace.');
+  throw invalidArgument('view must be one of events, messages, turns, turn_events, event, or trace.');
 }
 
 function parseIncludeReasoning(value: unknown): boolean {
@@ -244,6 +268,7 @@ export function deliveredSavedSequences(
 export function renderTimeline(
   value: TimelineReadResult | TimelineTraceResult,
   maxChars: number,
+  filterSummary?: string,
 ): RenderBlock[] {
   const lines: string[] = [];
   if (value.view === 'trace') {
@@ -307,6 +332,9 @@ export function renderTimeline(
     }
     return renderTextBlock(lines.join('\n'), maxChars);
   }
+  if (value.scannedEvents !== undefined) {
+    return renderFilteredTimeline(value, maxChars, filterSummary);
+  }
   lines.push(
     `Timeline for agent ${value.agentId} in project ${value.projectId} [${value.view}] (${value.events.length} event(s)):`,
   );
@@ -353,31 +381,66 @@ export function renderTimeline(
     : renderTextBlock(lines.join('\n'), maxChars);
 }
 
-function dropEventReasoning(event: TimelineEvent): TimelineEvent | undefined {
-  if (event.reasoning === undefined) return undefined;
-  const { reasoning: _dropped, ...rest } = event;
-  return { ...rest, truncated: true };
-}
-
-function shrinkTimelineEventToFit(
-  event: TimelineEvent,
-  fits: (candidate: TimelineEvent) => boolean,
-): TimelineEvent | undefined {
-  if (fits(event)) return event;
-  const withoutReasoning: TimelineEvent =
-    event.reasoning !== undefined
-      ? (() => {
-          const { reasoning: _dropped, ...rest } = event;
-          return { ...rest, truncated: true };
-        })()
-      : { ...event, truncated: true };
-  if (fits(withoutReasoning)) return withoutReasoning;
-  const fitted = fitSerializedString(event.text, (text) =>
-    fits({ ...withoutReasoning, text }),
-  );
-  if (fitted === undefined) return undefined;
-  const result: TimelineEvent = { ...withoutReasoning, text: fitted, truncated: true };
-  return fits(result) ? result : undefined;
+function renderFilteredTimeline(
+  value: TimelineReadResult,
+  maxChars: number,
+  filterSummary?: string,
+): RenderBlock[] {
+  const lines: string[] = [];
+  if (value.latestOverallSequence !== undefined && value.latestOverallSequence !== null) {
+    lines.push(`Latest overall seq: ${value.latestOverallSequence}`);
+  }
+  const partial = value.partial === true || value.truncated;
+  const scannedEvents = value.scannedEvents ?? 0;
+  const scannedPages = value.scannedPages ?? 0;
+  let summary = `Showing ${value.events.length} (scanned ${scannedEvents} events across ${scannedPages} page(s)`;
+  if (partial) {
+    if (value.nextBeforeSequence !== undefined && value.nextBeforeSequence !== null) {
+      summary += `, partial — continue with beforeSequence ${value.nextBeforeSequence}`;
+    } else if (value.nextAfterSequence !== undefined && value.nextAfterSequence !== null) {
+      summary += `, partial — continue with afterSequence ${value.nextAfterSequence}`;
+    } else {
+      summary += ', partial';
+    }
+  }
+  summary += ')';
+  lines.push(summary);
+  if (filterSummary !== undefined && filterSummary.length > 0 && filterSummary !== 'no filters') {
+    lines.push(`Filter: ${filterSummary}`);
+  }
+  if (value.events.length === 0) {
+    lines.push(
+      value.stopReason === 'byte_budget'
+        ? 'No matched events fit within maxResponseBytes; raise maxResponseBytes to read them.'
+        : 'No matching events found.',
+    );
+  }
+  const singleFull = value.events.length === 1;
+  for (const event of value.events) {
+    lines.push(singleFull ? renderSingleEvent(event) : renderEventLine(event));
+  }
+  if (value.events.some((event) => event.truncated)) {
+    lines.push('Event content truncated to fit the per-event or response byte limit.');
+  }
+  if (!partial) {
+    if (
+      value.nextAfterSequence !== undefined &&
+      value.nextAfterSequence !== null &&
+      value.hasMore
+    ) {
+      lines.push(
+        `More results: call omnara_read_timeline with afterSequence ${value.nextAfterSequence} (nextAfterSequence).`,
+      );
+    }
+    if (value.nextBeforeSequence !== undefined && value.nextBeforeSequence !== null) {
+      lines.push(
+        `Older events: call omnara_read_timeline with beforeSequence ${value.nextBeforeSequence} (nextBeforeSequence).`,
+      );
+    }
+  }
+  return singleFull
+    ? renderFullTextBlock(lines.join('\n'))
+    : renderTextBlock(lines.join('\n'), maxChars);
 }
 
 function capTurnsResult(result: TimelineReadResult, maxBytes: number): TimelineReadResult {
@@ -521,6 +584,87 @@ export function capTimelineResult(
   };
 }
 
+/** Trim a filtered result to maxResponseBytes while preserving scan metadata and a gap-free cursor. */
+export function capFilteredResult(
+  result: TimelineReadResult,
+  maxBytes: number,
+  direction: TimelineScanDirection,
+  startCursor: number,
+): TimelineReadResult {
+  if (jsonByteLength(result) <= maxBytes) return result;
+  const backward = direction === 'backward';
+  const cursorFor = (items: TimelineEvent[]): number | null => {
+    if (backward) {
+      const oldestKept = items[0]?.sequence;
+      if (oldestKept !== undefined) return oldestKept;
+      const newestDropped = result.events[result.events.length - 1]?.sequence;
+      return newestDropped !== undefined
+        ? newestDropped + 1
+        : (result.nextBeforeSequence ?? startCursor);
+    }
+    const newestKept = items[items.length - 1]?.sequence;
+    if (newestKept !== undefined) return newestKept;
+    const oldestDropped = result.events[0]?.sequence;
+    return oldestDropped !== undefined
+      ? Math.max(0, oldestDropped - 1)
+      : (result.nextAfterSequence ?? startCursor);
+  };
+  const build = (items: TimelineEvent[], cursor: number | null): TimelineReadResult =>
+    backward
+      ? {
+          ...result,
+          events: items,
+          hasMore: cursor !== null,
+          truncated: true,
+          partial: true,
+          stopReason: 'byte_budget',
+          nextBeforeSequence: cursor,
+        }
+      : {
+          ...result,
+          events: items,
+          hasMore: cursor !== null,
+          truncated: true,
+          partial: true,
+          stopReason: 'byte_budget',
+          nextAfterSequence: cursor,
+        };
+  const kept = trimToBudget(result.events, {
+    maxBytes,
+    ...(backward ? { popFront: true } : { popBack: true }),
+    cursorOf: (items) => cursorFor(items) ?? undefined,
+    serialize: (items, cursor) => build(items, cursor ?? cursorFor(items)),
+    shrinkLastToFit: shrinkTimelineEventToFit,
+    shrinkBeforeDrop: dropEventReasoning,
+  });
+  return build(kept, cursorFor(kept));
+}
+
+/** Re-raise a filter-validation failure as the repo's typed invalid-argument error. */
+function rethrowFilterInvalidArgument(error: unknown): never {
+  if (error instanceof TimelineFilterInvalidArgumentError) {
+    throw invalidArgument(error.message);
+  }
+  throw error;
+}
+
+/** Redacted, bounded filter echo for the render callback (never throws). */
+function timelineFilterSummary(args: unknown): string | undefined {
+  if (args === null || typeof args !== 'object') return undefined;
+  const raw = args as { view?: unknown; eventKinds?: unknown; contains?: unknown };
+  try {
+    return describeTimelineFilter(
+      validateTimelineFilterArgs({
+        view: typeof raw.view === 'string' ? raw.view : undefined,
+        eventKinds: raw.eventKinds,
+        contains: raw.contains,
+      }),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
 /** Register the Batch 3 timeline read tool and return its disposer. */
 export function registerTimelineTool(
   ctx: Context,
@@ -560,7 +704,7 @@ export function registerTimelineTool(
         type: 'string',
         enum: TIMELINE_VIEWS,
         description:
-          "events (default), turns (summaries), turn_events (needs turnId), event (full durable event; needs sequence), or trace (one turn's OTel trace; needs turnId).",
+          "events (default), messages (conversation: agent_input + model_output), turns (summaries), turn_events (needs turnId), event (full durable event; needs sequence), or trace (one turn's OTel trace; needs turnId).",
       },
       sequence: {
         type: 'integer',
@@ -575,12 +719,12 @@ export function registerTimelineTool(
       afterSequence: {
         type: 'integer',
         description:
-          "Exclusive sequence cursor: events after this sequence; events view only, not with beforeSequence.",
+          "Exclusive cursor: events after this sequence; events and messages views only, not with beforeSequence.",
       },
       beforeSequence: {
         type: 'integer',
         description:
-          "Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest (turn_events also accepts omitting it); events and turn_events views only.",
+          "Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest; filtered reads and messages default to the newest page when omitted; events, turn_events, and messages views only.",
       },
       beforeTurnSequence: {
         type: 'integer',
@@ -597,6 +741,16 @@ export function registerTimelineTool(
         enum: TRACE_VARIANTS,
         description:
           "Trace backend variant for view trace (default otel); rejected for other views.",
+      },
+      eventKinds: {
+        type: 'array',
+        items: { type: 'string', enum: EVENT_KINDS },
+        description: 'Unique event kinds to match; events/turn_events only; rejected with messages.',
+      },
+      contains: {
+        type: 'string',
+        description:
+          '1-200 char case-insensitive match on redacted text/reasoning; events/turn_events/messages only.',
       },
       limit: {
         type: 'integer',
@@ -631,7 +785,7 @@ export function registerTimelineTool(
             properties: {
               view: {
                 type: 'string',
-                enum: ['events', 'turns', 'turn_events'],
+                enum: ['events', 'messages', 'turns', 'turn_events'],
                 required: true,
               },
               orgId: { type: 'string', required: true },
@@ -646,11 +800,26 @@ export function registerTimelineTool(
                 type: 'array',
                 items: timelineTurnSchema(),
               },
-              nextAfterSequence: { type: 'integer' },
+              nextAfterSequence: nullableIntegerSchema(),
               nextBeforeSequence: nullableIntegerSchema(),
               nextBeforeTurnSequence: nullableIntegerSchema(),
               hasMore: { type: 'boolean', required: true },
               truncated: { type: 'boolean', required: true },
+              latestOverallSequence: nullableIntegerSchema(),
+              scannedEvents: { type: 'integer' },
+              scannedPages: { type: 'integer' },
+              partial: { type: 'boolean' },
+              stopReason: {
+                type: 'string',
+                enum: [
+                  'limit_reached',
+                  'end_of_log',
+                  'scan_cap',
+                  'timeout_budget',
+                  'byte_budget',
+                  'cursor_stalled',
+                ],
+              },
             },
           },
           {
@@ -671,10 +840,11 @@ export function registerTimelineTool(
           },
         ],
       },
-      render(_args, value) {
+      render(args, value) {
         return renderTimeline(
           value as TimelineReadResult | TimelineTraceResult,
           config.maxRenderTextChars,
+          timelineFilterSummary(args),
         );
       },
     },
@@ -702,6 +872,16 @@ export function registerTimelineTool(
           CONFIG_FALLBACKS.maxEventsPerRead,
         );
         const limit = parseTimelineLimit(args.limit, maxEventsPerRead);
+        let filter: TimelineFilterArgs;
+        try {
+          filter = validateTimelineFilterArgs({
+            view,
+            eventKinds: args.eventKinds,
+            contains: args.contains,
+          });
+        } catch (error) {
+          rethrowFilterInvalidArgument(error);
+        }
         if (view !== 'trace' && traceVariant !== undefined) {
           throw invalidArgument('traceVariant is only supported with the trace view.');
         }
@@ -745,12 +925,14 @@ export function registerTimelineTool(
           }
         }
         if (view !== 'event' && view !== 'trace') {
-          if (view !== 'events' && afterSequence !== undefined) {
-            throw invalidArgument('afterSequence is only supported with the events view.');
+          if (view !== 'events' && view !== 'messages' && afterSequence !== undefined) {
+            throw invalidArgument(
+              'afterSequence is only supported with the events and messages views.',
+            );
           }
           if (view === 'turns' && beforeSequence !== undefined) {
             throw invalidArgument(
-              'beforeSequence is only supported with the events and turn_events views.',
+              'beforeSequence is only supported with the events, turn_events, and messages views.',
             );
           }
           if (view !== 'turns' && beforeTurnSequence !== undefined) {
@@ -769,6 +951,7 @@ export function registerTimelineTool(
         const signalOption = exec.signal !== undefined ? { signal: exec.signal } : {};
         const path = { orgID: orgId, projectID: projectId, agentID: agentId };
         let result: TimelineReadResult | TimelineTraceResult;
+        let filteredScan: { direction: TimelineScanDirection; startCursor: number } | undefined;
 
         if (view === 'trace') {
           if (turnId === undefined) {
@@ -856,35 +1039,151 @@ export function registerTimelineTool(
             hasMore: false,
             truncated: event.truncated,
           };
-        } else if (view === 'events') {
-          const response = await omnaraSdk.listEvents({
-            client,
-            path,
-            query: {
-              ...(afterSequence !== undefined ? { after_sequence: afterSequence } : {}),
-              ...(beforeSequence !== undefined ? { before_sequence: beforeSequence } : {}),
-              limit,
-            },
-            ...signalOption,
-          });
-          const rawEvents = response.data.data ?? [];
-          const events = rawEvents
-            .slice(0, limit)
-            .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
-          const limited = rawEvents.length > events.length;
-          const nextBefore = response.data.next_before_sequence;
-          result = {
-            view,
-            orgId: redactSecrets(orgId),
-            projectId: redactSecrets(projectId),
-            agentId: redactSecrets(agentId),
-            events,
-            nextAfterSequence: response.data.next_after_sequence,
-            nextBeforeSequence: nextBefore === undefined ? null : nextBefore,
-            hasMore: response.data.has_more === true || limited,
-            truncated: limited,
-          };
-        } else if (view === 'turns') {
+        } else if (view === 'events' || view === 'turn_events' || view === 'messages') {
+          if (view === 'turn_events' && turnId === undefined) {
+            throw invalidArgument('turnId is required for the turn_events view.');
+          }
+          const filtered =
+            view === 'messages' ||
+            filter.eventKinds !== undefined ||
+            filter.contains !== undefined;
+          if (filtered) {
+            // `view: 'messages'` defaults to backward before_sequence 0 when no cursor is given,
+            // and filtered turn_events/events scans likewise start from the latest page.
+            const direction: TimelineScanDirection =
+              afterSequence !== undefined ? 'forward' : 'backward';
+            const startCursor =
+              direction === 'forward' ? (afterSequence as number) : (beforeSequence ?? 0);
+            const turnPath = turnId !== undefined ? { ...path, turnID: turnId } : undefined;
+            const fetchPage: FetchTimelinePage = async (request) => {
+              const query =
+                request.direction === 'backward'
+                  ? { before_sequence: request.cursor, limit: request.limit }
+                  : { after_sequence: request.cursor, limit: request.limit };
+              if (view === 'turn_events') {
+                const response = await omnaraSdk.listTurnEvents({
+                  client,
+                  path: turnPath as { orgID: string; projectID: string; agentID: string; turnID: string },
+                  query,
+                  ...signalOption,
+                });
+                return {
+                  events: response.data.data ?? [],
+                  nextBeforeSequence: response.data.next_before_sequence,
+                };
+              }
+              const response = await omnaraSdk.listEvents({
+                client,
+                path,
+                query,
+                ...signalOption,
+              });
+              return {
+                events: response.data.data ?? [],
+                nextBeforeSequence: response.data.next_before_sequence,
+                nextAfterSequence: response.data.next_after_sequence,
+                hasMore: response.data.has_more,
+              };
+            };
+            let scan: TimelineScanResult;
+            try {
+              scan = await scanTimelineBounded({
+                fetchPage,
+                limit,
+                filter,
+                includeReasoning,
+                direction,
+                startCursor,
+                ...(exec.signal !== undefined ? { signal: exec.signal } : {}),
+                deadlineMs: READ_TIMEOUT_MS,
+                maxBytes: config.maxResponseBytes,
+                maxEventTextBytes: config.maxEventTextBytes,
+              });
+            } catch (error) {
+              rethrowFilterInvalidArgument(error);
+            }
+            const backward = direction === 'backward';
+            const nextBeforeSequence = backward ? (scan.nextBeforeSequence ?? null) : undefined;
+            const nextAfterSequence = backward ? undefined : (scan.nextAfterSequence ?? null);
+            const hasMore = backward
+              ? nextBeforeSequence !== null
+              : nextAfterSequence !== null;
+            result = {
+              view,
+              orgId: redactSecrets(orgId),
+              projectId: redactSecrets(projectId),
+              agentId: redactSecrets(agentId),
+              events: scan.events,
+              ...(nextAfterSequence !== undefined ? { nextAfterSequence } : {}),
+              ...(nextBeforeSequence !== undefined ? { nextBeforeSequence } : {}),
+              hasMore,
+              truncated: scan.partial,
+              latestOverallSequence: scan.latestOverallSequence,
+              scannedEvents: scan.scannedEvents,
+              scannedPages: scan.scannedPages,
+              partial: scan.partial,
+              stopReason: scan.stopReason,
+            };
+            filteredScan = { direction, startCursor };
+          } else if (view === 'events') {
+            const response = await omnaraSdk.listEvents({
+              client,
+              path,
+              query: {
+                ...(afterSequence !== undefined ? { after_sequence: afterSequence } : {}),
+                ...(beforeSequence !== undefined ? { before_sequence: beforeSequence } : {}),
+                limit,
+              },
+              ...signalOption,
+            });
+            const rawEvents = response.data.data ?? [];
+            const events = rawEvents
+              .slice(0, limit)
+              .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
+            const limited = rawEvents.length > events.length;
+            const nextBefore = response.data.next_before_sequence;
+            result = {
+              view,
+              orgId: redactSecrets(orgId),
+              projectId: redactSecrets(projectId),
+              agentId: redactSecrets(agentId),
+              events,
+              nextAfterSequence: response.data.next_after_sequence,
+              nextBeforeSequence: nextBefore === undefined ? null : nextBefore,
+              hasMore: response.data.has_more === true || limited,
+              truncated: limited,
+            };
+          } else {
+            if (turnId === undefined) {
+              throw invalidArgument('turnId is required for the turn_events view.');
+            }
+            const response = await omnaraSdk.listTurnEvents({
+              client,
+              path: { ...path, turnID: turnId },
+              query: {
+                ...(beforeSequence !== undefined ? { before_sequence: beforeSequence } : {}),
+                limit,
+              },
+              ...signalOption,
+            });
+            const rawEvents = response.data.data ?? [];
+            const events = rawEvents
+              .slice(0, limit)
+              .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
+            const limited = rawEvents.length > events.length;
+            const nextBefore = response.data.next_before_sequence ?? null;
+            result = {
+              view,
+              orgId: redactSecrets(orgId),
+              projectId: redactSecrets(projectId),
+              agentId: redactSecrets(agentId),
+              events,
+              nextBeforeSequence: nextBefore,
+              hasMore: nextBefore !== null || limited,
+              truncated: limited,
+            };
+          }
+        } else {
           const response = await omnaraSdk.listTurns({
             client,
             path,
@@ -938,44 +1237,22 @@ export function registerTimelineTool(
             hasMore: nextBeforeTurn !== null || limited,
             truncated: limited,
           };
-        } else {
-          if (turnId === undefined) {
-            throw invalidArgument('turnId is required for the turn_events view.');
-          }
-          const response = await omnaraSdk.listTurnEvents({
-            client,
-            path: { ...path, turnID: turnId },
-            query: {
-              ...(beforeSequence !== undefined ? { before_sequence: beforeSequence } : {}),
-              limit,
-            },
-            ...signalOption,
-          });
-          const rawEvents = response.data.data ?? [];
-          const events = rawEvents
-            .slice(0, limit)
-            .map((event) => projectAgentEvent(event, config.maxEventTextBytes, { includeReasoning }));
-          const limited = rawEvents.length > events.length;
-          const nextBefore = response.data.next_before_sequence ?? null;
-          result = {
-            view,
-            orgId: redactSecrets(orgId),
-            projectId: redactSecrets(projectId),
-            agentId: redactSecrets(agentId),
-            events,
-            nextBeforeSequence: nextBefore,
-            hasMore: nextBefore !== null || limited,
-            truncated: limited,
-          };
         }
-
         if (result.view === 'trace') {
           return redactDeep(result);
         }
-        const capped = capTimelineResult(result, config.maxResponseBytes, {
-          ...(afterSequence !== undefined ? { afterSequence } : {}),
-          ...(beforeSequence !== undefined ? { beforeSequence } : {}),
-        });
+        const capped =
+          filteredScan !== undefined
+            ? capFilteredResult(
+                result,
+                config.maxResponseBytes,
+                filteredScan.direction,
+                filteredScan.startCursor,
+              )
+            : capTimelineResult(result, config.maxResponseBytes, {
+                ...(afterSequence !== undefined ? { afterSequence } : {}),
+                ...(beforeSequence !== undefined ? { beforeSequence } : {}),
+              });
         if (
           view === 'event' &&
           (capped.events.length !== 1 || capped.events[0]?.sequence !== sequence)

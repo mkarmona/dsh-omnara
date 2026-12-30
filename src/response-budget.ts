@@ -1,4 +1,5 @@
 import { jsonByteLength, truncateToBytes, utf8ByteLength } from './event-projection.js';
+import type { TimelineEvent } from './event-projection.js';
 
 export interface TrimToBudgetOptions<T> {
   /** Canonical JSON byte ceiling for the candidate result. */
@@ -146,4 +147,41 @@ export function shortenEventText<T extends { text: string; truncated: boolean }>
     text: truncateToBytes(item.text, targetBytes).text,
     truncated: true,
   };
+}
+
+/**
+ * Drop an event's supplemental reasoning (flagging it truncated) so the answer
+ * text can survive a byte budget. Returns undefined when there is nothing to
+ * drop. Shared by `src/tools/timeline.ts` and `src/tools/timeline-filter.ts`.
+ */
+export function dropEventReasoning(event: TimelineEvent): TimelineEvent | undefined {
+  if (event.reasoning === undefined) return undefined;
+  const { reasoning: _dropped, ...rest } = event;
+  return { ...rest, truncated: true };
+}
+
+/**
+ * Return a copy of `event` that satisfies `fits`, dropping supplemental
+ * reasoning first and then shrinking the answer text on a UTF-8 byte boundary.
+ * Returns undefined when no candidate fits.
+ */
+export function shrinkTimelineEventToFit(
+  event: TimelineEvent,
+  fits: (candidate: TimelineEvent) => boolean,
+): TimelineEvent | undefined {
+  if (fits(event)) return event;
+  const withoutReasoning: TimelineEvent =
+    event.reasoning !== undefined
+      ? (() => {
+          const { reasoning: _dropped, ...rest } = event;
+          return { ...rest, truncated: true };
+        })()
+      : { ...event, truncated: true };
+  if (fits(withoutReasoning)) return withoutReasoning;
+  const fitted = fitSerializedString(event.text, (text) =>
+    fits({ ...withoutReasoning, text }),
+  );
+  if (fitted === undefined) return undefined;
+  const result: TimelineEvent = { ...withoutReasoning, text: fitted, truncated: true };
+  return fits(result) ? result : undefined;
 }

@@ -1,3 +1,4 @@
+import type { TimelineEvent } from './event-projection.js';
 export interface TrimToBudgetOptions<T> {
     /** Canonical JSON byte ceiling for the candidate result. */
     maxBytes: number;
@@ -38,4 +39,16 @@ export declare function shortenEventText<T extends {
     text: string;
     truncated: boolean;
 }>(item: T, targetBytes: number): T;
+/**
+ * Drop an event's supplemental reasoning (flagging it truncated) so the answer
+ * text can survive a byte budget. Returns undefined when there is nothing to
+ * drop. Shared by `src/tools/timeline.ts` and `src/tools/timeline-filter.ts`.
+ */
+export declare function dropEventReasoning(event: TimelineEvent): TimelineEvent | undefined;
+/**
+ * Return a copy of `event` that satisfies `fits`, dropping supplemental
+ * reasoning first and then shrinking the answer text on a UTF-8 byte boundary.
+ * Returns undefined when no candidate fits.
+ */
+export declare function shrinkTimelineEventToFit(event: TimelineEvent, fits: (candidate: TimelineEvent) => boolean): TimelineEvent | undefined;
 //# sourceMappingURL=response-budget.d.ts.map
