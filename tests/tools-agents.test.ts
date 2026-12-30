@@ -492,6 +492,80 @@ describe('omnara_list_agents tool', () => {
     }
   });
 
+  it('renders archivedAt on archived rows while leaving active rows byte-identical', async () => {
+    const archivedAgent = {
+      ...AGENT,
+      id: AGT_B,
+      name: 'Archivist',
+      state: 'archived' as const,
+      activity: undefined,
+      archived_at: ARCHIVED,
+    };
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ data: [archivedAgent, AGENT], next_cursor: null }),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    const result = await tool.execute({ includeArchived: true }, execFor());
+    validateOutput(tool, result);
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toBe(
+      [
+        `Agents (2) in project ${PROJ_A} [agents]:`,
+        `- Archivist (${AGT_B}) — archived ${ARCHIVED}`,
+        `- Builder (${AGT_A}) — active / waiting_on_interaction`,
+      ].join('\n'),
+    );
+
+    // 156 = header + archived row + "\n[truncated]": the archived row and its
+    // timestamp survive inside the kept prefix; the later active row is dropped.
+    const budgetTool = createAgentHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxRenderTextChars: 156,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    }).byName.get('omnara_list_agents')!;
+    const budgeted = renderText(budgetTool, {}, result, 156);
+    expect(budgeted).toBe(
+      [
+        `Agents (2) in project ${PROJ_A} [agents]:`,
+        `- Archivist (${AGT_B}) — archived ${ARCHIVED}`,
+        '[truncated]',
+      ].join('\n'),
+    );
+  });
+
+  it('keeps the inline archived suffix when archivedAt is set without an archived state', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({
+        data: [{ ...AGENT, activity: undefined, archived_at: ARCHIVED }],
+        next_cursor: null,
+      }),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    const result = await tool.execute({ includeArchived: true }, execFor());
+    validateOutput(tool, result);
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toBe(
+      [
+        `Agents (1) in project ${PROJ_A} [agents]:`,
+        `- Builder (${AGT_A}) — active · archived ${ARCHIVED}`,
+      ].join('\n'),
+    );
+  });
+
   it('rejects out-of-range page limits before any request', async () => {
     const { fetchImpl, spy } = createRecordingFetch(() =>
       jsonResponse({ data: [], next_cursor: null }),
