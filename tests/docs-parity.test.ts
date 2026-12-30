@@ -120,6 +120,7 @@ const KNOWN_DOC_SHAS = new Set<string>([
   '7f86a35',
   '890520f',
   'a8304bf',
+  '326be5f',
 ]);
 
 const B8_GUARDS = {
@@ -429,7 +430,7 @@ describe('docs parity', () => {
     expect(installSection).not.toMatch(/\*\*v0\.15\.0\*\*[^\n]*current release/i);
     expect(installSection).not.toMatch(/\*\*v0\.14\.0\*\*[^\n]*current release/i);
     expect(installSection).toContain(
-      '`v0.9.2` is tagged on `main` at `3280884` and published to npm via maintainer-dispatched OIDC trusted publishing (`npm install dsh-omnara@0.9.2`; `0.12.1` is npm latest), with no GitHub Release',
+      '`v0.9.2` is tagged on `main` at `3280884` and published to npm via maintainer-dispatched OIDC trusted publishing (`npm install dsh-omnara@0.9.2`; `0.16.0` is npm latest), with no GitHub Release',
     );
     expect(installSection).toContain(
       '`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)',
@@ -439,18 +440,18 @@ describe('docs parity', () => {
     expect(installSection).toContain('`v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release)');
     expect(installSection).toContain('`v0.15.1` is tagged on `main` at `a8304bf` and is unpublished on npm at PR time (no GitHub Release)');
     expect(installSection).toContain('`v0.15.0` is tagged on `main` at `890520f` and is unpublished on npm at PR time (no GitHub Release)');
-    expect(installSection).toContain('`0.16.0` has not been published to npm');
+    expect(installSection).toContain('`0.16.0` is published to npm 2026-12-30T06:18:20Z as `latest`');
     expect(installSection).not.toContain('`0.15.1` has not been published to npm');
     expect(installSection).not.toContain('`0.14.0` has not been published to npm');
     expect(installSection).toContain('`v0.13.0` is tagged on `main` at `9db3abb` and is unpublished on npm at PR time (no GitHub Release)');
     expect(installSection).toContain('`v0.12.2` is tagged on `main` at `fac957f` and is unpublished on npm at PR time (no GitHub Release)');
     expect(installSection).toContain('`v0.14.0` is tagged on `main` at `7f86a35` and is unpublished on npm at PR time (no GitHub Release)');
-    expect(installSection).toContain('install `0.16.0` from git or a local checkout/tarball, or `npm install dsh-omnara@0.12.1` (npm latest)');
+    expect(installSection).toContain('install `npm install dsh-omnara@0.16.0`, or `0.16.0` from git or a local checkout/tarball');
     expect(installSection).toContain('`v0.12.1` is tagged on `main` at `2d08c33` and was published to npm 2026-12-28T08:56:30Z as `latest` (gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets)');
     expect(installSection).toContain('`v0.12.0` is tagged on `main` at `15766411` and was published to npm 2026-12-27T19:59:41Z (gitHead `15766411`, 163 files, no GitHub Release)');
-    expect(installSection).toContain('# git spec (supported; v0.12.1 is npm latest, v0.12.2/v0.13.0/v0.14.0/v0.15.0/v0.15.1/v0.16.0 unpublished)');
-    expect(installSection).toContain('# npm install (v0.12.1 published via maintainer-dispatched OIDC; v0.12.2/v0.13.0/v0.14.0/v0.15.0/v0.15.1/v0.16.0 unpublished)');
-    expect(installSection).toContain('\nnpm install dsh-omnara@0.12.1\n');
+    expect(installSection).toContain('# git spec (supported; 0.16.0 is npm latest, v0.12.2/v0.13.0/v0.14.0/v0.15.0/v0.15.1 unpublished)');
+    expect(installSection).toContain('# npm install (0.16.0 published via maintainer-dispatched OIDC; v0.12.2/v0.13.0/v0.14.0/v0.15.0/v0.15.1 unpublished)');
+    expect(installSection).toContain('\nnpm install dsh-omnara@0.16.0\n');
     expect(installSection).not.toContain('`npm install dsh-omnara@0.9.2` / latest');
     expect(installSection).not.toMatch(/`npm install dsh-omnara@0\.9\.\d+`\s*\/\s*latest/u);
     expect(installSection).not.toContain('`0.15.0` has not been published to npm');
@@ -3847,7 +3848,8 @@ describe('docs parity', () => {
     expect(statusBlock).toContain('`v0.14.0` tagged `7f86a35` is also unpublished on npm at PR time (no GitHub Release)');
     expect(statusBlock).toContain('`v0.13.0` tagged `9db3abb` is also unpublished on npm at PR time (no GitHub Release)');
     expect(statusBlock).toContain('`v0.12.2` tagged `fac957f` is also unpublished on npm at PR time (no GitHub Release)');
-    expect(statusBlock).toContain('`v0.12.1` tagged `2d08c33` is npm `latest` (published 2026-12-28T08:56:30Z; GitHub Release `v0.12.1`)');
+    expect(statusBlock).toContain('`v0.16.0` tagged `326be5f` is npm `latest` (published 2026-12-30T06:18:20Z, gitHead `326be5f`; GitHub Release `v0.16.0`, 2026-12-30)');
+    expect(statusBlock).toContain('`v0.12.1` tagged `2d08c33` was published 2026-12-28T08:56:30Z and was npm `latest` before `0.16.0` (GitHub Release `v0.12.1`)');
     expect(statusBlock).toContain('`v0.12.0` tagged `15766411` was published to npm 2026-12-27T19:59:41Z (no GitHub Release)');
     expect(statusBlock).toContain('`v0.11.0` tagged `82a6ef81`');
     expect(statusBlock).toContain('`v0.10.0` tagged `a3c74347` also remain unpublished on npm at PR time');
@@ -6731,6 +6733,7 @@ describe('docs parity', () => {
     };
     const readmeLiveStatusLine = readmeBlock('- **Current live status:**');
     expect(readmeLiveStatusLine).toContain('**v0.16.0** is the current release on this branch');
+    expect(readmeLiveStatusLine).toContain('(annotated `v0.16.0` tag at `326be5f`, created 2026-12-30)');
     expect(readmeLiveStatusLine).toContain('`v0.15.1` is tagged on `main` at `a8304bf` (annotated tag object `0f05bcb6ea3bfda395df7dcee7b05eba6b292c5f`) and is unpublished on npm at PR time with no GitHub Release');
     expect(readmeLiveStatusLine).toContain('`v0.15.0` is tagged on `main` at `890520f` (annotated tag object `fd887e68b27a4ce54637b570319dac2584fa25b3`) and is unpublished on npm at PR time with no GitHub Release');
     expect(readmeLiveStatusLine).toContain(
@@ -6758,7 +6761,7 @@ describe('docs parity', () => {
       '`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)',
     );
     expect(readmeLiveStatusLine).toContain(
-      '`0.16.0` has not been published to npm, has no GitHub Release, and has no tag on this branch yet',
+      '`0.16.0` is tagged at `326be5f` and published to npm 2026-12-30T06:18:20Z as `latest` (gitHead `326be5f`; GitHub Release `v0.16.0`, 2026-12-30)',
     );
     expect(readmeLiveStatusLine).not.toContain('`0.9.2` has not been published to npm');
     expect(readmeLiveStatusLine).not.toContain('`v0.9.1` is tagged at `7f095a2` (no npm publish');
@@ -6822,17 +6825,18 @@ describe('docs parity', () => {
     expect(readmeInstallBlock).toContain('`v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release)');
     expect(readmeInstallBlock).toContain('`v0.9.2` is tagged on `main` at `3280884`');
     expect(readmeInstallBlock).toContain('published to npm via maintainer-dispatched OIDC trusted publishing');
-    expect(readmeInstallBlock).toContain('`npm install dsh-omnara@0.9.2`; `0.12.1` is npm latest');
+    expect(readmeInstallBlock).toContain('`npm install dsh-omnara@0.9.2`; `0.16.0` is npm latest');
     expect(readmeInstallBlock).not.toContain('`npm install dsh-omnara@0.9.2` / latest');
     expect(readmeInstallBlock).toContain('with no GitHub Release');
     expect(readmeInstallLine).not.toContain('`0.16.0` has not been published to npm');
     expect(readmeInstallLine).not.toContain('unpublished, no GitHub Release');
+    expect(readmeInstallLine).toContain('(annotated tag `v0.16.0` at `326be5f`)');
     const readmeInstallNextLine =
       readmeLines.find((line) => line.startsWith('`v0.9.1` is tagged at `7f095a2`')) ?? '';
     expect(readmeInstallNextLine).toContain('`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)');
     expect(readmeInstallNextLine).toContain('`v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0`');
-    expect(readmeInstallNextLine).toContain('`0.16.0` has not been published to npm');
-    expect(readmeInstallNextLine).toContain('install `0.16.0` from git or a local checkout/tarball, or `npm install dsh-omnara@0.12.1` (npm latest)');
+    expect(readmeInstallNextLine).toContain('`0.16.0` is published to npm 2026-12-30T06:18:20Z as `latest`');
+    expect(readmeInstallNextLine).toContain('install `npm install dsh-omnara@0.16.0`, or `0.16.0` from git or a local checkout/tarball');
     const readmeInstallV090Line =
       readmeLines.find((line) => line.startsWith('- `v0.9.0` was published manually')) ?? '';
     expect(readmeInstallV090Line).toContain('published manually to npm by the maintainer');
@@ -7978,7 +7982,7 @@ describe('docs parity', () => {
     expect(readme).toContain('labels `active`/`retained`/`errored`');
     expect(readme).toContain('connection: error');
     expect(readme).toContain(', <E> errored');
-    expect(readme).toContain('\nnpm install dsh-omnara@0.12.1\n');
+    expect(readme).toContain('\nnpm install dsh-omnara@0.16.0\n');
     expect(readme).not.toContain('\nnpm install dsh-omnara@0.9.2\n');
     expect(readme).not.toContain('\nnpm install dsh-omnara@0.9.0\n');
     expect(readme).not.toContain('\nnpm install dsh-omnara@0.9.1\n');
@@ -10618,7 +10622,7 @@ describe('docs parity', () => {
     // historical v0.14.0 value ('222,925 chars / 1,311 lines') stays pinned in
     // the historical release/CHANGELOG assertions and in the v0.14.0 plan-record
     // assertion — never here.
-    const currentReadmeMetric = '237,141 chars / 1,369 lines';
+    const currentReadmeMetric = '237,350 chars / 1,369 lines';
     expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
       currentReadmeMetric,
     );
@@ -10836,7 +10840,7 @@ describe('docs parity', () => {
     const liveMetric = `${readmeBody.length.toLocaleString('en-US')} chars / ${readmeBody
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
-    const currentReadmeMetric = '237,141 chars / 1,369 lines';
+    const currentReadmeMetric = '237,350 chars / 1,369 lines';
     expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
       currentReadmeMetric,
     );
@@ -11028,7 +11032,7 @@ describe('docs parity', () => {
     const liveMetric = `${readmeBody.length.toLocaleString('en-US')} chars / ${readmeBody
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
-    const currentReadmeMetric = '237,141 chars / 1,369 lines';
+    const currentReadmeMetric = '237,350 chars / 1,369 lines';
     expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
       currentReadmeMetric,
     );
