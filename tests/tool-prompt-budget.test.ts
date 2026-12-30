@@ -20,7 +20,7 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     omnara_get_agent: { tokens: 335, chars: 1_340 },
     omnara_interactions: { tokens: 533, chars: 2_130 },
     omnara_launch_agent: { tokens: 1_009, chars: 4_036 },
-    omnara_list_agents: { tokens: 480, chars: 1_919 },
+    omnara_list_agents: { tokens: 491, chars: 1_963 },
     omnara_list_projects: { tokens: 129, chars: 514 },
     omnara_list_resources: { tokens: 633, chars: 2_531 },
     omnara_login_poll: { tokens: 98, chars: 389 },
@@ -38,7 +38,7 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
   };
   const EXPECTED_FAMILY_TOTALS: Record<string, number> = {
     Auth: 259,
-    'Projects & agents': 4_009,
+    'Projects & agents': 4_020,
     'Profiles & skills': 1_303,
     'Timeline, watch & wait': 1_629,
     'Interactions & artifact': 918,
@@ -72,8 +72,8 @@ describe('Batch 5 first-turn prompt token measurement for the 26-tool surface', 
     Usage: ['omnara_usage'],
     'Cron triggers': ['omnara_cron_triggers'],
   };
-  const EXPECTED_CHARS = 43_408;
-  const EXPECTED_TOTAL_TOKENS = 10_861;
+  const EXPECTED_CHARS = 43_452;
+  const EXPECTED_TOTAL_TOKENS = 10_872;
   const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
   const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
   const EXPECTED_TOTAL_SENTENCE = `**Total: ${EXPECTED_CHARS_LABEL} serialized chars → ${EXPECTED_TOKENS_LABEL} estimated tokens**`;

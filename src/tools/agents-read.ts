@@ -108,7 +108,7 @@ export function registerAgentReadTools(
         type: 'string',
         enum: ACTIVITY_STATES,
         description:
-          'Return only agents whose current activity state matches; archived implies includeArchived: true.',
+          'Return only agents whose current activity state matches; archived implies includeArchived: true unless includeArchived is passed explicitly.',
       },
       sort: {
         type: 'string',

@@ -95,11 +95,11 @@ All gates remain UNVERIFIED until signed off.
 
 **Procedure / commands:**
 
-1. Run `npx vitest run tests/tool-prompt-budget.test.ts` and record the current `chars / 4` heuristic total `43,408` serialized chars → `10,861` estimated tokens.
+1. Run `npx vitest run tests/tool-prompt-budget.test.ts` and record the current `chars / 4` heuristic total `43,452` serialized chars → `10,872` estimated tokens.
 2. Measure the same 26 projected tool schemas with a real provider tokenizer (record provider, model, tokenizer version, and per-tool counts) and compare against the heuristic.
 3. Only after measurement, update README/plan pins with the measured evidence; do not claim real tokenizer counts before this gate passes.
 
-**Evidence to capture:** tokenizer name/version, per-tool and total counts, comparison to `43,408`/`10,861`, and the exact command output.
+**Evidence to capture:** tokenizer name/version, per-tool and total counts, comparison to `43,452`/`10,872`, and the exact command output.
 
 **Status:**
 - [ ] Gate 4 real provider tokenizer measurement UNVERIFIED
