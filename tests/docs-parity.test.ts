@@ -120,6 +120,7 @@ const KNOWN_DOC_SHAS = new Set<string>([
   '7f86a35',
   '890520f',
   'a8304bf',
+  '326be5f',
 ]);
 
 const B8_GUARDS = {
@@ -3847,7 +3848,7 @@ describe('docs parity', () => {
     expect(statusBlock).toContain('`v0.14.0` tagged `7f86a35` is also unpublished on npm at PR time (no GitHub Release)');
     expect(statusBlock).toContain('`v0.13.0` tagged `9db3abb` is also unpublished on npm at PR time (no GitHub Release)');
     expect(statusBlock).toContain('`v0.12.2` tagged `fac957f` is also unpublished on npm at PR time (no GitHub Release)');
-    expect(statusBlock).toContain('`v0.16.0` tagged `326be5f` is npm `latest` (published 2026-12-30T06:18:20Z, no GitHub Release)');
+    expect(statusBlock).toContain('`v0.16.0` tagged `326be5f` is npm `latest` (published 2026-12-30T06:18:20Z, gitHead `326be5f`; GitHub Release `v0.16.0`, 2026-12-30)');
     expect(statusBlock).toContain('`v0.12.1` tagged `2d08c33` was published 2026-12-28T08:56:30Z and was npm `latest` before `0.16.0` (GitHub Release `v0.12.1`)');
     expect(statusBlock).toContain('`v0.12.0` tagged `15766411` was published to npm 2026-12-27T19:59:41Z (no GitHub Release)');
     expect(statusBlock).toContain('`v0.11.0` tagged `82a6ef81`');
@@ -6759,7 +6760,7 @@ describe('docs parity', () => {
       '`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)',
     );
     expect(readmeLiveStatusLine).toContain(
-      '`0.16.0` is tagged at `326be5f` and published to npm 2026-12-30T06:18:20Z as `latest` (no GitHub Release)',
+      '`0.16.0` is tagged at `326be5f` and published to npm 2026-12-30T06:18:20Z as `latest` (gitHead `326be5f`; GitHub Release `v0.16.0`, 2026-12-30)',
     );
     expect(readmeLiveStatusLine).not.toContain('`0.9.2` has not been published to npm');
     expect(readmeLiveStatusLine).not.toContain('`v0.9.1` is tagged at `7f095a2` (no npm publish');
@@ -10619,7 +10620,7 @@ describe('docs parity', () => {
     // historical v0.14.0 value ('222,925 chars / 1,311 lines') stays pinned in
     // the historical release/CHANGELOG assertions and in the v0.14.0 plan-record
     // assertion — never here.
-    const currentReadmeMetric = '237,266 chars / 1,369 lines';
+    const currentReadmeMetric = '237,350 chars / 1,369 lines';
     expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
       currentReadmeMetric,
     );
@@ -10837,7 +10838,7 @@ describe('docs parity', () => {
     const liveMetric = `${readmeBody.length.toLocaleString('en-US')} chars / ${readmeBody
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
-    const currentReadmeMetric = '237,266 chars / 1,369 lines';
+    const currentReadmeMetric = '237,350 chars / 1,369 lines';
     expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
       currentReadmeMetric,
     );
@@ -11029,7 +11030,7 @@ describe('docs parity', () => {
     const liveMetric = `${readmeBody.length.toLocaleString('en-US')} chars / ${readmeBody
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
-    const currentReadmeMetric = '237,266 chars / 1,369 lines';
+    const currentReadmeMetric = '237,350 chars / 1,369 lines';
     expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
       currentReadmeMetric,
     );

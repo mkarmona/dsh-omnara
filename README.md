@@ -20,7 +20,7 @@ Previous release `v0.12.2` is tagged on `main` at `fac957f` (annotated tag objec
 
 **Status (live on `main`):** all planned v0.1.0 batches (0–6) and v0.2.0 batches (7–9) are complete; **v0.16.0** is the current release (minor; tag post-merge),
 `v0.15.1` tagged `a8304bf` is the previous release (unpublished on npm at PR time; no GitHub Release), `v0.15.0` tagged `890520f` is also unpublished on npm at PR time (no GitHub Release), `v0.14.0` tagged `7f86a35` is also unpublished on npm at PR time (no GitHub Release), `v0.13.0` tagged `9db3abb` is also unpublished on npm at PR time (no GitHub Release),
-`v0.16.0` tagged `326be5f` is npm `latest` (published 2026-12-30T06:18:20Z, no GitHub Release), `v0.12.2` tagged `fac957f` is also unpublished on npm at PR time (no GitHub Release), `v0.12.1` tagged `2d08c33` was published 2026-12-28T08:56:30Z and was npm `latest` before `0.16.0` (GitHub Release `v0.12.1`),
+`v0.16.0` tagged `326be5f` is npm `latest` (published 2026-12-30T06:18:20Z, gitHead `326be5f`; GitHub Release `v0.16.0`, 2026-12-30), `v0.12.2` tagged `fac957f` is also unpublished on npm at PR time (no GitHub Release), `v0.12.1` tagged `2d08c33` was published 2026-12-28T08:56:30Z and was npm `latest` before `0.16.0` (GitHub Release `v0.12.1`),
 `v0.12.0` tagged `15766411` was published to npm 2026-12-27T19:59:41Z (no GitHub Release),
 `v0.11.0` tagged `82a6ef81` and `v0.10.0` tagged `a3c74347` also remain unpublished on npm at PR time,
 `v0.9.2` tagged `3280884` published via OIDC (no GitHub Release), `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release), `v0.9.0` remains released/tagged on `main` at `628f271`,
@@ -66,7 +66,7 @@ Release highlights point to [`CHANGELOG.md`](CHANGELOG.md) and [`VERSIONING.md`]
 | `v0.2.0` | `v0.2.0` @ `a4b76c7` | Optional `/omnara` command; PR #11–#13; see `CHANGELOG.md`. |
 | `v0.1.0` | `v0.1.0` @ `4b00de5` | Initial release: 19 tools, auth, SSE hub, interactions/artifacts/memory, wake bridge. |
 
-- **Current live status:** **v0.16.0** is the current release on this branch (annotated `v0.16.0` tag post-merge; not created);
+- **Current live status:** **v0.16.0** is the current release on this branch (annotated `v0.16.0` tag at `326be5f`, created 2026-12-30);
 `v0.15.1` is tagged on `main` at `a8304bf` (annotated tag object `0f05bcb6ea3bfda395df7dcee7b05eba6b292c5f`) and is unpublished on npm at PR time with no GitHub Release;
 `v0.15.0` is tagged on `main` at `890520f` (annotated tag object `fd887e68b27a4ce54637b570319dac2584fa25b3`) and is unpublished on npm at PR time with no GitHub Release;
 `v0.14.0` is tagged on `main` at `7f86a35` (annotated tag object `ed2a2b716e580beaf868f05cb443e61bd055fd23`) and is unpublished on npm at PR time with no GitHub Release;
@@ -75,7 +75,7 @@ Release highlights point to [`CHANGELOG.md`](CHANGELOG.md) and [`VERSIONING.md`]
 `v0.12.1` is tagged on `main` at `2d08c33` (annotated tag object `afdfb0c44e5260a428b455b2807e832651f57545`) and was published to npm 2026-12-28T08:56:30Z as `latest` (gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets);
 `v0.12.0` is tagged on `main` at `15766411` (tag object `bf94398f0e226846d003747e33b0f6115e1ed69c`) and was published to npm 2026-12-27T19:59:41Z (gitHead `15766411`, 163 files, no GitHub Release);
 `v0.11.0` is tagged on `main` at `82a6ef81` (tag object `d3d82ebf883ceca69144a187890451324c6cd4f3`) and unpublished on npm at PR time (no GitHub Release); `v0.10.0` is tagged on `main` at `a3c74347` and unpublished on npm at PR time (no GitHub Release);
-`v0.9.2` is tagged at `3280884` and published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (no GitHub Release); `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release); `0.16.0` is tagged at `326be5f` and published to npm 2026-12-30T06:18:20Z as `latest` (no GitHub Release).
+`v0.9.2` is tagged at `3280884` and published to npm 2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing (no GitHub Release); `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release); `0.16.0` is tagged at `326be5f` and published to npm 2026-12-30T06:18:20Z as `latest` (gitHead `326be5f`; GitHub Release `v0.16.0`, 2026-12-30).
 - **v0.9.0 live publish:** `v0.9.0` is released/tagged at `628f271` with GitHub Release `v0.9.0` and `dsh-omnara@0.9.0` published manually to npm by the maintainer via `Publish to npm` run `51967483701`.
 - **B4 SDK limitation:** `B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)`; see [`tests/sdk-drift.test.ts`](tests/sdk-drift.test.ts) `B4_MEDIA_REF_GATE` (single source of truth). `media_ref`/artifact write endpoints remain unavailable; `omnara_artifact` only exposes `getArtifact`/`getArtifactContent`.
 - **Immutable earlier tags:** **v0.7.0** at `fccf2a7`, **v0.6.0** at `37a7394`, **v0.5.1** at `26e8b90`, **v0.5.0** at `e9ef0d4`, **v0.4.0** at `1a97fdb`, **v0.3.0** at `1c8ba53`, **v0.2.2** at `efe0d9f`, **v0.2.1** at `f3f63a4`, **v0.2.0** at `a4b76c7`, and **v0.1.0** at `4b00de5` remain immutable earlier tags.
@@ -967,7 +967,7 @@ carries those sequences across and never re-wakes on an already-delivered durabl
 
 ## Install (use in dsh)
 
-This is **v0.16.0**, current release on this branch (annotated tag post-merge; not created); `v0.15.1` is tagged on `main` at `a8304bf` and is unpublished on npm at PR time (no GitHub Release);
+This is **v0.16.0**, current release on this branch (annotated tag `v0.16.0` at `326be5f`); `v0.15.1` is tagged on `main` at `a8304bf` and is unpublished on npm at PR time (no GitHub Release);
 `v0.15.0` is tagged on `main` at `890520f` and is unpublished on npm at PR time (no GitHub Release); `v0.14.0` is tagged on `main` at `7f86a35` and is unpublished on npm at PR time (no GitHub Release);
 `v0.13.0` is tagged on `main` at `9db3abb` and is unpublished on npm at PR time (no GitHub Release); `v0.12.2` is tagged on `main` at `fac957f` and is unpublished on npm at PR time (no GitHub Release);
 `v0.12.1` is tagged on `main` at `2d08c33` and was published to npm 2026-12-28T08:56:30Z as `latest` (gitHead `2d08c33`, 163 files) with GitHub Release `v0.12.1` (no assets);
