@@ -542,6 +542,30 @@ describe('omnara_list_agents tool', () => {
     );
   });
 
+  it('keeps the inline archived suffix when archivedAt is set without an archived state', async () => {
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({
+        data: [{ ...AGENT, activity: undefined, archived_at: ARCHIVED }],
+        next_cursor: null,
+      }),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    const result = await tool.execute({ includeArchived: true }, execFor());
+    validateOutput(tool, result);
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toBe(
+      [
+        `Agents (1) in project ${PROJ_A} [agents]:`,
+        `- Builder (${AGT_A}) — active · archived ${ARCHIVED}`,
+      ].join('\n'),
+    );
+  });
+
   it('rejects out-of-range page limits before any request', async () => {
     const { fetchImpl, spy } = createRecordingFetch(() =>
       jsonResponse({ data: [], next_cursor: null }),
