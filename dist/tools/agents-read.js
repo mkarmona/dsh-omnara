@@ -60,7 +60,7 @@ export function registerAgentReadTools(ctx, config, service) {
             activityState: {
                 type: 'string',
                 enum: ACTIVITY_STATES,
-                description: 'Return only agents whose current activity state matches.',
+                description: 'Return only agents whose current activity state matches; archived implies includeArchived: true.',
             },
             sort: {
                 type: 'string',
@@ -180,7 +180,9 @@ export function registerAgentReadTools(ctx, config, service) {
                             : {}),
                         ...(args.includeArchived !== undefined
                             ? { include_archived: args.includeArchived }
-                            : {}),
+                            : args.activityState === 'archived'
+                                ? { include_archived: true }
+                                : {}),
                         ...(args.activityState !== undefined
                             ? { activity_state: args.activityState }
                             : {}),

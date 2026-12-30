@@ -24,7 +24,7 @@ Previous release `v0.12.2` is tagged on `main` at `fac957f` (annotated tag objec
 `v0.12.0` tagged `15766411` was published to npm 2026-12-27T19:59:41Z (no GitHub Release),
 `v0.11.0` tagged `82a6ef81` and `v0.10.0` tagged `a3c74347` also remain unpublished on npm at PR time,
 `v0.9.2` tagged `3280884` published via OIDC (no GitHub Release), `v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release), `v0.9.0` remains released/tagged on `main` at `628f271`,
-and first-turn tool prompt tokens move to 43,368 chars / 10,851 estimated tokens.
+and first-turn tool prompt tokens move to 43,408 chars / 10,861 estimated tokens.
 B4 remains blocked on `@omnara/sdk@0.1.67`.
 
 **Versioning and roadmap:** `package.json` is at `0.16.0`, the current minor release; `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) is reserved for future work, and `1.0.0` waits on the live checks in [`VERSIONING.md`](VERSIONING.md).
@@ -414,7 +414,7 @@ the SDK `CreateCronTriggerRequest`/`UpdateCronTriggerRequest` carry no one-shot 
 | Family | Tools (estimated tokens) | Family total |
 |---|---|---|
 | Auth | `omnara_auth_status` 62, `omnara_login_start` 51, `omnara_login_poll` 98, `omnara_logout` 48 | 259 |
-| Projects & agents | `omnara_list_projects` 129, `omnara_list_resources` 633, `omnara_list_agents` 470, `omnara_get_agent` 335, `omnara_launch_agent` 1009, `omnara_send_message` 684, `omnara_cancel_agent` 197, `omnara_archive_agent` 151, `omnara_agent_config` 391 | 3,999 |
+| Projects & agents | `omnara_list_projects` 129, `omnara_list_resources` 633, `omnara_list_agents` 480, `omnara_get_agent` 335, `omnara_launch_agent` 1009, `omnara_send_message` 684, `omnara_cancel_agent` 197, `omnara_archive_agent` 151, `omnara_agent_config` 391 | 4,009 |
 | Profiles & skills | `omnara_agent_profiles` 797, `omnara_skills` 506 | 1,303 |
 | Timeline, watch & wait | `omnara_read_timeline` 675, `omnara_watch_agent` 774, `omnara_wait_for_update` 180 | 1,629 |
 | Interactions & artifact | `omnara_interactions` 533, `omnara_artifact` 385 | 918 |
@@ -423,7 +423,7 @@ the SDK `CreateCronTriggerRequest`/`UpdateCronTriggerRequest` carry no one-shot 
 | Usage | `omnara_usage` 694 | 694 |
 | Cron triggers | `omnara_cron_triggers` 634 | 634 |
 
-**Total: 43,368 serialized chars → 10,851 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 10,851.
+**Total: 43,408 serialized chars → 10,861 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 10,861.
 
 Method: each tool's model-facing schema is projected with `projectToolSchema(tool, true)` from `@deepseek-ai/dsh-tools` (only `name`, `description`, and `parameters`; execution, output schemas, renderers, and presenters are excluded), serialized as `{ name, description, parameters }` JSON, and estimated as `Math.ceil(chars / 4)` using the UTF-16 code-unit length.
 
@@ -737,7 +737,7 @@ When the host composes `@deepseek-ai/dsh-commands` (exposing `ctx.commands`), th
 
 It is optional: the plugin does not add `commands` to its required `inject` list, and headless or ACP profiles without a command surface skip registration gracefully.
 
-The command runs in the host UI command plane with log-only `command/run`/`command/done` session events, never reaches the model, and adds zero model tokens (the model-facing surface is still the same 26 tools, measured at 43,368 serialized chars / 10,851 estimated tokens).
+The command runs in the host UI command plane with log-only `command/run`/`command/done` session events, never reaches the model, and adds zero model tokens (the model-facing surface is still the same 26 tools, measured at 43,408 serialized chars / 10,861 estimated tokens).
 
 Registration is effect-owned by the plugin fiber and is disposed on unload or when the commands service disappears.
 
@@ -1204,11 +1204,11 @@ npm registry versions are `["0.0.0-stage","0.9.0","0.9.1","0.9.2","0.12.0","0.12
 `v0.11.0` packs 155 files in `dsh-omnara-0.11.0.tgz`, `v0.12.0` packs 163 files in `dsh-omnara-0.12.0.tgz`, `v0.12.1` packs 163 files in `dsh-omnara-0.12.1.tgz`, `v0.12.2` packs 163 files in `dsh-omnara-0.12.2.tgz`, `v0.13.0` packs 167 files in `dsh-omnara-0.13.0.tgz`, `v0.14.0` packs 167 files in `dsh-omnara-0.14.0.tgz`, `v0.15.0` packs 167 files in `dsh-omnara-0.15.0.tgz`, `v0.15.1` packs 167 files in `dsh-omnara-0.15.1.tgz`,
 and `v0.16.0` packs 171 files in `dsh-omnara-0.16.0.tgz`).
 
-- **Optional `/omnara` command UI is only partially live-verified:** tested via direct handler tests and fake-commands Cordis mounting; the maintainer ran `/omnara login` start live on dsh 0.2.2-rc.5 / Fish Pocket v0.3.0 where the bare URL did not linkify (still 26 tools; 43,368 serialized chars / 10,851 estimated tokens).
+- **Optional `/omnara` command UI is only partially live-verified:** tested via direct handler tests and fake-commands Cordis mounting; the maintainer ran `/omnara login` start live on dsh 0.2.2-rc.5 / Fish Pocket v0.3.0 where the bare URL did not linkify (still 26 tools; 43,408 serialized chars / 10,861 estimated tokens).
 - Observed live: `/omnara login` start (device code + `loginSessionId`), bare URI/code lines (that bare URL still did not linkify), and `/omnara login` → `/omnara poll` plus memory `notes` store and live `pan` timeline reads on Fish Pocket (dsh 0.2.2-rc.5, v0.3.0).
 - Still UNVERIFIED: live `dsh` command discovery/rendering, `/omnara projects`/`use`/`poll`/`agents`/`archive`/`interactions`/`unwatch` live dispatch/rendering, adapter dispatch, rendered `command/run`/`command/done` cards,
 - Fish Pocket Markdown-link rendering of the new `[Approve Omnara login](...)` line, and other mobile/device/iPhone/UI checks remain UNVERIFIED (no `dsh` CLI here).
-- The command registers no model tool and adds zero model tokens (still 26 tools; 43,368 serialized chars / 10,851 estimated tokens).
+- The command registers no model tool and adds zero model tokens (still 26 tools; 43,408 serialized chars / 10,861 estimated tokens).
 
 - **Wake bridge is opt-in and host-local:** Batch 6 is merged on `main` in PR #8 and covered by `tests/wake-bridge.test.ts` (direct API/lifecycle, 34), `tests/wake-bridge-tool.test.ts` (watch/wait mapping/filter/debounce/rate-cap/dedupe/tagging/bounds/disarm/missing-agent/schemas/StreamHub producer, 62), `tests/wake-bridge-apply.test.ts` (apply `agent/disposed` adapter, 1),
 - and `tests/permissions.test.ts` (notify gating).
