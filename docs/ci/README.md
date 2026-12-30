@@ -118,8 +118,11 @@ only needed if a template is deliberately changed.
   2026-12-26T21:46:19Z via maintainer-dispatched OIDC trusted publishing with no GitHub Release;
   `v0.11.0` is tagged on `main` at `82a6ef81` (tag object `d3d82ebf883ceca69144a187890451324c6cd4f3`),
   `0.10.0`, `0.11.0`, and `0.12.0` are unpublished at PR time (`0.12.0` has no tag on this branch; the
-  `v0.12.0` tag is applied post-merge), and the reference templates are untouched. No npm publish has been
-  executed by automation or the bot in B8;
+  `v0.12.0` tag is applied post-merge), and the reference templates are untouched. Later live facts:
+  `dsh-omnara@0.16.0` (gitHead `326be5f`, 171 files) was published 2026-12-30T06:18:20Z as `latest`
+  with GitHub Release `v0.16.0` (no assets), and `0.17.0` is unpublished at PR time with no GitHub
+  Release and no `v0.17.0` tag on this branch (the annotated `v0.17.0` tag is applied post-merge).
+  No npm publish has been executed by automation or the bot in B8;
   future publishes remain manual maintainer dispatch plus explicit maintainer sign-off. Never claim a
   publish occurred without verified maintainer evidence.
 
