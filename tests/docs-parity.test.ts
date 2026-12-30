@@ -6733,6 +6733,7 @@ describe('docs parity', () => {
     };
     const readmeLiveStatusLine = readmeBlock('- **Current live status:**');
     expect(readmeLiveStatusLine).toContain('**v0.16.0** is the current release on this branch');
+    expect(readmeLiveStatusLine).toContain('(annotated `v0.16.0` tag at `326be5f`, created 2026-12-30)');
     expect(readmeLiveStatusLine).toContain('`v0.15.1` is tagged on `main` at `a8304bf` (annotated tag object `0f05bcb6ea3bfda395df7dcee7b05eba6b292c5f`) and is unpublished on npm at PR time with no GitHub Release');
     expect(readmeLiveStatusLine).toContain('`v0.15.0` is tagged on `main` at `890520f` (annotated tag object `fd887e68b27a4ce54637b570319dac2584fa25b3`) and is unpublished on npm at PR time with no GitHub Release');
     expect(readmeLiveStatusLine).toContain(
@@ -6829,6 +6830,7 @@ describe('docs parity', () => {
     expect(readmeInstallBlock).toContain('with no GitHub Release');
     expect(readmeInstallLine).not.toContain('`0.16.0` has not been published to npm');
     expect(readmeInstallLine).not.toContain('unpublished, no GitHub Release');
+    expect(readmeInstallLine).toContain('(annotated tag `v0.16.0` at `326be5f`)');
     const readmeInstallNextLine =
       readmeLines.find((line) => line.startsWith('`v0.9.1` is tagged at `7f095a2`')) ?? '';
     expect(readmeInstallNextLine).toContain('`v0.9.1` is tagged at `7f095a2` and published via OIDC (no GitHub Release)');
