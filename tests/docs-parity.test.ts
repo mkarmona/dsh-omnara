@@ -16,8 +16,8 @@ const plan = readFileSync(
 const locale = JSON.parse(readFileSync(join(repoRoot, 'locale/en.json'), 'utf8')) as {
   meta?: { title?: string; description?: string; detail?: string };
 };
-const EXPECTED_CHARS = 43_368;
-const EXPECTED_TOTAL_TOKENS = 10_851;
+const EXPECTED_CHARS = 43_452;
+const EXPECTED_TOTAL_TOKENS = 10_872;
 const EXPECTED_CHARS_LABEL = EXPECTED_CHARS.toLocaleString('en-US');
 const EXPECTED_TOKENS_LABEL = EXPECTED_TOTAL_TOKENS.toLocaleString('en-US');
 
@@ -3681,8 +3681,8 @@ describe('docs parity', () => {
       'no fs/child_process',
       'suspended/resumed',
       'tokenizer',
-      '43,368',
-      '10,851',
+      '43,452',
+      '10,872',
       'CI/pnpm peer',
       'pnpm peers check',
       'No peer dependency issues found',
@@ -6452,7 +6452,7 @@ describe('docs parity', () => {
     const tokenTable = findReadmeTable(['Family', 'Tools (estimated tokens)', 'Family total']);
     const expectedFamilies: Record<string, string> = {
       Auth: '259',
-      'Projects & agents': '3,999',
+      'Projects & agents': '4,020',
       'Profiles & skills': '1,303',
       'Timeline, watch & wait': '1,629',
       'Interactions & artifact': '918',
@@ -6467,8 +6467,8 @@ describe('docs parity', () => {
       expect(expectedFamilies[family], `token family ${family}`).toBeDefined();
       expect(row[2], `token family total ${family}`).toBe(expectedFamilies[family]);
     }
-    expect(tokenSection).toContain('**Total: 43,368 serialized chars → 10,851 estimated tokens**');
-    expect(tokenSection).toContain('family totals sum to the same 10,851');
+    expect(tokenSection).toContain('**Total: 43,452 serialized chars → 10,872 estimated tokens**');
+    expect(tokenSection).toContain('family totals sum to the same 10,872');
     expect(tokenSection).toMatch(/projectToolSchema/);
     expect(tokenSection).toMatch(/chars\s*\/\s*4/);
     expect(tokenSection).toContain('pinned by `tests/tool-prompt-budget.test.ts`');
@@ -7603,7 +7603,7 @@ describe('docs parity', () => {
     expect(readme).toContain('140 tracked LF files');
     expect(readme).toContain('144 tracked LF files');
     expect(readme).toContain('**272/272** descriptions');
-    expect(readme).toContain('**Total: 43,368 serialized chars → 10,851 estimated tokens**');
+    expect(readme).toContain('**Total: 43,452 serialized chars → 10,872 estimated tokens**');
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklist.match(/tests\/sdk-drift\.test\.ts/g) ?? []).toHaveLength(1);
     expect(checklist.match(/B4_MEDIA_REF_GATE/g) ?? []).toHaveLength(1);
@@ -8532,7 +8532,7 @@ describe('docs parity', () => {
       'git describe --tags --exact-match HEAD',
       'git status --porcelain',
       'npm view "dsh-omnara@${VERSION}" version',
-      '**Total: 43,368 serialized chars → 10,851 estimated tokens**',
+      '**Total: 43,452 serialized chars → 10,872 estimated tokens**',
     ]) {
       expect(
         docsCalls('toContain').some((call) => literalValue(call.arguments[0]) === requiredContain),
@@ -8612,8 +8612,8 @@ describe('docs parity', () => {
       ts.ScriptKind.TS,
     );
     const tokenMeta = parseMeta('tests/tool-prompt-budget.test.ts', tokenSource);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(43_368);
-    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_851);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_CHARS'))).toBe(43_452);
+    expect(literalValue(tokenMeta.variables.get('EXPECTED_TOTAL_TOKENS'))).toBe(10_872);
     const expectedTools = tokenMeta.variables.get('EXPECTED_TOOLS');
     expect(
       expectedTools &&
@@ -8797,10 +8797,10 @@ describe('docs parity', () => {
     expect(tokenSection).toContain('`omnara_launch_agent` 1009');
     expect(tokenSection).toContain('`omnara_send_message` 684');
     expect(tokenSection).toContain('| Projects & agents |');
-    expect(tokenSection).toContain('| 3,999 |');
+    expect(tokenSection).toContain('| 4,020 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 43,368 serialized chars → 10,851 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 43,452 serialized chars → 10,872 estimated tokens**');
 
     const watchStartSrc = readFileSync(join(repoRoot, 'src/tools/watch.ts'), 'utf8');
     for (const required of [
@@ -8910,12 +8910,12 @@ describe('docs parity', () => {
       readme.indexOf('## First-turn prompt token estimate (26 tools)'),
       readme.indexOf('## Configuration'),
     );
-    expect(tokenSection).toContain('`omnara_list_agents` 470');
+    expect(tokenSection).toContain('`omnara_list_agents` 491');
     expect(tokenSection).toContain('| Projects & agents |');
-    expect(tokenSection).toContain('| 3,999 |');
+    expect(tokenSection).toContain('| 4,020 |');
     expect(tokenSection).toContain('| Profiles & skills |');
     expect(tokenSection).toContain('| 1,303 |');
-    expect(tokenSection).toContain('**Total: 43,368 serialized chars → 10,851 estimated tokens**');
+    expect(tokenSection).toContain('**Total: 43,452 serialized chars → 10,872 estimated tokens**');
 
     const agentsReadSrc = readFileSync(join(repoRoot, 'src/tools/agents-read.ts'), 'utf8');
     const unsupported =
@@ -9100,9 +9100,9 @@ describe('docs parity', () => {
       '**155 files** `dsh-omnara-0.11.0.tgz`',
       '**144 tracked LF files**',
       '**35,030 / 8,766** prompt tokens',
-      '**Total: 43,368 serialized chars → 10,851 estimated tokens**',
-      '`omnara_list_agents` 470',
-      '| 3,999 |',
+      '**Total: 43,452 serialized chars → 10,872 estimated tokens**',
+      '`omnara_list_agents` 491',
+      '| 4,020 |',
       '| 1,303 |',
       'full help 4,031 chars, 65-char headroom, longest rendered line 93 chars; detailed views max line 96 chars',
       '**272/272** descriptions',
@@ -9191,8 +9191,8 @@ describe('docs parity', () => {
       '- [ ] Gate 1 v0.12.0 read-only `omnara_skills`',
       'Gate 1 v0.12.0 narrow captain-approved admin-boundary override recorded',
       'Confirm the three installed workflows are byte-identical to their templates:',
-      '43,368',
-      '10,851',
+      '43,452',
+      '10,872',
     ]) {
       expect(e4Checklist, `LIVE-CHECKLIST E4 must contain ${required}`).toContain(required);
     }
@@ -9453,7 +9453,7 @@ describe('docs parity', () => {
     const knownLimits = readme.slice(readme.indexOf('## Known limits and unverified items'));
     expect(knownLimits).toContain('v0.12.0 P2 read-only skills (UNVERIFIED live)');
     expect(readme).toContain(
-      '(still 26 tools; 43,368 serialized chars / 10,851 estimated tokens)',
+      '(still 26 tools; 43,452 serialized chars / 10,872 estimated tokens)',
     );
 
     const skillsSrc = readFileSync(join(repoRoot, 'src/tools/skills.ts'), 'utf8');
@@ -9648,13 +9648,13 @@ describe('docs parity', () => {
       '**167 files** `dsh-omnara-0.14.0.tgz`',
       '**156 tracked LF files**',
       '**40,241 / 10,069** prompt tokens',
-      '**Total: 43,368 serialized chars → 10,851 estimated tokens**',
+      '**Total: 43,452 serialized chars → 10,872 estimated tokens**',
       '`omnara_agent_profiles` 797',
       '`omnara_skills` 506',
       '| Profiles & skills |',
       '| 1,303 |',
       '| Projects & agents |',
-      '| 3,999 |',
+      '| 4,020 |',
       'full help 4,031 chars, 65-char headroom, longest rendered line 93 chars; detailed views max line 96 chars',
       '**272/272** descriptions',
       '`1.0.0` waits on the live checks',
@@ -9775,7 +9775,7 @@ describe('docs parity', () => {
     const familyRowsP3 = findReadmeTable(['Family', 'Tools (estimated tokens)', 'Family total']).rows;
     expect(familyRowsP3).toHaveLength(9);
     expect(familyRowsP3.find((row) => row[0] === 'Profiles & skills')?.[2]).toBe('1,303');
-    expect(familyRowsP3.find((row) => row[0] === 'Projects & agents')?.[2]).toBe('3,999');
+    expect(familyRowsP3.find((row) => row[0] === 'Projects & agents')?.[2]).toBe('4,020');
 
     const checklistP3 = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     expect(checklistP3).toContain('`npm pack --dry-run`: 171 files, `dsh-omnara-0.16.0.tgz`, no checklist/scripts');
@@ -10330,7 +10330,7 @@ describe('docs parity', () => {
       '**5 Core + 7 Advanced = 12 controls**',
       '**12 `.volatile()` live fields**',
       '| Cron triggers | `omnara_cron_triggers` 634 | 634 |',
-      '**Total: 43,368 serialized chars → 10,851 estimated tokens**',
+      '**Total: 43,452 serialized chars → 10,872 estimated tokens**',
       "For a one-shot delayed run use `omnara_send_message`'s `scheduledFor`",
       'both branches render a `Retry key:` line and no watch is started automatically',
       'narrow captain-approved boundary override for project-scoped `cron-triggers` only (`v0.13.0`)',
@@ -10487,7 +10487,7 @@ describe('docs parity', () => {
       '**5 Core + 7 Advanced = 12 controls**',
       '**12 `.volatile()` live fields**',
       '| Cron triggers | `omnara_cron_triggers` 634 | 634 |',
-      '**Total: 43,368 serialized chars → 10,851 estimated tokens**',
+      '**Total: 43,452 serialized chars → 10,872 estimated tokens**',
       "For a one-shot delayed run use `omnara_send_message`'s `scheduledFor`",
       'both branches render a `Retry key:` line and no watch is started automatically',
       'accepts `agent`, `profile`, or `integration` targets',
@@ -10541,7 +10541,7 @@ describe('docs parity', () => {
     const checklist = readFileSync(join(repoRoot, 'docs/LIVE-CHECKLIST.md'), 'utf8');
     for (const required of [
       '- [ ] Gate 2 v0.14.0 live integration-target cron `create`/`update` (paired `integrationId` + plain-object `settings` validated against the integration\'s published schema; `message_template` omitted/rejected for integration targets; 400/422 diagnostics) UNVERIFIED',
-      '`43,368` serialized chars → `10,851` estimated tokens',
+      '`43,452` serialized chars → `10,872` estimated tokens',
     ]) {
       expect(checklist, `LIVE-CHECKLIST v0.14.0 record must mention ${required}`).toContain(required);
     }
@@ -10622,7 +10622,7 @@ describe('docs parity', () => {
     // historical v0.14.0 value ('222,925 chars / 1,311 lines') stays pinned in
     // the historical release/CHANGELOG assertions and in the v0.14.0 plan-record
     // assertion — never here.
-    const currentReadmeMetric = '237,350 chars / 1,369 lines';
+    const currentReadmeMetric = '237,579 chars / 1,370 lines';
     expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
       currentReadmeMetric,
     );
@@ -10712,7 +10712,7 @@ describe('docs parity', () => {
       'never blocks saving unrelated fields',
       '`allowInsecureHttp` is never exposed in the UI',
       "Reset restores `https://api.omnara.com/v1` / `https://app.omnara.com` via `{ op: 'unset', path: [field] }`",
-      '**Total: 43,368 serialized chars → 10,851 estimated tokens**',
+      '**Total: 43,452 serialized chars → 10,872 estimated tokens**',
       '| Cron triggers | `omnara_cron_triggers` 634 | 634 |',
       '**1241 tests across 36 files**',
       '**167 files** `dsh-omnara-0.15.0.tgz`',
@@ -10754,7 +10754,7 @@ describe('docs parity', () => {
       'dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.16.0.tgz',
       'inspect `npm pack --dry-run` (171 files, `dsh-omnara-0.16.0.tgz`',
       '- [ ] Gate 1 v0.15.0 `dsh-web` Configure page Advanced `apiBaseUrl`/`issuerUrl` URL fields (`5 Core + 7 Advanced = 12` controls',
-      '`43,368` serialized chars → `10,851` estimated tokens',
+      '`43,452` serialized chars → `10,872` estimated tokens',
     ]) {
       expect(checklist, `LIVE-CHECKLIST v0.15.0 record must mention ${required}`).toContain(required);
     }
@@ -10840,7 +10840,7 @@ describe('docs parity', () => {
     const liveMetric = `${readmeBody.length.toLocaleString('en-US')} chars / ${readmeBody
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
-    const currentReadmeMetric = '237,350 chars / 1,369 lines';
+    const currentReadmeMetric = '237,579 chars / 1,370 lines';
     expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
       currentReadmeMetric,
     );
@@ -10909,9 +10909,9 @@ describe('docs parity', () => {
       '| `v0.15.1` | `v0.15.1` @ `a8304bf` | Previous patch release, tagged on `main` at `a8304bf` (unpublished on npm, no GitHub Release): `omnara_read_timeline` `beforeSequence`/`beforeTurnSequence` descriptions now document `0` = latest/newest; zero runtime change; still 26 tools; `0.15.0` → `0.15.1`. |',
       '| `v0.15.0` | `v0.15.0` @ `890520f` | Previous minor release (unpublished on npm, no GitHub Release):',
       '| Timeline, watch & wait | `omnara_read_timeline` 675, `omnara_watch_agent` 774, `omnara_wait_for_update` 180 | 1,629 |',
-      '**Total: 43,368 serialized chars → 10,851 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 10,851.',
-      'and first-turn tool prompt tokens move to 43,368 chars / 10,851 estimated tokens.',
-      'measured at 43,368 serialized chars / 10,851 estimated tokens',
+      '**Total: 43,452 serialized chars → 10,872 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 10,872.',
+      'and first-turn tool prompt tokens move to 43,452 chars / 10,872 estimated tokens.',
+      'measured at 43,452 serialized chars / 10,872 estimated tokens',
       '- `v0.15.1` is the previous release, tagged on `main` at `a8304bf` (annotated tag object `0f05bcb6ea3bfda395df7dcee7b05eba6b292c5f`; patch: `omnara_read_timeline` `beforeSequence`/`beforeTurnSequence` parameter descriptions now state that `0` means the latest/newest page',
       '- `v0.15.0` is the previous release, tagged on `main` at `890520f` (annotated tag object `fd887e68b27a4ce54637b570319dac2584fa25b3`; minor:',
       '- **v0.15.1 timeline boundary `0` description fix (UNVERIFIED live):**',
@@ -10954,8 +10954,8 @@ describe('docs parity', () => {
       '`npm pack --dry-run`: 171 files, `dsh-omnara-0.16.0.tgz`, no checklist/scripts',
       'dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.16.0.tgz',
       'inspect `npm pack --dry-run` (171 files, `dsh-omnara-0.16.0.tgz`',
-      '`43,368` serialized chars → `10,851` estimated tokens',
-      'comparison to `43,368`/`10,851`',
+      '`43,452` serialized chars → `10,872` estimated tokens',
+      'comparison to `43,452`/`10,872`',
       'v0.13.0, v0.14.0, v0.15.0, v0.15.1, or v0.16.0 releases; no publish automation is added.',
     ]) {
       expect(checklist, `LIVE-CHECKLIST v0.15.1 record must mention ${required}`).toContain(required);
@@ -11032,7 +11032,7 @@ describe('docs parity', () => {
     const liveMetric = `${readmeBody.length.toLocaleString('en-US')} chars / ${readmeBody
       .split(/\r?\n/u)
       .length.toLocaleString('en-US')} lines`;
-    const currentReadmeMetric = '237,350 chars / 1,369 lines';
+    const currentReadmeMetric = '237,579 chars / 1,370 lines';
     expect(liveMetric, 'current live-tree README metric (re-pin per release)').toBe(
       currentReadmeMetric,
     );
@@ -11113,9 +11113,9 @@ describe('docs parity', () => {
       '| `v0.16.0` | `v0.16.0` @ post-merge (`main`) | Current minor release: `omnara_read_timeline` gains `view: \'messages\'`, `eventKinds`/`contains` filters (matched on already-redacted text), and a bounded 10-page/500-event scan; unfiltered reads stay single-request; still 26 tools; `0.15.1` → `0.16.0`. |',
       '| `v0.15.1` | `v0.15.1` @ `a8304bf` | Previous patch release, tagged on `main` at `a8304bf` (unpublished on npm, no GitHub Release):',
       '| Timeline, watch & wait | `omnara_read_timeline` 675, `omnara_watch_agent` 774, `omnara_wait_for_update` 180 | 1,629 |',
-      '**Total: 43,368 serialized chars → 10,851 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 10,851.',
-      'and first-turn tool prompt tokens move to 43,368 chars / 10,851 estimated tokens.',
-      'measured at 43,368 serialized chars / 10,851 estimated tokens',
+      '**Total: 43,452 serialized chars → 10,872 estimated tokens** — sum of per-tool `ceil(chars / 4)`; family totals sum to the same 10,872.',
+      'and first-turn tool prompt tokens move to 43,452 chars / 10,872 estimated tokens.',
+      'measured at 43,452 serialized chars / 10,872 estimated tokens',
       '`view: \'messages\'` is a conversation preset (`agent_input` + `model_output`): with neither `beforeSequence` nor `afterSequence` it scans backward from the newest page (`before_sequence: 0`), so `limit: 1` returns the latest conversation message in one call',
       'an explicit `eventKinds` with `messages` is rejected (`use the events view for custom eventKinds`)',
       'Optional `eventKinds` (unique `agent_input`/`model_output`/`tool_result`/`context_checkpoint` values; `events`/`turn_events` only) and `contains` (1–200 characters after trimming, case-insensitive; `events`/`turn_events`/`messages` only) filter reads pre-network validated, with non-echoing rejections re-raised as `OmnaraInvalidArgumentError`.',
@@ -11172,8 +11172,8 @@ describe('docs parity', () => {
       '`npm pack --dry-run`: 171 files, `dsh-omnara-0.16.0.tgz`, no checklist/scripts',
       'dsh plugin --profile web add /absolute/path/to/dsh-omnara-0.16.0.tgz',
       'inspect `npm pack --dry-run` (171 files, `dsh-omnara-0.16.0.tgz`',
-      '`43,368` serialized chars → `10,851` estimated tokens',
-      'comparison to `43,368`/`10,851`',
+      '`43,452` serialized chars → `10,872` estimated tokens',
+      'comparison to `43,452`/`10,872`',
       'v0.9.0, v0.9.1, v0.9.2, v0.10.0, v0.11.0, v0.12.0, v0.12.1, v0.12.2, v0.13.0, v0.14.0, v0.15.0, v0.15.1, or v0.16.0 releases; no publish automation is added.',
       '- [ ] Gate 2 v0.16.0 `omnara_read_timeline` `view: \'messages\'` / `eventKinds` / `contains` filters and the bounded multi-page scan against the real API (true server-side latest-page ordering for `before_sequence: 0` on `listEvents`/`listTurnEvents`, `contains` matching against server-shaped redacted projected text, rendered filtered cards with `Latest overall seq:`/`Showing …`/`Filter:` lines, and the single-match full-text render) UNVERIFIED',
     ]) {

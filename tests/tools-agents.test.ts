@@ -317,6 +317,47 @@ describe('omnara_list_agents tool', () => {
     });
   });
 
+  it('implies include_archived when activityState is archived and includeArchived is omitted', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    const result = await tool.execute({ activityState: 'archived' }, execFor());
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    const { pathname, query } = pathAndQuery(requests[0]!);
+    expect(pathname).toBe(`/v1/orgs/${ORG_A}/projects/${PROJ_A}/agents`);
+    expect(query.get('include_archived')).toBe('true');
+    expect(query.get('activity_state')).toBe('archived');
+  });
+
+  it('does not override explicit includeArchived: false when activityState is archived', async () => {
+    const { fetchImpl, requests } = createRecordingFetch(() =>
+      jsonResponse({ data: [], next_cursor: null }),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    const result = await tool.execute(
+      { activityState: 'archived', includeArchived: false },
+      execFor(),
+    );
+    validateOutput(tool, result);
+    expect(requests).toHaveLength(1);
+    const { query } = pathAndQuery(requests[0]!);
+    expect(query.get('include_archived')).toBe('false');
+    expect(query.get('include_archived')).not.toBe('true');
+    expect(query.get('activity_state')).toBe('archived');
+  });
+
   it('uses configured default org and project IDs and omits absent query params', async () => {
     const { fetchImpl, requests } = createRecordingFetch((request) => {
       const { pathname, query } = pathAndQuery(request);
