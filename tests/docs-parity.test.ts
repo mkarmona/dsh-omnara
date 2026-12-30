@@ -11231,6 +11231,8 @@ describe('docs parity', () => {
       'B4 media_ref gate: blocked on @omnara/sdk@0.1.67 (missing media_ref, list/upload/delete artifact endpoints)',
       '45 unchecked / 0 checked',
       'manual proofs run at release time; not test-pinned',
+      '**18 applied / 18 killed, 0 survivors**',
+      'killed, 0 survivors',
       'installed 0.16.0',
       'lifecycle `[]`',
       'No peer dependency issues found',
@@ -11248,6 +11250,9 @@ describe('docs parity', () => {
     expect(planV0160).not.toMatch(/@@[A-Z_]+@@/u);
     expect(planV0160).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
     expect(planV0160).not.toContain('PROBE_LEDGER_PENDING');
+    expect(planV0160, 'plan record must not contain a doubled bullet lead-in').not.toMatch(
+      /- \*\*[^*\n]+\*\*:? - \*\*/u,
+    );
     expect(plan.endsWith('\n')).toBe(true);
   });
 });
