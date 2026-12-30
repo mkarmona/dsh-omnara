@@ -492,6 +492,36 @@ describe('omnara_list_agents tool', () => {
     }
   });
 
+  it('renders archivedAt on archived rows while leaving active rows byte-identical', async () => {
+    const archivedAgent = {
+      ...AGENT,
+      id: AGT_B,
+      name: 'Archivist',
+      state: 'archived' as const,
+      activity: undefined,
+      archived_at: ARCHIVED,
+    };
+    const { fetchImpl } = createRecordingFetch(() =>
+      jsonResponse({ data: [archivedAgent, AGENT], next_cursor: null }),
+    );
+    const harness = createAgentHarness({
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    });
+    const tool = harness.byName.get('omnara_list_agents')!;
+
+    const result = await tool.execute({ includeArchived: true }, execFor());
+    validateOutput(tool, result);
+    const text = renderText(tool, {}, result, harness.config.maxRenderTextChars);
+    expect(text).toBe(
+      [
+        `Agents (2) in project ${PROJ_A} [agents]:`,
+        `- Archivist (${AGT_B}) — archived · archived ${ARCHIVED}`,
+        `- Builder (${AGT_A}) — active / waiting_on_interaction`,
+      ].join('\n'),
+    );
+  });
+
   it('rejects out-of-range page limits before any request', async () => {
     const { fetchImpl, spy } = createRecordingFetch(() =>
       jsonResponse({ data: [], next_cursor: null }),

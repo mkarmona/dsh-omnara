@@ -339,7 +339,9 @@ export function renderAgentList(value: AgentListResult, maxChars: number): Rende
       agent.usage !== undefined
         ? ` · usage: ${agent.usage.modelCalls} call(s), $${agent.usage.effectiveUsd}`
         : '';
-    lines.push(`- ${agent.name} (${agent.id}) — ${state}${usage}`);
+    const archived =
+      agent.archivedAt !== undefined ? ` · archived ${agent.archivedAt}` : '';
+    lines.push(`- ${agent.name} (${agent.id}) — ${state}${usage}${archived}`);
   }
   if (value.nextCursor !== null) {
     lines.push(moreResultsLine('omnara_list_agents', value.nextCursor));
