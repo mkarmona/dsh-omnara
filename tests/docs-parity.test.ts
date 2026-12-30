@@ -1336,6 +1336,10 @@ describe('docs parity', () => {
       v0160.split('43,368 serialized chars / 10,851 estimated tokens').length - 1,
       '0.16.0 entry repeats the pinned token sentence exactly twice',
     ).toBe(2);
+    expect(
+      v0160.split('42,894 serialized chars / 10,733 estimated tokens').length - 1,
+      '0.16.0 entry states the v0.15.1 token baseline exactly once',
+    ).toBe(1);
     for (const required of [
       'Minor release per [`VERSIONING.md`](VERSIONING.md) pre-1.0 rules',
       'this is **`0.16.0`**',
@@ -1347,7 +1351,9 @@ describe('docs parity', () => {
       'already-redacted projected `event.text`',
       'only when `includeReasoning: true`',
       'single-request fast path',
+      '42,894 serialized chars / 10,733 estimated tokens',
       '43,368 serialized chars / 10,851 estimated tokens',
+      '10,851 estimated tokens',
       '4,031 chars',
       '`dsh-omnara-0.16.0.tgz`',
       'README metric at this v0.16.0 bump: `237,141 chars / 1,369 lines`',
@@ -11251,7 +11257,7 @@ describe('docs parity', () => {
     expect(planV0160).not.toMatch(/VERIFY_|PROBE_PLACEHOLDER|PROBE_RESULT|HEAD_SHA/u);
     expect(planV0160).not.toContain('PROBE_LEDGER_PENDING');
     expect(planV0160, 'plan record must not contain a doubled bullet lead-in').not.toMatch(
-      /- \*\*[^*\n]+\*\*:? - \*\*/u,
+      /^- \*\*[^*\n]+\*\*:? - \*\*/mu,
     );
     expect(plan.endsWith('\n')).toBe(true);
   });
