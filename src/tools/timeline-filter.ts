@@ -8,7 +8,6 @@ import type { EventKind, TimelineEvent } from '../event-projection.js';
 import { redactSecrets } from '../redact.js';
 import {
   dropEventReasoning,
-  fitSerializedString,
   shrinkTimelineEventToFit,
   trimToBudget,
 } from '../response-budget.js';

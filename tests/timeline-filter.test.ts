@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { jsonByteLength, projectAgentEvent } from '../src/event-projection.js';
@@ -1196,8 +1196,29 @@ describe('scanTimelineBounded', () => {
 });
 
 describe('response-budget hoist of reasoning drop and event shrink (F5)', () => {
-  const read = (path: string): string =>
-    readFileSync(join(import.meta.dirname, '..', path), 'utf8');
+  const repoRoot = join(import.meta.dirname, '..');
+  const read = (path: string): string => readFileSync(join(repoRoot, path), 'utf8');
+  const listSrcFiles = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...listSrcFiles(full));
+      else if (entry.isFile() && entry.name.endsWith('.ts')) {
+        out.push(full.slice(repoRoot.length + 1).replaceAll('\\', '/'));
+      }
+    }
+    return out.sort();
+  };
+  // Definition pin (documented): a reasoning-drop helper identifier matches
+  // /drop[A-Za-z0-9_$]*Reasoning/iu (for example dropEventReasoning or
+  // dropEventReasoningLegacy), and an event-shrink-to-fit helper identifier
+  // matches /shrink[A-Za-z0-9_$]*(?:Event|Timeline)[A-Za-z0-9_$]*ToFit/iu
+  // (for example shrinkTimelineEventToFit or shrinkEventToFit). Only
+  // src/response-budget.ts may define either helper anywhere under src/.
+  const HELPER_DEFINITION_PATTERNS = [
+    /\b(?:function|const|let|var)\s+[A-Za-z0-9_$]*drop[A-Za-z0-9_$]*Reasoning[A-Za-z0-9_$]*/giu,
+    /\b(?:function|const|let|var)\s+[A-Za-z0-9_$]*shrink[A-Za-z0-9_$]*(?:Event|Timeline)[A-Za-z0-9_$]*ToFit[A-Za-z0-9_$]*/giu,
+  ];
 
   it('exports dropEventReasoning and shrinkTimelineEventToFit from response-budget', () => {
     const budget = read('src/response-budget.ts');
@@ -1205,7 +1226,7 @@ describe('response-budget hoist of reasoning drop and event shrink (F5)', () => 
     expect(budget).toMatch(/export function shrinkTimelineEventToFit\(/u);
   });
 
-  it('imports the hoisted helpers in timeline.ts and timeline-filter.ts without local copies', () => {
+  it('imports the hoisted helpers in timeline.ts and timeline-filter.ts', () => {
     for (const file of ['src/tools/timeline.ts', 'src/tools/timeline-filter.ts']) {
       const source = read(file);
       expect(source, file).toMatch(
@@ -1214,10 +1235,24 @@ describe('response-budget hoist of reasoning drop and event shrink (F5)', () => 
       expect(source, file).toMatch(
         /import \{[^}]*shrinkTimelineEventToFit[^}]*\} from '\.\.\/response-budget\.js'/u,
       );
-      expect(source, file).not.toMatch(/function dropEventReasoning\(/u);
-      expect(source, file).not.toMatch(/function shrinkTimelineEventToFit\(/u);
-      expect(source, file).not.toMatch(/function dropReasoning\(/u);
-      expect(source, file).not.toMatch(/function shrinkEventToFit\(/u);
     }
+  });
+
+  it('defines reasoning-drop and event-shrink helpers only in response-budget across src/**/*.ts', () => {
+    const files = listSrcFiles(join(repoRoot, 'src'));
+    expect(files.length).toBeGreaterThan(0);
+    expect(files).toContain('src/response-budget.ts');
+    const definitionsByFile: Record<string, string[]> = {};
+    for (const file of files) {
+      const source = read(file);
+      const matches = HELPER_DEFINITION_PATTERNS.flatMap((pattern) =>
+        [...source.matchAll(pattern)].map((match) => match[0].replace(/\s+/gu, ' ')),
+      );
+      if (matches.length > 0) definitionsByFile[file] = matches;
+    }
+    expect(Object.keys(definitionsByFile)).toEqual(['src/response-budget.ts']);
+    expect(definitionsByFile['src/response-budget.ts']).toEqual(
+      expect.arrayContaining(['function dropEventReasoning', 'function shrinkTimelineEventToFit']),
+    );
   });
 });

@@ -1,6 +1,6 @@
 import { EVENT_KINDS, jsonByteLength, projectAgentEvent, sliceCharsSafe, } from '../event-projection.js';
 import { redactSecrets } from '../redact.js';
-import { dropEventReasoning, fitSerializedString, shrinkTimelineEventToFit, trimToBudget, } from '../response-budget.js';
+import { dropEventReasoning, shrinkTimelineEventToFit, trimToBudget, } from '../response-budget.js';
 /**
  * Pure bounded scanner + redacted filter engine for `omnara_read_timeline`.
  *

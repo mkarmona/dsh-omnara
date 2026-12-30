@@ -288,7 +288,7 @@ describe('registerEventTools metadata', () => {
     expect(readProps.afterSequence?.description).toMatch(/sequence|cursor/i);
     expect(readProps.beforeSequence?.description).toContain('pass 0 for latest');
     expect(readProps.beforeSequence?.description).toBe(
-      'Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest (turn_events and messages accept omitting it); events, turn_events, and messages views only.',
+      'Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest; filtered reads and messages default to the newest page when omitted; events, turn_events, and messages views only.',
     );
     expect(readProps.beforeTurnSequence?.description).toContain('omit or pass 0 for newest turns');
     expect(readProps.beforeTurnSequence?.description).toBe(
@@ -3914,7 +3914,7 @@ describe('v0.16.0 timeline filters: messages view, eventKinds, and contains', ()
     const lines = rendered.split('\n');
     expect(lines[0]).toBe('Latest overall seq: 8');
     expect(lines[1]).toBe('Showing 1 (scanned 2 events across 1 page(s))');
-    expect(rendered).toContain('- #7 [model_output] answer two');
+    expect(rendered).toContain('- #7 [model_output]\nanswer two');
     expect(rendered).not.toContain('nextAfterSequence');
 
     const all = (await tool.execute(
@@ -3936,6 +3936,43 @@ describe('v0.16.0 timeline filters: messages view, eventKinds, and contains', ()
     expect((all.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
       1, 3, 5, 7,
     ]);
+    harness.dispose();
+  });
+
+  it('renders the full >400-char text for a single-match messages read with no preview hint', async () => {
+    const longReply = `start-${'r'.repeat(520)}-end`;
+    const log = [
+      rawEvent(1, { eventKind: 'agent_input', text: 'question' }),
+      rawEvent(2, { eventKind: 'model_output', text: longReply }),
+      rawEvent(3, { eventKind: 'tool_result', text: 'tool step' }),
+    ];
+    const { harness } = createEventHarness({ fetchHandler: createLogPager(log) });
+    const tool = timelineEvents(harness);
+    const args = { agentId: AGT_A, view: 'messages', limit: 1 };
+    const result = (await tool.execute(args, execFor())) as Record<string, unknown>;
+    validateOutput(tool, result);
+    expect(result).toMatchObject({
+      view: 'messages',
+      latestOverallSequence: 3,
+      scannedEvents: 2,
+      scannedPages: 1,
+      partial: false,
+      stopReason: 'limit_reached',
+      nextBeforeSequence: 2,
+      hasMore: true,
+      truncated: false,
+    });
+    const events = result.events as Array<Record<string, unknown>>;
+    expect(events).toHaveLength(1);
+    expect(events[0]?.sequence).toBe(2);
+    expect(events[0]?.text).toBe(longReply);
+    const rendered = renderBlocks(tool, args, result);
+    expect(rendered).toContain(`- #2 [model_output]\n${longReply}`);
+    expect(rendered).not.toContain('[truncated]');
+    expect(rendered).not.toContain('Read full event');
+    const lines = rendered.split('\n');
+    expect(lines[0]).toBe('Latest overall seq: 3');
+    expect(lines[1]).toBe('Showing 1 (scanned 2 events across 1 page(s))');
     harness.dispose();
   });
 
@@ -4497,6 +4534,62 @@ describe('v0.16.0 timeline filters: messages view, eventKinds, and contains', ()
     harness.dispose();
   });
 
+  it('caps a filtered result envelope-only overflow honestly through capFilteredResult', async () => {
+    const log = [
+      rawEvent(1, { eventKind: 'agent_input', text: `q1-${'a'.repeat(450)}` }),
+      rawEvent(2, { eventKind: 'model_output', text: `m2-${'b'.repeat(450)}` }),
+      rawEvent(3, { eventKind: 'agent_input', text: `q3-${'c'.repeat(450)}` }),
+      rawEvent(4, { eventKind: 'model_output', text: `m4-${'d'.repeat(450)}` }),
+    ];
+    const args = { agentId: AGT_A, view: 'messages', limit: 4 };
+    const fullHarness = createEventHarness({ fetchHandler: createLogPager(log) });
+    const fullTool = timelineEvents(fullHarness.harness);
+    const full = (await fullTool.execute(args, execFor())) as Record<string, unknown>;
+    validateOutput(fullTool, full);
+    expect((full.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      1, 2, 3, 4,
+    ]);
+    expect(full).toMatchObject({
+      view: 'messages',
+      partial: false,
+      stopReason: 'limit_reached',
+      truncated: false,
+    });
+    const fullBytes = jsonByteLength(full);
+    const scannerEnvelopeBytes = jsonByteLength({
+      events: full.events,
+      latestOverallSequence: full.latestOverallSequence,
+      scannedEvents: full.scannedEvents,
+      scannedPages: full.scannedPages,
+      partial: full.partial,
+      stopReason: full.stopReason,
+      nextBeforeSequence: full.nextBeforeSequence,
+    });
+    const maxResponseBytes = fullBytes - 150;
+    expect(maxResponseBytes).toBeGreaterThan(scannerEnvelopeBytes);
+    expect(maxResponseBytes).toBeLessThan(fullBytes);
+    fullHarness.harness.dispose();
+
+    const config = Config({ defaultOrgId: ORG_A, defaultProjectId: PROJ_A, maxResponseBytes });
+    const { harness } = createEventHarness({ config, fetchHandler: createLogPager(log) });
+    const tool = timelineEvents(harness);
+    const capped = (await tool.execute(args, execFor())) as Record<string, unknown>;
+    validateOutput(tool, capped);
+    expect(capped).toMatchObject({
+      view: 'messages',
+      partial: true,
+      stopReason: 'byte_budget',
+      truncated: true,
+      hasMore: true,
+      nextBeforeSequence: 2,
+    });
+    expect((capped.events as Array<Record<string, unknown>>).map((event) => event.sequence)).toEqual([
+      2, 3, 4,
+    ]);
+    expect(jsonByteLength(capped)).toBeLessThanOrEqual(maxResponseBytes);
+    harness.dispose();
+  });
+
   it('adjusts the byte_budget continuation cursor when the wrapper cap trims matched events', () => {
     const events: TimelineEvent[] = [1, 2, 3, 4].map((sequence) => ({
       id: EVT_1,
@@ -4559,6 +4652,50 @@ describe('v0.16.0 timeline filters: messages view, eventKinds, and contains', ()
     expect(empty.nextBeforeSequence).toBe(7);
   });
 
+  it('forwards exec.signal to the SDK for filtered messages and eventKinds scans', async () => {
+    for (const args of [
+      { agentId: AGT_A, view: 'messages', limit: 2 },
+      { agentId: AGT_A, view: 'events', eventKinds: ['model_output'], limit: 2 },
+    ]) {
+      const label = JSON.stringify(args);
+      const pendingFetch = createRecordingFetch(
+        (request) =>
+          new Promise<Response>((_resolve, reject) => {
+            request.signal.addEventListener(
+              'abort',
+              () => {
+                const error = new Error('aborted');
+                error.name = 'AbortError';
+                reject(error);
+              },
+              { once: true },
+            );
+          }),
+      );
+      const clock = createFakeClock();
+      const harness = createHarness(registerEventTools as unknown as RegisterToolsFn, {
+        config: DEFAULT_CONFIG,
+        stored: { value: PAT, source: 'file' },
+        deps: {
+          fetch: pendingFetch.fetchImpl,
+          now: clock.now,
+          setTimeout: clock.setTimeout,
+          clearTimeout: clock.clearTimeout,
+        },
+      });
+      const tool = timelineEvents(harness);
+      const controller = new AbortController();
+      const promise = tool.execute(args, execFor(controller.signal));
+      await flush();
+      expect(pendingFetch.requests.length, label).toBe(1);
+      expect(pendingFetch.requests[0]!.signal.aborted, label).toBe(false);
+      controller.abort();
+      await expectAborted(promise, `omnara_read_timeline ${label}`);
+      expect(pendingFetch.requests[0]!.signal.aborted, label).toBe(true);
+      harness.dispose();
+    }
+  });
+
   it('renders filtered scans with latest seq, showing summary, redacted filter echo, and 4096 bound', async () => {
     const log = [
       rawEvent(1, { eventKind: 'tool_result', text: 'tool step' }),
@@ -4582,7 +4719,7 @@ describe('v0.16.0 timeline filters: messages view, eventKinds, and contains', ()
     expect(lines[0]).toBe('Latest overall seq: 3');
     expect(lines[1]).toBe('Showing 1 (scanned 3 events across 1 page(s))');
     expect(lines[2]).toBe('Filter: eventKinds: agent_input, model_output; contains: "needle"');
-    expect(rendered).toContain('- #2 [model_output] needle answer with detail');
+    expect(rendered).toContain('- #2 [model_output]\nneedle answer with detail');
     expect(rendered.length).toBeLessThanOrEqual(config.maxRenderTextChars);
 
     const filteredValue: TimelineReadResult = {
@@ -4620,6 +4757,7 @@ describe('v0.16.0 timeline filters: messages view, eventKinds, and contains', ()
       /^Showing 1 \(scanned 37 events across 3 page\(s\), partial — continue with beforeSequence 39\)$/m,
     );
     expect(partialRender).toContain('Filter: contains: "Bearer [REDACTED]"');
+    expect(partialRender).toContain('- #40 [model_output]\nneedle text');
     expect(partialRender).not.toContain(PAT);
 
     const manyEvents: TimelineEvent[] = Array.from({ length: 30 }, (_, index) => ({

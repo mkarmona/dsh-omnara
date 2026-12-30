@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { Config } from '../src/config.js';
-import { clearEphemeralSecrets } from '../src/redact.js';
+import { clearEphemeralSecrets, registerEphemeralSecret } from '../src/redact.js';
 import {
   AGT,
   AIN,
@@ -692,6 +692,58 @@ describe('Batch 5 secret-leak fuzz: timeline, watch, wait, and SSE', () => {
       expect(JSON.stringify(callView)).not.toContain(PAT_FUZZ);
       expect(JSON.stringify(resultView)).not.toContain(PAT_FUZZ);
     } finally {
+      ctx.dispose();
+    }
+  });
+
+  it('never leaks an ephemeral secret in a contains needle across render and presenters', async () => {
+    const ephemeral = `eph-${'Z'.repeat(70)}-secret`;
+    const fragment = 'ZZZZ';
+    const unregister = registerEphemeralSecret(ephemeral);
+    const ctx = await createFuzzContext();
+    try {
+      ctx.setHandler((request) => {
+        const path = new URL(request.url).pathname;
+        const api = `/v1/orgs/${ORG}/projects/${PROJ}/agents/${AGT}`;
+        if (path === `${api}/events`) return jsonResponse(eventsPage());
+        return jsonResponse({ error: `unexpected ${path}` }, 404);
+      });
+
+      const args = { agentId: AGT, view: 'messages', contains: ephemeral };
+      const result = (await executeAndAssertClean(
+        ctx.harness,
+        'omnara_read_timeline',
+        args,
+      )) as Record<string, unknown>;
+      expect(result.events).toEqual([]);
+      expect(JSON.stringify(result)).not.toContain(ephemeral);
+      expect(JSON.stringify(result)).not.toContain(fragment);
+
+      const tool = toolOf(ctx.harness, 'omnara_read_timeline');
+      const render = renderedText(tool, args, result);
+      expect(render).toContain('contains: "[REDACTED]"');
+      expect(render).not.toContain(ephemeral);
+      expect(render).not.toContain(fragment);
+      for (const sentinel of ALL_SENTINELS) expect(render).not.toContain(sentinel);
+
+      const callView = tool.presentCall?.(args);
+      const resultView = tool.presentResult?.(args, {
+        content: [{ type: 'text', text: `body ${ephemeral}` }],
+        isError: false,
+      });
+      assertNoSentinels(callView, 'ephemeral contains presentCall');
+      assertNoSentinels(resultView, 'ephemeral contains presentResult');
+      expect(callView?.title).toContain('contains: "[REDACTED]"');
+      expect(resultView?.title).toContain('contains: "[REDACTED]"');
+      const callRaw = (callView as { rawInput?: Record<string, unknown> } | undefined)?.rawInput;
+      expect(callRaw?.contains).toBe('[REDACTED]');
+      for (const view of [callView, resultView]) {
+        expect(JSON.stringify(view)).toContain('[REDACTED]');
+        expect(JSON.stringify(view)).not.toContain(ephemeral);
+        expect(JSON.stringify(view)).not.toContain(fragment);
+      }
+    } finally {
+      unregister();
       ctx.dispose();
     }
   });

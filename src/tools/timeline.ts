@@ -415,8 +415,9 @@ function renderFilteredTimeline(
         : 'No matching events found.',
     );
   }
+  const singleFull = value.events.length === 1;
   for (const event of value.events) {
-    lines.push(renderEventLine(event));
+    lines.push(singleFull ? renderSingleEvent(event) : renderEventLine(event));
   }
   if (value.events.some((event) => event.truncated)) {
     lines.push('Event content truncated to fit the per-event or response byte limit.');
@@ -437,7 +438,9 @@ function renderFilteredTimeline(
       );
     }
   }
-  return renderTextBlock(lines.join('\n'), maxChars);
+  return singleFull
+    ? renderFullTextBlock(lines.join('\n'))
+    : renderTextBlock(lines.join('\n'), maxChars);
 }
 
 function capTurnsResult(result: TimelineReadResult, maxBytes: number): TimelineReadResult {
@@ -701,7 +704,7 @@ export function registerTimelineTool(
         type: 'string',
         enum: TIMELINE_VIEWS,
         description:
-          "events (default), messages (conversation preset: agent_input + model_output), turns (summaries), turn_events (needs turnId), event (full durable event; needs sequence), or trace (one turn's OTel trace; needs turnId).",
+          "events (default), messages (conversation: agent_input + model_output), turns (summaries), turn_events (needs turnId), event (full durable event; needs sequence), or trace (one turn's OTel trace; needs turnId).",
       },
       sequence: {
         type: 'integer',
@@ -716,12 +719,12 @@ export function registerTimelineTool(
       afterSequence: {
         type: 'integer',
         description:
-          "Exclusive sequence cursor: events after this sequence; events and messages views only, not with beforeSequence.",
+          "Exclusive cursor: events after this sequence; events and messages views only, not with beforeSequence.",
       },
       beforeSequence: {
         type: 'integer',
         description:
-          "Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest (turn_events and messages accept omitting it); events, turn_events, and messages views only.",
+          "Exclusive boundary: older events before this sequence (chronological within page); pass 0 for latest; filtered reads and messages default to the newest page when omitted; events, turn_events, and messages views only.",
       },
       beforeTurnSequence: {
         type: 'integer',

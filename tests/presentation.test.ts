@@ -14,6 +14,7 @@ import {
   redactedSettingsPreview,
 } from '../src/presentation.js';
 import { registerEphemeralSecret } from '../src/redact.js';
+import { describeTimelineFilter } from '../src/tools/timeline-filter.js';
 import { PAT } from './helpers/omnara-tools.js';
 
 const repoRoot = join(import.meta.dirname, '..');
@@ -874,6 +875,66 @@ describe('v0.16.0 timeline filter call/result summaries', () => {
     )!;
     expect(hasLoneSurrogate(JSON.stringify(result))).toBe(false);
     expect((result.title ?? '').length).toBeLessThanOrEqual(160);
+  });
+
+  it('echoes the same redacted, bounded contains summary as describeTimelineFilter', () => {
+    const clipTitleForTest = (text: string): string => {
+      const single = text.replace(/\s+/gu, ' ').trim();
+      if (single.length <= 120) return single;
+      return `${single.slice(0, 117)}...`;
+    };
+    const needles = [
+      'needle',
+      `Bearer ${PAT}`,
+      `${'x'.repeat(100)}${'😀'.repeat(12)}`,
+      '  spaced \t needle   with   spaces  ',
+    ];
+    for (const contains of needles) {
+      const summary = describeTimelineFilter({ contains });
+      expect(summary.startsWith('contains: "'), contains).toBe(true);
+      expect(summary.endsWith('"'), contains).toBe(true);
+      const echo = summary.slice('contains: "'.length, -1);
+      const args = { agentId: AGT_A, view: 'messages', contains };
+      const call = presentCall('omnara_read_timeline', args)!;
+      const raw = call.rawInput as Record<string, unknown> | undefined;
+      expect(raw?.contains, contains).toBe(echo);
+      expect(call.title.length, contains).toBeLessThanOrEqual(120);
+      const expectedTitle = clipTitleForTest(
+        `Read Omnara timeline for ${AGT_A} [messages; contains: "${echo}"]`,
+      );
+      expect(call.title, contains).toBe(expectedTitle);
+      const result = presentResult(
+        'omnara_read_timeline',
+        args,
+        resultWithText('body'),
+        4_096,
+      )!;
+      expect(result.title, contains).toBe(expectedTitle);
+      expect(hasLoneSurrogate(JSON.stringify(call)), contains).toBe(false);
+      if (contains.includes(PAT)) expect(JSON.stringify(call), contains).not.toContain(PAT);
+    }
+    const whitespaceNeedle = '  spaced \t needle   with   spaces  ';
+    expect(describeTimelineFilter({ contains: whitespaceNeedle })).toBe(
+      'contains: "spaced needle with spaces"',
+    );
+    const whitespaceCall = presentCall('omnara_read_timeline', {
+      agentId: AGT_A,
+      view: 'messages',
+      contains: whitespaceNeedle,
+    })!;
+    expect(whitespaceCall.title).toBe(
+      `Read Omnara timeline for ${AGT_A} [messages; contains: "spaced needle with spaces"]`,
+    );
+    const astralCall = presentCall('omnara_read_timeline', {
+      agentId: AGT_A,
+      view: 'messages',
+      contains: `${'x'.repeat(100)}${'😀'.repeat(12)}`,
+    })!;
+    const astralEcho = (astralCall.rawInput as Record<string, unknown> | undefined)
+      ?.contains as string;
+    expect(astralEcho.length).toBe(64);
+    expect(astralEcho.endsWith('…')).toBe(true);
+    expect(hasLoneSurrogate(JSON.stringify(astralCall))).toBe(false);
   });
 
   it('keeps the existing timeline title for unfiltered events reads', () => {
