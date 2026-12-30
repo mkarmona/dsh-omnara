@@ -516,8 +516,28 @@ describe('omnara_list_agents tool', () => {
     expect(text).toBe(
       [
         `Agents (2) in project ${PROJ_A} [agents]:`,
-        `- Archivist (${AGT_B}) — archived · archived ${ARCHIVED}`,
+        `- Archivist (${AGT_B}) — archived ${ARCHIVED}`,
         `- Builder (${AGT_A}) — active / waiting_on_interaction`,
+      ].join('\n'),
+    );
+
+    // 156 = header + archived row + "\n[truncated]": the archived row and its
+    // timestamp survive inside the kept prefix; the later active row is dropped.
+    const budgetTool = createAgentHarness({
+      config: Config({
+        defaultOrgId: ORG_A,
+        defaultProjectId: PROJ_A,
+        maxRenderTextChars: 156,
+      }),
+      stored: { value: PAT, source: 'env' },
+      deps: { fetch: fetchImpl },
+    }).byName.get('omnara_list_agents')!;
+    const budgeted = renderText(budgetTool, {}, result, 156);
+    expect(budgeted).toBe(
+      [
+        `Agents (2) in project ${PROJ_A} [agents]:`,
+        `- Archivist (${AGT_B}) — archived ${ARCHIVED}`,
+        '[truncated]',
       ].join('\n'),
     );
   });
